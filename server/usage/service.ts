@@ -115,7 +115,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
   const antigravityReader = createAntigravityReader();
   const scanCursor = createCursorScanner(options.fetchApi ?? fetch, options.now);
 
-  async function scanAll(
+  async function scanTranscripts(
     cache: ScanCache,
     windowStartMs: number,
     refresh: boolean,
@@ -127,10 +127,6 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     }
     scanned.push(...(await scanOpenCode(options.environment, options.home, windowStartMs)));
     scanned.push(...(await scanCursor(options.environment, options.home, windowStartMs, refresh)));
-    const read = refresh ? createAntigravityReader() : antigravityReader;
-    scanned.push(
-      ...(await scanAntigravity(read, options.environment, options.home, windowStartMs)),
-    );
     return scanned;
   }
 
@@ -138,8 +134,18 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const startedAt = performance.now();
     const { sinceMs, untilMs } = parseWindow(input);
     const ratesReady = rates.ensure();
+    const windowStartMs = sinceMs - MTIME_SLACK_MS;
+    const refresh = input.refresh === true;
+    const read = refresh ? createAntigravityReader() : antigravityReader;
     const cache = await cacheFile.load();
-    const scanned = await scanAll(cache, sinceMs - MTIME_SLACK_MS, input.refresh === true);
+    // Antigravity has its own cache. Wait for both scans to settle before releasing the queue.
+    const [transcripts, antigravity] = await Promise.allSettled([
+      scanTranscripts(cache, windowStartMs, refresh),
+      scanAntigravity(read, options.environment, options.home, windowStartMs),
+    ]);
+    if (transcripts.status === "rejected") throw transcripts.reason;
+    if (antigravity.status === "rejected") throw antigravity.reason;
+    const scanned = [...transcripts.value, ...antigravity.value];
     const windowed = windowDirs(scanned, sinceMs, untilMs);
 
     await ratesReady;

@@ -5,7 +5,7 @@ import { type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/clien
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { listResetCredits } from "../shared/resetCredits.js";
 import { getUsageSummary, type UsageProvider } from "../shared/usage.js";
 import {
@@ -130,9 +130,12 @@ function ProviderFilter({
   );
 }
 
-/** Room for the first load, silent like T3's: no spinner or "Loading files" text. */
-function LoadingBlock() {
-  return <View accessibilityLabel="Loading usage" style={{ height: 320 }} />;
+function LoadingBlock({ theme }: { readonly theme: PluginTheme }) {
+  return (
+    <View style={{ height: 320, alignItems: "center", justifyContent: "center" }}>
+      <ActivityIndicator accessibilityLabel="Loading usage" color={theme.colors.foregroundMuted} />
+    </View>
+  );
 }
 
 function RefreshButton({
@@ -221,6 +224,8 @@ function useUsageData(tab: UsageTab, range: UsageRange) {
     enabled: tab === "limits",
   });
   const onLimits = tab === "limits";
+  const refreshingLimits = limits.isFetching || refreshLimits.isPending || credits.isFetching;
+  const refreshingUsage = usage.isFetching || refreshUsage.isPending;
   return {
     usage: usage.data,
     limits:
@@ -229,7 +234,7 @@ function useUsageData(tab: UsageTab, range: UsageRange) {
         : undefined,
     credits: credits.data,
     stale: usage.isPlaceholderData || refreshUsage.isPending,
-    refreshing: onLimits ? refreshLimits.isPending || credits.isFetching : refreshUsage.isPending,
+    refreshing: onLimits ? refreshingLimits : refreshingUsage,
     error: onLimits ? (limits.error ?? refreshLimits.error) : (usage.error ?? refreshUsage.error),
     refresh: () => {
       if (!onLimits) return refreshUsage.mutate();
@@ -282,10 +287,10 @@ function ScreenBody({
         onRedeemed={data.refresh}
       />
     ) : (
-      <LoadingBlock />
+      <LoadingBlock theme={theme} />
     );
   }
-  if (!overview || !data.usage) return <LoadingBlock />;
+  if (!overview || !data.usage) return <LoadingBlock theme={theme} />;
   return (
     <View style={{ opacity: data.stale ? 0.5 : 1 }}>
       <UsageOverview
