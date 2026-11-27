@@ -383,7 +383,7 @@ function SegmentDetails({
         </View>
         {details.email ? (
           <Text numberOfLines={1} style={muted}>
-            <RedactedText value={details.email} />
+            <RedactedText key={details.email} value={details.email} />
           </Text>
         ) : null}
       </Section>
