@@ -6,6 +6,7 @@ import type {
   ResetCreditOutcome,
   ResetCreditProvider,
 } from "../shared/resetCredits.js";
+import { knownProvider } from "./aggregate.js";
 import type { LimitAccount } from "./limits.js";
 import { formatDuration } from "./limitsCopy.js";
 
@@ -15,11 +16,12 @@ export function accountEmail(displayName: string): string | undefined {
   return label?.includes("@") ? label.toLowerCase() : undefined;
 }
 
+/** A Claude profile such as `claude-work` has its own driver id but is still Claude's credits' owner. */
 function ownerOf(
   entry: AccountResetCredits,
   accounts: readonly LimitAccount[],
 ): LimitAccount | undefined {
-  const candidates = accounts.filter((account) => account.driver === entry.provider);
+  const candidates = accounts.filter((account) => knownProvider(account.driver) === entry.provider);
   if (entry.email === null) return candidates.length === 1 ? candidates[0] : undefined;
   const email = entry.email.toLowerCase();
   return candidates.find((account) => account.email === email);

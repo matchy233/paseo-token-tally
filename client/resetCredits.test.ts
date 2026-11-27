@@ -57,6 +57,18 @@ describe("withResetCredits", () => {
     expect(result.map((entry) => entry.resetCredits?.availableCount)).toEqual([undefined, 2, 3]);
   });
 
+  it("counts a Claude profile such as claude-work as Claude", () => {
+    const accounts = [
+      account("claude", "Claude (a@x.com)", "a@x.com"),
+      account("claude-work", "Claude (Work) (b@x.com)", "b@x.com"),
+    ];
+    const result = withResetCredits(accounts, [
+      credits("claude", "a@x.com", 1),
+      credits("claude", "b@x.com", 2),
+    ]);
+    expect(result.map((entry) => entry.resetCredits?.availableCount)).toEqual([1, 2]);
+  });
+
   it("gives credits with no email to a provider's only account", () => {
     const one = withResetCredits([account("codex", "Codex")], [credits("codex", null)]);
     const two = withResetCredits(
