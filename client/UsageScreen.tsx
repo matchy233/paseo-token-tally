@@ -132,8 +132,11 @@ function ProviderFilter({
 
 function LoadingBlock({ theme }: { readonly theme: PluginTheme }) {
   return (
-    <View style={{ height: 320, alignItems: "center", justifyContent: "center" }}>
-      <ActivityIndicator accessibilityLabel="Loading usage" color={theme.colors.foregroundMuted} />
+    <View style={{ height: 320, alignItems: "center", justifyContent: "center", gap: 8 }}>
+      <ActivityIndicator color={theme.colors.foregroundMuted} />
+      <Text accessibilityLiveRegion="polite" style={textStyles(theme).muted}>
+        Loading usage…
+      </Text>
     </View>
   );
 }
@@ -155,9 +158,16 @@ function RefreshButton({
       disabled={busy}
       onPress={onPress}
       hitSlop={6}
-      style={{ padding: 6, borderRadius: 6, opacity: busy ? 0.4 : 1 }}
+      style={{ padding: 6, borderRadius: 6 }}
     >
-      <Icon name="RefreshCw" size={16} color={theme.colors.foregroundMuted} />
+      {busy ? (
+        <ActivityIndicator
+          accessibilityLabel="Refreshing usage"
+          color={theme.colors.foregroundMuted}
+        />
+      ) : (
+        <Icon name="RefreshCw" size={16} color={theme.colors.foregroundMuted} />
+      )}
     </Pressable>
   );
 }
@@ -168,22 +178,17 @@ function useUsageData(tab: UsageTab, range: UsageRange) {
   const paseo = usePaseo();
   const queryClient = useQueryClient();
   const usageKey = ["usage-summary", range, timeZone] as const;
-  const fetchUsage = async (refresh: boolean) => {
-    const request = usageWindow(range, new Date(), timeZone);
-    const summary = await summarize(refresh ? { ...request.input, refresh: true } : request.input);
-    return { request, summary };
-  };
   const usage = useQuery({
     queryKey: usageKey,
-    queryFn: () => fetchUsage(false),
+    queryFn: async () => {
+      const request = usageWindow(range, new Date(), timeZone);
+      const summary = await summarize(request.input);
+      return { request, summary };
+    },
     placeholderData: keepPreviousData,
     staleTime: 60_000,
     gcTime: KEEP_MS,
     enabled: tab !== "limits",
-  });
-  const refreshUsage = useMutation({
-    mutationFn: () => fetchUsage(true),
-    onSuccess: (data) => queryClient.setQueryData(usageKey, data),
   });
   // Read the reports Paseo has already captured, as its own app does: from the host's cache, and
   // each report as it arrives, so a slow provider does not hold up the others' cards.
@@ -225,7 +230,6 @@ function useUsageData(tab: UsageTab, range: UsageRange) {
   });
   const onLimits = tab === "limits";
   const refreshingLimits = limits.isFetching || refreshLimits.isPending || credits.isFetching;
-  const refreshingUsage = usage.isFetching || refreshUsage.isPending;
   return {
     usage: usage.data,
     limits:
@@ -233,11 +237,14 @@ function useUsageData(tab: UsageTab, range: UsageRange) {
         ? { providers: limitProviders, now: limits.data.now }
         : undefined,
     credits: credits.data,
-    stale: usage.isPlaceholderData || refreshUsage.isPending,
-    refreshing: onLimits ? refreshingLimits : refreshingUsage,
-    error: onLimits ? (limits.error ?? refreshLimits.error) : (usage.error ?? refreshUsage.error),
+    stale: usage.isPlaceholderData,
+    refreshing: onLimits ? refreshingLimits : usage.isFetching,
+    error: onLimits ? (limits.error ?? refreshLimits.error) : usage.error,
     refresh: () => {
-      if (!onLimits) return refreshUsage.mutate();
+      if (!onLimits) {
+        void usage.refetch({ cancelRefetch: false });
+        return;
+      }
       refreshLimits.mutate();
       void credits.refetch();
     },
