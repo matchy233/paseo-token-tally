@@ -74,6 +74,6 @@ export function redeemAttempt(
   choice: ResetCreditChoice,
   random: () => number,
 ): RedeemAttempt {
-  const key = `${choice.provider}:${choice.key}`;
+  const key = `${choice.provider}:${choice.email ?? ""}:${choice.key}`;
   return previous?.key === key ? previous : { key, requestId: newRequestId(random) };
 }

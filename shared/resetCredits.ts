@@ -16,7 +16,7 @@ export const ResetCreditOption = z.object({
 });
 export type ResetCreditOption = z.infer<typeof ResetCreditOption>;
 
-/** The banked resets of the account a provider CLI is signed in to on this daemon. */
+/** The banked resets of one account a provider CLI is signed in to on this daemon. */
 export const AccountResetCredits = z.object({
   provider: ResetCreditProvider,
   /** Matches the account label Paseo shows, e.g. "Claude (me@example.com)". */
@@ -45,6 +45,8 @@ export const redeemResetCredit = defineRpc({
   name: "reset-credits.use",
   input: z.object({
     provider: ResetCreditProvider,
+    /** The account to spend from, as listed in `AccountResetCredits.email`. */
+    email: z.string().nullable(),
     creditId: z.string().min(1).nullable(),
     /** Idempotency key for one redemption attempt: reuse it when retrying that attempt. */
     requestId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),

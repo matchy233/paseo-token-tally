@@ -12,16 +12,21 @@ const FRESH_MS = 5 * 60_000;
 const PROVIDER_NAMES: Record<ResetCreditProvider, string> = { claude: "Claude", codex: "Codex" };
 
 export interface ResetCreditReader {
-  /** The banked resets of the login on this daemon; undefined when there is none to read. */
-  read(): Promise<AccountResetCredits | undefined>;
-  use(creditId: string | null, requestId: string): Promise<ResetCreditOutcome>;
+  /** The banked resets of every login this daemon can read; empty when there is none. */
+  read(): Promise<AccountResetCredits[]>;
+  /** `email` names which login to spend from; null when the account has no email. */
+  use(
+    email: string | null,
+    creditId: string | null,
+    requestId: string,
+  ): Promise<ResetCreditOutcome>;
 }
 
 export type ResetCreditReaders = Record<ResetCreditProvider, ResetCreditReader>;
 
 interface Reading {
   readonly at: number;
-  readonly account: AccountResetCredits | undefined;
+  readonly accounts: readonly AccountResetCredits[];
 }
 
 export function createResetCreditService(deps: {
@@ -38,13 +43,13 @@ export function createResetCreditService(deps: {
     const last = readings.get(provider);
     if (last && deps.now() - last.at < FRESH_MS) return null;
     try {
-      readings.set(provider, { at: deps.now(), account: await deps.readers[provider].read() });
+      readings.set(provider, { at: deps.now(), accounts: await deps.readers[provider].read() });
       return null;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       deps.log(`Reading ${PROVIDER_NAMES[provider]} reset credits failed: ${message}`);
       // Keep the last good answer, but wait out the freshness window before asking again.
-      readings.set(provider, { at: deps.now(), account: last?.account });
+      readings.set(provider, { at: deps.now(), accounts: last?.accounts ?? [] });
       return `${PROVIDER_NAMES[provider]}: ${message}`;
     }
   }
@@ -52,7 +57,7 @@ export function createResetCreditService(deps: {
   async function list(): Promise<RpcOutput<typeof listResetCredits>> {
     const errors = await Promise.all(providers.map(readProvider));
     return {
-      accounts: providers.flatMap((provider) => readings.get(provider)?.account ?? []),
+      accounts: providers.flatMap((provider) => readings.get(provider)?.accounts ?? []),
       errors: errors.filter((error): error is string => error !== null),
     };
   }
@@ -66,7 +71,11 @@ export function createResetCreditService(deps: {
       .then(async () => {
         try {
           return {
-            outcome: await deps.readers[input.provider].use(input.creditId, input.requestId),
+            outcome: await deps.readers[input.provider].use(
+              input.email,
+              input.creditId,
+              input.requestId,
+            ),
           };
         } finally {
           readings.delete(input.provider);

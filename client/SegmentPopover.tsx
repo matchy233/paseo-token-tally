@@ -425,6 +425,7 @@ function ResetCreditConfirm({
       attempt.current = redeemAttempt(attempt.current, target, Math.random);
       return redeem({
         provider: target.provider,
+        email: target.email,
         creditId: target.creditId,
         requestId: attempt.current.requestId,
       });

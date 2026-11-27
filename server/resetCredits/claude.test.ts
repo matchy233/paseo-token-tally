@@ -2,9 +2,11 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  claudeLogin,
+  claudeLogins,
   claudeResetCredits,
+  readClaudeAccounts,
   readClaudeResetCredits,
+  redeemClaudeResetCreditFor,
   redeemClaudeResetCredit,
   type ClaudeDeps,
 } from "./claude.js";
@@ -273,18 +275,131 @@ describe("redeemClaudeResetCredit", () => {
   });
 });
 
-describe("claudeLogin", () => {
-  it("reads the CLI's home login, or CLAUDE_CONFIG_DIR's when set", () => {
-    expect(claudeLogin({}, "/home/me")).toEqual({
-      configDir: NodePath.join("/home/me", ".claude"),
-      accountConfigPath: NodePath.join("/home/me", ".claude.json"),
-    });
-    expect(claudeLogin({ CLAUDE_CONFIG_DIR: " /work " }, "/home/me")).toEqual({
-      configDir: "/work",
-      accountConfigPath: NodePath.join("/work", ".claude.json"),
-    });
-    expect(claudeLogin({ CLAUDE_CONFIG_DIR: " " }, "/home/me").configDir).toBe(
+describe("claudeLogins", () => {
+  it("lists the CLI's home login and every ~/.claude.<name> profile", () => {
+    expect(
+      claudeLogins({}, "/home/me", [".claude", ".claude.work", ".config", ".claude.", ".claudex"]),
+    ).toEqual([
+      {
+        configDir: NodePath.join("/home/me", ".claude"),
+        accountConfigPath: NodePath.join("/home/me", ".claude.json"),
+      },
+      {
+        configDir: NodePath.join("/home/me", ".claude.work"),
+        accountConfigPath: NodePath.join("/home/me", ".claude.work", ".claude.json"),
+      },
+    ]);
+  });
+
+  it("puts CLAUDE_CONFIG_DIR first and lists a directory only once", () => {
+    const logins = claudeLogins({ CLAUDE_CONFIG_DIR: " /work " }, "/home/me", []);
+    expect(logins.map((login) => login.configDir)).toEqual([
+      NodePath.normalize("/work"),
+      NodePath.join("/home/me", ".claude"),
+    ]);
+    expect(logins[0]!.accountConfigPath).toBe(
+      NodePath.join(NodePath.normalize("/work"), ".claude.json"),
+    );
+    const work = NodePath.join("/home/me", ".claude.work");
+    expect(
+      claudeLogins({ CLAUDE_CONFIG_DIR: work }, "/home/me", [".claude.work"]).map(
+        (login) => login.configDir,
+      ),
+    ).toEqual([work, NodePath.join("/home/me", ".claude")]);
+    expect(claudeLogins({ CLAUDE_CONFIG_DIR: " " }, "/home/me", [])[0]!.configDir).toBe(
       NodePath.join("/home/me", ".claude"),
     );
+  });
+});
+
+const WORK = { configDir: "/t", accountConfigPath: "/t/.claude.json" };
+const TWO_ACCOUNTS: Record<string, string> = {
+  ...FILES,
+  [NodePath.join("/t", ".credentials.json")]:
+    '{"claudeAiOauth":{"accessToken":"work-token","expiresAt":9999999999999}}',
+  "/t/.claude.json":
+    '{"oauthAccount":{"organizationUuid":"org-t","emailAddress":"Work@example.com"}}',
+};
+const withGrants = (count: number) => () =>
+  Response.json({
+    cedar_ember: {
+      eligible: true,
+      next_grant_id: "grant_a",
+      grants: [grant({ resets_left: count })],
+    },
+  });
+
+describe("readClaudeAccounts", () => {
+  it("reads every login with its own token", async () => {
+    const tokens: unknown[] = [];
+    const d = deps((_url, init) => {
+      tokens.push((init.headers as Record<string, string>)["authorization"]);
+      return withGrants(tokens.length)();
+    }, TWO_ACCOUNTS);
+    const accounts = await readClaudeAccounts([LOGIN, WORK], d);
+    expect(accounts.map((entry) => [entry.email, entry.availableCount])).toEqual([
+      ["me@example.com", 1],
+      ["Work@example.com", 2],
+    ]);
+    expect(tokens).toEqual(["Bearer oauth-token", "Bearer work-token"]);
+  });
+
+  it("skips logins that are not signed in and counts one account once", async () => {
+    const missing = { configDir: "/gone", accountConfigPath: "/gone/.claude.json" };
+    const same = { configDir: "/c2", accountConfigPath: "/c/.claude.json" };
+    const files = { ...FILES, [NodePath.join("/c2", ".credentials.json")]: FILES[CREDENTIALS]! };
+    const accounts = await readClaudeAccounts([missing, LOGIN, same], deps(withGrants(1), files));
+    expect(accounts.map((entry) => entry.email)).toEqual(["me@example.com"]);
+  });
+
+  it("fails when any login's read fails, so the service keeps its last answer", async () => {
+    const d = deps(
+      (_url, init) =>
+        (init.headers as Record<string, string>)["authorization"] === "Bearer work-token"
+          ? Response.json({}, { status: 429 })
+          : withGrants(1)(),
+      TWO_ACCOUNTS,
+    );
+    await expect(readClaudeAccounts([LOGIN, WORK], d)).rejects.toThrow(
+      "Claude usage API returned 429",
+    );
+  });
+});
+
+describe("redeemClaudeResetCreditFor", () => {
+  const ids = { grantId: "grant_a", requestId: "r-1" };
+
+  it("redeems with the login of the account whose email matches, ignoring case", async () => {
+    const seen: { url: string; token: unknown }[] = [];
+    const d = deps((url, init) => {
+      seen.push({ url, token: (init.headers as Record<string, string>)["authorization"] });
+      return Response.json({ result: "reset" });
+    }, TWO_ACCOUNTS);
+    expect(
+      await redeemClaudeResetCreditFor([LOGIN, WORK], d, { ...ids, email: "work@EXAMPLE.com" }),
+    ).toBe("reset");
+    expect(seen).toEqual([
+      {
+        url: "https://api.anthropic.com/api/organizations/org-t/reset_rate_limits",
+        token: "Bearer work-token",
+      },
+    ]);
+  });
+
+  it("spends nothing when no login belongs to that email", async () => {
+    const d = deps(() => Response.json({ result: "reset" }), TWO_ACCOUNTS);
+    await expect(
+      redeemClaudeResetCreditFor([LOGIN, WORK], d, { ...ids, email: "other@example.com" }),
+    ).rejects.toThrow("Sign in to Claude again");
+    expect(d.calls).toEqual([]);
+  });
+
+  it("redeems a login without an email only when it is the only login", async () => {
+    const files = { ...FILES, "/c/.claude.json": '{"oauthAccount":{"organizationUuid":"org-1"}}' };
+    const d = deps(() => Response.json({ result: "reset" }), files);
+    expect(await redeemClaudeResetCreditFor([LOGIN], d, { ...ids, email: null })).toBe("reset");
+    await expect(
+      redeemClaudeResetCreditFor([LOGIN, WORK], d, { ...ids, email: null }),
+    ).rejects.toThrow("Sign in to Claude again");
   });
 });

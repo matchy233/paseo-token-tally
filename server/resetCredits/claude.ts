@@ -150,15 +150,31 @@ export interface ClaudeLogin {
   readonly accountConfigPath: string;
 }
 
-/** Where the Claude CLI keeps its login, honoring `CLAUDE_CONFIG_DIR` as the CLI does. */
-export function claudeLogin(environment: NodeJS.ProcessEnv, home: string): ClaudeLogin {
-  const configDir = environment["CLAUDE_CONFIG_DIR"]?.trim();
-  return configDir
-    ? { configDir, accountConfigPath: NodePath.join(configDir, ".claude.json") }
-    : {
-        configDir: NodePath.join(home, ".claude"),
-        accountConfigPath: NodePath.join(home, ".claude.json"),
-      };
+/**
+ * Every Claude login on this machine: `$CLAUDE_CONFIG_DIR`, `~/.claude` and each `~/.claude.<name>`
+ * profile (the same homes the usage scan reads). The default home keeps its account file beside it,
+ * as the CLI does; every other directory keeps it inside.
+ */
+export function claudeLogins(
+  environment: NodeJS.ProcessEnv,
+  home: string,
+  homeDirectoryNames: readonly string[],
+): ClaudeLogin[] {
+  const defaultDir = NodePath.join(home, ".claude");
+  const configured = environment["CLAUDE_CONFIG_DIR"]?.trim();
+  const profiles = homeDirectoryNames
+    .filter((name) => name.startsWith(".claude.") && name.length > ".claude.".length)
+    .map((name) => NodePath.join(home, name));
+  const dirs = [
+    ...new Set([...(configured ? [NodePath.normalize(configured)] : []), defaultDir, ...profiles]),
+  ];
+  return dirs.map((configDir) => ({
+    configDir,
+    accountConfigPath:
+      configDir === defaultDir
+        ? NodePath.join(home, ".claude.json")
+        : NodePath.join(configDir, ".claude.json"),
+  }));
 }
 
 export interface ClaudeDeps {
@@ -222,6 +238,22 @@ export async function readClaudeResetCredits(
   return { provider: "claude", email: account?.emailAddress?.trim() || null, ...credits };
 }
 
+/** Each login's banked resets, one entry per account: two directories signed in as one account count once. */
+export async function readClaudeAccounts(
+  logins: readonly ClaudeLogin[],
+  deps: ClaudeDeps,
+): Promise<AccountResetCredits[]> {
+  const read = await Promise.all(logins.map((login) => readClaudeResetCredits(login, deps)));
+  const seen = new Set<string>();
+  return read.flatMap((entry) => {
+    if (!entry) return [];
+    const key = entry.email?.toLowerCase() ?? `login-${seen.size}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [entry];
+  });
+}
+
 const CLAIM_OUTCOMES: Partial<Record<string, ResetCreditOutcome>> = {
   reset: "reset",
   not_limited: "nothingToReset",
@@ -279,4 +311,26 @@ export async function redeemClaudeResetCredit(
   const body = ClaimResponse.safeParse(await response.json().catch(() => null));
   if (!body.success) throw new Error(FAILURES.requestFailed);
   return claimOutcome(body.data.result);
+}
+
+const sameEmail = (left: string | null, right: string | null) =>
+  left?.toLowerCase() === right?.toLowerCase();
+
+/**
+ * Redeems with the login of the account named by `email`, so a credit is only ever spent from the
+ * account the user chose. A login without an email can only be chosen when it is the only login.
+ */
+export async function redeemClaudeResetCreditFor(
+  logins: readonly ClaudeLogin[],
+  deps: ClaudeDeps,
+  input: { readonly email: string | null; readonly grantId: string; readonly requestId: string },
+): Promise<ResetCreditOutcome> {
+  const owners = [];
+  for (const login of logins) {
+    const account = (await readJson(deps, AccountConfig, login.accountConfigPath))?.oauthAccount;
+    if (sameEmail(account?.emailAddress?.trim() || null, input.email)) owners.push(login);
+  }
+  const owner = input.email === null && logins.length > 1 ? undefined : owners[0];
+  if (!owner) throw new Error(FAILURES.signedOut);
+  return redeemClaudeResetCredit(owner, deps, input);
 }

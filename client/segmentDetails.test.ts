@@ -101,9 +101,10 @@ describe("segmentDetails", () => {
 });
 
 describe("redeemAttempt", () => {
-  const choice = (key: string): ResetCreditChoice => ({
+  const choice = (key: string, email: string | null = "me@x.com"): ResetCreditChoice => ({
     key,
     provider: "claude",
+    email,
     creditId: key,
     summary: "",
     confirmDescription: "",
@@ -111,10 +112,11 @@ describe("redeemAttempt", () => {
 
   it("keeps the idempotency key while retrying the same credit, and starts afresh for another", () => {
     const first = redeemAttempt(null, choice("g1"), () => 0);
-    expect(first).toEqual({ key: "claude:g1", requestId: "a".repeat(32) });
+    expect(first).toEqual({ key: "claude:me@x.com:g1", requestId: "a".repeat(32) });
     expect(redeemAttempt(first, choice("g1"), () => 0.5)).toBe(first);
+    expect(redeemAttempt(first, choice("g1", "work@x.com"), () => 0.5)).not.toBe(first);
     expect(redeemAttempt(first, choice("g2"), () => 0.5)).toEqual({
-      key: "claude:g2",
+      key: "claude:me@x.com:g2",
       requestId: "s".repeat(32),
     });
   });

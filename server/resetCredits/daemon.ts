@@ -4,9 +4,9 @@ import * as NodeOS from "node:os";
 import { execCommand, spawnProcess, terminateProcess } from "@getpaseo/plugin/server";
 
 import {
-  claudeLogin,
-  readClaudeResetCredits,
-  redeemClaudeResetCredit,
+  claudeLogins,
+  readClaudeAccounts,
+  redeemClaudeResetCreditFor,
   type ClaudeDeps,
 } from "./claude.js";
 import {
@@ -68,8 +68,20 @@ export const openCodex: OpenCodexRpc = async () => {
   }
 };
 
+async function homeDirectoryNames(home: string): Promise<string[]> {
+  const entries = await NodeFS.readdir(home, { withFileTypes: true }).catch(() => []);
+  return entries
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+    .map((entry) => entry.name);
+}
+
+/** Looked up on every call, so a profile signed in after the daemon started is found. */
+async function currentClaudeLogins() {
+  const home = NodeOS.homedir();
+  return claudeLogins(process.env, home, await homeDirectoryNames(home));
+}
+
 export function createDaemonResetCreditService() {
-  const login = claudeLogin(process.env, NodeOS.homedir());
   const claude: ClaudeDeps = {
     platform: process.platform,
     now: Date.now,
@@ -82,15 +94,22 @@ export function createDaemonResetCreditService() {
     log: (message) => console.warn(message),
     readers: {
       claude: {
-        read: () => readClaudeResetCredits(login, claude),
-        use: (creditId, requestId) => {
+        read: async () => readClaudeAccounts(await currentClaudeLogins(), claude),
+        use: async (email, creditId, requestId) => {
           if (!creditId) throw new Error("Claude needs a reset credit to redeem.");
-          return redeemClaudeResetCredit(login, claude, { grantId: creditId, requestId });
+          return redeemClaudeResetCreditFor(await currentClaudeLogins(), claude, {
+            email,
+            grantId: creditId,
+            requestId,
+          });
         },
       },
       codex: {
-        read: () => readCodexResetCredits(openCodex),
-        use: (_creditId, requestId) => redeemCodexResetCredit(openCodex, requestId),
+        read: async () => {
+          const account = await readCodexResetCredits(openCodex);
+          return account ? [account] : [];
+        },
+        use: (_email, _creditId, requestId) => redeemCodexResetCredit(openCodex, requestId),
       },
     },
   });

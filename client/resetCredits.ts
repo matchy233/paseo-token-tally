@@ -44,6 +44,8 @@ export function withResetCredits(
 export interface ResetCreditChoice {
   readonly key: string;
   readonly provider: ResetCreditProvider;
+  /** The account the credit belongs to, so redeeming spends from that account. */
+  readonly email: string | null;
   readonly creditId: string | null;
   readonly summary: string;
   readonly confirmDescription: string;
@@ -56,6 +58,7 @@ export function resetCreditChoices(credits: AccountResetCredits, now: number): R
     return {
       key: option.creditId ?? "next",
       provider: credits.provider,
+      email: credits.email,
       creditId: option.creditId,
       summary: expires ? `${summary} · expires in ${expires}` : summary,
       confirmDescription: `${option.label}: ${option.description} This cannot be undone.`,

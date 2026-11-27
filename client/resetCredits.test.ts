@@ -82,7 +82,7 @@ describe("resetCreditChoices", () => {
     const choices = resetCreditChoices(
       {
         provider: "claude",
-        email: null,
+        email: "me@x.com",
         availableCount: 3,
         options: [
           {
@@ -106,6 +106,7 @@ describe("resetCreditChoices", () => {
       {
         key: "g1",
         provider: "claude",
+        email: "me@x.com",
         creditId: "g1",
         summary: "Full reset · 1 left · expires in 14d 1h",
         confirmDescription:
@@ -114,6 +115,7 @@ describe("resetCreditChoices", () => {
       {
         key: "next",
         provider: "claude",
+        email: "me@x.com",
         creditId: null,
         summary: "Codex reset · 2 left",
         confirmDescription: "Codex reset: Resets things. This cannot be undone.",
