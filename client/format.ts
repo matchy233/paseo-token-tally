@@ -1,0 +1,62 @@
+// Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): packages/shared/src/usageFormat.ts
+
+const CURRENCY = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const INTEGER = new Intl.NumberFormat("en-US");
+
+const TOKEN_SUFFIXES = ["K", "M", "B", "T"] as const;
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function formatUsd(value: number): string {
+  return CURRENCY.format(value);
+}
+
+export function formatCount(value: number): string {
+  return INTEGER.format(Math.round(value));
+}
+
+function trim(value: number): string {
+  const abs = Math.abs(value);
+  const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
+  return value.toFixed(digits).replace(/\.0+$/, "");
+}
+
+export function formatTokens(value: number): string {
+  if (Math.abs(Math.round(value)) < 1e3) return INTEGER.format(Math.round(value));
+  let scaled = value / 1e3;
+  let unit = 0;
+  // Choose the unit after rounding, so 999,999 reads 1M rather than 1000K.
+  while (Math.abs(Number(trim(scaled))) >= 1e3 && unit < TOKEN_SUFFIXES.length - 1) {
+    scaled /= 1e3;
+    unit += 1;
+  }
+  return `${trim(scaled)}${TOKEN_SUFFIXES[unit]}`;
+}
+
+export function formatPercent(share: number, digits = 1): string {
+  const percent = share * 100;
+  const smallest = 10 ** -digits;
+  if (percent > 0 && percent < smallest) return `<${smallest.toFixed(digits)}%`;
+  return `${percent.toFixed(digits)}%`;
+}
+
+/** `YYYY-MM-DD` → `Nov 20`. */
+export function formatDayShort(day: string): string {
+  const [, month, dayOfMonth] = day.split("-").map(Number);
+  if (month === undefined || dayOfMonth === undefined) return day;
+  return `${MONTHS[month - 1] ?? ""} ${dayOfMonth}`;
+}
+
+/** `YYYY-MM-DDTHH` → `3 PM`. */
+export function formatHourShort(bucket: string): string {
+  const hour = Number(bucket.slice(11, 13));
+  if (Number.isNaN(hour)) return bucket;
+  const suffix = hour < 12 ? "AM" : "PM";
+  return `${hour % 12 === 0 ? 12 : hour % 12} ${suffix}`;
+}

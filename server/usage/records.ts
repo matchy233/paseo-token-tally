@@ -1,0 +1,74 @@
+// Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
+// Source: packages/provider-core/src/server/usage.ts
+import type { TokenTotals, UsageProvider } from "../../shared/usage.js";
+
+export type UsageSpeed = "standard" | "fast" | "ultrafast";
+
+/** One billed request read from a transcript. */
+export interface UsageRecord {
+  readonly provider: UsageProvider;
+  readonly timestampMs: number;
+  readonly model: string;
+  /** The rate-table name when it differs from `model`. */
+  readonly rateModel?: string;
+  readonly sessionId: string;
+  readonly totals: TokenTotals;
+  /** The part of `totals.cacheCreationTokens` written with a 1-hour TTL. */
+  readonly cacheCreation1hTokens?: number;
+  readonly reportedCostUsd: number | null;
+  readonly speed: UsageSpeed;
+  /** Copies of one billed message share this key; each key counts once. */
+  readonly dedupeKey: string | null;
+}
+
+export const EMPTY_TOTALS: TokenTotals = {
+  uncachedInputTokens: 0,
+  cachedInputTokens: 0,
+  cacheCreationTokens: 0,
+  outputTokens: 0,
+  reasoningTokens: 0,
+};
+
+export function totalTokens(totals: TokenTotals): number {
+  // reasoningTokens is a subset of outputTokens and must not be added again.
+  return (
+    totals.uncachedInputTokens +
+    totals.cachedInputTokens +
+    totals.cacheCreationTokens +
+    totals.outputTokens
+  );
+}
+
+export function tokenCount(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+}
+
+export function parseTimestampMs(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+export function asObject(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/** How one provider's JSONL transcripts turn into records. */
+export interface TranscriptFormat<State> {
+  readonly provider: UsageProvider;
+  /** ASCII markers; a line without any of them is skipped without parsing. */
+  readonly usageMarkers: readonly [string, ...string[]];
+  parseLine(line: string, state: State): readonly UsageRecord[];
+  /** Present for formats whose records depend on earlier lines. */
+  readonly state?: {
+    readonly initial: () => State;
+    /** Rejects a saved state that does not have this format's shape. */
+    readonly isValid: (value: unknown) => value is State;
+  };
+  /** Timestamps of malformed records the parser skipped. */
+  readMalformedRecords?(state: State): readonly number[];
+  /** A session's records can appear in more than one file. */
+  readonly sharedSessionsAcrossFiles?: true;
+}

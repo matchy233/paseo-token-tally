@@ -1,0 +1,66 @@
+import type { PluginPaseoApi } from "@getpaseo/plugin/client";
+
+/** A usage report as Paseo's own app reads it: one account of one source. */
+export type UsageReportEntry = Awaited<
+  ReturnType<PluginPaseoApi["usage"]["listReports"]>
+>["reports"][number];
+type UsageReport = UsageReportEntry["report"];
+type Available = Extract<UsageReport, { status: "available" }>;
+
+/** What the limit cards read for one account. */
+export interface ProviderUsage {
+  readonly providerId: string;
+  /** "Claude (me@example.com)": the source, then the account. */
+  readonly displayName: string;
+  readonly status: UsageReport["status"];
+  readonly planLabel: string | null;
+  readonly sourceLabel: string | null;
+  readonly fetchedAt: string | null;
+  readonly windows: Available["windows"];
+  readonly error: string | null;
+}
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+function ago(elapsedMs: number): string {
+  if (elapsedMs >= DAY) return `${Math.floor(elapsedMs / DAY)}d ago`;
+  if (elapsedMs >= HOUR) return `${Math.floor(elapsedMs / HOUR)}h ago`;
+  if (elapsedMs >= MINUTE) return `${Math.floor(elapsedMs / MINUTE)}m ago`;
+  return "just now";
+}
+
+function problemText(
+  problem: Extract<UsageReport, { status: "unavailable" }>["problem"],
+  now: number,
+): string {
+  if (problem.kind === "no_quota") return problem.detail;
+  const remedy = problem.refreshedBy
+    ? `Run ${problem.refreshedBy} to refresh it.`
+    : "Sign in again.";
+  if (problem.kind === "rejected") return `Login rejected (HTTP ${problem.status}). ${remedy}`;
+  return `Login expired ${ago(Math.max(0, now - Date.parse(problem.expiresAt)))}. ${remedy}`;
+}
+
+/** Why a report has no windows, in words; null for one that read fine. */
+function errorText(report: UsageReport, now: number): string | null {
+  if (report.status === "error") return report.error;
+  if (report.status === "unavailable") return problemText(report.problem, now);
+  return null;
+}
+
+export function reportToProviderUsage(entry: UsageReportEntry, now: number): ProviderUsage {
+  const { report } = entry;
+  const label = entry.account.label;
+  return {
+    providerId: entry.sourceId,
+    displayName: label ? `${entry.sourceLabel} (${label})` : entry.sourceLabel,
+    status: report.status,
+    planLabel: report.status === "available" ? (report.planLabel ?? null) : null,
+    sourceLabel: entry.sourceLabel,
+    fetchedAt: entry.fetchedAt,
+    windows: report.status === "available" ? report.windows : [],
+    error: errorText(report, now),
+  };
+}

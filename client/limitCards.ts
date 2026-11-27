@@ -1,0 +1,97 @@
+// Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): layout decisions of
+// apps/web/src/components/usage/UsageLimitsPooled.tsx (PoolWindowCard, PoolBar, SegmentTriggers).
+import type { RpcOutput } from "@getpaseo/plugin";
+import type { listResetCredits } from "../shared/resetCredits.js";
+import type { UsageProvider } from "../shared/usage.js";
+import { knownProvider } from "./aggregate.js";
+import { limitAccounts, type ProviderUsage } from "./limitAccounts.js";
+import {
+  collectLimitPools,
+  paceRemainingPercent,
+  remainingPercent,
+  type LimitPoolMember,
+  type LimitPoolReset,
+  type LimitPoolWindow,
+} from "./limits.js";
+import { formatResetsIn } from "./limitsCopy.js";
+import { withResetCredits } from "./resetCredits.js";
+
+/** Tailwind `@2xl` container width, where segments grow and show names. */
+const ROOMY_POOL_WIDTH = 672;
+
+/** The refill line under the headline: only pooled bars have one. */
+export function nextRefill(pool: LimitPoolWindow, now: number): LimitPoolReset | null {
+  if (pool.columns.length <= 1) return null;
+  return pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0) ?? null;
+}
+
+export function poolBarLayout(pool: LimitPoolWindow, width: number) {
+  const roomy = width >= ROOMY_POOL_WIDTH;
+  const numbered = pool.columns.flatMap((column, position) =>
+    column.window ? [{ member: column, index: position + 1 }] : [],
+  );
+  return {
+    roomy,
+    height: roomy ? 32 : 20,
+    // A single-account bar repeats the headline percentage.
+    showAccountName: pool.columns.length > 1,
+    legend: roomy || width === 0 ? [] : numbered,
+  };
+}
+
+/** Banked reset credits, for the ticket on a segment's reset chip. */
+export const creditCount = (member: LimitPoolMember) =>
+  member.account.resetCredits?.availableCount ?? 0;
+
+export function segmentLabel(member: LimitPoolMember, now: number): string {
+  const timeLeft = paceRemainingPercent(member.window, now);
+  const credits = creditCount(member);
+  return [
+    `${member.account.displayName}: ${remainingPercent(member.window)}% left`,
+    formatResetsIn(member.window, now),
+    timeLeft === null ? null : `${timeLeft}% of the window left`,
+    credits ? `${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** T3's `md:grid-cols-[11rem_minmax(0,1fr)]`: figures beside the bar, stacked when compact. */
+const STACKED = {
+  flexDirection: "column",
+  alignItems: "stretch",
+  figuresWidth: undefined,
+  barFlex: undefined,
+} as const;
+const SIDE_BY_SIDE = {
+  flexDirection: "row",
+  alignItems: "center",
+  figuresWidth: 176,
+  barFlex: 1,
+} as const;
+
+export function cardLayout(compact: boolean): typeof STACKED | typeof SIDE_BY_SIDE {
+  return compact ? STACKED : SIDE_BY_SIDE;
+}
+
+export type ResetCreditList = RpcOutput<typeof listResetCredits>;
+
+/**
+ * Pools and read problems of the providers the filter shows; providers it cannot name always show.
+ * `credits` are the banked resets of this daemon's logins, placed on the accounts they belong to.
+ */
+export function limitsModel(
+  providers: readonly ProviderUsage[],
+  visible: ReadonlySet<UsageProvider>,
+  now: number,
+  credits: ResetCreditList = { accounts: [], errors: [] },
+) {
+  const shown = providers.filter((usage) => {
+    const provider = knownProvider(usage.providerId);
+    return provider === null || visible.has(provider);
+  });
+  const read = limitAccounts(shown);
+  const pools = collectLimitPools(withResetCredits(read.accounts, credits.accounts), now);
+  const notices = [...read.notices, ...credits.errors];
+  return { pools, notices, empty: pools.length === 0 && notices.length === 0 };
+}

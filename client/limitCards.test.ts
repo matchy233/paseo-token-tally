@@ -1,0 +1,171 @@
+import { describe, expect, it } from "vitest";
+import { cardLayout, limitsModel, nextRefill, poolBarLayout, segmentLabel } from "./limitCards.js";
+import { collectLimitPools, type LimitAccount, type LimitWindow } from "./limits.js";
+
+const now = Date.parse("2026-09-03T12:00:00.000Z");
+const session: LimitWindow = {
+  id: "five_hour",
+  kind: "session",
+  label: "Session",
+  usedPercent: 40,
+  windowDurationMins: 300,
+  resetsAt: "2026-09-03T14:00:00.000Z",
+};
+const account = (key: string, windows: readonly LimitWindow[]): LimitAccount => ({
+  key,
+  driver: "claude",
+  providerLabel: "Claude",
+  displayName: `Claude (${key})`,
+  email: undefined,
+  plan: undefined,
+  planLabel: undefined,
+  source: undefined,
+  checkedAt: "2026-09-03T11:00:00.000Z",
+  windows,
+});
+const row = (...accounts: LimitAccount[]) => collectLimitPools(accounts, now)[0]!.windows[0]!;
+
+describe("nextRefill", () => {
+  it("is the first future reset that restores quota, on pooled bars only", () => {
+    const pooled = row(
+      account("a", [{ ...session, usedPercent: 0, resetsAt: "2026-09-03T13:00:00.000Z" }]),
+      account("b", [{ ...session, usedPercent: 70, resetsAt: "2026-09-03T15:00:00.000Z" }]),
+    );
+    expect(nextRefill(pooled, now)).toMatchObject({
+      restoresPercent: 35,
+      at: Date.parse("2026-09-03T15:00:00.000Z"),
+    });
+    expect(nextRefill(row(account("a", [session])), now)).toBeNull();
+  });
+
+  it("skips a reset landing now and one that restores nothing", () => {
+    const pooled = row(
+      account("a", [{ ...session, usedPercent: 2, resetsAt: "2026-09-03T12:00:00.000Z" }]),
+      account("b", [{ ...session, usedPercent: 0, resetsAt: "2026-09-03T13:00:00.000Z" }]),
+      account("c", [{ ...session, usedPercent: 3, resetsAt: "2026-09-03T15:00:00.000Z" }]),
+    );
+    expect(nextRefill(pooled, now)).toMatchObject({
+      restoresPercent: 1,
+      at: Date.parse("2026-09-03T15:00:00.000Z"),
+    });
+  });
+
+  it("skips resets already due", () => {
+    const due = row(
+      account("a", [{ ...session, resetsAt: "2026-09-03T11:00:00.000Z" }]),
+      account("b", [{ ...session, resetsAt: undefined }]),
+    );
+    expect(nextRefill(due, now)).toBeNull();
+  });
+});
+
+describe("poolBarLayout", () => {
+  const pooled = row(
+    account("a", [session]),
+    account("b", [{ ...session, resetsAt: undefined }]),
+    account("c", []),
+  );
+
+  it("names accounts and grows segments from 672px, numbering them below that", () => {
+    expect(poolBarLayout(pooled, 672)).toMatchObject({
+      roomy: true,
+      height: 32,
+      showAccountName: true,
+      legend: [],
+    });
+    const narrow = poolBarLayout(pooled, 671);
+    expect(narrow).toMatchObject({ roomy: false, height: 20 });
+    expect(narrow.legend.map(({ member, index }) => [member.account.key, index])).toEqual([
+      ["a", 1],
+      ["b", 2],
+    ]);
+  });
+
+  it("shows no legend before the bar is measured", () => {
+    expect(poolBarLayout(pooled, 0).legend).toEqual([]);
+  });
+
+  it("leaves a lone account unnamed: the headline already says its share", () => {
+    expect(poolBarLayout(row(account("a", [session])), 800).showAccountName).toBe(false);
+  });
+});
+
+describe("segmentLabel", () => {
+  it("counts banked reset credits", () => {
+    const banked = (count: number) => ({
+      ...account("a", [session]),
+      resetCredits: {
+        provider: "claude" as const,
+        email: null,
+        availableCount: count,
+        options: [],
+      },
+    });
+    expect(segmentLabel(row(banked(1)).members[0]!, now)).toMatch(/, 1 reset credit banked$/);
+    expect(segmentLabel(row(banked(3)).members[0]!, now)).toMatch(/, 3 reset credits banked$/);
+    expect(segmentLabel(row(banked(0)).members[0]!, now)).not.toMatch(/banked/);
+  });
+
+  it("reads the account, its share, the reset and the even pace", () => {
+    expect(segmentLabel(row(account("a", [session])).members[0]!, now)).toBe(
+      "Claude (a): 60% left, resets in 2h 0m, 40% of the window left",
+    );
+    expect(
+      segmentLabel(row(account("a", [{ ...session, resetsAt: undefined }])).members[0]!, now),
+    ).toBe("Claude (a): 60% left");
+  });
+});
+
+describe("cardLayout", () => {
+  it("puts the figures beside the bar, or above it when compact", () => {
+    expect(cardLayout(false)).toEqual({
+      flexDirection: "row",
+      alignItems: "center",
+      figuresWidth: 176,
+      barFlex: 1,
+    });
+    expect(cardLayout(true)).toEqual({
+      flexDirection: "column",
+      alignItems: "stretch",
+      figuresWidth: undefined,
+      barFlex: undefined,
+    });
+  });
+});
+
+describe("limitsModel", () => {
+  const entry = (providerId: string, displayName: string) => ({
+    providerId,
+    displayName,
+    status: "available" as const,
+    planLabel: null,
+    windows: [{ id: "weekly", label: "Weekly", usedPct: 10, durationSeconds: 604800 }],
+  });
+
+  it("pools the providers the filter shows and keeps unknown ones", () => {
+    const model = limitsModel(
+      [entry("claude", "Claude"), entry("codex", "Codex"), entry("zai", "Z.ai")],
+      new Set(["claude"]),
+      now,
+    );
+    expect(model.pools.map((pool) => pool.driver)).toEqual(["claude", "zai"]);
+    expect(model.empty).toBe(false);
+  });
+
+  it("puts each daemon login's reset credits on its account and reports failed reads", () => {
+    const model = limitsModel([entry("claude", "Claude (me@x.com)")], new Set(["claude"]), now, {
+      accounts: [{ provider: "claude", email: "me@x.com", availableCount: 2, options: [] }],
+      errors: ["Codex: Codex exited before it answered."],
+    });
+    expect(model.pools[0]!.accounts[0]!.resetCredits?.availableCount).toBe(2);
+    expect(model.notices).toEqual(["Codex: Codex exited before it answered."]);
+  });
+
+  it("is empty only without pools and notices", () => {
+    expect(limitsModel([], new Set(), now)).toMatchObject({ empty: true });
+    expect(limitsModel([{ ...entry("x", "X"), windows: [] }], new Set(), now)).toMatchObject({
+      empty: false,
+      notices: ["X: No limits reported."],
+    });
+  });
+});

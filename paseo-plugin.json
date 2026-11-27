@@ -1,0 +1,8 @@
+{
+  "id": "cost-usage",
+  "name": "Cost & usage",
+  "icon": "assets/icon.png",
+  "requirements": {
+    "paseo": ">=0.17.5"
+  }
+}

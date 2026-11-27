@@ -1,0 +1,323 @@
+// Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/usage/
+// usageBreakdown.ts and usageProviders.ts, reshaped for this plugin's bucket contract.
+import type { CategoryCost, UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
+
+export type UsageMetric = "cost" | "tokens";
+
+/** Chart and list order when nothing else ranks them. */
+export const PROVIDER_ORDER: readonly UsageProvider[] = ["codex", "claude", "antigravity"];
+export const ALL_PROVIDERS: ReadonlySet<UsageProvider> = new Set(PROVIDER_ORDER);
+
+export const PROVIDER_LABELS: Record<UsageProvider, string> = {
+  codex: "Codex",
+  claude: "Claude Code",
+  antigravity: "Antigravity",
+};
+
+/** Maps a Paseo provider ID (e.g. from listUsage) onto a known usage provider. */
+export function knownProvider(providerId: string): UsageProvider | null {
+  const id = providerId.toLowerCase();
+  if (id.includes("claude") || id.includes("anthropic")) return "claude";
+  if (id.includes("codex") || id.includes("openai")) return "codex";
+  if (id.includes("antigravity") || id.includes("gemini")) return "antigravity";
+  return null;
+}
+
+export function providerFilterLabel(visible: ReadonlySet<UsageProvider>): string {
+  if (visible.size === PROVIDER_ORDER.length) return "All providers";
+  const [only] = [...visible];
+  return visible.size === 1 && only ? PROVIDER_LABELS[only] : `${visible.size} providers`;
+}
+
+/** Read problems worth showing above the overview. Missing CLIs are normal and stay quiet. */
+export function usageNotices(summary: UsageSummary, visible: ReadonlySet<UsageProvider>): string[] {
+  const notices = summary.sources
+    .filter((source) => source.status === "failed" && visible.has(source.provider))
+    .map(
+      (source) =>
+        `${PROVIDER_LABELS[source.provider]}: ${source.message ?? "usage could not be read."}`,
+    );
+  if (summary.pricing.status === "unavailable") {
+    notices.push("Model prices are unavailable, so costs may read $0.00.");
+  }
+  return notices;
+}
+
+export interface Amount {
+  readonly costUsd: number;
+  readonly totalTokens: number;
+}
+
+export interface ProviderTotals extends Amount {
+  readonly provider: UsageProvider;
+  readonly sessions: number;
+  readonly costShare: number;
+  readonly tokenShare: number;
+}
+
+export interface ModelTotals extends Amount {
+  readonly provider: UsageProvider;
+  readonly model: string;
+  readonly costShare: number;
+  readonly tokenShare: number;
+  /** Every record of this model lacked a price, so its cost is unknown rather than zero. */
+  readonly unpriced: boolean;
+}
+
+export interface PeriodTotals extends Amount {
+  readonly period: string;
+  readonly byProvider: Partial<Record<UsageProvider, Amount>>;
+}
+
+export interface TokenSplit {
+  readonly uncachedInputTokens: number;
+  readonly cachedInputTokens: number;
+  readonly cacheCreationTokens: number;
+  readonly outputTokens: number;
+}
+
+export interface UsageOverview extends Amount, TokenSplit {
+  readonly sessions: number;
+  readonly cacheSavingsUsd: number;
+  readonly categoryCost: CategoryCost;
+  readonly records: number;
+  readonly unpricedRecords: number;
+  readonly providers: readonly ProviderTotals[];
+  readonly models: readonly ModelTotals[];
+  readonly periods: readonly PeriodTotals[];
+}
+
+export interface ShareSegment {
+  readonly label: string;
+  readonly value: number;
+  /** Ink strength over the page background, 0–1. */
+  readonly ink: number;
+}
+
+interface MutableAmount {
+  costUsd: number;
+  totalTokens: number;
+}
+
+interface ModelAccumulator extends MutableAmount {
+  provider: UsageProvider;
+  model: string;
+  records: number;
+  unpricedRecords: number;
+}
+
+const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
+
+function addAmount(target: MutableAmount, costUsd: number, totalTokens: number) {
+  target.costUsd += costUsd;
+  target.totalTokens += totalTokens;
+}
+
+function tokenCount(totals: TokenSplit): number {
+  return (
+    totals.uncachedInputTokens +
+    totals.cachedInputTokens +
+    totals.cacheCreationTokens +
+    totals.outputTokens
+  );
+}
+
+function amountIn<Key>(map: Map<Key, MutableAmount>, key: Key): MutableAmount {
+  const existing = map.get(key);
+  if (existing) return existing;
+  const created = { costUsd: 0, totalTokens: 0 };
+  map.set(key, created);
+  return created;
+}
+
+interface Running {
+  readonly split: { -readonly [Key in keyof TokenSplit]: number };
+  readonly categoryCost: { -readonly [Key in keyof CategoryCost]: number };
+  cacheSavingsUsd: number;
+  records: number;
+  unpricedRecords: number;
+}
+
+function addToRunning(running: Running, entry: UsageBucket) {
+  for (const key of Object.keys(running.split) as (keyof TokenSplit)[])
+    running.split[key] += entry.totals[key];
+  for (const key of Object.keys(running.categoryCost) as (keyof CategoryCost)[]) {
+    running.categoryCost[key] += entry.categoryCostUsd[key];
+  }
+  running.cacheSavingsUsd += entry.cacheSavingsUsd;
+  running.records += entry.records;
+  running.unpricedRecords += entry.unpricedRecords;
+}
+
+function addToModel(byModel: Map<string, ModelAccumulator>, entry: UsageBucket, tokens: number) {
+  const key = `${entry.provider}:${entry.model}`;
+  const model = byModel.get(key) ?? {
+    provider: entry.provider,
+    model: entry.model,
+    costUsd: 0,
+    totalTokens: 0,
+    records: 0,
+    unpricedRecords: 0,
+  };
+  addAmount(model, entry.costUsd, tokens);
+  model.records += entry.records;
+  model.unpricedRecords += entry.unpricedRecords;
+  byModel.set(key, model);
+}
+
+function addToPeriod(
+  byPeriod: Map<string, Map<UsageProvider, MutableAmount>>,
+  entry: UsageBucket,
+  tokens: number,
+) {
+  const period = byPeriod.get(entry.bucket) ?? new Map<UsageProvider, MutableAmount>();
+  byPeriod.set(entry.bucket, period);
+  addAmount(amountIn(period, entry.provider), entry.costUsd, tokens);
+}
+
+export function summarizeUsage(
+  summary: UsageSummary,
+  periods: readonly string[],
+  visible: ReadonlySet<UsageProvider>,
+): UsageOverview {
+  const total: MutableAmount = { costUsd: 0, totalTokens: 0 };
+  const running: Running = {
+    split: {
+      uncachedInputTokens: 0,
+      cachedInputTokens: 0,
+      cacheCreationTokens: 0,
+      outputTokens: 0,
+    },
+    categoryCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+    cacheSavingsUsd: 0,
+    records: 0,
+    unpricedRecords: 0,
+  };
+  const byProvider = new Map<UsageProvider, MutableAmount>();
+  const byModel = new Map<string, ModelAccumulator>();
+  const byPeriod = new Map<string, Map<UsageProvider, MutableAmount>>();
+
+  for (const entry of summary.buckets.filter((bucket) => visible.has(bucket.provider))) {
+    const tokens = tokenCount(entry.totals);
+    addAmount(total, entry.costUsd, tokens);
+    addToRunning(running, entry);
+    addAmount(amountIn(byProvider, entry.provider), entry.costUsd, tokens);
+    addToModel(byModel, entry, tokens);
+    addToPeriod(byPeriod, entry, tokens);
+  }
+  const sessionsOf = (provider: UsageProvider) =>
+    summary.sources
+      .filter((source) => source.provider === provider)
+      .reduce((sum, source) => sum + source.sessions, 0);
+
+  const providers = PROVIDER_ORDER.flatMap((provider): ProviderTotals[] => {
+    const amount = byProvider.get(provider);
+    if (!visible.has(provider) || amount === undefined) return [];
+    if (amount.costUsd <= 0 && amount.totalTokens <= 0) return [];
+    return [
+      {
+        provider,
+        ...amount,
+        sessions: sessionsOf(provider),
+        costShare: share(amount.costUsd, total.costUsd),
+        tokenShare: share(amount.totalTokens, total.totalTokens),
+      },
+    ];
+  });
+
+  const models = [...byModel.values()]
+    .map(
+      (model): ModelTotals => ({
+        provider: model.provider,
+        model: model.model,
+        costUsd: model.costUsd,
+        totalTokens: model.totalTokens,
+        costShare: share(model.costUsd, total.costUsd),
+        tokenShare: share(model.totalTokens, total.totalTokens),
+        unpriced: model.records > 0 && model.unpricedRecords === model.records,
+      }),
+    )
+    .sort((left, right) => right.costUsd - left.costUsd || right.totalTokens - left.totalTokens);
+
+  return {
+    ...total,
+    ...running.split,
+    sessions: PROVIDER_ORDER.filter((provider) => visible.has(provider)).reduce(
+      (sum, provider) => sum + sessionsOf(provider),
+      0,
+    ),
+    cacheSavingsUsd: running.cacheSavingsUsd,
+    categoryCost: running.categoryCost,
+    records: running.records,
+    unpricedRecords: running.unpricedRecords,
+    providers,
+    models,
+    periods: periods.map((period) => periodTotals(period, byPeriod.get(period))),
+  };
+}
+
+function periodTotals(
+  period: string,
+  cells: ReadonlyMap<UsageProvider, MutableAmount> | undefined,
+): PeriodTotals {
+  const byProvider: Partial<Record<UsageProvider, Amount>> = {};
+  const total: MutableAmount = { costUsd: 0, totalTokens: 0 };
+  for (const [provider, amount] of cells ?? []) {
+    byProvider[provider] = { costUsd: amount.costUsd, totalTokens: amount.totalTokens };
+    addAmount(total, amount.costUsd, amount.totalTokens);
+  }
+  return { period, ...total, byProvider };
+}
+
+export function metricValue(amount: Amount, metric: UsageMetric): number {
+  return metric === "cost" ? amount.costUsd : amount.totalTokens;
+}
+
+export function rankProviders(
+  providers: readonly ProviderTotals[],
+  metric: UsageMetric,
+): readonly ProviderTotals[] {
+  return [...providers].sort(
+    (left, right) => metricValue(right, metric) - metricValue(left, metric),
+  );
+}
+
+export function sortModels(
+  models: readonly ModelTotals[],
+  metric: UsageMetric,
+): readonly ModelTotals[] {
+  if (metric === "cost") return models;
+  return [...models].sort(
+    (left, right) => right.totalTokens - left.totalTokens || right.costUsd - left.costUsd,
+  );
+}
+
+/** Periods with any activity, newest first, for the Day/Hour breakdown table. */
+export function breakdownPeriods(periods: readonly PeriodTotals[]): readonly PeriodTotals[] {
+  return periods.filter((period) => period.totalTokens > 0 || period.costUsd > 0).reverse();
+}
+
+/** Input, cache read, cache write, output: labels and ink strengths shared by cost and tokens. */
+const TYPE_SEGMENTS = [
+  { label: "Input", ink: 0.6 },
+  { label: "Cache read", ink: 0.3 },
+  { label: "Cache write", ink: 0.72 },
+  { label: "Output", ink: 1 },
+] as const;
+
+function typeSegments(values: readonly [number, number, number, number]): readonly ShareSegment[] {
+  return TYPE_SEGMENTS.map((segment, index) => ({ ...segment, value: values[index] ?? 0 }));
+}
+
+export function costTypeSegments(cost: CategoryCost): readonly ShareSegment[] {
+  return typeSegments([cost.input, cost.cacheRead, cost.cacheWrite, cost.output]);
+}
+
+export function tokenTypeSegments(tokens: TokenSplit): readonly ShareSegment[] {
+  return typeSegments([
+    tokens.uncachedInputTokens,
+    tokens.cachedInputTokens,
+    tokens.cacheCreationTokens,
+    tokens.outputTokens,
+  ]);
+}

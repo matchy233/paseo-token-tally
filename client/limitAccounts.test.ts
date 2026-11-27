@@ -1,0 +1,210 @@
+import { describe, expect, it } from "vitest";
+import { limitAccounts } from "./limitAccounts.js";
+import type { ProviderUsage } from "./limitAccounts.js";
+
+const fetchedAt = "2026-11-26T18:37:25.950Z";
+
+const usage = (overrides: Partial<ProviderUsage>): ProviderUsage => ({
+  providerId: "claude",
+  displayName: "Claude (me@example.com)",
+  status: "available",
+  planLabel: null,
+  fetchedAt,
+  windows: [],
+  ...overrides,
+});
+
+const weekly = {
+  id: "weekly",
+  label: "Weekly",
+  usedPct: 23,
+  remainingPct: 77,
+  resetsAt: "2026-11-29T08:00:00.140351+00:00",
+  durationSeconds: 604800,
+};
+
+describe("limitAccounts", () => {
+  it("turns each Paseo usage entry into an account of its provider", () => {
+    const { accounts } = limitAccounts([
+      usage({ planLabel: " Max 20x ", sourceLabel: " Claude Code ", windows: [weekly] }),
+    ]);
+    expect(accounts).toEqual([
+      {
+        key: "claude:0",
+        driver: "claude",
+        providerLabel: "Claude",
+        displayName: "Claude (me@example.com)",
+        email: "me@example.com",
+        plan: "Max",
+        planLabel: "Max 20x",
+        source: "Claude Code",
+        checkedAt: fetchedAt,
+        windows: [
+          {
+            id: "seven_day",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 23,
+            resetsAt: "2026-11-29T08:00:00.140351+00:00",
+            windowDurationMins: 10080,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("leaves out a blank plan and source", () => {
+    const { accounts } = limitAccounts([
+      usage({ planLabel: " ", sourceLabel: "", windows: [weekly] }),
+    ]);
+    expect(accounts[0]).toMatchObject({ planLabel: undefined, source: undefined });
+  });
+
+  it("names the provider from its display name without the account", () => {
+    const { accounts } = limitAccounts([
+      usage({ providerId: "antigravity", displayName: "Antigravity", windows: [weekly] }),
+    ]);
+    expect(accounts[0]).toMatchObject({ providerLabel: "Antigravity", displayName: "Antigravity" });
+  });
+
+  it("derives the used share from the remaining one and clamps it", () => {
+    const windows = [
+      { ...weekly, id: "a", usedPct: null, remainingPct: 30 },
+      { ...weekly, id: "b", usedPct: 130 },
+      { ...weekly, id: "c", usedPct: null, remainingPct: null },
+      { ...weekly, id: "d", usedPct: 0, remainingPct: 30 },
+      { ...weekly, id: "e", usedPct: -5 },
+    ];
+    const { accounts } = limitAccounts([usage({ providerId: "x", displayName: "X", windows })]);
+    expect(accounts[0]!.windows.map((window) => [window.id, window.usedPercent])).toEqual([
+      ["a", 70],
+      ["b", 100],
+      ["d", 0],
+      ["e", 0],
+    ]);
+  });
+
+  it.each([null, undefined, "1970-01-01T00:00:00Z", "nonsense"])(
+    "treats reset %s as no reset",
+    (resetsAt) => {
+      const { accounts } = limitAccounts([usage({ windows: [{ ...weekly, resetsAt }] })]);
+      expect(accounts[0]!.windows[0]!.resetsAt).toBeUndefined();
+    },
+  );
+
+  it("sorts window kinds by length and leaves unknown lengths as other", () => {
+    const windows = [
+      { ...weekly, id: "s", durationSeconds: 18000 },
+      { ...weekly, id: "m", durationSeconds: 30 * 86400 },
+      { ...weekly, id: "o", durationSeconds: undefined },
+      { ...weekly, id: "z", durationSeconds: 0 },
+    ];
+    const { accounts } = limitAccounts([usage({ providerId: "x", displayName: "X", windows })]);
+    expect(accounts[0]!.windows.map((window) => [window.kind, window.windowDurationMins])).toEqual([
+      ["session", 300],
+      ["monthly", 43200],
+      ["other", undefined],
+      ["other", undefined],
+    ]);
+  });
+
+  it("labels Codex plan windows by kind and drops its model-scoped limits", () => {
+    const windows = [
+      { ...weekly, id: "five_hour", label: "5-hour", durationSeconds: 18000 },
+      { ...weekly, id: "weekly", label: "Weekly" },
+      { ...weekly, id: "code_review:weekly", label: "Code review · Weekly" },
+      { ...weekly, id: "limit:x:weekly", label: "Weekly" },
+    ];
+    const { accounts } = limitAccounts([
+      usage({ providerId: "codex", displayName: "Codex (me)", windows }),
+    ]);
+    expect(accounts[0]!.windows.map((window) => [window.id, window.label])).toEqual([
+      ["five_hour", "Session"],
+      ["weekly", "Weekly"],
+    ]);
+  });
+
+  it("names Antigravity windows the way T3 does", () => {
+    const windows = [
+      { ...weekly, id: "gemini-5h", label: "Gemini · 5h", durationSeconds: 18000 },
+      { ...weekly, id: "3p-weekly", label: "Claude and GPT · Weekly" },
+      { ...weekly, id: "gemini-argon-weekly", label: "Gemini Argon · Weekly" },
+      { ...weekly, id: "other", label: "Flash · Daily", durationSeconds: 86400 },
+    ];
+    const { accounts } = limitAccounts([
+      usage({ providerId: "antigravity", displayName: "Antigravity", windows }),
+    ]);
+    expect(accounts[0]!.windows.map((window) => window.label)).toEqual([
+      "Gemini · 5-hour",
+      "Claude & GPT (shared) · Weekly",
+      "Gemini Argon · Weekly",
+      "Flash · Daily",
+    ]);
+  });
+
+  it("falls back to T3's family names when Antigravity reports no group", () => {
+    const windows = ["gemini-argon-weekly", "gemini-carbon-weekly", "flash-weekly"].map((id) => ({
+      ...weekly,
+      id,
+      label: "Weekly",
+    }));
+    const { accounts } = limitAccounts([
+      usage({ providerId: "antigravity", displayName: "Antigravity", windows }),
+    ]);
+    expect(accounts[0]!.windows.map((window) => window.label)).toEqual([
+      "Gemini Argon · Weekly",
+      "Gemini Carbon · Weekly",
+      "flash-weekly · Weekly",
+    ]);
+  });
+
+  it("keeps Claude's scoped weekly labels and only renames its main weekly id", () => {
+    const windows = [{ ...weekly, id: "weekly_fable", label: "Weekly · Fable" }];
+    const { accounts } = limitAccounts([usage({ windows })]);
+    expect(accounts[0]!.windows[0]).toMatchObject({ id: "weekly_fable", label: "Weekly · Fable" });
+  });
+
+  it("reads a Claude plan by its first word and no plan elsewhere", () => {
+    const plan = (providerId: string, planLabel: string | null) =>
+      limitAccounts([usage({ providerId, planLabel, windows: [weekly] })]).accounts[0]!.plan;
+    expect(plan("claude", "pro ai")).toBe("Pro");
+    expect(plan("claude", null)).toBeUndefined();
+    expect(plan("codex", "plus")).toBeUndefined();
+  });
+
+  it("orders providers the way T3 lists them", () => {
+    const { accounts } = limitAccounts([
+      usage({ providerId: "zai", displayName: "Z", windows: [weekly] }),
+      usage({ providerId: "antigravity", displayName: "Antigravity", windows: [weekly] }),
+      usage({ providerId: "claude", windows: [weekly] }),
+      usage({ providerId: "codex", displayName: "Codex", windows: [weekly] }),
+      usage({ providerId: "claude", displayName: "Claude (b)", windows: [weekly] }),
+    ]);
+    expect(accounts.map((account) => account.key)).toEqual([
+      "codex:3",
+      "claude:2",
+      "claude:4",
+      "antigravity:1",
+      "zai:0",
+    ]);
+  });
+
+  it("reports unreadable or empty providers as notices instead of accounts", () => {
+    const { accounts, notices } = limitAccounts([
+      usage({ status: "error", error: "Login rejected" }),
+      usage({ status: "unavailable", displayName: "Codex", providerId: "codex" }),
+      usage({ displayName: "Cursor", providerId: "cursor" }),
+    ]);
+    expect(accounts).toEqual([]);
+    expect(notices).toEqual([
+      "Claude (me@example.com): Login rejected",
+      "Codex: Could not read limits.",
+      "Cursor: No limits reported.",
+    ]);
+  });
+
+  it("dates a report without a fetch time at the epoch", () => {
+    const { accounts } = limitAccounts([usage({ fetchedAt: null, windows: [weekly] })]);
+    expect(accounts[0]!.checkedAt).toBe("1970-01-01T00:00:00.000Z");
+  });
+});

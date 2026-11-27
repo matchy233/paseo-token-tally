@@ -1,0 +1,95 @@
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+
+/** Agent CLIs whose local transcripts the daemon scans. */
+export const UsageProvider = z.enum(["claude", "codex", "antigravity"]);
+export type UsageProvider = z.infer<typeof UsageProvider>;
+
+export const UsageResolution = z.enum(["day", "hour"]);
+export type UsageResolution = z.infer<typeof UsageResolution>;
+
+const Count = z.number().int().nonnegative();
+const Usd = z.number().nonnegative();
+
+/** Input total = uncached + cache read + cache write. Reasoning is already inside output. */
+export const TokenTotals = z.object({
+  uncachedInputTokens: Count,
+  cachedInputTokens: Count,
+  cacheCreationTokens: Count,
+  outputTokens: Count,
+  reasoningTokens: Count,
+});
+export type TokenTotals = z.infer<typeof TokenTotals>;
+
+export const CategoryCost = z.object({
+  input: Usd,
+  cacheRead: Usd,
+  cacheWrite: Usd,
+  output: Usd,
+});
+export type CategoryCost = z.infer<typeof CategoryCost>;
+
+/**
+ * Usage of one model from one provider inside one time bucket.
+ * `bucket` is the local day `YYYY-MM-DD` or local hour `YYYY-MM-DDTHH` in the requested time zone.
+ */
+export const UsageBucket = z.object({
+  bucket: z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2})?$/),
+  provider: UsageProvider,
+  model: z.string().min(1),
+  totals: TokenTotals,
+  costUsd: Usd,
+  categoryCostUsd: CategoryCost,
+  /** What the cached input would have cost at the uncached input price, minus what it did cost. */
+  cacheSavingsUsd: Usd,
+  records: Count,
+  /** Records whose model has no known price; their cost counts as 0. */
+  unpricedRecords: Count,
+});
+export type UsageBucket = z.infer<typeof UsageBucket>;
+
+export const ProviderSource = z.object({
+  provider: UsageProvider,
+  status: z.enum(["ok", "missing", "failed"]),
+  /** Distinct sessions with at least one record inside the window. */
+  sessions: Count,
+  scannedFiles: Count,
+  message: z.string().nullable(),
+});
+export type ProviderSource = z.infer<typeof ProviderSource>;
+
+export const PricingInfo = z.object({
+  status: z.enum(["fresh", "cached", "unavailable"]),
+  fetchedAt: z.string().nullable(),
+  knownModels: Count,
+});
+
+export const UsageSummaryInput = z.object({
+  /** Inclusive ISO instant. */
+  since: z.string().datetime({ offset: true }),
+  /** Exclusive ISO instant. */
+  until: z.string().datetime({ offset: true }),
+  resolution: UsageResolution,
+  /** IANA zone used to cut buckets, e.g. "Asia/Shanghai". */
+  timeZone: z.string().min(1),
+  /** Ignore the scan cache and re-read every transcript. */
+  refresh: z.boolean().optional(),
+});
+export type UsageSummaryInput = z.infer<typeof UsageSummaryInput>;
+
+export const UsageSummary = z.object({
+  readAt: z.string(),
+  resolution: UsageResolution,
+  timeZone: z.string(),
+  buckets: z.array(UsageBucket),
+  sources: z.array(ProviderSource),
+  pricing: PricingInfo,
+  scanDurationMs: Count,
+});
+export type UsageSummary = z.infer<typeof UsageSummary>;
+
+export const getUsageSummary = defineRpc({
+  name: "usage.summary",
+  input: UsageSummaryInput,
+  output: UsageSummary,
+});

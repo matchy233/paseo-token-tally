@@ -1,0 +1,74 @@
+// Where each provider keeps its history on this machine.
+import * as NodeFS from "node:fs/promises";
+import * as NodePath from "node:path";
+
+import {
+  antigravityConversationDirs,
+  antigravityRoots,
+  type createAntigravityReader,
+} from "./antigravity.js";
+import { claudeDirectories, claudeUsageFormat } from "./claude.js";
+import { codexDirectories, codexUsageFormat } from "./codex.js";
+import type { TranscriptFormat } from "./records.js";
+import { exists, isWithinDirectory, type ScannedDir } from "./transcriptScan.js";
+
+async function realDirectories(dirs: readonly string[]): Promise<string[]> {
+  const resolved = await Promise.all(dirs.map((dir) => NodeFS.realpath(dir).catch(() => dir)));
+  return [...new Set(resolved)];
+}
+
+async function homeDirectoryNames(home: string): Promise<string[]> {
+  const entries = await NodeFS.readdir(home, { withFileTypes: true }).catch(() => []);
+  return entries
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+    .map((entry) => entry.name);
+}
+
+export interface TranscriptSource {
+  readonly format: TranscriptFormat<unknown>;
+  readonly dir: string;
+}
+
+/** Claude homes first, then Codex; the first copy of a duplicate decides its bucket. */
+export async function transcriptSources(
+  environment: NodeJS.ProcessEnv,
+  home: string,
+): Promise<TranscriptSource[]> {
+  const names = await homeDirectoryNames(home);
+  const claude = await realDirectories(claudeDirectories(environment, home, names));
+  const codex = await realDirectories(codexDirectories(environment, home));
+  return [
+    ...claude.map((dir) => ({ format: claudeUsageFormat as TranscriptFormat<unknown>, dir })),
+    ...codex.map((dir) => ({ format: codexUsageFormat as TranscriptFormat<unknown>, dir })),
+  ];
+}
+
+/** T3 Code also counts the Antigravity profiles it runs agents in; read them when present. */
+async function t3AntigravityProfiles(home: string): Promise<string[]> {
+  const profiles = NodePath.join(home, ".t3", "userdata", "providers", "antigravity");
+  const names = await NodeFS.readdir(profiles).catch(() => []);
+  return names.map((name) => NodePath.join(profiles, name, "antigravity-acp"));
+}
+
+export async function scanAntigravity(
+  read: ReturnType<typeof createAntigravityReader>,
+  environment: NodeJS.ProcessEnv,
+  home: string,
+  windowStartMs: number,
+): Promise<ScannedDir[]> {
+  const roots = [...antigravityRoots(environment, home), ...(await t3AntigravityProfiles(home))];
+  const dirs = await antigravityConversationDirs(roots);
+  const { files, errors } = await read(dirs, windowStartMs);
+  return Promise.all(
+    dirs.map(async (dir): Promise<ScannedDir> => {
+      const unreadPaths = errors.filter(
+        (path) => path === dir || isWithinDirectory(path, dir),
+      ).length;
+      const found = files
+        .filter((file) => file.root === dir)
+        .map((file) => ({ path: file.path, records: file.records, malformedRecords: [] }));
+      const missing = unreadPaths === 0 && !(await exists(dir));
+      return { provider: "antigravity", dir, files: missing ? null : found, unreadPaths };
+    }),
+  );
+}

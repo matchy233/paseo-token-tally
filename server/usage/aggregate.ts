@@ -1,0 +1,215 @@
+// Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
+// Source: apps/server/src/usage/usageAggregation.ts. Buckets here are local days or local hours
+// in the requested zone, cut from one exact [since, until) window.
+import type { CategoryCost, UsageBucket, UsageResolution } from "../../shared/usage.js";
+import { cacheSavingsUsd, priceUsage, type RateTable } from "./pricing.js";
+import { EMPTY_TOTALS, type UsageRecord } from "./records.js";
+
+const QUARTER_HOUR_MS = 15 * 60 * 1000;
+
+/**
+ * Labels an instant `YYYY-MM-DD` or `YYYY-MM-DDTHH` in `timeZone`. Labels are cached per
+ * quarter-hour slot to avoid an Intl call per record; a slot that straddles a label change
+ * (a fixed offset that is not a whole hour) is formatted exactly.
+ */
+export function makeBucketLabeler(
+  timeZone: string,
+  resolution: UsageResolution,
+): (timestampMs: number) => string {
+  const format = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    ...(resolution === "hour" ? { hour: "2-digit", hourCycle: "h23" } : {}),
+  });
+  const label = (timestampMs: number) => {
+    const parts = Object.fromEntries(
+      format.formatToParts(new Date(timestampMs)).map((part) => [part.type, part.value]),
+    );
+    const day = `${parts["year"]}-${parts["month"]}-${parts["day"]}`;
+    return resolution === "hour" ? `${day}T${parts["hour"]}` : day;
+  };
+  const slots = new Map<number, string | null>();
+  return (timestampMs) => {
+    const slot = Math.floor(timestampMs / QUARTER_HOUR_MS);
+    let cached = slots.get(slot);
+    if (cached === undefined) {
+      const first = label(slot * QUARTER_HOUR_MS);
+      cached = first === label((slot + 1) * QUARTER_HOUR_MS - 1) ? first : null;
+      slots.set(slot, cached);
+    }
+    return cached ?? label(timestampMs);
+  };
+}
+
+interface MutableBucket {
+  totals: { -readonly [K in keyof UsageBucket["totals"]]: number };
+  costUsd: number;
+  cacheSavingsUsd: number;
+  categoryCostUsd: { -readonly [K in keyof CategoryCost]: number };
+  records: number;
+  unpricedRecords: number;
+}
+
+export interface AggregateOptions {
+  readonly timeZone: string;
+  readonly resolution: UsageResolution;
+  /** Inclusive. */
+  readonly sinceMs: number;
+  /** Exclusive. */
+  readonly untilMs: number;
+  readonly rates: RateTable;
+}
+
+/**
+ * Partial copies share a billed message's key: keep each token channel's maximum and the larger
+ * reported cost, and the first copy's time, model, session and speed so it stays in its bucket.
+ */
+export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRecord {
+  const a = held.totals;
+  const b = copy.totals;
+  const reportedCostUsd =
+    held.reportedCostUsd === null || copy.reportedCostUsd === null
+      ? (held.reportedCostUsd ?? copy.reportedCostUsd)
+      : Math.max(held.reportedCostUsd, copy.reportedCostUsd);
+  if (
+    b.uncachedInputTokens <= a.uncachedInputTokens &&
+    b.cachedInputTokens <= a.cachedInputTokens &&
+    b.cacheCreationTokens <= a.cacheCreationTokens &&
+    b.outputTokens <= a.outputTokens &&
+    b.reasoningTokens <= a.reasoningTokens &&
+    (copy.cacheCreation1hTokens ?? 0) <= (held.cacheCreation1hTokens ?? 0) &&
+    reportedCostUsd === held.reportedCostUsd
+  ) {
+    return held;
+  }
+  const cacheCreation1hTokens = Math.max(
+    held.cacheCreation1hTokens ?? 0,
+    copy.cacheCreation1hTokens ?? 0,
+  );
+  return {
+    ...held,
+    ...(cacheCreation1hTokens > 0 ? { cacheCreation1hTokens } : {}),
+    totals: {
+      uncachedInputTokens: Math.max(a.uncachedInputTokens, b.uncachedInputTokens),
+      cachedInputTokens: Math.max(a.cachedInputTokens, b.cachedInputTokens),
+      cacheCreationTokens: Math.max(a.cacheCreationTokens, b.cacheCreationTokens),
+      outputTokens: Math.max(a.outputTokens, b.outputTokens),
+      reasoningTokens: Math.max(a.reasoningTokens, b.reasoningTokens),
+    },
+    reportedCostUsd,
+  };
+}
+
+interface Contribution {
+  record: UsageRecord;
+  /** Null when the first copy fell outside the window. */
+  readonly bucket: MutableBucket | null;
+}
+
+const SEPARATOR = "\u0000";
+
+/** Deduplicates across the whole scan; Claude copies records into resumed/forked transcripts. */
+export class UsageAggregator {
+  readonly #buckets = new Map<string, MutableBucket>();
+  readonly #seen = new Map<string, Contribution>();
+  readonly #label: (timestampMs: number) => string;
+  readonly #options: AggregateOptions;
+
+  constructor(options: AggregateOptions) {
+    this.#options = options;
+    this.#label = makeBucketLabeler(options.timeZone, options.resolution);
+  }
+
+  /** True when the record counts inside the window; keyed copies merge into the first one. */
+  add(record: UsageRecord): boolean {
+    if (record.dedupeKey !== null) {
+      const held = this.#seen.get(record.dedupeKey);
+      if (held !== undefined) {
+        if (held.bucket !== null) held.record = mergeUsageCopies(held.record, record);
+        return false;
+      }
+    }
+    const inWindow =
+      record.timestampMs >= this.#options.sinceMs && record.timestampMs < this.#options.untilMs;
+    const bucket = inWindow ? this.#bucketFor(record) : null;
+    // A keyed copy outside the window still claims its key, so a later copy is not counted.
+    if (record.dedupeKey !== null) this.#seen.set(record.dedupeKey, { record, bucket });
+    if (bucket === null) return false;
+    // Keyed usage is counted in finish(), once all its copies are merged.
+    if (record.dedupeKey === null) this.#accumulate(bucket, record);
+    return true;
+  }
+
+  #bucketFor(record: UsageRecord): MutableBucket {
+    const key = [this.#label(record.timestampMs), record.provider, record.model].join(SEPARATOR);
+    let bucket = this.#buckets.get(key);
+    if (bucket === undefined) {
+      bucket = {
+        totals: { ...EMPTY_TOTALS },
+        costUsd: 0,
+        cacheSavingsUsd: 0,
+        categoryCostUsd: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+        records: 0,
+        unpricedRecords: 0,
+      };
+      this.#buckets.set(key, bucket);
+    }
+    return bucket;
+  }
+
+  #accumulate(bucket: MutableBucket, record: UsageRecord): void {
+    const priced = priceUsage(this.#options.rates, record);
+    for (const key of Object.keys(bucket.totals) as (keyof MutableBucket["totals"])[]) {
+      bucket.totals[key] += record.totals[key];
+    }
+    bucket.costUsd += priced.costUsd;
+    if (priced.categoryCostUsd !== null) {
+      for (const key of Object.keys(bucket.categoryCostUsd) as (keyof CategoryCost)[]) {
+        bucket.categoryCostUsd[key] += priced.categoryCostUsd[key];
+      }
+    }
+    bucket.cacheSavingsUsd += Math.max(0, cacheSavingsUsd(this.#options.rates, record));
+    bucket.records += 1;
+    if (priced.costSource === "unpriced") bucket.unpricedRecords += 1;
+  }
+
+  finish(): UsageBucket[] {
+    for (const { record, bucket } of this.#seen.values()) {
+      if (bucket !== null) this.#accumulate(bucket, record);
+    }
+    this.#seen.clear();
+    const buckets: UsageBucket[] = [];
+    for (const [key, bucket] of this.#buckets) {
+      const [label = "", provider = "", model = ""] = key.split(SEPARATOR);
+      const category = bucket.categoryCostUsd;
+      buckets.push({
+        bucket: label,
+        provider: provider as UsageBucket["provider"],
+        model,
+        totals: { ...bucket.totals },
+        costUsd: bucket.costUsd,
+        categoryCostUsd: {
+          input: roundUsd(category.input),
+          cacheRead: roundUsd(category.cacheRead),
+          cacheWrite: roundUsd(category.cacheWrite),
+          output: roundUsd(category.output),
+        },
+        cacheSavingsUsd: bucket.cacheSavingsUsd,
+        records: bucket.records,
+        unpricedRecords: bucket.unpricedRecords,
+      });
+    }
+    return buckets.sort(
+      (a, b) =>
+        a.bucket.localeCompare(b.bucket) ||
+        a.provider.localeCompare(b.provider) ||
+        a.model.localeCompare(b.model),
+    );
+  }
+}
+
+function roundUsd(value: number): number {
+  return Math.round(value * 1e6) / 1e6;
+}

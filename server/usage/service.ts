@@ -1,0 +1,162 @@
+// Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
+// Source: apps/server/src/usage/UsageService.ts, rewritten as plain async code.
+import * as NodeFS from "node:fs/promises";
+import * as NodePath from "node:path";
+import { performance } from "node:perf_hooks";
+
+import type { UsageProvider, UsageSummary, UsageSummaryInput } from "../../shared/usage.js";
+import { UsageAggregator } from "./aggregate.js";
+import { createAntigravityReader } from "./antigravity.js";
+import { claudeUsageFormat } from "./claude.js";
+import { codexUsageFormat } from "./codex.js";
+import { createRatesLoader, writeFileAtomically, type FetchJson } from "./rates.js";
+import type { TranscriptFormat } from "./records.js";
+import {
+  decodeScanCache,
+  encodeScanCache,
+  SCAN_CACHE_FILE_NAME,
+  type ScanCache,
+} from "./scanCache.js";
+import { scanAntigravity, transcriptSources } from "./sources.js";
+import { countUsage, providerSource, windowDirs } from "./tally.js";
+import { scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
+
+// mtime slack covers a transcript written just before the window opened and touched again inside it.
+const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
+// T3's default usage history retention: saved parses of older transcripts are dropped.
+const RETENTION_MS = 92 * 24 * 60 * 60 * 1000;
+
+const PROVIDERS: readonly UsageProvider[] = ["claude", "codex", "antigravity"];
+const TRANSCRIPT_FORMATS = [
+  claudeUsageFormat,
+  codexUsageFormat,
+] as readonly TranscriptFormat<unknown>[];
+const FORMATS = new Map(TRANSCRIPT_FORMATS.map((format) => [format.provider, format]));
+const SHARED_SESSION_PROVIDERS = new Set(
+  TRANSCRIPT_FORMATS.filter((format) => format.sharedSessionsAcrossFiles).map(
+    (format) => format.provider,
+  ),
+);
+
+export interface UsageServiceOptions {
+  readonly home: string;
+  readonly environment: NodeJS.ProcessEnv;
+  /** Holds the rate table and the scan cache. */
+  readonly dataDir: string;
+  readonly fetchJson: FetchJson;
+  readonly now: () => number;
+}
+
+export interface UsageService {
+  readSummary(input: UsageSummaryInput): Promise<UsageSummary>;
+}
+
+/** Saved transcript parses, loaded once and written back after each scan. */
+class ScanCacheFile {
+  readonly #path: string;
+  #loaded: Promise<ScanCache> | null = null;
+
+  constructor(dataDir: string) {
+    this.#path = NodePath.join(dataDir, SCAN_CACHE_FILE_NAME);
+  }
+
+  load(): Promise<ScanCache> {
+    return (this.#loaded ??= NodeFS.readFile(this.#path, "utf8").then(
+      (text) => decodeScanCache(text, FORMATS),
+      () => new Map(),
+    ));
+  }
+
+  async save(cache: ScanCache, retainSinceMs: number): Promise<void> {
+    for (const [path, entry] of cache) if (entry.mtimeMs < retainSinceMs) cache.delete(path);
+    await NodeFS.mkdir(NodePath.dirname(this.#path), { recursive: true });
+    await writeFileAtomically(this.#path, encodeScanCache(cache));
+  }
+}
+
+function parseWindow(input: UsageSummaryInput): { sinceMs: number; untilMs: number } {
+  const sinceMs = Date.parse(input.since);
+  const untilMs = Date.parse(input.until);
+  if (!(untilMs > sinceMs)) throw new Error("`until` must be after `since`.");
+  return { sinceMs, untilMs };
+}
+
+export function createUsageService(options: UsageServiceOptions): UsageService {
+  const rates = createRatesLoader({
+    cachePath: NodePath.join(options.dataDir, "litellm-rates.json"),
+    fetchJson: options.fetchJson,
+    now: options.now,
+  });
+  const cacheFile = new ScanCacheFile(options.dataDir);
+  const antigravityReader = createAntigravityReader();
+
+  async function scanAll(
+    cache: ScanCache,
+    windowStartMs: number,
+    refresh: boolean,
+  ): Promise<ScannedDir[]> {
+    // Directories scan in order: the first copy of a duplicate decides its bucket.
+    const scanned: ScannedDir[] = [];
+    for (const { format, dir } of await transcriptSources(options.environment, options.home)) {
+      scanned.push(await scanTranscriptDir(cache, format, dir, windowStartMs, refresh));
+    }
+    const read = refresh ? createAntigravityReader() : antigravityReader;
+    scanned.push(
+      ...(await scanAntigravity(read, options.environment, options.home, windowStartMs)),
+    );
+    return scanned;
+  }
+
+  async function scan(input: UsageSummaryInput): Promise<UsageSummary> {
+    const startedAt = performance.now();
+    const { sinceMs, untilMs } = parseWindow(input);
+    const ratesReady = rates.ensure();
+    const cache = await cacheFile.load();
+    const scanned = await scanAll(cache, sinceMs - MTIME_SLACK_MS, input.refresh === true);
+    const windowed = windowDirs(scanned, sinceMs, untilMs);
+
+    await ratesReady;
+    const models = windowed.flatMap((dir) =>
+      (dir.files ?? []).flatMap((file) =>
+        file.records.map((record) => record.rateModel ?? record.model),
+      ),
+    );
+    await rates.refreshForUnlistedModels(new Set(models));
+
+    const aggregator = new UsageAggregator({
+      timeZone: input.timeZone,
+      resolution: input.resolution,
+      sinceMs,
+      untilMs,
+      rates: rates.table(),
+    });
+    const tallies = countUsage(windowed, aggregator, SHARED_SESSION_PROVIDERS);
+    const summary: UsageSummary = {
+      readAt: new Date(options.now()).toISOString(),
+      resolution: input.resolution,
+      timeZone: input.timeZone,
+      buckets: aggregator.finish(),
+      sources: PROVIDERS.map((provider) =>
+        providerSource(
+          provider,
+          scanned.filter((dir) => dir.provider === provider),
+          tallies.get(provider),
+        ),
+      ),
+      pricing: rates.info(),
+      scanDurationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+    };
+    await cacheFile.save(cache, options.now() - RETENTION_MS).catch(() => undefined);
+    return summary;
+  }
+
+  // One scan at a time: scans share the file cache.
+  let queue: Promise<unknown> = Promise.resolve();
+  return {
+    readSummary(input) {
+      const result = queue.then(() => scan(input));
+      queue = result.catch(() => undefined);
+      return result;
+    },
+  };
+}

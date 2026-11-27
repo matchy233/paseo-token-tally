@@ -1,0 +1,281 @@
+// Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
+// apps/web/src/components/usage/UsageProviderChart.tsx (scale and monotone curve math).
+// The plugin cannot use react-native-svg, so the chart becomes an SVG string the web build shows
+// as an image; native builds draw stackedColumns() with Views instead.
+import type { UsageProvider } from "../shared/usage.js";
+import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js";
+
+export const TICK_COUNT = 4;
+export const PLOT_TOP = 8;
+
+interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+interface CurveSegment {
+  readonly from: Point;
+  readonly c1: Point;
+  readonly c2: Point;
+  readonly to: Point;
+}
+
+export interface ChartSeries {
+  readonly provider: UsageProvider;
+  readonly color: string;
+  readonly total: number;
+  readonly line: string;
+  readonly area: string;
+}
+
+export interface ChartGeometry {
+  readonly width: number;
+  readonly height: number;
+  readonly max: number;
+  readonly ticks: readonly { readonly value: number; readonly y: number }[];
+  readonly xs: readonly number[];
+  readonly series: readonly ChartSeries[];
+}
+
+export function niceScale(peak: number, count: number): { max: number; ticks: number[] } {
+  if (peak <= 0) return { max: 0, ticks: [0] };
+  const rawStep = peak / count;
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const normalized = rawStep / magnitude;
+  const step = (normalized > 5 ? 10 : normalized > 2 ? 5 : normalized > 1 ? 2 : 1) * magnitude;
+  const max = Math.ceil(peak / step) * step;
+  const ticks: number[] = [];
+  for (let value = 0; value <= max + step * 1e-6; value += step) ticks.push(value);
+  return { max, ticks };
+}
+
+function slopesOf(points: readonly Point[]): number[] {
+  const slopes: number[] = [];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const from = points[index] as Point;
+    const to = points[index + 1] as Point;
+    const dx = to.x - from.x;
+    slopes.push(dx === 0 ? 0 : (to.y - from.y) / dx);
+  }
+  return slopes;
+}
+
+function initialTangents(slopes: readonly number[], count: number): number[] {
+  return Array.from({ length: count }, (_, index) => {
+    if (index === 0) return slopes[0] ?? 0;
+    if (index === count - 1) return slopes[count - 2] ?? 0;
+    const previous = slopes[index - 1] ?? 0;
+    const next = slopes[index] ?? 0;
+    return previous * next <= 0 ? 0 : (previous + next) / 2;
+  });
+}
+
+/** Shrinks a segment's end tangents so its curve cannot overshoot either point. */
+function limitSegment(tangents: number[], index: number, slope: number) {
+  if (slope === 0) {
+    tangents[index] = 0;
+    tangents[index + 1] = 0;
+    return;
+  }
+  const a = (tangents[index] ?? 0) / slope;
+  const b = (tangents[index + 1] ?? 0) / slope;
+  const magnitude = a * a + b * b;
+  if (magnitude <= 9) return;
+  const scale = 3 / Math.sqrt(magnitude);
+  tangents[index] = scale * a * slope;
+  tangents[index + 1] = scale * b * slope;
+}
+
+/** Fritsch–Carlson tangents: the curve never overshoots a data point. */
+function monotoneTangents(points: readonly Point[]): readonly number[] {
+  const slopes = slopesOf(points);
+  const tangents = initialTangents(slopes, points.length);
+  slopes.forEach((slope, index) => limitSegment(tangents, index, slope));
+  return tangents;
+}
+function smoothCurve(points: readonly Point[]): readonly CurveSegment[] {
+  if (points.length < 2) return [];
+  const tangents = monotoneTangents(points);
+  return points.slice(0, -1).map((from, index) => {
+    const to = points[index + 1] as Point;
+    const dx = to.x - from.x;
+    return {
+      from,
+      c1: { x: from.x + dx / 3, y: from.y + ((tangents[index] ?? 0) * dx) / 3 },
+      c2: { x: to.x - dx / 3, y: to.y - ((tangents[index + 1] ?? 0) * dx) / 3 },
+      to,
+    };
+  });
+}
+
+const coordinate = (point: Point) => `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
+
+function curvePath(segments: readonly CurveSegment[]): string {
+  const first = segments[0];
+  if (first === undefined) return "";
+  return segments.reduce(
+    (path, segment) =>
+      `${path} C${coordinate(segment.c1)} ${coordinate(segment.c2)} ${coordinate(segment.to)}`,
+    `M${coordinate(first.from)}`,
+  );
+}
+
+function valueOf(period: PeriodTotals, provider: UsageProvider, metric: UsageMetric): number {
+  const amount = period.byProvider[provider];
+  return amount === undefined ? 0 : metricValue(amount, metric);
+}
+
+export function chartGeometry(
+  periods: readonly PeriodTotals[],
+  providers: readonly UsageProvider[],
+  metric: UsageMetric,
+  width: number,
+  height: number,
+  colors: Readonly<Record<UsageProvider, string>>,
+): ChartGeometry {
+  // Layered series each start at zero; summing peaks would waste plot height.
+  const peak = periods.reduce(
+    (max, period) =>
+      providers.reduce(
+        (inner, provider) => Math.max(inner, valueOf(period, provider, metric)),
+        max,
+      ),
+    0,
+  );
+  const scale = niceScale(peak, TICK_COUNT);
+  const toY = (value: number) =>
+    scale.max === 0 ? height : height - (value / scale.max) * (height - PLOT_TOP);
+  const stepX = periods.length < 2 ? 0 : width / (periods.length - 1);
+  const xs = periods.map((_, index) => index * stepX);
+  const series = providers
+    .map((provider): ChartSeries => {
+      const values = periods.map((period) => valueOf(period, provider, metric));
+      const line = curvePath(
+        smoothCurve(values.map((value, index) => ({ x: xs[index] ?? 0, y: toY(value) }))),
+      );
+      return {
+        provider,
+        color: colors[provider],
+        total: values.reduce((sum, value) => sum + value, 0),
+        line,
+        area: line === "" ? "" : `${line} L${width},${height} L0,${height} Z`,
+      };
+    })
+    .sort((left, right) => right.total - left.total);
+  return {
+    width,
+    height,
+    max: scale.max,
+    ticks: scale.ticks.map((value) => ({ value, y: toY(value) })),
+    xs,
+    series,
+  };
+}
+
+export function chartSvg(geometry: ChartGeometry, gridColor: string): string {
+  const { width, height } = geometry;
+  const grid = geometry.ticks.map(
+    ({ y }) =>
+      `<line x1="0" x2="${width}" y1="${y.toFixed(2)}" y2="${y.toFixed(2)}" stroke="${gridColor}" stroke-width="1"/>`,
+  );
+  const areas = geometry.series.map(
+    (series) => `<path d="${series.area}" fill="${series.color}" fill-opacity="0.12"/>`,
+  );
+  const lines = geometry.series.map(
+    (series) =>
+      `<path d="${series.line}" fill="none" stroke="${series.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`,
+  );
+  // Paseo's Icon renders SVG at size x size, so draw on a square canvas and crop it in the view.
+  const side = chartCanvasSide(geometry);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${[...grid, ...areas, ...lines].join("")}</svg>`;
+}
+
+/** Side of the square canvas that holds a `width` x `height` plot at its top-left corner. */
+export function chartCanvasSide({ width, height }: { width: number; height: number }): number {
+  return Math.max(width, height);
+}
+
+/**
+ * The period under a tap at `x`. The area chart puts points on both edges ("points"); the bar
+ * chart gives each period an equal slot ("slots").
+ */
+export function periodIndexAt(
+  x: number,
+  width: number,
+  count: number,
+  layout: "points" | "slots",
+): number | null {
+  if (count === 0 || width <= 0) return null;
+  const fraction = Math.min(1, Math.max(0, x / width));
+  return layout === "points"
+    ? Math.round(fraction * (count - 1))
+    : Math.min(count - 1, Math.floor(fraction * count));
+}
+
+export interface StackedColumn {
+  readonly period: string;
+  readonly total: number;
+  /** Column height as a share of the scale's max, 0–1. */
+  readonly height: number;
+  /** Each provider's part of this column, bottom first. */
+  readonly segments: readonly { readonly provider: UsageProvider; readonly share: number }[];
+}
+
+export interface StackedChart {
+  readonly max: number;
+  readonly ticks: readonly number[];
+  readonly columns: readonly StackedColumn[];
+}
+
+/** Native fallback: one stacked bar per period. */
+export function stackedColumns(
+  periods: readonly PeriodTotals[],
+  providers: readonly UsageProvider[],
+  metric: UsageMetric,
+): StackedChart {
+  const totals = periods.map((period) =>
+    providers.reduce((sum, provider) => sum + valueOf(period, provider, metric), 0),
+  );
+  const scale = niceScale(Math.max(0, ...totals), TICK_COUNT);
+  const columns = periods.map((period, index): StackedColumn => {
+    const total = totals[index] ?? 0;
+    return {
+      period: period.period,
+      total,
+      height: scale.max > 0 ? total / scale.max : 0,
+      segments:
+        total > 0
+          ? providers
+              .map((provider) => ({ provider, share: valueOf(period, provider, metric) / total }))
+              .filter((segment) => segment.share > 0)
+          : [],
+    };
+  });
+  return { ...scale, columns };
+}
+
+const TOOLTIP_GAP = 12;
+
+interface Size {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** One axis of T3's placement: after the pointer when it fits, else before it, then kept inside. */
+function placeAlong(pointer: number, size: number, room: number): number {
+  const preferred =
+    pointer + TOOLTIP_GAP + size <= room ? pointer + TOOLTIP_GAP : pointer - TOOLTIP_GAP - size;
+  return Math.min(Math.max(0, preferred), Math.max(0, room - size));
+}
+
+/** T3's chart tooltip follows the pointer: 12px right of and below it, flipped near the plot's edges. */
+export function tooltipPlacement(
+  pointer: { readonly x: number; readonly y: number },
+  size: Size,
+  plot: Size,
+): { left: number; top: number } {
+  return {
+    left: placeAlong(pointer.x, size.width, plot.width),
+    top: placeAlong(pointer.y, size.height, plot.height),
+  };
+}

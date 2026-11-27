@@ -1,0 +1,153 @@
+// Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): the window kinds and labels T3's
+// limit probes produce (apps/server/src/provider/{codex,claude}UsageLimits.ts, the Antigravity
+// quota summary) and its notices (packages/shared/src/usageLimitsCopy.ts), applied to the usage
+// reports Paseo has read.
+import type { LimitAccount, LimitWindow, LimitWindowKind } from "./limits.js";
+import { accountEmail } from "./resetCredits.js";
+import type { ProviderUsage } from "./usageReports.js";
+
+export type { ProviderUsage } from "./usageReports.js";
+type ProviderUsageWindow = ProviderUsage["windows"][number];
+
+const SESSION_SECONDS = 5 * 60 * 60;
+const WEEK_MINS = 7 * 24 * 60;
+const MONTH_MINS = 30 * 24 * 60;
+
+/** T3's provider order in its usage views. */
+const PROVIDER_ORDER = [
+  "codex",
+  "claude",
+  "grok",
+  "cursor",
+  "opencode",
+  "antigravity",
+  "pi",
+  "muse",
+];
+
+const providerRank = (id: string) => {
+  const rank = PROVIDER_ORDER.indexOf(id);
+  return rank < 0 ? PROVIDER_ORDER.length : rank;
+};
+
+function kindForDuration(mins: number | undefined): LimitWindowKind {
+  if (mins === undefined) return "other";
+  if (mins >= MONTH_MINS) return "monthly";
+  if (mins >= WEEK_MINS) return "weekly";
+  return "session";
+}
+
+function labelForKind(kind: LimitWindowKind): string {
+  return kind === "session" ? "Session" : kind === "weekly" ? "Weekly" : "Monthly";
+}
+
+function antigravityFamily(id: string, group: string | undefined): string {
+  if (id.startsWith("gemini-argon-")) return group ?? "Gemini Argon";
+  if (id.startsWith("gemini-carbon-")) return group ?? "Gemini Carbon";
+  if (id.startsWith("gemini-")) return "Gemini";
+  if (id.startsWith("3p-")) return "Claude & GPT (shared)";
+  return group ?? id;
+}
+
+function antigravityLabel(window: ProviderUsageWindow, kind: LimitWindowKind): string {
+  const parts = window.label.split(" · ");
+  const group = parts.length > 1 ? parts[0] : undefined;
+  const period =
+    kind === "weekly"
+      ? "Weekly"
+      : window.durationSeconds === SESSION_SECONDS
+        ? "5-hour"
+        : (group ? parts.slice(1) : parts).join(" · ");
+  return `${antigravityFamily(window.id, group)} · ${period}`;
+}
+
+function windowLabel(driver: string, window: ProviderUsageWindow, kind: LimitWindowKind): string {
+  if (driver === "codex" && kind !== "other") return labelForKind(kind);
+  if (driver === "antigravity") return antigravityLabel(window, kind);
+  return window.label;
+}
+
+/** T3 keys Claude's main weekly window as `seven_day`, which blocked-session logic looks for. */
+function windowId(driver: string, id: string): string {
+  return driver === "claude" && id === "weekly" ? "seven_day" : id;
+}
+
+/** A missing, unreadable or epoch reset is no reset, as T3's probes drop non-positive times. */
+function resetTime(resetsAt: string | null | undefined): string | undefined {
+  if (!resetsAt) return undefined;
+  const at = Date.parse(resetsAt);
+  return Number.isFinite(at) && at > 0 ? resetsAt : undefined;
+}
+
+function usedPercent(window: ProviderUsageWindow): number | null {
+  const used = window.usedPct ?? (window.remainingPct == null ? null : 100 - window.remainingPct);
+  return used === null ? null : Math.max(0, Math.min(100, used));
+}
+
+// T3 keeps Codex's model-specific limits out of the plan rows.
+const isCodexScoped = (window: ProviderUsageWindow) =>
+  window.label.includes(" · ") || window.id.includes(":");
+
+function limitWindow(driver: string, window: ProviderUsageWindow): LimitWindow | null {
+  const used = usedPercent(window);
+  if (used === null || (driver === "codex" && isCodexScoped(window))) return null;
+  const seconds = window.durationSeconds ?? 0;
+  const mins = seconds > 0 ? Math.round(seconds / 60) : undefined;
+  const kind = kindForDuration(mins);
+  return {
+    id: windowId(driver, window.id),
+    kind,
+    label: windowLabel(driver, window, kind),
+    usedPercent: used,
+    resetsAt: resetTime(window.resetsAt),
+    windowDurationMins: mins,
+  };
+}
+
+/** Claude's plan multipliers are keyed by the subscription name, e.g. "max 20x" reads "Max". */
+function planOf(driver: string, planLabel: string | null): string | undefined {
+  if (driver !== "claude" || !planLabel) return undefined;
+  const word = planLabel.trim().split(/\s+/)[0]!;
+  return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+}
+
+/** "Claude (me@example.com)" names the Claude provider. */
+const providerLabelOf = (displayName: string) =>
+  displayName.replace(/\s*\([^)]*\)\s*$/, "") || displayName;
+
+function readNotice(usage: ProviderUsage, windows: readonly LimitWindow[]): string | null {
+  if (usage.status !== "available")
+    return `${usage.displayName}: ${usage.error ?? "Could not read limits."}`;
+  return windows.length === 0 ? `${usage.displayName}: No limits reported.` : null;
+}
+
+export function limitAccounts(providers: readonly ProviderUsage[]): {
+  readonly accounts: LimitAccount[];
+  readonly notices: string[];
+} {
+  const accounts: LimitAccount[] = [];
+  const notices: string[] = [];
+  providers.forEach((usage, index) => {
+    const driver = usage.providerId;
+    const windows = usage.windows.flatMap((window) => limitWindow(driver, window) ?? []);
+    const notice = readNotice(usage, windows);
+    if (notice) {
+      notices.push(notice);
+      return;
+    }
+    accounts.push({
+      key: `${driver}:${index}`,
+      driver,
+      providerLabel: providerLabelOf(usage.displayName),
+      displayName: usage.displayName,
+      email: accountEmail(usage.displayName),
+      plan: planOf(driver, usage.planLabel),
+      planLabel: usage.planLabel?.trim() || undefined,
+      source: usage.sourceLabel?.trim() || undefined,
+      checkedAt: usage.fetchedAt ?? new Date(0).toISOString(),
+      windows,
+    });
+  });
+  accounts.sort((left, right) => providerRank(left.driver) - providerRank(right.driver));
+  return { accounts, notices };
+}

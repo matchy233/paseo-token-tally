@@ -1,0 +1,147 @@
+// Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
+// Source: the aggregation loop and source reporting in apps/server/src/usage/UsageService.ts.
+import type { ProviderSource, UsageProvider } from "../../shared/usage.js";
+import type { UsageAggregator } from "./aggregate.js";
+import type { UsageRecord } from "./records.js";
+import type { ScannedDir, ScannedFile } from "./transcriptScan.js";
+
+/** Providers whose sessions can appear in more than one file (moved Codex rollouts). */
+export type SharedSessionProviders = ReadonlySet<UsageProvider>;
+
+export interface ProviderTally {
+  readonly sessions: Set<string>;
+  scannedFiles: number;
+  malformed: number;
+}
+
+/**
+ * Keeps records inside [sinceMs, untilMs). A keyed copy outside the window stays, so it still
+ * claims its key and a later copy is not counted.
+ */
+export function windowDirs(
+  scanned: readonly ScannedDir[],
+  sinceMs: number,
+  untilMs: number,
+): ScannedDir[] {
+  const inWindow = (timestampMs: number) => timestampMs >= sinceMs && timestampMs < untilMs;
+  return scanned.map((dir) => ({
+    ...dir,
+    files: (dir.files ?? []).map((file) => ({
+      ...file,
+      records: file.records.filter(
+        (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
+      ),
+      malformedRecords: file.malformedRecords.filter(inWindow),
+    })),
+  }));
+}
+
+// Only shared sessions need cross-file dedupe; per-file occurrence counts make other keys unique.
+function sharedSessions(
+  files: readonly ScannedFile[],
+  providers: SharedSessionProviders,
+): ReadonlySet<string> {
+  const firstFile = new Map<string, number>();
+  const shared = new Set<string>();
+  for (const [index, file] of files.entries()) {
+    let previous = "";
+    for (const { provider, sessionId } of file.records) {
+      if (!providers.has(provider) || sessionId === previous || sessionId.length === 0) continue;
+      previous = sessionId;
+      const first = firstFile.get(sessionId);
+      if (first === undefined) firstFile.set(sessionId, index);
+      else if (first !== index) shared.add(sessionId);
+    }
+  }
+  return shared;
+}
+
+/** Keys a record of a shared session by its content, so copies in other files count once. */
+function keyedByContent(
+  file: ScannedFile,
+  isShared: (record: UsageRecord) => boolean,
+): UsageRecord[] {
+  const occurrences = new Map<string, number>();
+  return file.records.map((record) => {
+    if (!isShared(record)) return record;
+    // Repeated equal events within one file are separate requests and keep separate keys.
+    const key = JSON.stringify([
+      record.provider,
+      record.sessionId,
+      record.timestampMs,
+      record.model,
+      record.totals,
+    ]);
+    const occurrence = (occurrences.get(key) ?? 0) + 1;
+    occurrences.set(key, occurrence);
+    return { ...record, dedupeKey: `${key}:${occurrence}` };
+  });
+}
+
+/** Adds every windowed record to `aggregator` in scan order and tallies each provider. */
+export function countUsage(
+  dirs: readonly ScannedDir[],
+  aggregator: UsageAggregator,
+  sharedProviders: SharedSessionProviders,
+): Map<UsageProvider, ProviderTally> {
+  const shared = sharedSessions(
+    dirs.flatMap((dir) => dir.files ?? []),
+    sharedProviders,
+  );
+  const isShared = (record: UsageRecord) =>
+    sharedProviders.has(record.provider) && shared.has(record.sessionId);
+  const tallies = new Map<UsageProvider, ProviderTally>();
+  for (const dir of dirs) {
+    const tally = tallies.get(dir.provider) ?? {
+      sessions: new Set(),
+      scannedFiles: 0,
+      malformed: 0,
+    };
+    tallies.set(dir.provider, tally);
+    for (const file of dir.files ?? []) {
+      tally.malformed += file.malformedRecords.length;
+      if (file.records.length === 0) continue;
+      tally.scannedFiles += 1;
+      for (const record of keyedByContent(file, isShared)) {
+        if (aggregator.add(record) && record.sessionId.length > 0)
+          tally.sessions.add(record.sessionId);
+      }
+    }
+  }
+  return tallies;
+}
+
+function sourceStatus(
+  dirs: readonly ScannedDir[],
+  unread: number,
+  scannedFiles: number,
+): ProviderSource["status"] {
+  if (dirs.every((dir) => dir.files === null)) return "missing";
+  return unread > 0 && scannedFiles === 0 ? "failed" : "ok";
+}
+
+/** `dirs` are the provider's scanned directories before windowing, so a missing one stays null. */
+export function providerSource(
+  provider: UsageProvider,
+  dirs: readonly ScannedDir[],
+  tally: ProviderTally | undefined,
+): ProviderSource {
+  const unread = dirs.reduce((sum, dir) => sum + dir.unreadPaths, 0);
+  const malformed = tally?.malformed ?? 0;
+  const scannedFiles = tally?.scannedFiles ?? 0;
+  const messages = [
+    ...(unread > 0 ? [`${unread} path(s) could not be read; usage may be incomplete.`] : []),
+    ...(malformed > 0
+      ? [
+          `${malformed} malformed or inconsistent usage record(s) were skipped; usage may be incomplete.`,
+        ]
+      : []),
+  ];
+  return {
+    provider,
+    status: sourceStatus(dirs, unread, scannedFiles),
+    sessions: tally?.sessions.size ?? 0,
+    scannedFiles,
+    message: messages.length === 0 ? null : messages.join(" "),
+  };
+}
