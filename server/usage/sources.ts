@@ -17,7 +17,7 @@ async function realDirectories(dirs: readonly string[]): Promise<string[]> {
   return [...new Set(resolved)];
 }
 
-async function homeDirectoryNames(home: string): Promise<string[]> {
+export async function homeDirectoryNames(home: string): Promise<string[]> {
   const entries = await NodeFS.readdir(home, { withFileTypes: true }).catch(() => []);
   return entries
     .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())

@@ -15,6 +15,7 @@ import {
   redeemCodexResetCredit,
   type OpenCodexRpc,
 } from "./codex.js";
+import { homeDirectoryNames } from "../usage/sources.js";
 import { createResetCreditService } from "./service.js";
 
 const FALLBACK_CLAUDE_VERSION = "2.1.0";
@@ -67,13 +68,6 @@ export const openCodex: OpenCodexRpc = async () => {
     throw error;
   }
 };
-
-async function homeDirectoryNames(home: string): Promise<string[]> {
-  const entries = await NodeFS.readdir(home, { withFileTypes: true }).catch(() => []);
-  return entries
-    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
-    .map((entry) => entry.name);
-}
 
 /** Looked up on every call, so a profile signed in after the daemon started is found. */
 async function currentClaudeLogins() {

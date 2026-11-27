@@ -313,8 +313,21 @@ export async function redeemClaudeResetCredit(
   return claimOutcome(body.data.result);
 }
 
-const sameEmail = (left: string | null, right: string | null) =>
-  left?.toLowerCase() === right?.toLowerCase();
+const sameEmail = (left: string | null, right: string) =>
+  left?.toLowerCase() === right.toLowerCase();
+
+async function loginOwning(
+  logins: readonly ClaudeLogin[],
+  deps: ClaudeDeps,
+  email: string | null,
+): Promise<ClaudeLogin | undefined> {
+  if (email === null) return logins.length === 1 ? logins[0] : undefined;
+  for (const login of logins) {
+    const account = (await readJson(deps, AccountConfig, login.accountConfigPath))?.oauthAccount;
+    if (sameEmail(account?.emailAddress?.trim() || null, email)) return login;
+  }
+  return undefined;
+}
 
 /**
  * Redeems with the login of the account named by `email`, so a credit is only ever spent from the
@@ -325,12 +338,7 @@ export async function redeemClaudeResetCreditFor(
   deps: ClaudeDeps,
   input: { readonly email: string | null; readonly grantId: string; readonly requestId: string },
 ): Promise<ResetCreditOutcome> {
-  const owners = [];
-  for (const login of logins) {
-    const account = (await readJson(deps, AccountConfig, login.accountConfigPath))?.oauthAccount;
-    if (sameEmail(account?.emailAddress?.trim() || null, input.email)) owners.push(login);
-  }
-  const owner = input.email === null && logins.length > 1 ? undefined : owners[0];
+  const owner = await loginOwning(logins, deps, input.email);
   if (!owner) throw new Error(FAILURES.signedOut);
   return redeemClaudeResetCredit(owner, deps, input);
 }
