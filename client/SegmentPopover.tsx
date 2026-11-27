@@ -19,6 +19,7 @@ import {
 import { Platform, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { redeemResetCredit } from "../shared/resetCredits.js";
 import { glassStyle, withAlpha } from "./glass.js";
+import { RedactedText } from "./RedactedText.js";
 import type { LimitPoolMember, LimitPoolReset } from "./limits.js";
 import { knownProvider, ProviderMark } from "./providers.js";
 import {
@@ -377,7 +378,7 @@ function SegmentDetails({
         </View>
         {details.email ? (
           <Text numberOfLines={1} style={muted}>
-            {details.email}
+            <RedactedText value={details.email} />
           </Text>
         ) : null}
       </Section>

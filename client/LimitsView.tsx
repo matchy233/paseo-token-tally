@@ -31,6 +31,7 @@ import {
   type LimitPoolMember,
   type LimitPoolWindow,
 } from "./limits.js";
+import { SensitiveText } from "./RedactedText.js";
 import { SegmentPopoverRoot, SegmentTrigger, type SegmentPayload } from "./SegmentPopover.js";
 import { formatDuration, formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
@@ -269,7 +270,7 @@ function AccountShare({
   return (
     <>
       <Text numberOfLines={1} style={[strong, { fontWeight: "500", flexShrink: 1 }]}>
-        {member.account.displayName}
+        <SensitiveText text={member.account.displayName} />
       </Text>
       <Text style={[strong, { fontWeight: "600", fontVariant: TABULAR }]}>
         {remainingPercent(member.window)}%
@@ -706,7 +707,7 @@ function LimitNotices({
               fontWeight: "500",
             }}
           >
-            {notice}
+            <SensitiveText text={notice} />
           </Text>
         ))}
       </View>
