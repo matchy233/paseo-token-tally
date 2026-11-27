@@ -722,6 +722,7 @@ export function LimitsView({
   credits,
   visible,
   now,
+  onRedeemed,
 }: {
   readonly theme: PluginTheme;
   readonly compact: boolean;
@@ -729,13 +730,14 @@ export function LimitsView({
   readonly credits: ResetCreditList | undefined;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly now: number;
+  readonly onRedeemed: () => void;
 }) {
   const { pools, notices, empty } = useMemo(
     () => limitsModel(providers, visible, now, credits),
     [providers, visible, now, credits],
   );
   return (
-    <SegmentPopoverRoot theme={theme} now={now}>
+    <SegmentPopoverRoot theme={theme} now={now} onRedeemed={onRedeemed}>
       <View style={{ gap: 32 }}>
         {empty ? (
           <Text style={textStyles(theme).muted}>No provider reports subscription limits.</Text>

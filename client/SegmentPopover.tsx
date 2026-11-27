@@ -4,7 +4,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Modal, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import {
   createContext,
   use,
@@ -35,8 +35,6 @@ import {
   type SegmentDetailModel,
 } from "./segmentDetails.js";
 import { TABULAR } from "./ui.js";
-
-export const LIMITS_QUERY_KEYS = [["provider-limits"], ["reset-credits"]] as const;
 
 const POPOVER_WIDTH = 288;
 /** Long enough to cross the 6px gap from a segment into its popover. */
@@ -104,10 +102,12 @@ function usePopover(rootRef: RefObject<View | null>) {
 export function SegmentPopoverRoot({
   theme,
   now,
+  onRedeemed,
   children,
 }: {
   readonly theme: PluginTheme;
   readonly now: number;
+  readonly onRedeemed: () => void;
   readonly children: ReactNode;
 }) {
   const rootRef = useRef<View>(null);
@@ -150,7 +150,12 @@ export function SegmentPopoverRoot({
           <Modal.Content>{details}</Modal.Content>
         </Modal>
       ) : null}
-      <ResetCreditConfirm theme={theme} choice={confirming} onClose={() => setConfirming(null)} />
+      <ResetCreditConfirm
+        theme={theme}
+        choice={confirming}
+        onClose={() => setConfirming(null)}
+        onRedeemed={onRedeemed}
+      />
     </PopoverContext>
   );
 }
@@ -412,14 +417,15 @@ function ResetCreditConfirm({
   theme,
   choice,
   onClose,
+  onRedeemed,
 }: {
   readonly theme: PluginTheme;
   readonly choice: ResetCreditChoice | null;
   readonly onClose: () => void;
+  readonly onRedeemed: () => void;
 }) {
   const redeem = useRpc(redeemResetCredit);
   const toast = useToast();
-  const queryClient = useQueryClient();
   const attempt = useRef<RedeemAttempt | null>(null);
   const mutation = useMutation({
     mutationFn: (target: ResetCreditChoice) => {
@@ -435,7 +441,7 @@ function ResetCreditConfirm({
       attempt.current = null;
       toast.show(outcomeText(outcome), { variant: outcome === "reset" ? "success" : "info" });
       onClose();
-      for (const queryKey of LIMITS_QUERY_KEYS) void queryClient.invalidateQueries({ queryKey });
+      onRedeemed();
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "Could not use the reset credit."),

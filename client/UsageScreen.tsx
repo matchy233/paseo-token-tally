@@ -279,6 +279,7 @@ function ScreenBody({
         credits={data.credits}
         visible={visible}
         now={data.limits.now}
+        onRedeemed={data.refresh}
       />
     ) : (
       <LoadingBlock />
