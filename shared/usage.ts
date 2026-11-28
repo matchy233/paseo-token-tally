@@ -64,6 +64,8 @@ export const ProviderSource = z.object({
   sessions: Count,
   scannedFiles: Count,
   message: z.string().nullable(),
+  /** Hash of the store's first session file names; equal values mean the same transcript store. */
+  storeId: z.string().optional(),
 });
 export type ProviderSource = z.infer<typeof ProviderSource>;
 
