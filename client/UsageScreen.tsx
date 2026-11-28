@@ -1,9 +1,14 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/web/src/components/usage/UsagePage.tsx (header, filters and page layout).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
+import {
+  type PluginPaseoApi,
+  type PluginScreenProps,
+  usePaseo,
+  useRpc,
+} from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { listResetCredits } from "../shared/resetCredits.js";
@@ -119,17 +124,18 @@ function useUsageData(
   timeZone: string,
   hidden: ReadonlySet<string>,
 ) {
-  const paseo = usePaseo();
+  const { usage: reportsApi }: Partial<Pick<PluginPaseoApi, "usage">> = usePaseo();
+  const onLimits = tab === "limits";
   const queryClient = useQueryClient();
   const usage = useMachineUsage(host, range, timeZone, tab !== "limits", hidden);
   // Read the reports Paseo has already captured, as its own app does: from the host's cache, and
   // each report as it arrives, so a slow provider does not hold up the others' cards.
   const limitsKey = ["usage-reports"] as const;
-  const fetchLimits = async (forceRefresh: boolean) => {
+  const fetchLimits = async (api: PluginPaseoApi["usage"], forceRefresh: boolean) => {
     const seen = new Map<string, UsageReportEntry>();
     const publish = () =>
       queryClient.setQueryData(limitsKey, { reports: [...seen.values()], now: Date.now() });
-    const { reports } = await paseo.usage.listReports({ forceRefresh }, (report) => {
+    const { reports } = await api.listReports({ forceRefresh }, (report) => {
       seen.set(report.id, report);
       publish();
     });
@@ -137,13 +143,13 @@ function useUsageData(
   };
   const limits = useQuery({
     queryKey: limitsKey,
-    queryFn: () => fetchLimits(false),
+    queryFn: reportsApi ? () => fetchLimits(reportsApi, false) : skipToken,
     staleTime: 60_000,
     gcTime: KEEP_MS,
-    enabled: tab === "limits",
+    enabled: onLimits,
   });
   const refreshLimits = useMutation({
-    mutationFn: () => fetchLimits(true),
+    mutationFn: (api: PluginPaseoApi["usage"]) => fetchLimits(api, true),
     onSuccess: (data) => queryClient.setQueryData(limitsKey, data),
   });
   const limitProviders = useMemo(
@@ -158,13 +164,13 @@ function useUsageData(
     queryFn: () => listCredits({}),
     staleTime: 60_000,
     gcTime: KEEP_MS,
-    enabled: tab === "limits",
+    enabled: onLimits && Boolean(reportsApi),
   });
-  const onLimits = tab === "limits";
   const refreshingLimits = limits.isFetching || refreshLimits.isPending || credits.isFetching;
   return {
     usage: usage.usage,
     machines: usage,
+    limitsUnavailable: onLimits && !reportsApi,
     limits:
       limits.data && limitProviders
         ? { providers: limitProviders, now: limits.data.now }
@@ -178,7 +184,8 @@ function useUsageData(
         usage.refresh();
         return;
       }
-      refreshLimits.mutate();
+      if (!reportsApi) return;
+      refreshLimits.mutate(reportsApi);
       void credits.refetch();
     },
   };
@@ -238,6 +245,13 @@ function ScreenContent({
     () => (data.usage ? usageNotices(data.usage.summary, visible) : []),
     [data.usage, visible],
   );
+  if (data.limitsUnavailable) {
+    return (
+      <Text style={textStyles(theme).muted}>
+        Usage limits are unavailable in this version of Paseo.
+      </Text>
+    );
+  }
   if (data.error) {
     return (
       <Text style={[textStyles(theme).muted, { color: theme.colors.statusDanger }]}>
@@ -383,7 +397,9 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
       onChange={setTab}
     />
   );
-  const refresh = <RefreshButton theme={theme} busy={data.refreshing} onPress={data.refresh} />;
+  const refresh = data.limitsUnavailable ? null : (
+    <RefreshButton theme={theme} busy={data.refreshing} onPress={data.refresh} />
+  );
   // On a phone the tabs sit on their own row so hiding the period on Limits cannot shift them,
   // and refresh moves up beside the breadcrumb.
   const controls = compact ? (

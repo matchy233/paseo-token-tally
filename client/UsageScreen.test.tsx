@@ -1,0 +1,127 @@
+/** @vitest-environment jsdom */
+import type { PluginPaseoApi, PluginScreenProps } from "@getpaseo/plugin/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
+import { getUsageSummary, UsageSummary } from "../shared/usage.js";
+import { UsageScreen } from "./UsageScreen.js";
+
+const { summarizeHere, listCredits, usePaseo } = vi.hoisted(() => ({
+  summarizeHere: vi.fn(),
+  listCredits: vi.fn(),
+  usePaseo: vi.fn<() => Partial<Pick<PluginPaseoApi, "usage">>>(),
+}));
+
+vi.mock("@getpaseo/plugin/client", () => ({
+  getPluginRpc: undefined,
+  useHosts: () => [
+    { serverId: "selected", label: "Selected host", status: "online" },
+    { serverId: "other", label: "Other host", status: "online" },
+  ],
+  usePaseo,
+  useRpc: ({ name }: { name: string }) => {
+    if (name === getUsageSummary.name) return summarizeHere;
+    if (name === listResetCredits.name) return listCredits;
+    if (name === redeemResetCredit.name)
+      return () => Promise.reject(new Error("Unexpected redemption"));
+    throw new Error(`Unexpected RPC: ${name}`);
+  },
+}));
+
+vi.mock("@getpaseo/plugin/client/ui", () => ({
+  Icon: () => null,
+  Modal: () => null,
+  useToast: () => ({}),
+}));
+
+function renderUsage(usage?: PluginPaseoApi["usage"]) {
+  const props: PluginScreenProps = {
+    host: { id: "selected", label: "Selected host" },
+    layout: { compact: true, platform: "ios" },
+    params: {},
+    theme: {
+      colors: {
+        surface0: "#fff",
+        surface1: "#fafafa",
+        surface2: "#eee",
+        border: "#ccc",
+        foreground: "#111",
+        foregroundMuted: "#555",
+        accent: "#04c",
+        accentForeground: "#fff",
+        statusSuccess: "#080",
+        statusWarning: "#a60",
+        statusDanger: "#c00",
+      },
+    },
+  };
+  usePaseo.mockReturnValue(usage ? { usage } : {});
+  listCredits.mockResolvedValue({ accounts: [], errors: [] });
+  summarizeHere.mockResolvedValue(
+    UsageSummary.parse({
+      readAt: "2026-11-28T12:00:00Z",
+      resolution: "hour",
+      timeZone: "UTC",
+      buckets: [],
+      sources: [],
+      pricing: { status: "fresh", fetchedAt: null, knownModels: 0 },
+      scanDurationMs: 0,
+    }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <UsageScreen {...props} />
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+
+it("reads Cost from the screen's host when the app has no cross-host plugin RPC", async () => {
+  const client = renderUsage();
+
+  await screen.findAllByText("No activity in this window.");
+  expect(summarizeHere).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ resolution: "hour" }),
+  );
+  expect(client.getQueryCache().findAll({ queryKey: ["usage-summary"] })).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Filter machines" })).toBeNull();
+});
+
+it("shows an unavailable message on Limits when the app has no usage API", () => {
+  renderUsage();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+
+  expect(screen.getByText("Usage limits are unavailable in this version of Paseo.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Refresh usage" })).toBeNull();
+  expect(listCredits).not.toHaveBeenCalled();
+});
+
+it("loads and refreshes Limits when the app supplies the usage API", async () => {
+  const listReports = vi.fn<PluginPaseoApi["usage"]["listReports"]>();
+  listReports.mockResolvedValue({ requestId: "limits", reports: [] });
+  renderUsage({ listReports });
+
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+
+  await screen.findByText("No provider reports subscription limits.");
+  expect(listReports).toHaveBeenCalledExactlyOnceWith(
+    { forceRefresh: false },
+    expect.any(Function),
+  );
+  expect(listCredits).toHaveBeenCalledExactlyOnceWith({});
+
+  fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+
+  await waitFor(() => {
+    expect(listReports).toHaveBeenLastCalledWith({ forceRefresh: true }, expect.any(Function));
+    expect(listCredits).toHaveBeenCalledTimes(2);
+  });
+});
