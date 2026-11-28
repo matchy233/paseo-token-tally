@@ -3,11 +3,11 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { listResetCredits } from "../shared/resetCredits.js";
-import { getUsageSummary, type UsageProvider } from "../shared/usage.js";
+import type { UsageProvider } from "../shared/usage.js";
 import {
   ALL_PROVIDERS,
   PROVIDER_LABELS,
@@ -21,12 +21,10 @@ import { ProviderMark } from "./providers.js";
 import { reportToProviderUsage, type UsageReportEntry } from "./usageReports.js";
 import { Segmented, textStyles } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
-import { localTimeZone, RANGE_OPTIONS, usageWindow, type UsageRange } from "./window.js";
+import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
+import { localTimeZone, RANGE_OPTIONS, type UsageRange } from "./window.js";
 
 type UsageTab = "cost" | "tokens" | "limits";
-
-/** Reopening Usage shows the last answer at once and refreshes behind it, as T3 does. */
-const KEEP_MS = 30 * 60_000;
 
 const TAB_OPTIONS = [
   { value: "cost", label: "Cost" },
@@ -172,24 +170,16 @@ function RefreshButton({
   );
 }
 
-function useUsageData(tab: UsageTab, range: UsageRange) {
+function useUsageData(
+  host: PluginScreenProps["host"],
+  tab: UsageTab,
+  range: UsageRange,
+  hidden: ReadonlySet<string>,
+) {
   const timeZone = useMemo(localTimeZone, []);
-  const summarize = useRpc(getUsageSummary);
   const paseo = usePaseo();
   const queryClient = useQueryClient();
-  const usageKey = ["usage-summary", range, timeZone] as const;
-  const usage = useQuery({
-    queryKey: usageKey,
-    queryFn: async () => {
-      const request = usageWindow(range, new Date(), timeZone);
-      const summary = await summarize(request.input);
-      return { request, summary };
-    },
-    placeholderData: keepPreviousData,
-    staleTime: 60_000,
-    gcTime: KEEP_MS,
-    enabled: tab !== "limits",
-  });
+  const usage = useMachineUsage(host, range, timeZone, tab !== "limits", hidden);
   // Read the reports Paseo has already captured, as its own app does: from the host's cache, and
   // each report as it arrives, so a slow provider does not hold up the others' cards.
   const limitsKey = ["usage-reports"] as const;
@@ -231,18 +221,19 @@ function useUsageData(tab: UsageTab, range: UsageRange) {
   const onLimits = tab === "limits";
   const refreshingLimits = limits.isFetching || refreshLimits.isPending || credits.isFetching;
   return {
-    usage: usage.data,
+    usage: usage.usage,
+    machines: usage,
     limits:
       limits.data && limitProviders
         ? { providers: limitProviders, now: limits.data.now }
         : undefined,
     credits: credits.data,
-    stale: usage.isPlaceholderData,
-    refreshing: onLimits ? refreshingLimits : usage.isFetching,
+    stale: usage.stale,
+    refreshing: onLimits ? refreshingLimits : usage.refreshing,
     error: onLimits ? (limits.error ?? refreshLimits.error) : usage.error,
     refresh: () => {
       if (!onLimits) {
-        void usage.refetch({ cancelRefetch: false });
+        usage.refresh();
         return;
       }
       refreshLimits.mutate();
@@ -360,12 +351,14 @@ function ScreenHeader({
   );
 }
 
-export function UsageScreen({ theme, layout }: PluginScreenProps) {
+const ALL_MACHINES: ReadonlySet<string> = new Set();
+
+export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const compact = layout.compact;
   const [tab, setTab] = useState<UsageTab>("cost");
   const [range, setRange] = useState<UsageRange>("24h");
   const [visible, setVisible] = useState<ReadonlySet<UsageProvider>>(ALL_PROVIDERS);
-  const data = useUsageData(tab, range);
+  const data = useUsageData(host, tab, range, ALL_MACHINES);
 
   const period =
     tab === "limits" ? null : (
