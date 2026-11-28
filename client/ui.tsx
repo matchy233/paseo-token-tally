@@ -155,7 +155,7 @@ export interface FilterOption {
   readonly checked: boolean;
   readonly onPress: () => void;
   readonly leading?: ReactNode;
-  /** Muted text after the label, such as a machine's state. */
+  /** Muted line under the label, such as a machine's state. */
   readonly detail?: string | null;
 }
 
@@ -193,12 +193,12 @@ export function FilterMenu({
         {option.checked ? <Icon name="Check" size={14} color={theme.colors.foreground} /> : null}
       </View>
       {option.leading}
-      <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{option.label}</Text>
-      {option.detail ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, marginLeft: "auto" }}>
-          {option.detail}
-        </Text>
-      ) : null}
+      <View style={{ flexShrink: 1 }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{option.label}</Text>
+        {option.detail ? (
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{option.detail}</Text>
+        ) : null}
+      </View>
     </Pressable>
   );
   return (

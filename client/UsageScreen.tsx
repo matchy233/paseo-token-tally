@@ -17,6 +17,8 @@ import {
   usageNotices,
 } from "./aggregate.js";
 import { LimitsView } from "./LimitsView.js";
+import { MachineFilter } from "./MachineFilter.js";
+import { machineNotice } from "./machines.js";
 import { ProviderMark } from "./providers.js";
 import { reportToProviderUsage, type UsageReportEntry } from "./usageReports.js";
 import { FilterMenu, Segmented, textStyles } from "./ui.js";
@@ -114,9 +116,9 @@ function useUsageData(
   host: PluginScreenProps["host"],
   tab: UsageTab,
   range: UsageRange,
+  timeZone: string,
   hidden: ReadonlySet<string>,
 ) {
-  const timeZone = useMemo(localTimeZone, []);
   const paseo = usePaseo();
   const queryClient = useQueryClient();
   const usage = useMachineUsage(host, range, timeZone, tab !== "limits", hidden);
@@ -190,6 +192,36 @@ function ScreenBody({
   tab,
   visible,
   data,
+  caption,
+}: {
+  readonly theme: PluginTheme;
+  readonly compact: boolean;
+  readonly tab: UsageTab;
+  readonly visible: ReadonlySet<UsageProvider>;
+  readonly data: UsageData;
+  /** Which machines the figures cover, or which host the limits come from. */
+  readonly caption: string | null;
+}) {
+  const content = (
+    <ScreenContent theme={theme} compact={compact} tab={tab} visible={visible} data={data} />
+  );
+  if (!caption) return content;
+  return (
+    <View style={{ gap: 16 }}>
+      <Text accessibilityLiveRegion="polite" style={textStyles(theme).label}>
+        {caption}
+      </Text>
+      {content}
+    </View>
+  );
+}
+
+function ScreenContent({
+  theme,
+  compact,
+  tab,
+  visible,
+  data,
 }: {
   readonly theme: PluginTheme;
   readonly compact: boolean;
@@ -248,6 +280,7 @@ function ScreenHeader({
   compact,
   visible,
   onVisibleChange,
+  machineFilter,
   controls,
   trailing,
 }: {
@@ -255,6 +288,7 @@ function ScreenHeader({
   readonly compact: boolean;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly onVisibleChange: (next: ReadonlySet<UsageProvider>) => void;
+  readonly machineFilter: ReactNode;
   readonly controls: ReactNode;
   /** Sits at the right end of the breadcrumb row. */
   readonly trailing?: ReactNode;
@@ -284,6 +318,12 @@ function ScreenHeader({
         </Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>/</Text>
         <ProviderFilter theme={theme} visible={visible} onChange={onVisibleChange} />
+        {machineFilter ? (
+          <>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>/</Text>
+            {machineFilter}
+          </>
+        ) : null}
         {trailing ? <View style={{ marginLeft: "auto" }}>{trailing}</View> : null}
       </View>
       {controls}
@@ -298,7 +338,31 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const [tab, setTab] = useState<UsageTab>("cost");
   const [range, setRange] = useState<UsageRange>("24h");
   const [visible, setVisible] = useState<ReadonlySet<UsageProvider>>(ALL_PROVIDERS);
-  const data = useUsageData(host, tab, range, ALL_MACHINES);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(ALL_MACHINES);
+  const timeZone = useMemo(localTimeZone, []);
+  const data = useUsageData(host, tab, range, timeZone, hidden);
+  const { hosts, merged } = data.machines;
+  const onLimits = tab === "limits";
+  const filterable = hosts.filter((entry) => entry.state !== "not-installed").length > 1;
+  const machineFilter =
+    filterable && !onLimits ? (
+      <MachineFilter
+        theme={theme}
+        hosts={hosts}
+        hidden={hidden}
+        timeZone={timeZone}
+        onChange={setHidden}
+      />
+    ) : null;
+  const caption = onLimits
+    ? hosts.length > 1
+      ? `Limits from ${host.label}`
+      : null
+    : machineNotice(
+        hosts.filter((entry) => !hidden.has(entry.serverId)),
+        merged,
+        timeZone,
+      );
 
   const period =
     tab === "limits" ? null : (
@@ -346,6 +410,7 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
         compact={compact}
         visible={visible}
         onVisibleChange={setVisible}
+        machineFilter={machineFilter}
         controls={controls}
         trailing={compact ? refresh : null}
       />
@@ -359,7 +424,14 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
             paddingBottom: 48,
           }}
         >
-          <ScreenBody theme={theme} compact={compact} tab={tab} visible={visible} data={data} />
+          <ScreenBody
+            theme={theme}
+            compact={compact}
+            tab={tab}
+            visible={visible}
+            data={data}
+            caption={caption}
+          />
         </View>
       </ScrollView>
     </View>
