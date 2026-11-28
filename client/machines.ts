@@ -1,6 +1,12 @@
 import type { UsageSummary } from "../shared/usage.js";
 import { PROVIDER_LABELS } from "./aggregate.js";
-import type { HostState, HostUsage, MergedUsage } from "./hosts.js";
+import {
+  type HostState,
+  type HostUsage,
+  type MergedUsage,
+  mergeHostUsage,
+  orderHosts,
+} from "./hosts.js";
 
 type FailedState = Exclude<HostState, "ok" | "loading">;
 
@@ -112,4 +118,58 @@ export function machineNotice(
     );
   }
   return parts.join(" · ");
+}
+
+export interface MachineQuery<Answer extends { readonly summary: UsageSummary }> {
+  readonly serverId: string;
+  readonly label: string;
+  readonly online: boolean;
+  readonly data?: Answer;
+  readonly placeholder: boolean;
+  readonly fetching: boolean;
+  readonly error: unknown;
+}
+
+export interface MachineView<Answer extends { readonly summary: UsageSummary }> {
+  /** Every machine in display order: this host first, then by label. */
+  readonly hosts: readonly HostUsage[];
+  readonly merged: MergedUsage;
+  /** The first counted machine's answer, carrying the merged summary. */
+  readonly usage: Answer | undefined;
+  /** A counted machine still shows another range's answer. */
+  readonly stale: boolean;
+  readonly refreshing: boolean;
+  readonly error: Error | null;
+  /** Selected online machines, the ones a refresh asks again. */
+  readonly live: readonly string[];
+}
+
+function pageError(shown: readonly HostUsage[], merged: MergedUsage): Error | null {
+  if (merged.summary || shown.some((host) => host.state === "loading")) return null;
+  return new Error(shown.find((host) => host.message)?.message ?? "No machine could be read.");
+}
+
+export function combineMachines<Answer extends { readonly summary: UsageSummary }>(
+  queries: readonly MachineQuery<Answer>[],
+  localServerId: string,
+  hidden: ReadonlySet<string>,
+): MachineView<Answer> {
+  const byId = new Map(queries.map((query) => [query.serverId, query]));
+  const hosts = orderHosts(
+    queries.map((query) => hostUsage({ ...query, summary: query.data?.summary })),
+    localServerId,
+  );
+  const shown = hosts.filter((host) => !hidden.has(host.serverId));
+  const merged = mergeHostUsage(hosts, new Set(shown.map((host) => host.serverId)));
+  const live = shown.flatMap((host) => (byId.get(host.serverId)?.online ? [host.serverId] : []));
+  const first = merged.counted[0] === undefined ? undefined : byId.get(merged.counted[0])?.data;
+  return {
+    hosts,
+    merged,
+    usage: first && merged.summary ? { ...first, summary: merged.summary } : undefined,
+    stale: merged.counted.some((id) => byId.get(id)?.placeholder),
+    refreshing: live.some((id) => byId.get(id)?.fetching),
+    error: pageError(shown, merged),
+    live,
+  };
 }

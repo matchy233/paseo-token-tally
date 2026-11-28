@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { bucket, summary } from "./fixture.js";
 import type { HostUsage } from "./hosts.js";
 import {
+  combineMachines,
   hostStateFromError,
   hostUsage,
   machineFilterLabel,
@@ -167,5 +168,73 @@ describe("machineNotice", () => {
     ).toBe(
       "2 of 2 machines counted · WSL offline, from 5:00 PM · Claude Code on WSL skipped, same files as Desk",
     );
+  });
+});
+
+describe("combineMachines", () => {
+  const desk = summary([bucket("2026-11-26", "claude", "sonnet", 10, 100)]);
+  const laptop = summary([bucket("2026-11-26", "codex", "gpt", 5, 50)]);
+  function query(serverId: string, label: string, fields: object = {}) {
+    return {
+      serverId,
+      label,
+      online: true,
+      placeholder: false,
+      fetching: false,
+      error: null,
+      ...fields,
+    };
+  }
+  const deskQuery = query("desk", "Desk", { data: { request: "desk-window", summary: desk } });
+  const laptopQuery = query("laptop", "Laptop", {
+    data: { request: "laptop-window", summary: laptop },
+  });
+
+  it("orders this host first and adds up every selected machine", () => {
+    const view = combineMachines([laptopQuery, deskQuery], "desk", new Set());
+    expect(view.hosts.map((host) => host.serverId)).toEqual(["desk", "laptop"]);
+    expect(view.merged.counted).toEqual(["desk", "laptop"]);
+    expect(view.usage?.request).toBe("desk-window");
+    expect(view.usage?.summary.buckets.map((entry) => entry.costUsd)).toEqual([10, 5]);
+    expect(view).toMatchObject({ stale: false, refreshing: false, error: null });
+    expect(view.live).toEqual(["desk", "laptop"]);
+  });
+
+  it("leaves a hidden machine out of the totals and the refresh", () => {
+    const view = combineMachines([deskQuery, laptopQuery], "desk", new Set(["desk"]));
+    expect(view.merged.counted).toEqual(["laptop"]);
+    expect(view.usage?.request).toBe("laptop-window");
+    expect(view.live).toEqual(["laptop"]);
+  });
+
+  it("does not ask an offline machine again but keeps its last answer", () => {
+    const view = combineMachines([deskQuery, { ...laptopQuery, online: false }], "desk", new Set());
+    expect(view.merged.counted).toEqual(["desk", "laptop"]);
+    expect(view.live).toEqual(["desk"]);
+  });
+
+  it("reports another range's answer and a refresh in flight", () => {
+    const view = combineMachines(
+      [
+        { ...deskQuery, placeholder: true },
+        { ...laptopQuery, fetching: true },
+      ],
+      "desk",
+      new Set(),
+    );
+    expect(view).toMatchObject({ stale: true, refreshing: true });
+  });
+
+  it("waits while a machine loads, then names the failure when none answered", () => {
+    expect(combineMachines([query("desk", "Desk")], "desk", new Set()).error).toBeNull();
+    const failed = combineMachines(
+      [query("desk", "Desk", { error: new Error("Request failed: disk full") })],
+      "desk",
+      new Set(),
+    );
+    expect(failed.usage).toBeUndefined();
+    expect(failed.error?.message).toBe("Request failed: disk full");
+    const offline = combineMachines([query("desk", "Desk", { online: false })], "desk", new Set());
+    expect(offline.error?.message).toBe("No machine could be read.");
   });
 });
