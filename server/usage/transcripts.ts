@@ -51,7 +51,10 @@ function fnv1a(buffer: Buffer): number {
   return hash >>> 0;
 }
 
-const isTranscriptName = (name: string) => name.endsWith(".jsonl") || name.endsWith(".jsonl.zst");
+const isTranscriptName = (name: string, fileName: string | undefined) =>
+  fileName === undefined
+    ? name.endsWith(".jsonl") || name.endsWith(".jsonl.zst")
+    : name === fileName || name === `${fileName}.zst`;
 
 /**
  * Lists transcripts below `root` modified at or after `sinceMs`. Keeps readdir order, since the
@@ -60,6 +63,7 @@ const isTranscriptName = (name: string) => name.endsWith(".jsonl") || name.endsW
 export async function listTranscriptFiles(
   root: string,
   sinceMs: number,
+  fileName?: string,
 ): Promise<{
   readonly files: readonly TranscriptFile[];
   readonly walked: readonly string[];
@@ -87,7 +91,7 @@ export async function listTranscriptFiles(
       entries.map((entry) => {
         const child = NodePath.join(dir, entry.name);
         if (entry.isDirectory()) return walk(child);
-        return isTranscriptName(entry.name) ? [child] : [];
+        return isTranscriptName(entry.name, fileName) ? [child] : [];
       }),
     );
     return found.flat();

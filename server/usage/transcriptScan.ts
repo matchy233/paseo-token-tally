@@ -141,7 +141,7 @@ export async function scanTranscriptDir(
     const saved = retainedFiles(cache, provider, dir, windowStartMs, new Set());
     return { provider, dir, files: saved.length === 0 ? null : saved, unreadPaths: 0 };
   }
-  const { files, failedPaths } = await listTranscriptFiles(dir, windowStartMs);
+  const { files, failedPaths } = await listTranscriptFiles(dir, windowStartMs, format.fileName);
   const read = await mapLimit(files, TRANSCRIPT_READ_CONCURRENCY, (file) =>
     readFileRecords(cache, file, format, refresh),
   );

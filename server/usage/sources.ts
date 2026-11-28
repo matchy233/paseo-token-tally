@@ -9,6 +9,8 @@ import {
 } from "./antigravity.js";
 import { claudeDirectories, claudeUsageFormat } from "./claude.js";
 import { codexDirectories, codexUsageFormat } from "./codex.js";
+import { grokDirectories, grokUsageFormat } from "./grok.js";
+import { museDirectories, museUsageFormat } from "./muse.js";
 import { piDirectories, piUsageFormat } from "./pi.js";
 import type { TranscriptFormat } from "./records.js";
 import { exists, isWithinDirectory, type ScannedDir } from "./transcriptScan.js";
@@ -30,7 +32,7 @@ export interface TranscriptSource {
   readonly dir: string;
 }
 
-/** Claude homes first, then Codex and Pi; the first copy of a duplicate decides its bucket. */
+/** Claude homes first, then Codex, Pi, Grok and Muse; the first copy of a duplicate decides its bucket. */
 export async function transcriptSources(
   environment: NodeJS.ProcessEnv,
   home: string,
@@ -39,10 +41,14 @@ export async function transcriptSources(
   const claude = await realDirectories(claudeDirectories(environment, home, names));
   const codex = await realDirectories(codexDirectories(environment, home));
   const pi = await realDirectories(piDirectories(environment, home));
+  const grok = await realDirectories(grokDirectories(environment, home));
+  const muse = await realDirectories(museDirectories(environment, home));
   return [
     ...claude.map((dir) => ({ format: claudeUsageFormat as TranscriptFormat<unknown>, dir })),
     ...codex.map((dir) => ({ format: codexUsageFormat as TranscriptFormat<unknown>, dir })),
     ...pi.map((dir) => ({ format: piUsageFormat as TranscriptFormat<unknown>, dir })),
+    ...grok.map((dir) => ({ format: grokUsageFormat as TranscriptFormat<unknown>, dir })),
+    ...muse.map((dir) => ({ format: museUsageFormat as TranscriptFormat<unknown>, dir })),
   ];
 }
 

@@ -99,6 +99,8 @@ describe("usage service", () => {
       expect.objectContaining({ provider: "codex", status: "missing", sessions: 0 }),
       expect.objectContaining({ provider: "antigravity", status: "missing", sessions: 0 }),
       expect.objectContaining({ provider: "pi", status: "missing", sessions: 0 }),
+      expect.objectContaining({ provider: "grok", status: "missing", sessions: 0 }),
+      expect.objectContaining({ provider: "muse", status: "missing", sessions: 0 }),
     ]);
     expect(summary.pricing).toMatchObject({ status: "fresh", knownModels: 4 });
     expect(summary).toMatchObject({ resolution: "day", timeZone: "Asia/Shanghai" });
@@ -143,7 +145,35 @@ describe("usage service", () => {
       { provider: "codex", status: "ok", sessions: 1, scannedFiles: 1, message: null },
       expect.objectContaining({ provider: "antigravity", status: "missing" }),
       expect.objectContaining({ provider: "pi", status: "missing" }),
+      expect.objectContaining({ provider: "grok", status: "missing" }),
+      expect.objectContaining({ provider: "muse", status: "missing" }),
     ]);
+  });
+
+  it("reads only updates.jsonl of a Grok session, at the cost Grok recorded", async () => {
+    const turnLine = (promptId: string) => ({
+      params: {
+        sessionId: "g1",
+        _meta: { agentTimestampMs: Date.parse("2026-11-20T02:00:00Z") },
+        update: {
+          sessionUpdate: "turn_completed",
+          prompt_id: promptId,
+          usage: { inputTokens: 100, outputTokens: 10, costUsdTicks: 10_000_000_000 },
+        },
+      },
+    });
+    const dir = NodePath.join(home, ".grok", "sessions", "proj", "g1");
+    await write(NodePath.join(dir, "updates.jsonl"), [turnLine("p1")]);
+    await write(NodePath.join(dir, "chat_history.jsonl"), [turnLine("p2")]);
+
+    const summary = await service().readSummary(input);
+
+    expect(summary.buckets).toEqual([
+      expect.objectContaining({ provider: "grok", model: "grok", records: 1, costUsd: 1 }),
+    ]);
+    expect(summary.sources).toContainEqual(
+      expect.objectContaining({ provider: "grok", status: "ok", scannedFiles: 1 }),
+    );
   });
 
   it("counts Pi sessions by their provider and model, at the cost Pi recorded", async () => {

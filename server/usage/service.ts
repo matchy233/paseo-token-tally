@@ -17,6 +17,8 @@ import {
   SCAN_CACHE_FILE_NAME,
   type ScanCache,
 } from "./scanCache.js";
+import { grokUsageFormat } from "./grok.js";
+import { museUsageFormat } from "./muse.js";
 import { piUsageFormat } from "./pi.js";
 import { scanAntigravity, transcriptSources } from "./sources.js";
 import { countUsage, providerSource, windowDirs } from "./tally.js";
@@ -28,11 +30,20 @@ const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
 const RETENTION_MS = 92 * 24 * 60 * 60 * 1000;
 
 // Providers join this list as their readers land.
-const PROVIDERS: readonly UsageProvider[] = ["claude", "codex", "antigravity", "pi"];
+const PROVIDERS: readonly UsageProvider[] = [
+  "claude",
+  "codex",
+  "antigravity",
+  "pi",
+  "grok",
+  "muse",
+];
 const TRANSCRIPT_FORMATS = [
   claudeUsageFormat,
   codexUsageFormat,
   piUsageFormat,
+  grokUsageFormat,
+  museUsageFormat,
 ] as readonly TranscriptFormat<unknown>[];
 const FORMATS = new Map(TRANSCRIPT_FORMATS.map((format) => [format.provider, format]));
 const SHARED_SESSION_PROVIDERS = new Set(

@@ -69,6 +69,8 @@ export interface TranscriptFormat<State> {
   };
   /** Timestamps of malformed records the parser skipped. */
   readMalformedRecords?(state: State): readonly number[];
+  /** Only files with this name carry usage; every `.jsonl` is read when absent. */
+  readonly fileName?: string;
   /** A session's records can appear in more than one file. */
   readonly sharedSessionsAcrossFiles?: true;
 }
