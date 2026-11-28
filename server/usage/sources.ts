@@ -9,6 +9,7 @@ import {
 } from "./antigravity.js";
 import { claudeDirectories, claudeUsageFormat } from "./claude.js";
 import { codexDirectories, codexUsageFormat } from "./codex.js";
+import { opencodeRoots, readOpenCodeUsage } from "./opencode.js";
 import { grokDirectories, grokUsageFormat } from "./grok.js";
 import { museDirectories, museUsageFormat } from "./muse.js";
 import { piDirectories, piUsageFormat } from "./pi.js";
@@ -78,6 +79,31 @@ export async function scanAntigravity(
         .map((file) => ({ path: file.path, records: file.records, malformedRecords: [] }));
       const missing = unreadPaths === 0 && !(await exists(dir));
       return { provider: "antigravity", dir, files: missing ? null : found, unreadPaths };
+    }),
+  );
+}
+
+/** OpenCode keeps messages in SQLite databases, and in one JSON file each in older versions. */
+export async function scanOpenCode(
+  environment: NodeJS.ProcessEnv,
+  home: string,
+  windowStartMs: number,
+): Promise<ScannedDir[]> {
+  const roots = await realDirectories(opencodeRoots(environment, home));
+  return Promise.all(
+    roots.map(async (dir): Promise<ScannedDir> => {
+      const read = await readOpenCodeUsage(dir, windowStartMs);
+      const files = read.files.map((file) => ({
+        path: file.path,
+        records: file.records,
+        malformedRecords: [],
+      }));
+      return {
+        provider: "opencode",
+        dir,
+        files: read.missing ? null : files,
+        unreadPaths: read.error ? 1 : 0,
+      };
     }),
   );
 }

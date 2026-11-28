@@ -101,6 +101,7 @@ describe("usage service", () => {
       expect.objectContaining({ provider: "pi", status: "missing", sessions: 0 }),
       expect.objectContaining({ provider: "grok", status: "missing", sessions: 0 }),
       expect.objectContaining({ provider: "muse", status: "missing", sessions: 0 }),
+      expect.objectContaining({ provider: "opencode", status: "missing", sessions: 0 }),
     ]);
     expect(summary.pricing).toMatchObject({ status: "fresh", knownModels: 4 });
     expect(summary).toMatchObject({ resolution: "day", timeZone: "Asia/Shanghai" });
@@ -147,6 +148,7 @@ describe("usage service", () => {
       expect.objectContaining({ provider: "pi", status: "missing" }),
       expect.objectContaining({ provider: "grok", status: "missing" }),
       expect.objectContaining({ provider: "muse", status: "missing" }),
+      expect.objectContaining({ provider: "opencode", status: "missing" }),
     ]);
   });
 
@@ -174,6 +176,26 @@ describe("usage service", () => {
     expect(summary.sources).toContainEqual(
       expect.objectContaining({ provider: "grok", status: "ok", scannedFiles: 1 }),
     );
+  });
+
+  it("counts OpenCode's legacy message files, priced by the cost OpenCode recorded", async () => {
+    const dir = NodePath.join(home, ".local", "share", "opencode", "storage", "message", "s1");
+    await write(NodePath.join(dir, "m1.json"), [
+      {
+        role: "assistant",
+        modelID: "glm-5",
+        providerID: "zhipu",
+        time: { created: Date.parse("2026-11-20T02:00:00Z") },
+        cost: 0.5,
+        tokens: { input: 10, output: 5 },
+      },
+    ]);
+
+    const summary = await service().readSummary(input);
+
+    expect(summary.buckets).toEqual([
+      expect.objectContaining({ provider: "opencode", model: "glm-5", records: 1, costUsd: 0.5 }),
+    ]);
   });
 
   it("counts Pi sessions by their provider and model, at the cost Pi recorded", async () => {

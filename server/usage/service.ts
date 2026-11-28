@@ -20,7 +20,7 @@ import {
 import { grokUsageFormat } from "./grok.js";
 import { museUsageFormat } from "./muse.js";
 import { piUsageFormat } from "./pi.js";
-import { scanAntigravity, transcriptSources } from "./sources.js";
+import { scanAntigravity, scanOpenCode, transcriptSources } from "./sources.js";
 import { countUsage, providerSource, windowDirs } from "./tally.js";
 import { scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
 
@@ -37,6 +37,7 @@ const PROVIDERS: readonly UsageProvider[] = [
   "pi",
   "grok",
   "muse",
+  "opencode",
 ];
 const TRANSCRIPT_FORMATS = [
   claudeUsageFormat,
@@ -114,6 +115,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     for (const { format, dir } of await transcriptSources(options.environment, options.home)) {
       scanned.push(await scanTranscriptDir(cache, format, dir, windowStartMs, refresh));
     }
+    scanned.push(...(await scanOpenCode(options.environment, options.home, windowStartMs)));
     const read = refresh ? createAntigravityReader() : antigravityReader;
     scanned.push(
       ...(await scanAntigravity(read, options.environment, options.home, windowStartMs)),
