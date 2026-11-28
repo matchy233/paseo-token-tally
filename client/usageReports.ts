@@ -17,6 +17,8 @@ export interface ProviderUsage {
   readonly sourceLabel: string | null;
   readonly fetchedAt: string | null;
   readonly windows: Available["windows"];
+  /** Figures a source reports as text, such as a prepaid balance. */
+  readonly details?: NonNullable<Available["details"]>;
   readonly error: string | null;
 }
 
@@ -61,6 +63,7 @@ export function reportToProviderUsage(entry: UsageReportEntry, now: number): Pro
     sourceLabel: entry.sourceLabel,
     fetchedAt: entry.fetchedAt,
     windows: report.status === "available" ? report.windows : [],
+    details: report.status === "available" ? (report.details ?? []) : [],
     error: errorText(report, now),
   };
 }

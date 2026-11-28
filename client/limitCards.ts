@@ -93,5 +93,11 @@ export function limitsModel(
   const read = limitAccounts(shown);
   const pools = collectLimitPools(withResetCredits(read.accounts, credits.accounts), now);
   const notices = [...read.notices, ...credits.errors];
-  return { pools, notices, empty: pools.length === 0 && notices.length === 0 };
+  const { balances } = read;
+  return {
+    pools,
+    balances,
+    notices,
+    empty: pools.length === 0 && balances.length === 0 && notices.length === 0,
+  };
 }

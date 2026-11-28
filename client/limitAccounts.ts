@@ -13,16 +13,22 @@ const SESSION_SECONDS = 5 * 60 * 60;
 const WEEK_MINS = 7 * 24 * 60;
 const MONTH_MINS = 30 * 24 * 60;
 
-/** T3's provider order in its usage views. */
+/** T3's provider order in its usage views, then the sources only Paseo has. */
 const PROVIDER_ORDER = [
   "codex",
   "claude",
   "grok",
   "cursor",
   "opencode",
+  "opencode-go",
   "antigravity",
   "pi",
   "muse",
+  "copilot",
+  "kimi",
+  "minimax",
+  "zai",
+  "openrouter-host",
 ];
 
 const providerRank = (id: string) => {
@@ -115,6 +121,15 @@ function planOf(driver: string, planLabel: string | null): string | undefined {
 const providerLabelOf = (displayName: string) =>
   displayName.replace(/\s*\([^)]*\)\s*$/, "") || displayName;
 
+/** A login that reports a balance instead of limit windows, such as a prepaid API key. */
+export interface LimitBalance {
+  readonly key: string;
+  readonly driver: string;
+  readonly providerLabel: string;
+  readonly displayName: string;
+  readonly details: NonNullable<ProviderUsage["details"]>;
+}
+
 function readNotice(usage: ProviderUsage, windows: readonly LimitWindow[]): string | null {
   if (usage.status !== "available")
     return `${usage.displayName}: ${usage.error ?? "Could not read limits."}`;
@@ -123,13 +138,26 @@ function readNotice(usage: ProviderUsage, windows: readonly LimitWindow[]): stri
 
 export function limitAccounts(providers: readonly ProviderUsage[]): {
   readonly accounts: LimitAccount[];
+  readonly balances: LimitBalance[];
   readonly notices: string[];
 } {
   const accounts: LimitAccount[] = [];
+  const balances: LimitBalance[] = [];
   const notices: string[] = [];
   providers.forEach((usage, index) => {
     const driver = usage.providerId;
     const windows = usage.windows.flatMap((window) => limitWindow(driver, window) ?? []);
+    const details = usage.details ?? [];
+    if (usage.status === "available" && windows.length === 0 && details.length > 0) {
+      balances.push({
+        key: `${driver}:${index}`,
+        driver,
+        providerLabel: providerLabelOf(usage.displayName),
+        displayName: usage.displayName,
+        details,
+      });
+      return;
+    }
     const notice = readNotice(usage, windows);
     if (notice) {
       notices.push(notice);
@@ -149,5 +177,5 @@ export function limitAccounts(providers: readonly ProviderUsage[]): {
     });
   });
   accounts.sort((left, right) => providerRank(left.driver) - providerRank(right.driver));
-  return { accounts, notices };
+  return { accounts, balances, notices };
 }

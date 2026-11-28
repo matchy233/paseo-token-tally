@@ -5,7 +5,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState, type ReactNode } from "react";
 import { Text, View, type LayoutChangeEvent } from "react-native";
 import type { UsageProvider } from "../shared/usage.js";
-import type { ProviderUsage } from "./limitAccounts.js";
+import type { LimitBalance, ProviderUsage } from "./limitAccounts.js";
 import {
   cardLayout,
   creditCount,
@@ -675,6 +675,70 @@ function PoolSection({
   );
 }
 
+function BalanceCard({
+  theme,
+  balance,
+}: {
+  readonly theme: PluginTheme;
+  readonly balance: LimitBalance;
+}) {
+  const provider = knownProvider(balance.driver);
+  return (
+    <View style={{ gap: 12 }}>
+      <View
+        accessibilityRole="header"
+        style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+      >
+        <View style={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
+          <ProviderMark provider={provider} size={16} theme={theme} />
+        </View>
+        <Text
+          style={{
+            color: theme.colors.foreground,
+            fontSize: 14,
+            lineHeight: 20,
+            fontWeight: "500",
+          }}
+        >
+          <SensitiveText text={balance.displayName} />
+        </Text>
+      </View>
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          columnGap: 32,
+          rowGap: 12,
+          padding: 16,
+          borderRadius: 8,
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+        }}
+      >
+        {balance.details.map((detail) => (
+          <View key={detail.id} style={{ gap: 4 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14, lineHeight: 20 }}>
+              {detail.label}
+            </Text>
+            <Text
+              style={{
+                color:
+                  detail.tone === "danger" ? theme.colors.statusDanger : theme.colors.foreground,
+                fontSize: 30,
+                lineHeight: 36,
+                fontWeight: "600",
+                fontVariant: TABULAR,
+              }}
+            >
+              {detail.value}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function LimitNotices({
   theme,
   notices,
@@ -732,7 +796,7 @@ export function LimitsView({
   readonly now: number;
   readonly onRedeemed: () => void;
 }) {
-  const { pools, notices, empty } = useMemo(
+  const { pools, balances, notices, empty } = useMemo(
     () => limitsModel(providers, visible, now, credits),
     [providers, visible, now, credits],
   );
@@ -744,6 +808,9 @@ export function LimitsView({
         ) : null}
         {pools.map((pool) => (
           <PoolSection key={pool.driver} theme={theme} compact={compact} pool={pool} now={now} />
+        ))}
+        {balances.map((balance) => (
+          <BalanceCard key={balance.key} theme={theme} balance={balance} />
         ))}
         <LimitNotices theme={theme} notices={notices} />
       </View>

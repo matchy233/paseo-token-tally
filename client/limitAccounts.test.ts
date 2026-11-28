@@ -172,20 +172,26 @@ describe("limitAccounts", () => {
     expect(plan("codex", "plus")).toBeUndefined();
   });
 
-  it("orders providers the way T3 lists them", () => {
+  it("orders T3's providers first, then the sources only Paseo has", () => {
     const { accounts } = limitAccounts([
+      usage({ providerId: "openrouter-host", displayName: "O", windows: [weekly] }),
       usage({ providerId: "zai", displayName: "Z", windows: [weekly] }),
+      usage({ providerId: "kimi", displayName: "K", windows: [weekly] }),
+      usage({ providerId: "opencode-go", displayName: "G", windows: [weekly] }),
       usage({ providerId: "antigravity", displayName: "Antigravity", windows: [weekly] }),
       usage({ providerId: "claude", windows: [weekly] }),
       usage({ providerId: "codex", displayName: "Codex", windows: [weekly] }),
       usage({ providerId: "claude", displayName: "Claude (b)", windows: [weekly] }),
     ]);
     expect(accounts.map((account) => account.key)).toEqual([
-      "codex:3",
-      "claude:2",
-      "claude:4",
-      "antigravity:1",
-      "zai:0",
+      "codex:6",
+      "claude:5",
+      "claude:7",
+      "opencode-go:3",
+      "antigravity:4",
+      "kimi:2",
+      "zai:1",
+      "openrouter-host:0",
     ]);
   });
 
@@ -200,6 +206,21 @@ describe("limitAccounts", () => {
       "Claude (me@example.com): Login rejected",
       "Codex: Could not read limits.",
       "Cursor: No limits reported.",
+    ]);
+  });
+
+  it("lists a balance-only login as a balance, not as missing limits", () => {
+    const details = [
+      { id: "balance:CNY", label: "Balance", value: "¥110.00", tone: "ok" as const },
+      { id: "granted:CNY", label: "Granted", value: "¥10.00" },
+    ];
+    const read = limitAccounts([
+      usage({ providerId: "pi", displayName: "Pi (DeepSeek)", details }),
+    ]);
+    expect(read.notices).toEqual([]);
+    expect(read.accounts).toEqual([]);
+    expect(read.balances).toEqual([
+      { key: "pi:0", driver: "pi", providerLabel: "Pi", displayName: "Pi (DeepSeek)", details },
     ]);
   });
 
