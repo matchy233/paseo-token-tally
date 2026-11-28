@@ -1,9 +1,13 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: the aggregation loop and source reporting in apps/server/src/usage/UsageService.ts.
+import { createHash } from "node:crypto";
+
 import type { ProviderSource, UsageProvider } from "../../shared/usage.js";
 import type { UsageAggregator } from "./aggregate.js";
 import type { UsageRecord } from "./records.js";
 import type { ScannedDir, ScannedFile } from "./transcriptScan.js";
+
+const STORE_SAMPLE_SIZE = 32;
 
 /** Providers whose sessions can appear in more than one file (moved Codex rollouts). */
 export type SharedSessionProviders = ReadonlySet<UsageProvider>;
@@ -120,6 +124,13 @@ function sourceStatus(
   return unread > 0 && scannedFiles === 0 ? "failed" : "ok";
 }
 
+function transcriptStoreId(dirs: readonly ScannedDir[]): string | undefined {
+  const names = new Set(dirs.flatMap((dir) => dir.storeSessionNames ?? []));
+  if (names.size === 0) return undefined;
+  const sample = [...names].sort().slice(0, STORE_SAMPLE_SIZE);
+  return createHash("sha256").update(JSON.stringify(sample)).digest("hex");
+}
+
 /** `dirs` are the provider's scanned directories before windowing, so a missing one stays null. */
 export function providerSource(
   provider: UsageProvider,
@@ -129,6 +140,7 @@ export function providerSource(
   const unread = dirs.reduce((sum, dir) => sum + dir.unreadPaths, 0);
   const malformed = tally?.malformed ?? 0;
   const scannedFiles = tally?.scannedFiles ?? 0;
+  const storeId = transcriptStoreId(dirs);
   const messages = [
     ...(unread > 0 ? [`${unread} path(s) could not be read; usage may be incomplete.`] : []),
     ...(malformed > 0
@@ -143,5 +155,6 @@ export function providerSource(
     sessions: tally?.sessions.size ?? 0,
     scannedFiles,
     message: messages.length === 0 ? null : messages.join(" "),
+    ...(storeId === undefined ? {} : { storeId }),
   };
 }

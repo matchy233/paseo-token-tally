@@ -23,6 +23,7 @@ export interface ScannedDir {
   /** Null when the directory does not exist and nothing from it is saved. */
   readonly files: readonly ScannedFile[] | null;
   readonly unreadPaths: number;
+  readonly storeSessionNames?: readonly string[];
 }
 
 export function isWithinDirectory(filePath: string, dir: string): boolean {
@@ -128,6 +129,13 @@ function retainedFiles(
   return retained;
 }
 
+function transcriptSessionNames(walked: readonly string[], fileName: string | undefined): string[] {
+  // Grok and Muse use the same file name in every session directory.
+  if (fileName !== undefined)
+    return walked.map((path) => NodePath.basename(NodePath.dirname(path)));
+  return walked.map((path) => NodePath.basename(path).replace(/\.jsonl\.zst$/, ".jsonl"));
+}
+
 export async function scanTranscriptDir(
   cache: ScanCache,
   format: TranscriptFormat<unknown>,
@@ -141,7 +149,11 @@ export async function scanTranscriptDir(
     const saved = retainedFiles(cache, provider, dir, windowStartMs, new Set());
     return { provider, dir, files: saved.length === 0 ? null : saved, unreadPaths: 0 };
   }
-  const { files, failedPaths } = await listTranscriptFiles(dir, windowStartMs, format.fileName);
+  const { files, walked, failedPaths } = await listTranscriptFiles(
+    dir,
+    windowStartMs,
+    format.fileName,
+  );
   const read = await mapLimit(files, TRANSCRIPT_READ_CONCURRENCY, (file) =>
     readFileRecords(cache, file, format, refresh),
   );
@@ -156,5 +168,6 @@ export async function scanTranscriptDir(
     dir,
     files: [...read, ...retainedFiles(cache, provider, dir, windowStartMs, live)],
     unreadPaths: failedPaths + read.filter((file) => file.failed).length,
+    storeSessionNames: transcriptSessionNames(walked, format.fileName),
   };
 }

@@ -37,9 +37,9 @@ const rates = {
   },
 };
 
-const service = (environment: NodeJS.ProcessEnv = {}, fetchApi?: FetchApi) =>
+const service = (environment: NodeJS.ProcessEnv = {}, fetchApi?: FetchApi, scanHome = home) =>
   createUsageService({
-    home,
+    home: scanHome,
     environment,
     dataDir,
     fetchJson: async () => rates,
@@ -145,8 +145,22 @@ describe("usage service", () => {
     ]);
     expect(summary.buckets[1]).toMatchObject({ cacheSavingsUsd: expect.closeTo(0.9) });
     expect(summary.sources).toEqual([
-      { provider: "claude", status: "ok", sessions: 3, scannedFiles: 2, message: null },
-      { provider: "codex", status: "ok", sessions: 1, scannedFiles: 1, message: null },
+      {
+        provider: "claude",
+        status: "ok",
+        sessions: 3,
+        scannedFiles: 2,
+        message: null,
+        storeId: expect.stringMatching(/^[a-f0-9]{64}$/),
+      },
+      {
+        provider: "codex",
+        status: "ok",
+        sessions: 1,
+        scannedFiles: 1,
+        message: null,
+        storeId: expect.stringMatching(/^[a-f0-9]{64}$/),
+      },
       expect.objectContaining({ provider: "antigravity", status: "missing" }),
       expect.objectContaining({ provider: "pi", status: "missing" }),
       expect.objectContaining({ provider: "grok", status: "missing" }),
@@ -154,6 +168,42 @@ describe("usage service", () => {
       expect.objectContaining({ provider: "opencode", status: "missing" }),
       expect.objectContaining({ provider: "cursor", status: "missing" }),
     ]);
+  });
+
+  it("identifies the same Claude store across roots, date ranges, and later-sorting sessions", async () => {
+    const otherHome = NodePath.join(root, "other-home");
+    const names = Array.from(
+      { length: 32 },
+      (_, index) => `session-${String(index).padStart(2, "0")}.jsonl`,
+    );
+    for (const name of names.toReversed()) {
+      const file = NodePath.join(home, ".claude", "projects", "first-project", name);
+      await write(file, []);
+      const old = new Date("2026-08-01T00:00:00Z");
+      await NodeFS.utimes(file, old, old);
+      await write(NodePath.join(otherHome, ".claude", "projects", "other-project", name), []);
+    }
+    const id = (await service().readSummary(input)).sources[0]?.storeId;
+    expect(id).toMatch(/^[a-f0-9]{64}$/);
+    await write(
+      NodePath.join(otherHome, ".claude", "projects", "other-project", "session-32.jsonl"),
+      [],
+    );
+    const other = service({}, undefined, otherHome);
+    expect(
+      (await other.readSummary({ ...input, since: "2026-11-26T00:00:00Z" })).sources[0]?.storeId,
+    ).toBe(id);
+    await write(
+      NodePath.join(otherHome, ".claude", "projects", "other-project", "earliest-sort.jsonl"),
+      [],
+    );
+    expect((await other.readSummary(input)).sources[0]?.storeId).not.toBe(id);
+  });
+
+  it("omits the identity for an empty transcript store", async () => {
+    await NodeFS.mkdir(NodePath.join(home, ".claude", "projects"), { recursive: true });
+    const summary = await service().readSummary(input);
+    expect(summary.sources[0]).not.toHaveProperty("storeId");
   });
 
   it("reads only updates.jsonl of a Grok session, at the cost Grok recorded", async () => {
@@ -178,7 +228,12 @@ describe("usage service", () => {
       expect.objectContaining({ provider: "grok", model: "grok", records: 1, costUsd: 1 }),
     ]);
     expect(summary.sources).toContainEqual(
-      expect.objectContaining({ provider: "grok", status: "ok", scannedFiles: 1 }),
+      expect.objectContaining({
+        provider: "grok",
+        status: "ok",
+        scannedFiles: 1,
+        storeId: expect.stringMatching(/^[a-f0-9]{64}$/),
+      }),
     );
   });
 
@@ -271,7 +326,13 @@ describe("usage service", () => {
       }),
     ]);
     expect(summary.sources).toContainEqual(
-      expect.objectContaining({ provider: "pi", status: "ok", sessions: 1, scannedFiles: 1 }),
+      expect.objectContaining({
+        provider: "pi",
+        status: "ok",
+        sessions: 1,
+        scannedFiles: 1,
+        storeId: expect.stringMatching(/^[a-f0-9]{64}$/),
+      }),
     );
   });
 
@@ -283,6 +344,7 @@ describe("usage service", () => {
 
     const summary = await service().readSummary(input);
     expect(summary.buckets.map((bucket) => bucket.costUsd)).toEqual([25]);
+    expect(summary.sources[0]).not.toHaveProperty("storeId");
   });
 
   it("reads appended lines on the next call and every line again with refresh", async () => {
@@ -329,6 +391,7 @@ describe("usage service", () => {
       sessions: 1,
       scannedFiles: 1,
       message: null,
+      storeId: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
   });
 
@@ -388,7 +451,7 @@ describe("usage service", () => {
     const rollout = codexRollout("c1", "2026-11-20T03:00:00Z");
     await write(plain, rollout);
     const usage = service();
-    await usage.readSummary(input);
+    const before = await usage.readSummary(input);
     const text = rollout
       .map(
         (line) => `${JSON.stringify(line)}
@@ -400,7 +463,10 @@ describe("usage service", () => {
 
     const summary = await usage.readSummary(input);
     expect(summary.buckets.map((bucket) => bucket.records)).toEqual([1]);
-    expect(summary.sources[1]).toMatchObject({ scannedFiles: 1 });
+    expect(summary.sources[1]).toMatchObject({
+      scannedFiles: 1,
+      storeId: before.sources[1]?.storeId,
+    });
   });
 
   it("forgets saved transcripts older than the retention period", async () => {
@@ -432,6 +498,7 @@ describe("usage service", () => {
       sessions: 0,
       scannedFiles: 0,
       message: null,
+      storeId: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
   });
 

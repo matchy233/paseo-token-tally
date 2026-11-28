@@ -32,6 +32,16 @@ describe("providerSource", () => {
     });
   });
 
+  it("hashes distinct, sorted session names across all directories for the provider", () => {
+    const dirs = [
+      { ...dir([]), storeSessionNames: ["b.jsonl", "a.jsonl"] },
+      { ...dir([]), storeSessionNames: ["b.jsonl"] },
+    ];
+    expect(providerSource("codex", dirs, undefined).storeId).toBe(
+      "2f13fe1f2feb249482b61efeff4c262d4262a5810e7fa005b66d400d46c003a9",
+    );
+  });
+
   it("stays ok with a warning when some paths were read", () => {
     expect(providerSource("codex", [dir([], 1), dir(null)], tally(3, 2))).toEqual({
       provider: "codex",

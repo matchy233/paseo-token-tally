@@ -79,7 +79,13 @@ export async function scanAntigravity(
         .filter((file) => file.root === dir)
         .map((file) => ({ path: file.path, records: file.records, malformedRecords: [] }));
       const missing = unreadPaths === 0 && !(await exists(dir));
-      return { provider: "antigravity", dir, files: missing ? null : found, unreadPaths };
+      return {
+        provider: "antigravity",
+        dir,
+        files: missing ? null : found,
+        unreadPaths,
+        storeSessionNames: found.map((file) => NodePath.basename(file.path, ".db")),
+      };
     }),
   );
 }
