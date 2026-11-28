@@ -9,6 +9,7 @@ import {
 } from "./antigravity.js";
 import { claudeDirectories, claudeUsageFormat } from "./claude.js";
 import { codexDirectories, codexUsageFormat } from "./codex.js";
+import { readCursorToken, readCursorUsage, type CursorRead, type FetchApi } from "./cursor.js";
 import { opencodeRoots, readOpenCodeUsage } from "./opencode.js";
 import { grokDirectories, grokUsageFormat } from "./grok.js";
 import { museDirectories, museUsageFormat } from "./muse.js";
@@ -106,4 +107,39 @@ export async function scanOpenCode(
       };
     }),
   );
+}
+
+const CURSOR_CACHE_MS = 5 * 60 * 1000;
+
+/** Cursor keeps no local history; its account usage is read from the dashboard and held briefly. */
+export function createCursorScanner(fetchApi: FetchApi, now: () => number) {
+  let cached: { key: string; at: number; read: CursorRead } | null = null;
+  return async (
+    environment: NodeJS.ProcessEnv,
+    home: string,
+    windowStartMs: number,
+    refresh: boolean,
+  ): Promise<ScannedDir[]> => {
+    const token = await readCursorToken(environment, home);
+    if (token === null) return [{ provider: "cursor", dir: "cursor", files: null, unreadPaths: 0 }];
+    const hour = 60 * 60 * 1000;
+    const key = `${token}:${Math.floor(windowStartMs / hour)}`;
+    if (refresh || cached?.key !== key || now() - cached.at > CURSOR_CACHE_MS) {
+      cached = {
+        key,
+        at: now(),
+        read: await readCursorUsage(token, windowStartMs, now(), fetchApi),
+      };
+    }
+    const { read } = cached;
+    if (read.status !== "ok") {
+      return [{ provider: "cursor", dir: "cursor", files: [], unreadPaths: 1 }];
+    }
+    const file = {
+      path: `cursor-account:${read.accountKey}`,
+      records: read.records,
+      malformedRecords: [],
+    };
+    return [{ provider: "cursor", dir: "cursor", files: [file], unreadPaths: 0 }];
+  };
 }

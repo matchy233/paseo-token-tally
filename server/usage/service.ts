@@ -17,10 +17,16 @@ import {
   SCAN_CACHE_FILE_NAME,
   type ScanCache,
 } from "./scanCache.js";
+import type { FetchApi } from "./cursor.js";
 import { grokUsageFormat } from "./grok.js";
 import { museUsageFormat } from "./muse.js";
 import { piUsageFormat } from "./pi.js";
-import { scanAntigravity, scanOpenCode, transcriptSources } from "./sources.js";
+import {
+  createCursorScanner,
+  scanAntigravity,
+  scanOpenCode,
+  transcriptSources,
+} from "./sources.js";
 import { countUsage, providerSource, windowDirs } from "./tally.js";
 import { scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
 
@@ -38,6 +44,7 @@ const PROVIDERS: readonly UsageProvider[] = [
   "grok",
   "muse",
   "opencode",
+  "cursor",
 ];
 const TRANSCRIPT_FORMATS = [
   claudeUsageFormat,
@@ -59,6 +66,8 @@ export interface UsageServiceOptions {
   /** Holds the rate table and the scan cache. */
   readonly dataDir: string;
   readonly fetchJson: FetchJson;
+  /** Calls Cursor's dashboard; the global `fetch` when absent. */
+  readonly fetchApi?: FetchApi;
   readonly now: () => number;
 }
 
@@ -104,6 +113,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
   });
   const cacheFile = new ScanCacheFile(options.dataDir);
   const antigravityReader = createAntigravityReader();
+  const scanCursor = createCursorScanner(options.fetchApi ?? fetch, options.now);
 
   async function scanAll(
     cache: ScanCache,
@@ -116,6 +126,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       scanned.push(await scanTranscriptDir(cache, format, dir, windowStartMs, refresh));
     }
     scanned.push(...(await scanOpenCode(options.environment, options.home, windowStartMs)));
+    scanned.push(...(await scanCursor(options.environment, options.home, windowStartMs, refresh)));
     const read = refresh ? createAntigravityReader() : antigravityReader;
     scanned.push(
       ...(await scanAntigravity(read, options.environment, options.home, windowStartMs)),

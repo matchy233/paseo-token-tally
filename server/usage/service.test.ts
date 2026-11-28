@@ -11,6 +11,7 @@ import {
   protoText,
   seedAntigravityDatabase,
 } from "./antigravity.fixtures.js";
+import type { FetchApi } from "./cursor.js";
 import { createUsageService } from "./service.js";
 
 let root: string;
@@ -36,12 +37,13 @@ const rates = {
   },
 };
 
-const service = (environment: NodeJS.ProcessEnv = {}) =>
+const service = (environment: NodeJS.ProcessEnv = {}, fetchApi?: FetchApi) =>
   createUsageService({
     home,
     environment,
     dataDir,
     fetchJson: async () => rates,
+    ...(fetchApi === undefined ? {} : { fetchApi }),
     now: () => Date.parse("2026-11-26T12:00:00Z"),
   });
 
@@ -102,6 +104,7 @@ describe("usage service", () => {
       expect.objectContaining({ provider: "grok", status: "missing", sessions: 0 }),
       expect.objectContaining({ provider: "muse", status: "missing", sessions: 0 }),
       expect.objectContaining({ provider: "opencode", status: "missing", sessions: 0 }),
+      expect.objectContaining({ provider: "cursor", status: "missing", sessions: 0 }),
     ]);
     expect(summary.pricing).toMatchObject({ status: "fresh", knownModels: 4 });
     expect(summary).toMatchObject({ resolution: "day", timeZone: "Asia/Shanghai" });
@@ -149,6 +152,7 @@ describe("usage service", () => {
       expect.objectContaining({ provider: "grok", status: "missing" }),
       expect.objectContaining({ provider: "muse", status: "missing" }),
       expect.objectContaining({ provider: "opencode", status: "missing" }),
+      expect.objectContaining({ provider: "cursor", status: "missing" }),
     ]);
   });
 
@@ -196,6 +200,47 @@ describe("usage service", () => {
     expect(summary.buckets).toEqual([
       expect.objectContaining({ provider: "opencode", model: "glm-5", records: 1, costUsd: 0.5 }),
     ]);
+  });
+
+  it("counts a signed-in Cursor account's billed requests, and fails the source when it is signed out", async () => {
+    const token = `h.${Buffer.from(JSON.stringify({ sub: "u1" })).toString("base64url")}.s`;
+    const dashboard =
+      (status: number): FetchApi =>
+      async (url) => {
+        const method = url.split("/").pop();
+        if (status !== 200) return new Response("{}", { status });
+        if (method === "GetTeams") return Response.json({ teams: [] });
+        if (method === "GetMe") return Response.json({ userId: 1 });
+        return Response.json({
+          totalUsageEventsCount: 1,
+          usageEventsDisplay: [
+            {
+              timestamp: String(Date.parse("2026-11-20T02:00:00Z")),
+              model: "gpt-5.2-high",
+              tokenUsage: { inputTokens: 100, outputTokens: 10, totalCents: 250 },
+            },
+          ],
+        });
+      };
+
+    const summary = await service({ CURSOR_TOKEN: token }, dashboard(200)).readSummary(input);
+    expect(summary.buckets).toEqual([
+      expect.objectContaining({
+        provider: "cursor",
+        model: "gpt-5.2-high",
+        records: 1,
+        costUsd: 2.5,
+      }),
+    ]);
+    expect(summary.sources).toContainEqual(
+      expect.objectContaining({ provider: "cursor", status: "ok", sessions: 0 }),
+    );
+
+    const refused = await service({ CURSOR_TOKEN: token }, dashboard(401)).readSummary(input);
+    expect(refused.buckets).toEqual([]);
+    expect(refused.sources).toContainEqual(
+      expect.objectContaining({ provider: "cursor", status: "failed" }),
+    );
   });
 
   it("counts Pi sessions by their provider and model, at the cost Pi recorded", async () => {
