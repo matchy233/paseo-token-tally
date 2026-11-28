@@ -19,7 +19,7 @@ import {
 import { LimitsView } from "./LimitsView.js";
 import { ProviderMark } from "./providers.js";
 import { reportToProviderUsage, type UsageReportEntry } from "./usageReports.js";
-import { Segmented, textStyles } from "./ui.js";
+import { FilterMenu, Segmented, textStyles } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
 import { localTimeZone, RANGE_OPTIONS, type UsageRange } from "./window.js";
@@ -41,90 +41,30 @@ function ProviderFilter({
   readonly visible: ReadonlySet<UsageProvider>;
   readonly onChange: (next: ReadonlySet<UsageProvider>) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const toggle = (provider: UsageProvider) => {
     const next = new Set(visible);
     if (next.has(provider)) next.delete(provider);
     else next.add(provider);
     if (next.size > 0) onChange(next);
   };
-  const option = (
-    key: string,
-    label: string,
-    checked: boolean,
-    onPress: () => void,
-    mark?: UsageProvider,
-  ) => (
-    <Pressable
-      key={key}
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked }}
-      onPress={onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 7,
-        borderRadius: 6,
-      }}
-    >
-      <View style={{ width: 14 }}>
-        {checked ? <Icon name="Check" size={14} color={theme.colors.foreground} /> : null}
-      </View>
-      {mark ? <ProviderMark provider={mark} size={14} theme={theme} /> : null}
-      <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{label}</Text>
-    </Pressable>
-  );
   return (
-    <View style={{ zIndex: 20 }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Filter providers"
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen((value) => !value)}
-        style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
-      >
-        <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "500" }}>
-          {providerFilterLabel(visible)}
-        </Text>
-        <Icon name="ChevronDown" size={14} color={theme.colors.foregroundMuted} />
-      </Pressable>
-      {open ? (
-        <View
-          style={{
-            position: "absolute",
-            top: 28,
-            left: -8,
-            minWidth: 200,
-            padding: 4,
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor: theme.colors.border,
-            backgroundColor: theme.colors.surface1,
-            shadowColor: "#000",
-            shadowOpacity: 0.12,
-            shadowRadius: 12,
-            shadowOffset: { width: 0, height: 4 },
-            elevation: 6,
-          }}
-        >
-          {option("all", "All providers", visible.size === PROVIDER_ORDER.length, () => {
-            onChange(ALL_PROVIDERS);
-            setOpen(false);
-          })}
-          {PROVIDER_ORDER.map((provider) =>
-            option(
-              provider,
-              PROVIDER_LABELS[provider],
-              visible.has(provider),
-              () => toggle(provider),
-              provider,
-            ),
-          )}
-        </View>
-      ) : null}
-    </View>
+    <FilterMenu
+      theme={theme}
+      label={providerFilterLabel(visible)}
+      accessibilityLabel="Filter providers"
+      all={{
+        label: "All providers",
+        checked: visible.size === PROVIDER_ORDER.length,
+        onPress: () => onChange(ALL_PROVIDERS),
+      }}
+      options={PROVIDER_ORDER.map((provider) => ({
+        key: provider,
+        label: PROVIDER_LABELS[provider],
+        checked: visible.has(provider),
+        onPress: () => toggle(provider),
+        leading: <ProviderMark provider={provider} size={14} theme={theme} />,
+      }))}
+    />
   );
 }
 

@@ -1,4 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
 import {
   Pressable,
@@ -144,6 +145,106 @@ export function HoverRow({
       style={[style, hovered ? { backgroundColor: theme.colors.surface1 } : null]}
     >
       {children}
+    </View>
+  );
+}
+
+export interface FilterOption {
+  readonly key: string;
+  readonly label: string;
+  readonly checked: boolean;
+  readonly onPress: () => void;
+  readonly leading?: ReactNode;
+  /** Muted text after the label, such as a machine's state. */
+  readonly detail?: string | null;
+}
+
+/** The breadcrumb dropdown with an "All" row on top and a checkbox row per option. */
+export function FilterMenu({
+  theme,
+  label,
+  accessibilityLabel,
+  all,
+  options,
+}: {
+  readonly theme: PluginTheme;
+  readonly label: string;
+  readonly accessibilityLabel: string;
+  readonly all: Omit<FilterOption, "key" | "leading" | "detail">;
+  readonly options: readonly FilterOption[];
+}) {
+  const [open, setOpen] = useState(false);
+  const row = (option: FilterOption) => (
+    <Pressable
+      key={option.key}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: option.checked }}
+      onPress={option.onPress}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: 6,
+      }}
+    >
+      <View style={{ width: 14 }}>
+        {option.checked ? <Icon name="Check" size={14} color={theme.colors.foreground} /> : null}
+      </View>
+      {option.leading}
+      <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{option.label}</Text>
+      {option.detail ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, marginLeft: "auto" }}>
+          {option.detail}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+  return (
+    <View style={{ zIndex: 20 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen((value) => !value)}
+        style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+      >
+        <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "500" }}>
+          {label}
+        </Text>
+        <Icon name="ChevronDown" size={14} color={theme.colors.foregroundMuted} />
+      </Pressable>
+      {open ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 28,
+            left: -8,
+            minWidth: 200,
+            padding: 4,
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+            backgroundColor: theme.colors.surface1,
+            shadowColor: "#000",
+            shadowOpacity: 0.12,
+            shadowRadius: 12,
+            shadowOffset: { width: 0, height: 4 },
+            elevation: 6,
+          }}
+        >
+          {row({
+            ...all,
+            key: "all",
+            onPress: () => {
+              all.onPress();
+              setOpen(false);
+            },
+          })}
+          {options.map(row)}
+        </View>
+      ) : null}
     </View>
   );
 }
