@@ -9,6 +9,7 @@ import {
 } from "./antigravity.js";
 import { claudeDirectories, claudeUsageFormat } from "./claude.js";
 import { codexDirectories, codexUsageFormat } from "./codex.js";
+import { piDirectories, piUsageFormat } from "./pi.js";
 import type { TranscriptFormat } from "./records.js";
 import { exists, isWithinDirectory, type ScannedDir } from "./transcriptScan.js";
 
@@ -29,7 +30,7 @@ export interface TranscriptSource {
   readonly dir: string;
 }
 
-/** Claude homes first, then Codex; the first copy of a duplicate decides its bucket. */
+/** Claude homes first, then Codex and Pi; the first copy of a duplicate decides its bucket. */
 export async function transcriptSources(
   environment: NodeJS.ProcessEnv,
   home: string,
@@ -37,9 +38,11 @@ export async function transcriptSources(
   const names = await homeDirectoryNames(home);
   const claude = await realDirectories(claudeDirectories(environment, home, names));
   const codex = await realDirectories(codexDirectories(environment, home));
+  const pi = await realDirectories(piDirectories(environment, home));
   return [
     ...claude.map((dir) => ({ format: claudeUsageFormat as TranscriptFormat<unknown>, dir })),
     ...codex.map((dir) => ({ format: codexUsageFormat as TranscriptFormat<unknown>, dir })),
+    ...pi.map((dir) => ({ format: piUsageFormat as TranscriptFormat<unknown>, dir })),
   ];
 }
 

@@ -98,6 +98,7 @@ describe("usage service", () => {
       expect.objectContaining({ provider: "claude", status: "missing", sessions: 0 }),
       expect.objectContaining({ provider: "codex", status: "missing", sessions: 0 }),
       expect.objectContaining({ provider: "antigravity", status: "missing", sessions: 0 }),
+      expect.objectContaining({ provider: "pi", status: "missing", sessions: 0 }),
     ]);
     expect(summary.pricing).toMatchObject({ status: "fresh", knownModels: 4 });
     expect(summary).toMatchObject({ resolution: "day", timeZone: "Asia/Shanghai" });
@@ -141,7 +142,40 @@ describe("usage service", () => {
       { provider: "claude", status: "ok", sessions: 3, scannedFiles: 2, message: null },
       { provider: "codex", status: "ok", sessions: 1, scannedFiles: 1, message: null },
       expect.objectContaining({ provider: "antigravity", status: "missing" }),
+      expect.objectContaining({ provider: "pi", status: "missing" }),
     ]);
+  });
+
+  it("counts Pi sessions by their provider and model, at the cost Pi recorded", async () => {
+    await write(NodePath.join(home, ".pi", "agent", "sessions", "--proj--", "s.jsonl"), [
+      { type: "session", id: "pi-1", timestamp: "2026-11-20T01:00:00Z" },
+      {
+        type: "message",
+        id: "m1",
+        timestamp: "2026-11-20T01:01:00Z",
+        message: {
+          role: "assistant",
+          provider: "deepseek",
+          model: "deepseek-v4-pro",
+          usage: { input: 1000, output: 100, cost: { total: 0.25 } },
+        },
+      },
+    ]);
+
+    const summary = await service().readSummary(input);
+
+    expect(summary.buckets).toEqual([
+      expect.objectContaining({
+        bucket: "2026-11-20",
+        provider: "pi",
+        model: "deepseek/deepseek-v4-pro",
+        records: 1,
+        costUsd: 0.25,
+      }),
+    ]);
+    expect(summary.sources).toContainEqual(
+      expect.objectContaining({ provider: "pi", status: "ok", sessions: 1, scannedFiles: 1 }),
+    );
   });
 
   it("keeps counting a transcript deleted after it was read, across restarts", async () => {

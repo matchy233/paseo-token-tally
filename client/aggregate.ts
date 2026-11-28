@@ -5,13 +5,27 @@ import type { CategoryCost, UsageBucket, UsageProvider, UsageSummary } from "../
 export type UsageMetric = "cost" | "tokens";
 
 /** Chart and list order when nothing else ranks them. */
-export const PROVIDER_ORDER: readonly UsageProvider[] = ["codex", "claude", "antigravity"];
+export const PROVIDER_ORDER: readonly UsageProvider[] = [
+  "codex",
+  "claude",
+  "grok",
+  "cursor",
+  "opencode",
+  "antigravity",
+  "pi",
+  "muse",
+];
 export const ALL_PROVIDERS: ReadonlySet<UsageProvider> = new Set(PROVIDER_ORDER);
 
 export const PROVIDER_LABELS: Record<UsageProvider, string> = {
   codex: "Codex",
   claude: "Claude Code",
+  grok: "Grok Build",
+  cursor: "Cursor",
+  opencode: "OpenCode",
   antigravity: "Antigravity",
+  pi: "Pi",
+  muse: "Muse Code",
 };
 
 /** Maps a Paseo provider ID (e.g. from listUsage) onto a known usage provider. */
@@ -20,6 +34,11 @@ export function knownProvider(providerId: string): UsageProvider | null {
   if (id.includes("claude") || id.includes("anthropic")) return "claude";
   if (id.includes("codex") || id.includes("openai")) return "codex";
   if (id.includes("antigravity") || id.includes("gemini")) return "antigravity";
+  if (id.includes("grok")) return "grok";
+  if (id.includes("cursor")) return "cursor";
+  if (id.includes("opencode")) return "opencode";
+  if (id.includes("muse")) return "muse";
+  if (id === "pi") return "pi";
   return null;
 }
 

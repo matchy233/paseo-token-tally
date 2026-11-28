@@ -8,7 +8,7 @@ import { ANTIGRAVITY_GLYPH_SVG, CLAUDE_GLYPH_SVG, OPENAI_GLYPH_SVG } from "./gly
 
 export { knownProvider, PROVIDER_LABELS } from "./aggregate.js";
 
-const GLYPHS: Record<UsageProvider, string> = {
+const GLYPHS: Partial<Record<UsageProvider, string>> = {
   claude: CLAUDE_GLYPH_SVG,
   codex: OPENAI_GLYPH_SVG,
   antigravity: ANTIGRAVITY_GLYPH_SVG,
@@ -16,7 +16,16 @@ const GLYPHS: Record<UsageProvider, string> = {
 
 /** Codex draws in the theme's ink so it reads in light and dark themes. */
 export function providerColors(theme: PluginTheme): Record<UsageProvider, string> {
-  return { codex: theme.colors.foreground, claude: "#d97757", antigravity: "#8c7bd1" };
+  return {
+    codex: theme.colors.foreground,
+    claude: "#d97757",
+    grok: theme.colors.foregroundMuted,
+    cursor: "#8b8b8b",
+    opencode: "#5b9bbd",
+    antigravity: "#8c7bd1",
+    pi: "#4d9f8a",
+    muse: "#0866ff",
+  };
 }
 
 export function ProviderMark({
@@ -28,12 +37,13 @@ export function ProviderMark({
   readonly size: number;
   readonly theme: PluginTheme;
 }) {
-  if (provider === null) {
+  const glyph = provider === null ? undefined : GLYPHS[provider];
+  if (glyph === undefined) {
     return <Icon name="Bot" size={size} color={theme.colors.foregroundMuted} />;
   }
   return (
     <View style={{ width: size, height: size }}>
-      <Icon icon={{ svg: GLYPHS[provider] }} size={size} color={theme.colors.foreground} />
+      <Icon icon={{ svg: glyph }} size={size} color={theme.colors.foreground} />
     </View>
   );
 }

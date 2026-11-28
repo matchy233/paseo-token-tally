@@ -204,7 +204,13 @@ describe("knownProvider", () => {
     expect(knownProvider("openai")).toBe("codex");
     expect(knownProvider("antigravity")).toBe("antigravity");
     expect(knownProvider("gemini")).toBe("antigravity");
-    expect(knownProvider("cursor")).toBeNull();
+    expect(knownProvider("cursor")).toBe("cursor");
+    expect(knownProvider("opencode-go")).toBe("opencode");
+    expect(knownProvider("grok")).toBe("grok");
+    expect(knownProvider("muse")).toBe("muse");
+    expect(knownProvider("pi")).toBe("pi");
+    expect(knownProvider("copilot")).toBeNull();
+    expect(knownProvider("openrouter-host")).toBeNull();
   });
 });
 

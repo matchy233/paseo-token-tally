@@ -2,7 +2,16 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
 /** Agent CLIs whose local transcripts the daemon scans. */
-export const UsageProvider = z.enum(["claude", "codex", "antigravity"]);
+export const UsageProvider = z.enum([
+  "codex",
+  "claude",
+  "grok",
+  "cursor",
+  "opencode",
+  "antigravity",
+  "pi",
+  "muse",
+]);
 export type UsageProvider = z.infer<typeof UsageProvider>;
 
 export const UsageResolution = z.enum(["day", "hour"]);

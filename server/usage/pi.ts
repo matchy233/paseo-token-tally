@@ -1,0 +1,122 @@
+// Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
+// Source: packages/provider-pi/src/server/usage.ts
+import * as NodePath from "node:path";
+
+import {
+  asObject,
+  parseTimestampMs,
+  tokenCount,
+  totalTokens,
+  type TranscriptFormat,
+  type UsageRecord,
+} from "./records.js";
+
+interface PiState {
+  sessionId: string;
+}
+
+const isPiState = (value: unknown): value is PiState =>
+  typeof asObject(value)?.["sessionId"] === "string";
+
+const text = (value: unknown): string | null =>
+  typeof value === "string" && value.length > 0 ? value : null;
+
+/** The object that carries `usage` and, for model turns, the provider and model. */
+function usageSource(
+  entry: Record<string, unknown>,
+): { source: Record<string, unknown>; auxiliary: boolean } | null {
+  const type = entry["type"];
+  if (type === "compaction" || type === "branch_summary") return { source: entry, auxiliary: true };
+  if (type === "usage") return { source: entry, auxiliary: false };
+  if (type !== "message") return null;
+  const message = asObject(entry["message"]);
+  if (message?.["role"] === "toolResult") return { source: message, auxiliary: true };
+  return message?.["role"] === "assistant" ? { source: message, auxiliary: false } : null;
+}
+
+function parsePiRecord(parsed: unknown, state: PiState): readonly UsageRecord[] {
+  const entry = asObject(parsed);
+  if (entry === null) return [];
+  if (entry["type"] === "session") {
+    const id = text(entry["id"]);
+    if (id !== null) state.sessionId = id;
+    return [];
+  }
+  const id = text(entry["id"]);
+  const timestamp = text(entry["timestamp"]);
+  const found = usageSource(entry);
+  const timestampMs = parseTimestampMs(timestamp);
+  const usage = asObject(found?.source["usage"]);
+  if (id === null || timestamp === null || found === null || usage === null) return [];
+  if (timestampMs === null) return [];
+
+  // Auxiliary tool/summary records lack model attribution; match Pi's breakdown.
+  const provider = found.auxiliary ? null : text(found.source["provider"]);
+  const rateModel = found.auxiliary
+    ? null
+    : (text(found.source["responseModel"]) ?? text(found.source["model"]));
+  if (!found.auxiliary && (provider === null || rateModel === null)) return [];
+  const model = found.auxiliary ? "Tools/summaries" : `${provider}/${rateModel}`;
+
+  const outputTokens = tokenCount(usage["output"]);
+  const totals = {
+    // Pi's input/cache counters are already disjoint.
+    uncachedInputTokens: tokenCount(usage["input"]),
+    cachedInputTokens: tokenCount(usage["cacheRead"]),
+    cacheCreationTokens: tokenCount(usage["cacheWrite"]),
+    outputTokens,
+    reasoningTokens: Math.min(outputTokens, tokenCount(usage["reasoning"])),
+  };
+  const cost = asObject(usage["cost"])?.["total"];
+  // Omitted Pi rates default to zero; use shared estimates without positive transcript cost.
+  const reportedCostUsd =
+    typeof cost === "number" && Number.isFinite(cost) && cost > 0 ? cost : null;
+  if (totalTokens(totals) === 0 && reportedCostUsd === null) return [];
+  return [
+    {
+      provider: "pi",
+      timestampMs,
+      model,
+      ...(rateModel === null ? {} : { rateModel }),
+      sessionId: state.sessionId,
+      totals,
+      reportedCostUsd,
+      speed: "standard",
+      // Forks preserve IDs/timestamps; short random IDs need timestamp/model to avoid cross-session collisions.
+      dedupeKey: JSON.stringify(["pi", id, timestamp, model]),
+    },
+  ];
+}
+
+export const piUsageFormat: TranscriptFormat<PiState> = {
+  provider: "pi",
+  usageMarkers: ['"usage"', '"session"'],
+  parseLine: (line, state) => {
+    try {
+      return parsePiRecord(JSON.parse(line), state);
+    } catch {
+      return [];
+    }
+  },
+  state: { initial: () => ({ sessionId: "" }), isValid: isPiState },
+};
+
+/** Parses one file's lines the way a scan does, with one state for the file. */
+export function parsePiLines(lines: readonly string[]): readonly UsageRecord[] {
+  const state: PiState = { sessionId: "" };
+  return lines.flatMap((line) => piUsageFormat.parseLine(line, state));
+}
+
+/** Where Pi stores session JSONL files, matching Pi's own lookup. */
+export function piDirectories(environment: NodeJS.ProcessEnv, home: string): string[] {
+  const expand = (value: string) =>
+    value === "~" || value.startsWith("~/") || value.startsWith("~\\")
+      ? NodePath.join(home, value.slice(1))
+      : value;
+  const sessionDir = environment["PI_CODING_AGENT_SESSION_DIR"]?.trim();
+  if (sessionDir) return [NodePath.resolve(expand(sessionDir))];
+  const agentDir = environment["PI_CODING_AGENT_DIR"]?.trim();
+  return [
+    NodePath.resolve(agentDir ? expand(agentDir) : NodePath.join(home, ".pi", "agent"), "sessions"),
+  ];
+}

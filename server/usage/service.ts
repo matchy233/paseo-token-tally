@@ -17,6 +17,7 @@ import {
   SCAN_CACHE_FILE_NAME,
   type ScanCache,
 } from "./scanCache.js";
+import { piUsageFormat } from "./pi.js";
 import { scanAntigravity, transcriptSources } from "./sources.js";
 import { countUsage, providerSource, windowDirs } from "./tally.js";
 import { scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
@@ -26,10 +27,12 @@ const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
 // T3's default usage history retention: saved parses of older transcripts are dropped.
 const RETENTION_MS = 92 * 24 * 60 * 60 * 1000;
 
-const PROVIDERS: readonly UsageProvider[] = ["claude", "codex", "antigravity"];
+// Providers join this list as their readers land.
+const PROVIDERS: readonly UsageProvider[] = ["claude", "codex", "antigravity", "pi"];
 const TRANSCRIPT_FORMATS = [
   claudeUsageFormat,
   codexUsageFormat,
+  piUsageFormat,
 ] as readonly TranscriptFormat<unknown>[];
 const FORMATS = new Map(TRANSCRIPT_FORMATS.map((format) => [format.provider, format]));
 const SHARED_SESSION_PROVIDERS = new Set(
