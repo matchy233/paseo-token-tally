@@ -99,12 +99,12 @@ export function hostStatusText(host: HostUsage, timeZone: string): string | null
   return STATE_TEXT[host.state];
 }
 
-/** The line under the header; `hosts` are the selected machines in display order. */
+/** The lines under the header; `hosts` are the selected machines in display order. */
 export function machineNotice(
   hosts: readonly HostUsage[],
   merged: MergedUsage,
   timeZone: string,
-): string | null {
+): readonly string[] | null {
   if (hosts.length < 2) return null;
   const labels = new Map(hosts.map((host) => [host.serverId, host.label]));
   const parts = [`${merged.counted.length} of ${hosts.length} machines counted`];
@@ -117,7 +117,7 @@ export function machineNotice(
       `${PROVIDER_LABELS[provider]} on ${labels.get(serverId)} skipped, same files as ${labels.get(duplicateOf)}`,
     );
   }
-  return parts.join(" · ");
+  return parts;
 }
 
 export interface MachineQuery<Answer extends { readonly summary: UsageSummary }> {

@@ -206,8 +206,8 @@ function ScreenBody({
   readonly tab: UsageTab;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly data: UsageData;
-  /** Which machines the figures cover, or which host the limits come from. */
-  readonly caption: string | null;
+  /** Which machines the figures cover, or which host the limits come from, one fact per line. */
+  readonly caption: readonly string[] | null;
 }) {
   const content = (
     <ScreenContent theme={theme} compact={compact} tab={tab} visible={visible} data={data} />
@@ -215,9 +215,13 @@ function ScreenBody({
   if (!caption) return content;
   return (
     <View style={{ gap: 16 }}>
-      <Text accessibilityLiveRegion="polite" style={textStyles(theme).label}>
-        {caption}
-      </Text>
+      <View accessibilityLiveRegion="polite" style={{ gap: 2 }}>
+        {caption.map((line, index) => (
+          <Text key={`${index}:${line}`} style={textStyles(theme).label}>
+            {line}
+          </Text>
+        ))}
+      </View>
       {content}
     </View>
   );
@@ -370,7 +374,7 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
     ) : null;
   const caption = onLimits
     ? hosts.length > 1
-      ? `Limits from ${host.label}`
+      ? [`Limits from ${host.label}`]
       : null
     : machineNotice(
         hosts.filter((entry) => !hidden.has(entry.serverId)),

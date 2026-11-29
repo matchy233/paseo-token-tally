@@ -136,7 +136,7 @@ describe("machineNotice", () => {
     expect(notice([host("a", "Desk")], ["a"])).toBeNull();
   });
 
-  it("counts the machines and names why the others are missing", () => {
+  it("counts the machines and gives each missing one its own line", () => {
     expect(
       notice(
         [
@@ -149,9 +149,14 @@ describe("machineNotice", () => {
         ],
         ["a"],
       ),
-    ).toBe(
-      "1 of 6 machines counted · Laptop offline · Pi has no Cost & usage plugin · Old needs a plugin update · Box failed: disk full · Slow loading",
-    );
+    ).toEqual([
+      "1 of 6 machines counted",
+      "Laptop offline",
+      "Pi has no Cost & usage plugin",
+      "Old needs a plugin update",
+      "Box failed: disk full",
+      "Slow loading",
+    ]);
   });
 
   it("marks stale machines with their read time and names skipped duplicates", () => {
@@ -165,9 +170,11 @@ describe("machineNotice", () => {
         },
         "UTC",
       ),
-    ).toBe(
-      "2 of 2 machines counted · WSL offline, from 5:00 PM · Claude Code on WSL skipped, same files as Desk",
-    );
+    ).toEqual([
+      "2 of 2 machines counted",
+      "WSL offline, from 5:00 PM",
+      "Claude Code on WSL skipped, same files as Desk",
+    ]);
   });
 });
 
