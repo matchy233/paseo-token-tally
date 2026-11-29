@@ -18,7 +18,7 @@ const CARD_LAYOUT = defineSettings({
   schema: z.object({ cardOrder: z.array(z.string()).default([]) }),
 });
 
-/** The grip hangs in the page's left padding, so revealing it moves nothing. */
+/** The grip fills the card's left padding, so revealing it moves nothing. */
 const GRIP_SLOT = 16;
 
 const NO_ORDER: readonly string[] = [];
@@ -41,7 +41,10 @@ interface CardsProps<Card extends { readonly key: string }> {
   readonly gap: number;
   /** Names the card for its drag handle. */
   readonly label: (card: Card) => string;
-  /** Draws the card with `handle` in its header; `handle` is null where cards cannot move. */
+  /**
+   * Draws the card with `handle` in its header, a row that reaches 16px into the card's left
+   * padding; `handle` is null where cards cannot move.
+   */
   readonly renderCard: (card: Card, handle: ReactNode) => ReactElement;
 }
 
@@ -141,7 +144,7 @@ function MovableCard(props: {
           testID="usage-limit-card-drag-handle"
           style={{
             position: "absolute",
-            left: -GRIP_SLOT,
+            left: 0,
             width: GRIP_SLOT,
             top: 0,
             bottom: 0,

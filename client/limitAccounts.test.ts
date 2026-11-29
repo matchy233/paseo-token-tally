@@ -195,17 +195,32 @@ describe("limitAccounts", () => {
     ]);
   });
 
-  it("reports unreadable or empty providers as notices instead of accounts", () => {
-    const { accounts, notices } = limitAccounts([
+  it("reports unreadable or empty providers as problems instead of accounts", () => {
+    const { accounts, problems } = limitAccounts([
       usage({ status: "error", error: "Login rejected" }),
       usage({ status: "unavailable", displayName: "Codex", providerId: "codex" }),
       usage({ displayName: "Cursor", providerId: "cursor" }),
     ]);
     expect(accounts).toEqual([]);
-    expect(notices).toEqual([
-      "Claude (me@example.com): Login rejected",
-      "Codex: Could not read limits.",
-      "Cursor: No limits reported.",
+    expect(problems).toEqual([
+      {
+        driver: "claude",
+        displayName: "Claude (me@example.com)",
+        status: "error",
+        message: "Login rejected",
+      },
+      {
+        driver: "codex",
+        displayName: "Codex",
+        status: "unavailable",
+        message: "Could not read limits.",
+      },
+      {
+        driver: "cursor",
+        displayName: "Cursor",
+        status: "available",
+        message: "No limits reported.",
+      },
     ]);
   });
 
@@ -217,11 +232,18 @@ describe("limitAccounts", () => {
     const read = limitAccounts([
       usage({ providerId: "pi", displayName: "Pi (DeepSeek)", details }),
     ]);
-    expect(read.notices).toEqual([]);
+    expect(read.problems).toEqual([]);
     expect(read.accounts).toEqual([]);
     expect(read.balances).toEqual([
       { key: "pi:0", driver: "pi", providerLabel: "Pi", displayName: "Pi (DeepSeek)", details },
     ]);
+  });
+
+  it("lists a login reporting a single balance figure as a balance", () => {
+    const details = [{ id: "balance:USD", label: "Balance", value: "$4.20" }];
+    const read = limitAccounts([usage({ providerId: "pi", displayName: "Pi (Kimi)", details })]);
+    expect(read.problems).toEqual([]);
+    expect(read.balances.map((balance) => balance.details)).toEqual([details]);
   });
 
   it("dates a report without a fetch time at the epoch", () => {

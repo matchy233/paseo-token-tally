@@ -130,20 +130,46 @@ export interface LimitBalance {
   readonly details: NonNullable<ProviderUsage["details"]>;
 }
 
-function readNotice(usage: ProviderUsage, windows: readonly LimitWindow[]): string | null {
-  if (usage.status !== "available")
-    return `${usage.displayName}: ${usage.error ?? "Could not read limits."}`;
-  return windows.length === 0 ? `${usage.displayName}: No limits reported.` : null;
+/** A login whose limits could not be read, or that reports none. */
+export interface LimitProblem {
+  readonly driver: string;
+  readonly displayName: string;
+  readonly status: ProviderUsage["status"];
+  readonly message: string;
+}
+
+function readProblem(usage: ProviderUsage, windows: readonly LimitWindow[]): string | null {
+  if (usage.status !== "available") return usage.error ?? "Could not read limits.";
+  return windows.length === 0 ? "No limits reported." : null;
+}
+
+function limitAccount(
+  usage: ProviderUsage,
+  key: string,
+  windows: readonly LimitWindow[],
+): LimitAccount {
+  return {
+    key,
+    driver: usage.providerId,
+    providerLabel: providerLabelOf(usage.displayName),
+    displayName: usage.displayName,
+    email: accountEmail(usage.displayName),
+    plan: planOf(usage.providerId, usage.planLabel),
+    planLabel: usage.planLabel?.trim() || undefined,
+    source: usage.sourceLabel?.trim() || undefined,
+    checkedAt: usage.fetchedAt ?? new Date(0).toISOString(),
+    windows,
+  };
 }
 
 export function limitAccounts(providers: readonly ProviderUsage[]): {
   readonly accounts: LimitAccount[];
   readonly balances: LimitBalance[];
-  readonly notices: string[];
+  readonly problems: LimitProblem[];
 } {
   const accounts: LimitAccount[] = [];
   const balances: LimitBalance[] = [];
-  const notices: string[] = [];
+  const problems: LimitProblem[] = [];
   providers.forEach((usage, index) => {
     const driver = usage.providerId;
     const windows = usage.windows.flatMap((window) => limitWindow(driver, window) ?? []);
@@ -158,24 +184,13 @@ export function limitAccounts(providers: readonly ProviderUsage[]): {
       });
       return;
     }
-    const notice = readNotice(usage, windows);
-    if (notice) {
-      notices.push(notice);
+    const message = readProblem(usage, windows);
+    if (message) {
+      problems.push({ driver, displayName: usage.displayName, status: usage.status, message });
       return;
     }
-    accounts.push({
-      key: `${driver}:${index}`,
-      driver,
-      providerLabel: providerLabelOf(usage.displayName),
-      displayName: usage.displayName,
-      email: accountEmail(usage.displayName),
-      plan: planOf(driver, usage.planLabel),
-      planLabel: usage.planLabel?.trim() || undefined,
-      source: usage.sourceLabel?.trim() || undefined,
-      checkedAt: usage.fetchedAt ?? new Date(0).toISOString(),
-      windows,
-    });
+    accounts.push(limitAccount(usage, `${driver}:${index}`, windows));
   });
   accounts.sort((left, right) => providerRank(left.driver) - providerRank(right.driver));
-  return { accounts, balances, notices };
+  return { accounts, balances, problems };
 }

@@ -161,11 +161,17 @@ describe("limitsModel", () => {
     expect(model.notices).toEqual(["Codex: Codex exited before it answered."]);
   });
 
-  it("is empty only without pools and notices", () => {
+  it("is empty only without pools, balances, problems and notices", () => {
     expect(limitsModel([], new Set(), now)).toMatchObject({ empty: true });
     expect(limitsModel([{ ...entry("x", "X"), windows: [] }], new Set(), now)).toMatchObject({
       empty: false,
-      notices: ["X: No limits reported."],
+      problems: [
+        { driver: "x", displayName: "X", status: "available", message: "No limits reported." },
+      ],
+      notices: [],
     });
+    expect(
+      limitsModel([], new Set(), now, { accounts: [], errors: ["Codex: timed out"] }),
+    ).toMatchObject({ empty: false });
   });
 });

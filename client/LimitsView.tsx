@@ -6,7 +6,7 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Text, View, type LayoutChangeEvent } from "react-native";
 import type { UsageProvider } from "../shared/usage.js";
 import { ArrangedCards } from "./ArrangedCards.js";
-import type { LimitBalance, ProviderUsage } from "./limitAccounts.js";
+import type { LimitBalance, LimitProblem, ProviderUsage } from "./limitAccounts.js";
 import {
   cardLayout,
   creditCount,
@@ -581,16 +581,15 @@ function PoolWindowCard(props: {
   const layout = cardLayout(compact);
   return (
     <View
-      style={{
-        flexDirection: layout.flexDirection,
-        alignItems: layout.alignItems,
-        columnGap: 24,
-        rowGap: 12,
-        padding: 16,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-      }}
+      style={[
+        innerCard(theme),
+        {
+          flexDirection: layout.flexDirection,
+          alignItems: layout.alignItems,
+          columnGap: 24,
+          rowGap: 12,
+        },
+      ]}
     >
       <View style={{ width: layout.figuresWidth, gap: 4 }}>
         <Text
@@ -629,22 +628,96 @@ function PoolWindowCard(props: {
   );
 }
 
-/** The provider's mark and name above its cards, with the drag handle hanging to the left. */
+const CARD_PADDING = 16;
+
+/** A rounded, bordered box with the given background. */
+function box(theme: PluginTheme, background: string, radius: number) {
+  return {
+    borderRadius: radius,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: background,
+  } as const;
+}
+
+/** What a card's drag moves: Paseo's Usage card surface, which follows the theme. */
+function CardFrame({
+  theme,
+  children,
+}: {
+  readonly theme: PluginTheme;
+  readonly children: ReactNode;
+}) {
+  return (
+    <View style={[box(theme, theme.colors.surface1, 12), { padding: CARD_PADDING, gap: 12 }]}>
+      {children}
+    </View>
+  );
+}
+
+/** A T3 card inside the frame: one limit window, a login's balances, or a read problem. */
+function innerCard(theme: PluginTheme) {
+  return { ...box(theme, theme.colors.surface0, 8), padding: 16 } as const;
+}
+
+const STATUS_LABEL: Partial<Record<LimitProblem["status"], string>> = {
+  error: "Error",
+  unavailable: "Unavailable",
+};
+
+/** The status dot and word Paseo's Usage card shows on a report it could not read. */
+function ReadStatus(props: {
+  readonly theme: PluginTheme;
+  readonly status: LimitProblem["status"];
+}) {
+  const { theme, status } = props;
+  const label = STATUS_LABEL[status];
+  if (!label) return null;
+  const dot = status === "error" ? theme.colors.statusDanger : theme.colors.foregroundMuted;
+  return (
+    <View style={{ marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+/**
+ * The provider's mark and name at the top of its card. The row reaches into the card's left
+ * padding, where the drag handle sits: Android delivers no touches where a child overflows its
+ * parent.
+ */
 function CardHeader(props: {
   readonly theme: PluginTheme;
   readonly driver: string;
   readonly handle: ReactNode;
+  readonly status?: LimitProblem["status"];
   readonly children: ReactNode;
 }) {
-  const { theme, driver, handle, children } = props;
+  const { theme, driver, handle, status, children } = props;
   return (
-    <View accessibilityRole="header" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View
+      accessibilityRole="header"
+      style={{
+        position: "relative",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        marginLeft: -CARD_PADDING,
+        paddingLeft: CARD_PADDING,
+        marginVertical: -8,
+        paddingVertical: 8,
+      }}
+    >
       {handle}
       <View style={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
         <ProviderMark provider={knownProvider(driver)} size={16} theme={theme} />
       </View>
       <Text
         style={{
+          flexShrink: 1,
           color: theme.colors.foreground,
           fontSize: 14,
           lineHeight: 20,
@@ -653,6 +726,40 @@ function CardHeader(props: {
       >
         {children}
       </Text>
+      {status ? <ReadStatus theme={theme} status={status} /> : null}
+    </View>
+  );
+}
+
+/** Paseo's warning alert: amber border, icon and text. */
+function WarningBox({
+  theme,
+  messages,
+}: {
+  readonly theme: PluginTheme;
+  readonly messages: readonly string[];
+}) {
+  const amber = theme.colors.statusWarning;
+  return (
+    <View
+      accessibilityRole="alert"
+      style={{
+        flexDirection: "row",
+        gap: 8,
+        padding: 12,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: amber,
+      }}
+    >
+      <Icon name="TriangleAlert" size={16} color={amber} />
+      <View style={{ flex: 1, gap: 2 }}>
+        {messages.map((message) => (
+          <Text key={message} style={{ color: amber, fontSize: 14, lineHeight: 20 }}>
+            <SensitiveText text={message} />
+          </Text>
+        ))}
+      </View>
     </View>
   );
 }
@@ -673,7 +780,7 @@ function PoolSection({
   const provider = knownProvider(pool.driver);
   const color = provider ? providerColors(theme)[provider] : theme.colors.foreground;
   return (
-    <View style={{ gap: 12 }}>
+    <CardFrame theme={theme}>
       <CardHeader theme={theme} driver={pool.driver} handle={handle}>
         {pool.label}
       </CardHeader>
@@ -687,7 +794,7 @@ function PoolSection({
           now={now}
         />
       ))}
-    </View>
+    </CardFrame>
   );
 }
 
@@ -701,21 +808,15 @@ function BalanceCard({
   readonly handle: ReactNode;
 }) {
   return (
-    <View style={{ gap: 12 }}>
+    <CardFrame theme={theme}>
       <CardHeader theme={theme} driver={balance.driver} handle={handle}>
         <SensitiveText text={balance.displayName} />
       </CardHeader>
       <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          columnGap: 32,
-          rowGap: 12,
-          padding: 16,
-          borderRadius: 8,
-          borderWidth: 1,
-          borderColor: theme.colors.border,
-        }}
+        style={[
+          innerCard(theme),
+          { flexDirection: "row", flexWrap: "wrap", columnGap: 32, rowGap: 12 },
+        ]}
       >
         {balance.details.map((detail) => (
           <View key={detail.id} style={{ gap: 4 }}>
@@ -737,59 +838,43 @@ function BalanceCard({
           </View>
         ))}
       </View>
-    </View>
+    </CardFrame>
   );
 }
 
-function LimitNotices({
+function ProblemCard({
   theme,
-  notices,
+  problem,
+  handle,
 }: {
   readonly theme: PluginTheme;
-  readonly notices: readonly string[];
+  readonly problem: LimitProblem;
+  readonly handle: ReactNode;
 }) {
-  if (notices.length === 0) return null;
   return (
-    <View
-      accessibilityRole="alert"
-      style={{
-        flexDirection: "row",
-        gap: 8,
-        padding: 12,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.statusWarning,
-      }}
-    >
-      <Icon name="TriangleAlert" size={16} color={theme.colors.statusWarning} />
-      <View style={{ flex: 1, gap: 2 }}>
-        {notices.map((notice) => (
-          <Text
-            key={notice}
-            style={{
-              color: theme.colors.foreground,
-              fontSize: 14,
-              lineHeight: 20,
-              fontWeight: "500",
-            }}
-          >
-            <SensitiveText text={notice} />
-          </Text>
-        ))}
-      </View>
-    </View>
+    <CardFrame theme={theme}>
+      <CardHeader theme={theme} driver={problem.driver} handle={handle} status={problem.status}>
+        <SensitiveText text={problem.displayName} />
+      </CardHeader>
+      <WarningBox theme={theme} messages={[problem.message]} />
+    </CardFrame>
   );
 }
 
-const SECTION_GAP = 32;
+const CARD_GAP = 16;
 
-/** One draggable card: a provider's pooled limits, or one login's balance. */
+/** One draggable card: a provider's pooled limits, one login's balance, or a login it could not read. */
 type LimitCard =
   | { readonly kind: "pool"; readonly key: string; readonly pool: LimitPool }
-  | { readonly kind: "balance"; readonly key: string; readonly balance: LimitBalance };
+  | { readonly kind: "balance"; readonly key: string; readonly balance: LimitBalance }
+  | { readonly kind: "problem"; readonly key: string; readonly problem: LimitProblem };
 
 // Keys outlive a session in the saved order, so they name the provider or login, not a position.
-function limitCards(pools: readonly LimitPool[], balances: readonly LimitBalance[]): LimitCard[] {
+function limitCards(
+  pools: readonly LimitPool[],
+  balances: readonly LimitBalance[],
+  problems: readonly LimitProblem[],
+): LimitCard[] {
   return [
     ...pools.map((pool) => ({ kind: "pool" as const, key: `pool:${pool.driver}`, pool })),
     ...balances.map((balance) => ({
@@ -797,11 +882,18 @@ function limitCards(pools: readonly LimitPool[], balances: readonly LimitBalance
       key: `balance:${balance.displayName}`,
       balance,
     })),
+    ...problems.map((problem) => ({
+      kind: "problem" as const,
+      key: `problem:${problem.displayName}`,
+      problem,
+    })),
   ];
 }
 
-const cardLabel = (card: LimitCard) =>
-  card.kind === "pool" ? card.pool.label : card.balance.displayName;
+function cardLabel(card: LimitCard): string {
+  if (card.kind === "pool") return card.pool.label;
+  return card.kind === "balance" ? card.balance.displayName : card.problem.displayName;
+}
 
 export function LimitsView({
   theme,
@@ -820,23 +912,26 @@ export function LimitsView({
   readonly now: number;
   readonly onRedeemed: () => void;
 }) {
-  const { pools, balances, notices, empty } = useMemo(
+  const { pools, balances, problems, notices, empty } = useMemo(
     () => limitsModel(providers, visible, now, credits),
     [providers, visible, now, credits],
   );
-  const cards = useMemo(() => limitCards(pools, balances), [pools, balances]);
+  const cards = useMemo(() => limitCards(pools, balances, problems), [pools, balances, problems]);
   const renderCard = useCallback(
-    (card: LimitCard, handle: ReactNode) =>
-      card.kind === "pool" ? (
-        <PoolSection theme={theme} compact={compact} pool={card.pool} now={now} handle={handle} />
-      ) : (
-        <BalanceCard theme={theme} balance={card.balance} handle={handle} />
-      ),
+    (card: LimitCard, handle: ReactNode) => {
+      if (card.kind === "pool")
+        return (
+          <PoolSection theme={theme} compact={compact} pool={card.pool} now={now} handle={handle} />
+        );
+      if (card.kind === "balance")
+        return <BalanceCard theme={theme} balance={card.balance} handle={handle} />;
+      return <ProblemCard theme={theme} problem={card.problem} handle={handle} />;
+    },
     [theme, compact, now],
   );
   return (
     <SegmentPopoverRoot theme={theme} now={now} onRedeemed={onRedeemed}>
-      <View style={{ gap: SECTION_GAP }}>
+      <View style={{ gap: CARD_GAP }}>
         {empty ? (
           <Text style={textStyles(theme).muted}>No provider reports subscription limits.</Text>
         ) : null}
@@ -844,11 +939,11 @@ export function LimitsView({
           theme={theme}
           compact={compact}
           cards={cards}
-          gap={SECTION_GAP}
+          gap={CARD_GAP}
           label={cardLabel}
           renderCard={renderCard}
         />
-        <LimitNotices theme={theme} notices={notices} />
+        {notices.length > 0 ? <WarningBox theme={theme} messages={notices} /> : null}
       </View>
     </SegmentPopoverRoot>
   );
