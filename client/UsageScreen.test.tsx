@@ -2,6 +2,7 @@
 import type { PluginPaseoApi, PluginScreenProps } from "@getpaseo/plugin/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, UsageSummary } from "../shared/usage.js";
@@ -20,6 +21,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
     { serverId: "other", label: "Other host", status: "online" },
   ],
   usePaseo,
+  useSettings: () => ({ status: "ready", values: { cardOrder: [] }, revision: "missing" }),
   useRpc: ({ name }: { name: string }) => {
     if (name === getUsageSummary.name) return summarizeHere;
     if (name === listResetCredits.name) return listCredits;
@@ -30,8 +32,11 @@ vi.mock("@getpaseo/plugin/client", () => ({
 }));
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({
+  DraggableList: undefined,
+  DraggableListHandle: undefined,
   Icon: () => null,
   Modal: () => null,
+  ScrollView: ({ children }: { children: ReactNode }) => children,
   useToast: () => ({}),
 }));
 

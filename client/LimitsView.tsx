@@ -2,9 +2,10 @@
 // apps/web/src/components/usage/UsageLimitsPooled.tsx and UsageLimits.tsx (pooled limit cards).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Text, View, type LayoutChangeEvent } from "react-native";
 import type { UsageProvider } from "../shared/usage.js";
+import { ArrangedCards } from "./ArrangedCards.js";
 import type { LimitBalance, ProviderUsage } from "./limitAccounts.js";
 import {
   cardLayout,
@@ -628,39 +629,54 @@ function PoolWindowCard(props: {
   );
 }
 
+/** The provider's mark and name above its cards, with the drag handle hanging to the left. */
+function CardHeader(props: {
+  readonly theme: PluginTheme;
+  readonly driver: string;
+  readonly handle: ReactNode;
+  readonly children: ReactNode;
+}) {
+  const { theme, driver, handle, children } = props;
+  return (
+    <View accessibilityRole="header" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      {handle}
+      <View style={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
+        <ProviderMark provider={knownProvider(driver)} size={16} theme={theme} />
+      </View>
+      <Text
+        style={{
+          color: theme.colors.foreground,
+          fontSize: 14,
+          lineHeight: 20,
+          fontWeight: "500",
+        }}
+      >
+        {children}
+      </Text>
+    </View>
+  );
+}
+
 function PoolSection({
   theme,
   compact,
   pool,
   now,
+  handle,
 }: {
   theme: PluginTheme;
   compact: boolean;
   pool: LimitPool;
   now: number;
+  handle: ReactNode;
 }) {
   const provider = knownProvider(pool.driver);
   const color = provider ? providerColors(theme)[provider] : theme.colors.foreground;
   return (
     <View style={{ gap: 12 }}>
-      <View
-        accessibilityRole="header"
-        style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-      >
-        <View style={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
-          <ProviderMark provider={provider} size={16} theme={theme} />
-        </View>
-        <Text
-          style={{
-            color: theme.colors.foreground,
-            fontSize: 14,
-            lineHeight: 20,
-            fontWeight: "500",
-          }}
-        >
-          {pool.label}
-        </Text>
-      </View>
+      <CardHeader theme={theme} driver={pool.driver} handle={handle}>
+        {pool.label}
+      </CardHeader>
       {displayLimitWindows(pool).map((row) => (
         <PoolWindowCard
           key={`${row.kind}:${row.id}`}
@@ -678,31 +694,17 @@ function PoolSection({
 function BalanceCard({
   theme,
   balance,
+  handle,
 }: {
   readonly theme: PluginTheme;
   readonly balance: LimitBalance;
+  readonly handle: ReactNode;
 }) {
-  const provider = knownProvider(balance.driver);
   return (
     <View style={{ gap: 12 }}>
-      <View
-        accessibilityRole="header"
-        style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-      >
-        <View style={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
-          <ProviderMark provider={provider} size={16} theme={theme} />
-        </View>
-        <Text
-          style={{
-            color: theme.colors.foreground,
-            fontSize: 14,
-            lineHeight: 20,
-            fontWeight: "500",
-          }}
-        >
-          <SensitiveText text={balance.displayName} />
-        </Text>
-      </View>
+      <CardHeader theme={theme} driver={balance.driver} handle={handle}>
+        <SensitiveText text={balance.displayName} />
+      </CardHeader>
       <View
         style={{
           flexDirection: "row",
@@ -779,6 +781,28 @@ function LimitNotices({
   );
 }
 
+const SECTION_GAP = 32;
+
+/** One draggable card: a provider's pooled limits, or one login's balance. */
+type LimitCard =
+  | { readonly kind: "pool"; readonly key: string; readonly pool: LimitPool }
+  | { readonly kind: "balance"; readonly key: string; readonly balance: LimitBalance };
+
+// Keys outlive a session in the saved order, so they name the provider or login, not a position.
+function limitCards(pools: readonly LimitPool[], balances: readonly LimitBalance[]): LimitCard[] {
+  return [
+    ...pools.map((pool) => ({ kind: "pool" as const, key: `pool:${pool.driver}`, pool })),
+    ...balances.map((balance) => ({
+      kind: "balance" as const,
+      key: `balance:${balance.displayName}`,
+      balance,
+    })),
+  ];
+}
+
+const cardLabel = (card: LimitCard) =>
+  card.kind === "pool" ? card.pool.label : card.balance.displayName;
+
 export function LimitsView({
   theme,
   compact,
@@ -800,18 +824,30 @@ export function LimitsView({
     () => limitsModel(providers, visible, now, credits),
     [providers, visible, now, credits],
   );
+  const cards = useMemo(() => limitCards(pools, balances), [pools, balances]);
+  const renderCard = useCallback(
+    (card: LimitCard, handle: ReactNode) =>
+      card.kind === "pool" ? (
+        <PoolSection theme={theme} compact={compact} pool={card.pool} now={now} handle={handle} />
+      ) : (
+        <BalanceCard theme={theme} balance={card.balance} handle={handle} />
+      ),
+    [theme, compact, now],
+  );
   return (
     <SegmentPopoverRoot theme={theme} now={now} onRedeemed={onRedeemed}>
-      <View style={{ gap: 32 }}>
+      <View style={{ gap: SECTION_GAP }}>
         {empty ? (
           <Text style={textStyles(theme).muted}>No provider reports subscription limits.</Text>
         ) : null}
-        {pools.map((pool) => (
-          <PoolSection key={pool.driver} theme={theme} compact={compact} pool={pool} now={now} />
-        ))}
-        {balances.map((balance) => (
-          <BalanceCard key={balance.key} theme={theme} balance={balance} />
-        ))}
+        <ArrangedCards
+          theme={theme}
+          compact={compact}
+          cards={cards}
+          gap={SECTION_GAP}
+          label={cardLabel}
+          renderCard={renderCard}
+        />
         <LimitNotices theme={theme} notices={notices} />
       </View>
     </SegmentPopoverRoot>
