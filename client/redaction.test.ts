@@ -5,7 +5,7 @@ describe("redactedPlaceholder", () => {
   it.each([
     ["me@example.com", "bm@wgxgqxd.gm8"],
     ["first.last-x_y@mail.example.org", "3rh8c.pj3a-q_r@y87g.gmhp8qj.q6d"],
-    ["Work@Example.com", "ju32b@857kqu2.jgr"],
+    ["Work@Example.com", "yd92@5sfgpgn.xmc"],
     ["", ""],
   ])("hides %j as %j", (value, expected) => {
     expect(redactedPlaceholder(value)).toBe(expected);

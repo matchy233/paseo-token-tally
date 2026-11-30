@@ -180,14 +180,14 @@ describe("claudeDirectories", () => {
     const dirs = claudeDirectories({ CLAUDE_CONFIG_DIR: "/h/.claude.work" }, "/h", [
       ".claude",
       ".claude.work",
-      ".claude.work",
+      ".claude.team",
       ".claude.",
       ".codex",
     ]);
     expect(dirs.map((dir) => dir.replaceAll("\\", "/"))).toEqual([
       "/h/.claude.work/projects",
       "/h/.claude/projects",
-      "/h/.claude.work/projects",
+      "/h/.claude.team/projects",
     ]);
   });
 });
