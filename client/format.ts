@@ -63,3 +63,17 @@ export function formatHourShort(bucket: string): string {
   const suffix = hour < 12 ? "AM" : "PM";
   return `${hour % 12 === 0 ? 12 : hour % 12} ${suffix}`;
 }
+
+// A 24-hour window across spring-forward opens and closes on the same wall hour; date those two rows.
+export function breakdownHourLabel(bucket: string, hours: readonly string[]): string {
+  const first = hours[0];
+  const last = hours.at(-1);
+  const endsCollide =
+    first !== undefined &&
+    last !== undefined &&
+    first !== last &&
+    formatHourShort(first) === formatHourShort(last);
+  return endsCollide && (bucket === first || bucket === last)
+    ? `${formatDayShort(bucket.slice(0, 10))}, ${formatHourShort(bucket)}`
+    : formatHourShort(bucket);
+}

@@ -16,7 +16,13 @@ import {
   type UsageMetric,
   type UsageOverview as Overview,
 } from "./aggregate.js";
-import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js";
+import {
+  breakdownHourLabel,
+  formatCount,
+  formatPercent,
+  formatTokens,
+  formatUsd,
+} from "./format.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { formatMetric, formatPeriod, UsageChart } from "./UsageChart.js";
 import { HoverRow, Section, Segmented, TABULAR, textStyles } from "./ui.js";
@@ -351,6 +357,7 @@ function PeriodTable({
 }: Pick<OverviewProps, "theme" | "overview" | "resolution">) {
   const text = textStyles(theme);
   const rows = breakdownPeriods(overview.periods);
+  const windowPeriods = overview.periods.map((entry) => entry.period);
   const providers = overview.providers.map((entry) => entry.provider);
   const cell = (width: number, color = theme.colors.foregroundMuted): TextStyle => ({
     ...text.body,
@@ -403,7 +410,11 @@ function PeriodTable({
                 borderBottomColor: theme.colors.border,
               }}
             >
-              <Text style={[text.body, firstColumn]}>{formatPeriod(resolution, row.period)}</Text>
+              <Text style={[text.body, firstColumn]}>
+                {resolution === "hour"
+                  ? breakdownHourLabel(row.period, windowPeriods)
+                  : formatPeriod(resolution, row.period)}
+              </Text>
               {providers.map((provider) => (
                 <Text key={provider} style={cell(COLUMN.provider)}>
                   {formatUsd(row.byProvider[provider]?.costUsd ?? 0)}

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { usageWindow } from "./window.js";
 import {
   formatCount,
   formatDayShort,
+  breakdownHourLabel,
   formatHourShort,
   formatPercent,
   formatTokens,
@@ -55,6 +57,21 @@ describe("formatPercent", () => {
     expect(formatPercent(0.9996)).toBe(">99.9%");
     expect(formatPercent(0.999)).toBe("99.9%");
     expect(formatPercent(1)).toBe("100.0%");
+  });
+});
+
+describe("breakdownHourLabel", () => {
+  it("dates the repeated wall hour on either side of a spring-forward day", () => {
+    const hours = usageWindow("24h", new Date("2026-03-08T14:30:00Z"), "America/New_York").periods;
+    expect([hours[0], hours.at(-1)]).toEqual(["2026-03-07T10", "2026-03-08T10"]);
+    expect(breakdownHourLabel("2026-03-07T10", hours)).toBe("Mar 7, 10 AM");
+    expect(breakdownHourLabel("2026-03-08T10", hours)).toBe("Mar 8, 10 AM");
+    expect(breakdownHourLabel("2026-03-07T11", hours)).toBe("11 AM");
+  });
+
+  it("keeps hour-only labels when the window's ends differ", () => {
+    const hours = usageWindow("24h", new Date("2026-03-10T14:30:00Z"), "America/New_York").periods;
+    expect(hours.map((hour) => breakdownHourLabel(hour, hours))).toEqual(hours.map(formatHourShort));
   });
 });
 
