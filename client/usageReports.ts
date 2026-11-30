@@ -1,11 +1,11 @@
-import type { PluginPaseoApi } from "@getpaseo/plugin/client";
+import type {
+  UsageDetailReading,
+  UsageReport,
+  UsageReportEntry,
+  UsageWindowReading,
+} from "./forkSdk.js";
 
-/** A usage report as Paseo's own app reads it: one account of one source. */
-export type UsageReportEntry = Awaited<
-  ReturnType<PluginPaseoApi["usage"]["listReports"]>
->["reports"][number];
-type UsageReport = UsageReportEntry["report"];
-type Available = Extract<UsageReport, { status: "available" }>;
+export type { UsageReportEntry };
 
 /** What the limit cards read for one account. */
 export interface ProviderUsage {
@@ -16,9 +16,9 @@ export interface ProviderUsage {
   readonly planLabel: string | null;
   readonly sourceLabel: string | null;
   readonly fetchedAt: string | null;
-  readonly windows: Available["windows"];
+  readonly windows: readonly UsageWindowReading[];
   /** Figures a source reports as text, such as a prepaid balance. */
-  readonly details?: NonNullable<Available["details"]>;
+  readonly details?: readonly UsageDetailReading[];
   readonly error: string | null;
 }
 

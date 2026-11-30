@@ -1,7 +1,8 @@
-import { getPluginRpc, type PluginHostSummary, useHosts, useRpc } from "@getpaseo/plugin/client";
+import { type PluginHostSummary, useHosts, useRpc } from "@getpaseo/plugin/client";
 import { keepPreviousData, type UseQueryResult, useQueries } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { getUsageSummary, type UsageSummary } from "../shared/usage.js";
+import { getPluginRpc } from "./forkSdk.js";
 import { combineMachines, hostStateFromError, type MachineView } from "./machines.js";
 import { usageWindow, type UsageRange, type UsageWindow } from "./window.js";
 
@@ -20,6 +21,11 @@ interface HostAnswer {
 
 export interface MachineUsage extends MachineView<HostAnswer> {
   readonly refresh: () => void;
+}
+
+function askOtherHost(serverId: string, input: UsageWindow["input"]): Promise<UsageSummary> {
+  if (!getPluginRpc) throw new Error("This Paseo app cannot read other hosts.");
+  return getPluginRpc(serverId)(getUsageSummary, input);
 }
 
 function useMachineList(host: { id: string; label: string }): readonly PluginHostSummary[] {
@@ -85,7 +91,7 @@ export function useMachineUsage(
         const summary =
           machine.serverId === host.id
             ? await summarizeHere(request.input)
-            : await getPluginRpc(machine.serverId)(getUsageSummary, request.input);
+            : await askOtherHost(machine.serverId, request.input);
         return { request, summary };
       },
       placeholderData: keepPreviousData,

@@ -1,17 +1,18 @@
 /** @vitest-environment jsdom */
-import type { PluginPaseoApi, PluginScreenProps } from "@getpaseo/plugin/client";
+import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, UsageSummary } from "../shared/usage.js";
+import type { UsageReportsApi } from "./forkSdk.js";
 import { UsageScreen } from "./UsageScreen.js";
 
 const { summarizeHere, listCredits, usePaseo } = vi.hoisted(() => ({
   summarizeHere: vi.fn(),
   listCredits: vi.fn(),
-  usePaseo: vi.fn<() => Partial<Pick<PluginPaseoApi, "usage">>>(),
+  usePaseo: vi.fn<() => { usage?: UsageReportsApi }>(),
 }));
 
 vi.mock("@getpaseo/plugin/client", () => ({
@@ -40,7 +41,7 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   useToast: () => ({}),
 }));
 
-function renderUsage(usage?: PluginPaseoApi["usage"]) {
+function renderUsage(usage?: UsageReportsApi) {
   const props: PluginScreenProps = {
     host: { id: "selected", label: "Selected host" },
     layout: { compact: true, platform: "ios" },
@@ -110,7 +111,7 @@ it("shows an unavailable message on Limits when the app has no usage API", () =>
 });
 
 it("loads and refreshes Limits when the app supplies the usage API", async () => {
-  const listReports = vi.fn<PluginPaseoApi["usage"]["listReports"]>();
+  const listReports = vi.fn<UsageReportsApi["listReports"]>();
   listReports.mockResolvedValue({ requestId: "limits", reports: [] });
   renderUsage({ listReports });
 

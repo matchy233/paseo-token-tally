@@ -1,12 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/web/src/components/usage/UsagePage.tsx (header, filters and page layout).
 import type { PluginTheme } from "@getpaseo/plugin";
-import {
-  type PluginPaseoApi,
-  type PluginScreenProps,
-  usePaseo,
-  useRpc,
-} from "@getpaseo/plugin/client";
+import { type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
@@ -21,6 +16,7 @@ import {
   summarizeUsage,
   usageNotices,
 } from "./aggregate.js";
+import { type UsageReportsApi, usageReportsApi } from "./forkSdk.js";
 import { LimitsView } from "./LimitsView.js";
 import { MachineFilter } from "./MachineFilter.js";
 import { machineNotice } from "./machines.js";
@@ -124,14 +120,14 @@ function useUsageData(
   timeZone: string,
   hidden: ReadonlySet<string>,
 ) {
-  const { usage: reportsApi }: Partial<Pick<PluginPaseoApi, "usage">> = usePaseo();
+  const reportsApi = usageReportsApi(usePaseo());
   const onLimits = tab === "limits";
   const queryClient = useQueryClient();
   const usage = useMachineUsage(host, range, timeZone, tab !== "limits", hidden);
   // Read the reports Paseo has already captured, as its own app does: from the host's cache, and
   // each report as it arrives, so a slow provider does not hold up the others' cards.
   const limitsKey = ["usage-reports"] as const;
-  const fetchLimits = async (api: PluginPaseoApi["usage"], forceRefresh: boolean) => {
+  const fetchLimits = async (api: UsageReportsApi, forceRefresh: boolean) => {
     const seen = new Map<string, UsageReportEntry>();
     const publish = () =>
       queryClient.setQueryData(limitsKey, { reports: [...seen.values()], now: Date.now() });
@@ -149,7 +145,7 @@ function useUsageData(
     enabled: onLimits,
   });
   const refreshLimits = useMutation({
-    mutationFn: (api: PluginPaseoApi["usage"]) => fetchLimits(api, true),
+    mutationFn: (api: UsageReportsApi) => fetchLimits(api, true),
     onSuccess: (data) => queryClient.setQueryData(limitsKey, data),
   });
   const limitProviders = useMemo(

@@ -1,15 +1,16 @@
 import { defineSettings, type PluginTheme } from "@getpaseo/plugin";
 import { useSettings } from "@getpaseo/plugin/client";
-import * as ui from "@getpaseo/plugin/client/ui";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { z } from "zod";
 import { arrangeCards, dropCard } from "./cardOrder.js";
-
-// FORK(plugin-draggable-list): the official app's UI kit has no reorderable list.
-const kit: Partial<Pick<typeof ui, "DraggableList" | "DraggableListHandle">> = ui;
-type Handle = typeof ui.DraggableListHandle;
+import {
+  DraggableList,
+  DraggableListHandle,
+  type DraggableListComponent,
+  type DraggableListHandleComponent as Handle,
+} from "./forkSdk.js";
 
 const CARD_LAYOUT = defineSettings({
   id: "limits-layout",
@@ -53,7 +54,6 @@ export function ArrangedCards<Card extends { readonly key: string }>(props: Card
   const { cards, gap, renderCard } = props;
   const { order, save } = useCardOrder();
   const arranged = useMemo(() => arrangeCards(cards, order), [cards, order]);
-  const { DraggableList, DraggableListHandle } = kit;
   if (!DraggableList || !DraggableListHandle) {
     return (
       <View style={{ gap }}>
@@ -78,7 +78,7 @@ export function ArrangedCards<Card extends { readonly key: string }>(props: Card
 
 function DraggableCards<Card extends { readonly key: string }>(
   props: CardsProps<Card> & {
-    readonly List: typeof ui.DraggableList;
+    readonly List: DraggableListComponent;
     readonly Handle: Handle;
     readonly onDrop: (next: Card[], moved: string) => void;
   },
