@@ -28,4 +28,4 @@ SOFTWARE.
 
 ## Paseo
 
-The Pi mark in `client/glyphs.ts` is copied from Paseo (https://github.com/getpaseo/paseo), `packages/app/src/components/icons/pi-icon.tsx`. Paseo is Copyright (c) 2025-present Mohamed Boudra and distributed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+These marks in `client/glyphs.ts` are copied from Paseo (https://github.com/getpaseo/paseo): Pi from `packages/app/src/components/icons/pi-icon.tsx`; Grok, Cursor and OpenCode from `packages/app/src/assets/acp-provider-icons.ts`; Muse Code from `plugins/muse-provider/icon.svg`. Paseo is Copyright (c) 2025-present Mohamed Boudra and distributed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
