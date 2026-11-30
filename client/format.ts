@@ -39,6 +39,11 @@ export function formatTokens(value: number): string {
   return `${trim(scaled)}${TOKEN_SUFFIXES[unit]}`;
 }
 
+/** "1 token", "2 tokens": a count that rounds to one reads singular. */
+export function formatTokenCount(value: number): string {
+  return `${formatTokens(value)} ${Math.round(value) === 1 ? "token" : "tokens"}`;
+}
+
 export function formatPercent(share: number, digits = 1): string {
   const percent = share * 100;
   const smallest = 10 ** -digits;

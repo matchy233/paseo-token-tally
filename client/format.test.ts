@@ -6,6 +6,7 @@ import {
   breakdownHourLabel,
   formatHourShort,
   formatPercent,
+  formatTokenCount,
   formatTokens,
   formatUsd,
 } from "./format.js";
@@ -72,6 +73,16 @@ describe("breakdownHourLabel", () => {
   it("keeps hour-only labels when the window's ends differ", () => {
     const hours = usageWindow("24h", new Date("2026-03-10T14:30:00Z"), "America/New_York").periods;
     expect(hours.map((hour) => breakdownHourLabel(hour, hours))).toEqual(hours.map(formatHourShort));
+  });
+});
+
+describe("formatTokenCount", () => {
+  it("says one token, not 1 tokens", () => {
+    expect(formatTokenCount(1)).toBe("1 token");
+    expect(formatTokenCount(0.6)).toBe("1 token");
+    expect(formatTokenCount(0)).toBe("0 tokens");
+    expect(formatTokenCount(2)).toBe("2 tokens");
+    expect(formatTokenCount(1_500_000)).toBe("1.50M tokens");
   });
 });
 

@@ -20,6 +20,7 @@ import {
   breakdownHourLabel,
   formatCount,
   formatPercent,
+  formatTokenCount,
   formatTokens,
   formatUsd,
 } from "./format.js";
@@ -136,7 +137,7 @@ function ProviderRows({
           </View>
           <Text style={text.label}>
             {metric === "cost"
-              ? `${formatPercent(entry.costShare)} of cost · ${formatTokens(entry.totalTokens)} tokens`
+              ? `${formatPercent(entry.costShare)} of cost · ${formatTokenCount(entry.totalTokens)}`
               : `${formatPercent(entry.tokenShare)} of tokens · ${formatUsd(entry.costUsd)}`}
           </Text>
         </View>
