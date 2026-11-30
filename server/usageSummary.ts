@@ -4,10 +4,10 @@ import * as NodePath from "node:path";
 import { fetchJson } from "./usage/rates.js";
 import { createUsageService, type UsageService } from "./usage/service.js";
 
-/** Paseo gives plugins no data directory, so use `$PASEO_HOME/plugin-data/cost-usage`. */
+/** Paseo gives plugins no data directory, so use `$PASEO_HOME/plugin-data/token-tally`. */
 export function pluginDataDir(environment: NodeJS.ProcessEnv, home: string): string {
   const paseoHome = environment["PASEO_HOME"]?.trim() || NodePath.join(home, ".paseo");
-  return NodePath.join(paseoHome, "plugin-data", "cost-usage");
+  return NodePath.join(paseoHome, "plugin-data", "token-tally");
 }
 
 export function createDaemonUsageService(): UsageService {

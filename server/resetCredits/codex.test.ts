@@ -136,7 +136,7 @@ describe("connectCodexRpc", () => {
       "a",
       "b",
     ]);
-    expect(server.sent[0]?.params).toMatchObject({ clientInfo: { name: "cost_usage_plugin" } });
+    expect(server.sent[0]?.params).toMatchObject({ clientInfo: { name: "token_tally_plugin" } });
     expect(server.sent[1]).not.toHaveProperty("id");
   });
 

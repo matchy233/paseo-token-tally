@@ -133,7 +133,7 @@ export async function connectCodexRpc(io: {
       io.stdin.write(`${JSON.stringify({ id, method, params })}\n`);
     });
   await request("initialize", {
-    clientInfo: { name: "cost_usage_plugin", title: "Paseo cost-usage plugin", version: "0.0.0" },
+    clientInfo: { name: "token_tally_plugin", title: "Paseo Token Tally plugin", version: "0.0.0" },
   });
   io.stdin.write(`${JSON.stringify({ method: "initialized", params: {} })}\n`);
   return { request, close: io.close ?? (async () => {}) };

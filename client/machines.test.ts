@@ -24,14 +24,14 @@ describe("hostStateFromError", () => {
 
   it("reads a missing or stopped plugin as not installed", () => {
     expect(
-      hostStateFromError(new Error("Request failed: Plugin is not available: cost-usage")).state,
+      hostStateFromError(new Error("Request failed: Plugin is not available: token-tally")).state,
     ).toBe("not-installed");
   });
 
   it("reads an old plugin revision as incompatible", () => {
     expect(
       hostStateFromError(
-        new Error("Request failed: Plugin cost-usage does not contribute RPC usage.summary"),
+        new Error("Request failed: Plugin token-tally does not contribute RPC usage.summary"),
       ).state,
     ).toBe("incompatible");
     const invalid = new Error("bad output");
@@ -84,7 +84,7 @@ describe("hostUsage", () => {
         ...base,
         online: true,
         placeholder: false,
-        error: new Error("Request failed: Plugin is not available: cost-usage"),
+        error: new Error("Request failed: Plugin is not available: token-tally"),
       }).state,
     ).toBe("not-installed");
   });
@@ -154,7 +154,7 @@ describe("machineNotice", () => {
     ).toEqual([
       "1 of 6 machines counted",
       "Laptop offline",
-      "Pi has no Cost & usage plugin",
+      "Pi has no Token Tally plugin",
       "Old needs a plugin update",
       "Box failed: disk full",
       "Slow loading",

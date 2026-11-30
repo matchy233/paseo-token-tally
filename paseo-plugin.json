@@ -1,6 +1,6 @@
 {
-  "id": "cost-usage",
-  "name": "Cost & usage",
+  "id": "token-tally",
+  "name": "Token Tally",
   "icon": "assets/icon.png",
   "requirements": {
     "paseo": ">=0.17.5"

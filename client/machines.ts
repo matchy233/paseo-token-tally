@@ -76,7 +76,7 @@ export function toggleMachine(
 const STATE_TEXT: Record<Exclude<HostState, "ok" | "failed">, string> = {
   offline: "offline",
   loading: "loading",
-  "not-installed": "has no Cost & usage plugin",
+  "not-installed": "has no Token Tally plugin",
   incompatible: "needs a plugin update",
 };
 
