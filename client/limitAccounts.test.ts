@@ -171,7 +171,11 @@ describe("limitAccounts", () => {
       limitAccounts([usage({ providerId, planLabel, windows: [weekly] })]).accounts[0]!.plan;
     expect(plan("claude", "pro ai")).toBe("Pro");
     expect(plan("claude", null)).toBeUndefined();
-    expect(plan("codex", "plus")).toBeUndefined();
+    expect(plan("codex", "plus")).toBe("Plus");
+    expect(plan("codex", " prolite ")).toBe("Pro 100");
+    expect(plan("codex", "pro")).toBe("Pro 200");
+    expect(plan("codex", "business")).toBeUndefined();
+    expect(plan("cursor", "pro")).toBeUndefined();
   });
 
   it("orders T3's providers first, then the sources only Paseo has", () => {

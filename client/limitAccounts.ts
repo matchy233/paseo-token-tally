@@ -110,9 +110,14 @@ function limitWindow(driver: string, window: ProviderUsageWindow): LimitWindow |
   };
 }
 
-/** Claude's plan multipliers are keyed by the subscription name, e.g. "max 20x" reads "Max". */
+/** Codex reports its plan type raw; T3 names these tiers by price, so the plan keys follow. */
+const CODEX_PLANS: Record<string, string> = { plus: "Plus", prolite: "Pro 100", pro: "Pro 200" };
+
+/** Plan multipliers are keyed by the subscription name, e.g. Claude's "max 20x" reads "Max". */
 function planOf(driver: string, planLabel: string | null): string | undefined {
-  if (driver !== "claude" || !planLabel) return undefined;
+  if (!planLabel) return undefined;
+  if (driver === "codex") return CODEX_PLANS[planLabel.trim().toLowerCase()];
+  if (driver !== "claude") return undefined;
   const word = planLabel.trim().split(/\s+/)[0]!;
   return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
 }

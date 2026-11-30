@@ -27,7 +27,7 @@ export interface LimitAccount {
   readonly displayName: string;
   /** Lowercased login email, when the account label names one. */
   readonly email: string | undefined;
-  /** Plan tier for Claude's capacity multipliers, e.g. "Max". */
+  /** Plan tier for the capacity multipliers, e.g. "Max" (Claude) or "Pro 200" (Codex). */
   readonly plan: string | undefined;
   /** The plan as the provider words it, e.g. "Claude Pro Subscription". */
   readonly planLabel: string | undefined;
@@ -135,12 +135,19 @@ function accountSortName(account: LimitAccount): string {
   return account.displayName.toLowerCase();
 }
 
+const CODEX_PLAN_CAPACITY: Record<string, number> = { Plus: 1, "Pro 100": 5, "Pro 200": 20 };
 // Claude's published plan multipliers describe the session allowance only.
 const CLAUDE_SESSION_CAPACITY: Record<string, number> = { Pro: 1, Max: 5, Ultra: 20 };
 
 function planCapacity(account: LimitAccount, kind: LimitWindowKind): number | undefined {
-  if (!account.plan || account.driver !== "claude" || kind !== "session") return undefined;
-  return CLAUDE_SESSION_CAPACITY[account.plan];
+  if (!account.plan) return undefined;
+  if (account.driver === "codex" && (kind === "session" || kind === "weekly")) {
+    return CODEX_PLAN_CAPACITY[account.plan];
+  }
+  if (account.driver === "claude" && kind === "session") {
+    return CLAUDE_SESSION_CAPACITY[account.plan];
+  }
+  return undefined;
 }
 
 // Codex ids name slots, so pool by kind; other drivers' ids identify distinct allowances.

@@ -396,6 +396,29 @@ describe("pooled account columns", () => {
     expect(light!.windows[0]!.pace).toBe("under");
   });
 
+  it("weights pooled Codex session and weekly quota by plan capacity", () => {
+    const pooled = (kind: LimitWindow["kind"], plan: string, other: string) =>
+      collectLimitPools(
+        [
+          {
+            ...account("big", [{ ...window, kind, usedPercent: 100 }], "codex"),
+            plan,
+          },
+          {
+            ...account("small", [{ ...window, kind, usedPercent: 0 }], "codex"),
+            plan: other,
+          },
+        ],
+        now,
+      )[0]!.windows[0]!;
+    // Pro 200 holds 20 of the pool's 21 capacity parts.
+    expect(pooled("weekly", "Pro 200", "Plus").remainingPercent).toBe(5);
+    expect(pooled("session", "Pro 200", "Plus").remainingPercent).toBe(5);
+    expect(pooled("weekly", "Pro 100", "Plus").remainingPercent).toBe(17);
+    expect(pooled("weekly", "Pro 200", "Plus").resets.map((r) => r.restoresPercent)).toContain(95);
+    expect(pooled("monthly", "Pro 200", "Plus").remainingPercent).toBe(50);
+  });
+
   it("weighs plans only for Claude sessions", () => {
     const plans = (driver: string, kind: LimitWindow["kind"]) =>
       collectLimitPools(
