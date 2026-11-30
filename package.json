@@ -1,14 +1,24 @@
 {
   "name": "paseo-token-tally",
   "version": "0.1.0",
-  "description": "Paseo plugin that shows local agent token usage, cost and plan limits.",
+  "description": "Paseo plugin: token usage, cost and plan limits for every agent provider, read from local transcripts.",
   "license": "MIT",
   "type": "module",
   "keywords": [
     "paseo",
     "paseo-plugin",
+    "token",
+    "tokens",
     "token-usage",
-    "cost"
+    "cost",
+    "usage",
+    "provider",
+    "spend",
+    "pricing",
+    "limits",
+    "quota",
+    "claude",
+    "codex"
   ],
   "files": [
     "paseo-plugin.json",

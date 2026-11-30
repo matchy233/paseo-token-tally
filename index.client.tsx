@@ -10,7 +10,7 @@ export default function contribute(client: PluginClientContext) {
       id: "open-usage",
       title: "Open usage",
       icon: "ChartArea",
-      keywords: ["cost", "tokens", "spend", "limits"],
+      keywords: ["token", "tokens", "cost", "usage", "provider", "spend", "price", "limits", "quota"],
       context: "global",
       onSelect: ({ openScreen }) => openScreen({ screenId: "usage" }),
     }),
