@@ -240,6 +240,10 @@ describe("whole-number ticks", () => {
     expect(ticksOf(2, "tokens")).toEqual({ area: [0, 1, 2], stacked: [0, 1, 2] });
     expect(ticksOf(2, "cost").area).toEqual([0, 0.5, 1, 1.5, 2]);
   });
+
+  it("keeps cost ticks on whole cents so labels stay distinct", () => {
+    expect(ticksOf(0.01, "cost")).toEqual({ area: [0, 0.01], stacked: [0, 0.01] });
+  });
 });
 
 describe("stackedColumns", () => {

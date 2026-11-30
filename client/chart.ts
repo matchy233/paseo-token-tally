@@ -56,8 +56,8 @@ export function niceScale(
   return { max, ticks };
 }
 
-/** Labels show whole tokens, so a finer step would repeat a label. */
-const minTickStep = (metric: UsageMetric) => (metric === "tokens" ? 1 : 0);
+/** Labels show whole tokens or whole cents, so a finer step would repeat a label. */
+const minTickStep = (metric: UsageMetric) => (metric === "tokens" ? 1 : 0.01);
 
 function slopesOf(points: readonly Point[]): number[] {
   const slopes: number[] = [];
