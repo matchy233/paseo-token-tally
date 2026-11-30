@@ -27,7 +27,7 @@
     "!client/fixture.ts"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.server.json",
     "test": "vitest run"
   },
   "devDependencies": {
