@@ -1,4 +1,5 @@
 import type {
+  ProviderUsageReading,
   UsageDetailReading,
   UsageReport,
   UsageReportEntry,
@@ -65,5 +66,23 @@ export function reportToProviderUsage(entry: UsageReportEntry, now: number): Pro
     windows: report.status === "available" ? report.windows : [],
     details: report.status === "available" ? (report.details ?? []) : [],
     error: errorText(report, now),
+  };
+}
+
+/** One account from the official `providers.listUsage()`, which dates the whole list at once. */
+export function readingToProviderUsage(
+  reading: ProviderUsageReading,
+  listFetchedAt: string,
+): ProviderUsage {
+  return {
+    providerId: reading.providerId,
+    displayName: reading.displayName,
+    status: reading.status,
+    planLabel: reading.planLabel,
+    sourceLabel: reading.sourceLabel ?? null,
+    fetchedAt: reading.fetchedAt ?? listFetchedAt,
+    windows: reading.windows,
+    details: reading.details ?? [],
+    error: reading.error ?? null,
   };
 }

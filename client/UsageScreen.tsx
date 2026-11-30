@@ -16,12 +16,11 @@ import {
   summarizeUsage,
   usageNotices,
 } from "./aggregate.js";
-import { type UsageReportsApi, usageReportsApi } from "./forkSdk.js";
+import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
 import { MachineFilter } from "./MachineFilter.js";
 import { machineNotice } from "./machines.js";
 import { ProviderMark } from "./providers.js";
-import { reportToProviderUsage, type UsageReportEntry } from "./usageReports.js";
 import { FilterMenu, Segmented, textStyles } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
@@ -113,46 +112,25 @@ function RefreshButton({
   );
 }
 
-function useUsageData(
-  host: PluginScreenProps["host"],
-  tab: UsageTab,
-  range: UsageRange,
-  timeZone: string,
-  hidden: ReadonlySet<string>,
-) {
-  const reportsApi = usageReportsApi(usePaseo());
-  const onLimits = tab === "limits";
+function useLimitsData(onLimits: boolean) {
+  const readLimits = limitsReader(usePaseo());
   const queryClient = useQueryClient();
-  const usage = useMachineUsage(host, range, timeZone, tab !== "limits", hidden);
   // Read the reports Paseo has already captured, as its own app does: from the host's cache, and
-  // each report as it arrives, so a slow provider does not hold up the others' cards.
+  // each report as it arrives where the app streams them.
   const limitsKey = ["usage-reports"] as const;
-  const fetchLimits = async (api: UsageReportsApi, forceRefresh: boolean) => {
-    const seen = new Map<string, UsageReportEntry>();
-    const publish = () =>
-      queryClient.setQueryData(limitsKey, { reports: [...seen.values()], now: Date.now() });
-    const { reports } = await api.listReports({ forceRefresh }, (report) => {
-      seen.set(report.id, report);
-      publish();
-    });
-    return { reports, now: Date.now() };
-  };
+  const fetchLimits = (read: LimitsReader, forceRefresh: boolean) =>
+    read(forceRefresh, (partial) => queryClient.setQueryData(limitsKey, partial));
   const limits = useQuery({
     queryKey: limitsKey,
-    queryFn: reportsApi ? () => fetchLimits(reportsApi, false) : skipToken,
+    queryFn: readLimits ? () => fetchLimits(readLimits, false) : skipToken,
     staleTime: 60_000,
     gcTime: KEEP_MS,
     enabled: onLimits,
   });
   const refreshLimits = useMutation({
-    mutationFn: (api: UsageReportsApi) => fetchLimits(api, true),
+    mutationFn: (read: LimitsReader) => fetchLimits(read, true),
     onSuccess: (data) => queryClient.setQueryData(limitsKey, data),
   });
-  const limitProviders = useMemo(
-    () =>
-      limits.data?.reports.map((report) => reportToProviderUsage(report, limits.data.now)) ?? null,
-    [limits.data],
-  );
   // Banked resets come from this plugin's daemon; the limits show without them while they load.
   const listCredits = useRpc(listResetCredits);
   const credits = useQuery({
@@ -160,30 +138,42 @@ function useUsageData(
     queryFn: () => listCredits({}),
     staleTime: 60_000,
     gcTime: KEEP_MS,
-    enabled: onLimits && Boolean(reportsApi),
+    enabled: onLimits && Boolean(readLimits),
   });
-  const refreshingLimits = limits.isFetching || refreshLimits.isPending || credits.isFetching;
+  return {
+    unavailable: !readLimits,
+    limits: limits.data,
+    credits: credits.data,
+    refreshing: limits.isFetching || refreshLimits.isPending || credits.isFetching,
+    error: limits.error ?? refreshLimits.error,
+    refresh: () => {
+      if (!readLimits) return;
+      refreshLimits.mutate(readLimits);
+      void credits.refetch();
+    },
+  };
+}
+
+function useUsageData(
+  host: PluginScreenProps["host"],
+  tab: UsageTab,
+  range: UsageRange,
+  timeZone: string,
+  hidden: ReadonlySet<string>,
+) {
+  const onLimits = tab === "limits";
+  const usage = useMachineUsage(host, range, timeZone, !onLimits, hidden);
+  const limits = useLimitsData(onLimits);
   return {
     usage: usage.usage,
     machines: usage,
-    limitsUnavailable: onLimits && !reportsApi,
-    limits:
-      limits.data && limitProviders
-        ? { providers: limitProviders, now: limits.data.now }
-        : undefined,
-    credits: credits.data,
+    limitsUnavailable: onLimits && limits.unavailable,
+    limits: limits.limits,
+    credits: limits.credits,
     stale: usage.stale,
-    refreshing: onLimits ? refreshingLimits : usage.refreshing,
-    error: onLimits ? (limits.error ?? refreshLimits.error) : usage.error,
-    refresh: () => {
-      if (!onLimits) {
-        usage.refresh();
-        return;
-      }
-      if (!reportsApi) return;
-      refreshLimits.mutate(reportsApi);
-      void credits.refetch();
-    },
+    refreshing: onLimits ? limits.refreshing : usage.refreshing,
+    error: onLimits ? limits.error : usage.error,
+    refresh: onLimits ? limits.refresh : usage.refresh,
   };
 }
 

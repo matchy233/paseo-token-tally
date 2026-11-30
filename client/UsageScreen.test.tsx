@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import type { PluginPaseoApi, PluginScreenProps } from "@getpaseo/plugin/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -12,7 +12,7 @@ import { UsageScreen } from "./UsageScreen.js";
 const { summarizeHere, listCredits, usePaseo } = vi.hoisted(() => ({
   summarizeHere: vi.fn(),
   listCredits: vi.fn(),
-  usePaseo: vi.fn<() => { usage?: UsageReportsApi }>(),
+  usePaseo: vi.fn<() => Partial<PluginPaseoApi> & { usage?: UsageReportsApi }>(),
 }));
 
 vi.mock("@getpaseo/plugin/client", () => ({
@@ -41,7 +41,9 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   useToast: () => ({}),
 }));
 
-function renderUsage(usage?: UsageReportsApi) {
+type Paseo = Partial<PluginPaseoApi> & { usage?: UsageReportsApi };
+
+function renderUsage(paseo: Paseo = {}) {
   const props: PluginScreenProps = {
     host: { id: "selected", label: "Selected host" },
     layout: { compact: true, platform: "ios" },
@@ -62,7 +64,7 @@ function renderUsage(usage?: UsageReportsApi) {
       },
     },
   };
-  usePaseo.mockReturnValue(usage ? { usage } : {});
+  usePaseo.mockReturnValue(paseo);
   listCredits.mockResolvedValue({ accounts: [], errors: [] });
   summarizeHere.mockResolvedValue(
     UsageSummary.parse({
@@ -113,7 +115,7 @@ it("shows an unavailable message on Limits when the app has no usage API", () =>
 it("loads and refreshes Limits when the app supplies the usage API", async () => {
   const listReports = vi.fn<UsageReportsApi["listReports"]>();
   listReports.mockResolvedValue({ requestId: "limits", reports: [] });
-  renderUsage({ listReports });
+  renderUsage({ usage: { listReports } });
 
   fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
 
@@ -128,6 +130,38 @@ it("loads and refreshes Limits when the app supplies the usage API", async () =>
 
   await waitFor(() => {
     expect(listReports).toHaveBeenLastCalledWith({ forceRefresh: true }, expect.any(Function));
+    expect(listCredits).toHaveBeenCalledTimes(2);
+  });
+});
+
+it("reads Limits through the providers usage list when the app has no usage reports API", async () => {
+  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
+  listUsage.mockResolvedValue({
+    requestId: "legacy",
+    fetchedAt: "2026-11-28T12:00:00Z",
+    providers: [
+      {
+        providerId: "codex",
+        displayName: "Codex (me@example.com)",
+        status: "error",
+        planLabel: null,
+        windows: [],
+        error: "Codex exited before it answered.",
+      },
+    ],
+  });
+  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] });
+
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+
+  await screen.findByText("Codex exited before it answered.");
+  expect(listUsage).toHaveBeenCalledOnce();
+  expect(listCredits).toHaveBeenCalledExactlyOnceWith({});
+
+  fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+
+  await waitFor(() => {
+    expect(listUsage).toHaveBeenCalledTimes(2);
     expect(listCredits).toHaveBeenCalledTimes(2);
   });
 });

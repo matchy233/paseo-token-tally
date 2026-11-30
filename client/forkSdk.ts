@@ -51,8 +51,8 @@ export interface UsageReportsApi {
   ): Promise<{ requestId: string; reports: UsageReportEntry[] }>;
 }
 
-export function usageReportsApi(paseo: PluginPaseoApi): UsageReportsApi | undefined {
-  return (paseo as PluginPaseoApi & { usage?: UsageReportsApi }).usage;
+export function usageReportsApi(paseo: Partial<PluginPaseoApi>): UsageReportsApi | undefined {
+  return (paseo as { usage?: UsageReportsApi }).usage;
 }
 
 type PluginRpcContract<In extends ZodType, Out extends ZodType> = {
