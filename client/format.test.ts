@@ -50,6 +50,12 @@ describe("formatPercent", () => {
     expect(formatPercent(0.0001)).toBe("<0.1%");
     expect(formatPercent(0.001)).toBe("0.1%");
   });
+
+  it("keeps a share short of the whole below 100%", () => {
+    expect(formatPercent(0.9996)).toBe(">99.9%");
+    expect(formatPercent(0.999)).toBe("99.9%");
+    expect(formatPercent(1)).toBe("100.0%");
+  });
 });
 
 describe("formatCount", () => {
