@@ -139,6 +139,9 @@ describe("limitsModel", () => {
     displayName,
     status: "available" as const,
     planLabel: null,
+    sourceLabel: null,
+    fetchedAt: null,
+    error: null,
     windows: [{ id: "weekly", label: "Weekly", usedPct: 10, durationSeconds: 604800 }],
   });
 

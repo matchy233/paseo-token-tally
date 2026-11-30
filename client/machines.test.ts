@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import type { UsageSummary } from "../shared/usage.js";
 import { bucket, summary } from "./fixture.js";
 import type { HostUsage } from "./hosts.js";
 import {
   combineMachines,
   hostStateFromError,
   hostUsage,
+  type MachineQuery,
   machineFilterLabel,
   machineNotice,
   toggleMachine,
@@ -181,7 +183,11 @@ describe("machineNotice", () => {
 describe("combineMachines", () => {
   const desk = summary([bucket("2026-11-26", "claude", "sonnet", 10, 100)]);
   const laptop = summary([bucket("2026-11-26", "codex", "gpt", 5, 50)]);
-  function query(serverId: string, label: string, fields: object = {}) {
+  function query(
+    serverId: string,
+    label: string,
+    fields: Partial<MachineQuery<{ request: string; summary: UsageSummary }>> = {},
+  ) {
     return {
       serverId,
       label,

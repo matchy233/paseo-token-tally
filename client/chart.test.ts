@@ -47,7 +47,16 @@ const periods: PeriodTotals[] = [
   { period: "c", costUsd: 0, totalTokens: 0, byProvider: {} },
 ];
 
-const colors = { claude: "#d97757", codex: "#111111", antigravity: "#8c7bd1" };
+const colors = {
+  claude: "#d97757",
+  codex: "#111111",
+  antigravity: "#8c7bd1",
+  grok: "#222222",
+  cursor: "#333333",
+  opencode: "#444444",
+  pi: "#555555",
+  muse: "#666666",
+};
 
 describe("chartGeometry", () => {
   const geometry = chartGeometry(periods, ["codex", "claude"], "cost", 400, 200, colors);

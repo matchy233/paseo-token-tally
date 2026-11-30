@@ -9,8 +9,10 @@ const usage = (overrides: Partial<ProviderUsage>): ProviderUsage => ({
   displayName: "Claude (me@example.com)",
   status: "available",
   planLabel: null,
+  sourceLabel: null,
   fetchedAt,
   windows: [],
+  error: null,
   ...overrides,
 });
 
