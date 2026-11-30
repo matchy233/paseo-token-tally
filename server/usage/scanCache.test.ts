@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import { claudeUsageFormat } from "./claude.js";
 import { codexUsageFormat, initialCodexScanState } from "./codex.js";
+import { grokUsageFormat } from "./grok.js";
 import type { TranscriptFormat, UsageRecord } from "./records.js";
 import { decodeScanCache, encodeScanCache, type CachedFile, type ScanCache } from "./scanCache.js";
 
 const formats = new Map<string, TranscriptFormat<unknown>>([
   ["claude", claudeUsageFormat as TranscriptFormat<unknown>],
   ["codex", codexUsageFormat as TranscriptFormat<unknown>],
+  ["grok", grokUsageFormat as TranscriptFormat<unknown>],
 ]) as Parameters<typeof decodeScanCache>[1];
 
 const record = (overrides: Partial<UsageRecord> = {}): UsageRecord => ({
@@ -81,6 +83,21 @@ describe("scan cache codec", () => {
           position: { resumeOffset: 10, guardLength: 10, guardHash: 9, state: codexState() },
         }),
       ],
+      [
+        "/updates.jsonl",
+        entry({
+          provider: "grok",
+          records: [
+            record({
+              provider: "grok",
+              model: "grok-4.5-build",
+              modelCalls: 8,
+              dedupeKey: "s:p:grok-4.5-build",
+            }),
+          ],
+          position: { resumeOffset: 10, guardLength: 10, guardHash: 9, state: null },
+        }),
+      ],
     ]);
 
     expect(decodeScanCache(encodeScanCache(cache), formats)).toEqual(cache);
@@ -115,7 +132,7 @@ describe("scan cache codec", () => {
     saved.files["/bad-row.jsonl"].r[0][1] = 999;
     saved.files["/bad-position.jsonl"].gl = 500;
     saved.files["/bad-state.jsonl"].cs.model = 5;
-    saved.files["/unknown-provider.jsonl"] = { ...saved.files["/good.jsonl"], p: "grok" };
+    saved.files["/unknown-provider.jsonl"] = { ...saved.files["/good.jsonl"], p: "pi" };
 
     expect([...decodeScanCache(JSON.stringify(saved), formats).keys()]).toEqual(["/good.jsonl"]);
   });

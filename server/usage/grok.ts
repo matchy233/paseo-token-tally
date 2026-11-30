@@ -1,6 +1,5 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: packages/provider-grok/src/server/usage.ts
-// T3 also counts each turn's `modelCalls`; Paseo counts records, so that field is not read.
 import * as NodePath from "node:path";
 
 import type { TokenTotals } from "../../shared/usage.js";
@@ -25,6 +24,7 @@ interface GrokTotals {
   readonly cachedReadTokens: number;
   readonly cacheCreationTokens: number;
   readonly reasoningTokens: number;
+  readonly modelCalls: number;
   readonly costUsdTicks: number | null;
 }
 
@@ -38,6 +38,7 @@ function readTotals(value: unknown): GrokTotals | null {
     cachedReadTokens: tokenCount(record["cachedReadTokens"]),
     cacheCreationTokens: tokenCount(record["cacheCreationTokens"]),
     reasoningTokens: tokenCount(record["reasoningTokens"]),
+    modelCalls: tokenCount(record["modelCalls"]),
     costUsdTicks: typeof ticks === "number" && Number.isFinite(ticks) ? ticks : null,
   };
 }
@@ -112,6 +113,7 @@ function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
         model: "grok",
         totals,
         reportedCostUsd: ticksToUsd(topLevel.costUsdTicks),
+        ...(topLevel.modelCalls > 1 ? { modelCalls: topLevel.modelCalls } : {}),
         // No prompt id means two same-second updates cannot be told apart.
         dedupeKey: keyFor("grok"),
       },
@@ -139,7 +141,22 @@ function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
     if (reportedCostUsd === null && remainingCostUsd !== null && unpricedTokens > 0) {
       reportedCostUsd = remainingCostUsd * (tokens / unpricedTokens);
     }
-    return [{ ...base, model, totals, reportedCostUsd, dedupeKey: keyFor(model) }];
+    const calls =
+      modelTotals.modelCalls > 0
+        ? modelTotals.modelCalls
+        : entries.length === 1
+          ? topLevel.modelCalls
+          : 0;
+    return [
+      {
+        ...base,
+        model,
+        totals,
+        reportedCostUsd,
+        ...(calls > 1 ? { modelCalls: calls } : {}),
+        dedupeKey: keyFor(model),
+      },
+    ];
   });
 }
 

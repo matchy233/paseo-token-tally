@@ -64,6 +64,35 @@ describe("Grok usage", () => {
     ]);
   });
 
+  it("carries each model's call count so context tiers compare one call's prompt", () => {
+    const records = parseGrokLine(
+      turn({
+        inputTokens: 300,
+        outputTokens: 100,
+        modelCalls: 4,
+        modelUsage: {
+          "grok-a": { inputTokens: 200, outputTokens: 100, modelCalls: 3 },
+          "grok-b": { inputTokens: 100, outputTokens: 0 },
+        },
+      }),
+    );
+    // The turn's own count only stands in for a turn with one model.
+    expect(records.map((record) => [record.model, record.modelCalls])).toEqual([
+      ["grok-a", 3],
+      ["grok-b", undefined],
+    ]);
+  });
+
+  it("carries the turn's call count when no model reports its own", () => {
+    const [record] = parseGrokLine(
+      turn({ inputTokens: 100, outputTokens: 20, modelCalls: 10 }),
+    );
+    expect(record?.modelCalls).toBe(10);
+    expect(parseGrokLine(turn({ inputTokens: 100, outputTokens: 20 }))[0]?.modelCalls).toBe(
+      undefined,
+    );
+  });
+
   it("dates a turn by the line's own timestamp when the agent gave none, in seconds or ms", () => {
     const line = (timestamp: number) =>
       JSON.stringify({

@@ -17,6 +17,8 @@ export interface UsageRecord {
   readonly cacheCreation1hTokens?: number;
   readonly reportedCostUsd: number | null;
   readonly speed: UsageSpeed;
+  /** Underlying model requests summed into a turn summary, when more than one. */
+  readonly modelCalls?: number;
   /** Copies of one billed message share this key; each key counts once. */
   readonly dedupeKey: string | null;
 }

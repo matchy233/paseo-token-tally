@@ -5,7 +5,7 @@ import { mergeUsageCopies } from "./aggregate.js";
 import type { TranscriptFormat, UsageRecord, UsageSpeed } from "./records.js";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./transcripts.js";
 
-const SCAN_CACHE_VERSION = 1;
+const SCAN_CACHE_VERSION = 2;
 export const SCAN_CACHE_FILE_NAME = `scan-cache-v${SCAN_CACHE_VERSION}.json`;
 
 /** One transcript's parse, keyed in the cache by its path. */
@@ -38,6 +38,7 @@ type SerializedRecord = readonly [
   speed: number,
   rateModelIndex: number | null,
   cacheCreation1hTokens: number,
+  modelCalls: number,
 ];
 
 interface SerializedFile {
@@ -84,6 +85,7 @@ export function encodeScanCache(cache: ScanCache): string {
     SPEEDS.indexOf(record.speed),
     record.rateModel === undefined ? null : models.of(record.rateModel),
     record.cacheCreation1hTokens ?? 0,
+    record.modelCalls ?? 1,
   ];
   const files: Record<string, SerializedFile> = {};
   for (const [path, entry] of cache) {
@@ -134,7 +136,7 @@ function decodeRecord(
   models: readonly string[],
   sessions: readonly string[],
 ): UsageRecord | null {
-  if (!Array.isArray(row) || row.length !== 13) return null;
+  if (!Array.isArray(row) || row.length !== 14) return null;
   const [
     timestampMs,
     ,
@@ -149,6 +151,7 @@ function decodeRecord(
     ,
     ,
     oneHour,
+    calls,
   ] = row;
   const counts = [uncached, cached, creation, output, reasoning, oneHour];
   const names = rowNames(row, models);
@@ -156,6 +159,7 @@ function decodeRecord(
   const valid =
     isFiniteNumber(timestampMs) &&
     counts.every(isCount) &&
+    isCount(calls) &&
     isNullableKey(key) &&
     isNullableCost(cost);
   if (!valid || model === undefined || speed === undefined || rateModel === undefined) return null;
@@ -173,6 +177,7 @@ function decodeRecord(
       reasoningTokens: reasoning,
     },
     ...(oneHour > 0 ? { cacheCreation1hTokens: oneHour } : {}),
+    ...(calls > 1 ? { modelCalls: calls } : {}),
     reportedCostUsd: cost,
     speed,
     dedupeKey: key,
