@@ -37,17 +37,27 @@ export interface ChartGeometry {
   readonly series: readonly ChartSeries[];
 }
 
-export function niceScale(peak: number, count: number): { max: number; ticks: number[] } {
+export function niceScale(
+  peak: number,
+  count: number,
+  minStep = 0,
+): { max: number; ticks: number[] } {
   if (peak <= 0) return { max: 0, ticks: [0] };
   const rawStep = peak / count;
   const magnitude = 10 ** Math.floor(Math.log10(rawStep));
   const normalized = rawStep / magnitude;
-  const step = (normalized > 5 ? 10 : normalized > 2 ? 5 : normalized > 1 ? 2 : 1) * magnitude;
+  const step = Math.max(
+    (normalized > 5 ? 10 : normalized > 2 ? 5 : normalized > 1 ? 2 : 1) * magnitude,
+    minStep,
+  );
   const max = Math.ceil(peak / step) * step;
   const ticks: number[] = [];
   for (let value = 0; value <= max + step * 1e-6; value += step) ticks.push(value);
   return { max, ticks };
 }
+
+/** Labels show whole tokens, so a finer step would repeat a label. */
+const minTickStep = (metric: UsageMetric) => (metric === "tokens" ? 1 : 0);
 
 function slopesOf(points: readonly Point[]): number[] {
   const slopes: number[] = [];
@@ -142,7 +152,7 @@ export function chartGeometry(
       ),
     0,
   );
-  const scale = niceScale(peak, TICK_COUNT);
+  const scale = niceScale(peak, TICK_COUNT, minTickStep(metric));
   const toY = (value: number) =>
     scale.max === 0 ? height : height - (value / scale.max) * (height - PLOT_TOP);
   const stepX = periods.length < 2 ? 0 : width / (periods.length - 1);
@@ -236,7 +246,7 @@ export function stackedColumns(
   const totals = periods.map((period) =>
     providers.reduce((sum, provider) => sum + valueOf(period, provider, metric), 0),
   );
-  const scale = niceScale(Math.max(0, ...totals), TICK_COUNT);
+  const scale = niceScale(Math.max(0, ...totals), TICK_COUNT, minTickStep(metric));
   const columns = periods.map((period, index): StackedColumn => {
     const total = totals[index] ?? 0;
     return {

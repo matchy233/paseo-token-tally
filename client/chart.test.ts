@@ -222,6 +222,26 @@ describe("chartSvg", () => {
   });
 });
 
+describe("whole-number ticks", () => {
+  const small = (amount: number): PeriodTotals[] => [
+    {
+      period: "a",
+      costUsd: amount,
+      totalTokens: amount,
+      byProvider: { claude: { costUsd: amount, totalTokens: amount } },
+    },
+  ];
+  const ticksOf = (amount: number, metric: "cost" | "tokens") => ({
+    area: chartGeometry(small(amount), ["claude"], metric, 400, 200, colors).ticks.map((t) => t.value),
+    stacked: stackedColumns(small(amount), ["claude"], metric).ticks,
+  });
+
+  it("keeps token ticks on whole counts for low-volume periods", () => {
+    expect(ticksOf(2, "tokens")).toEqual({ area: [0, 1, 2], stacked: [0, 1, 2] });
+    expect(ticksOf(2, "cost").area).toEqual([0, 0.5, 1, 1.5, 2]);
+  });
+});
+
 describe("stackedColumns", () => {
   it("stacks providers per period on a round scale of the tallest column", () => {
     const stacked = stackedColumns(periods, ["codex", "claude"], "cost");
