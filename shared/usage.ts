@@ -54,6 +54,8 @@ export const UsageBucket = z.object({
   records: Count,
   /** Records whose model has no known price; their cost counts as 0. */
   unpricedRecords: Count,
+  /** Tokens of those records alone; absent from older servers. */
+  unpricedTokens: Count.optional(),
 });
 export type UsageBucket = z.infer<typeof UsageBucket>;
 

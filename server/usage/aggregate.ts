@@ -50,6 +50,7 @@ interface MutableBucket {
   categoryCostUsd: { -readonly [K in keyof CategoryCost]: number };
   records: number;
   unpricedRecords: number;
+  unpricedTokens: number;
 }
 
 export interface AggregateOptions {
@@ -158,6 +159,7 @@ export class UsageAggregator {
         categoryCostUsd: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
         records: 0,
         unpricedRecords: 0,
+        unpricedTokens: 0,
       };
       this.#buckets.set(key, bucket);
     }
@@ -177,7 +179,14 @@ export class UsageAggregator {
     }
     bucket.cacheSavingsUsd += Math.max(0, cacheSavingsUsd(this.#options.rates, record));
     bucket.records += 1;
-    if (priced.costSource === "unpriced") bucket.unpricedRecords += 1;
+    if (priced.costSource === "unpriced") {
+      bucket.unpricedRecords += 1;
+      bucket.unpricedTokens +=
+        record.totals.uncachedInputTokens +
+        record.totals.cachedInputTokens +
+        record.totals.cacheCreationTokens +
+        record.totals.outputTokens;
+    }
   }
 
   finish(): UsageBucket[] {
@@ -204,6 +213,7 @@ export class UsageAggregator {
         cacheSavingsUsd: bucket.cacheSavingsUsd,
         records: bucket.records,
         unpricedRecords: bucket.unpricedRecords,
+        unpricedTokens: bucket.unpricedTokens,
       });
     }
     return buckets.sort(

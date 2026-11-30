@@ -66,6 +66,7 @@ describe("UsageAggregator", () => {
         cacheSavingsUsd: 0,
         records: 1,
         unpricedRecords: 0,
+        unpricedTokens: 0,
       },
       expect.objectContaining({ bucket: "2026-11-21", costUsd: 5 }),
     ]);
@@ -116,7 +117,34 @@ describe("UsageAggregator", () => {
       costUsd: 0,
       categoryCostUsd: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
       unpricedRecords: 1,
+      unpricedTokens: 1_000_000,
       records: 1,
+    });
+  });
+
+  it("counts only the unpriced records' tokens of a model billed both ways", () => {
+    const usage = aggregator("day");
+    usage.add(record({ at: "2026-11-20T00:00:00Z", model: "acme-coder-1", reportedCostUsd: 1 }));
+    usage.add(
+      record({
+        at: "2026-11-20T00:00:00Z",
+        model: "acme-coder-1",
+        totals: {
+          uncachedInputTokens: 9_000,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 900,
+          reasoningTokens: 0,
+        },
+      }),
+    );
+
+    expect(usage.finish()[0]).toMatchObject({
+      model: "acme-coder-1",
+      costUsd: 1,
+      records: 2,
+      unpricedRecords: 1,
+      unpricedTokens: 9_900,
     });
   });
 
