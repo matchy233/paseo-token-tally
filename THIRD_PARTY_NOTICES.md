@@ -1,6 +1,6 @@
 # Third-party notices
 
-The daemon code under `server/usage/` is ported from T3 Code (https://github.com/pingdotgg/t3code). Files carry a header naming the T3 Code source they came from. T3 Code is distributed under the MIT License:
+Parts of `client/`, `server/usage/` and `server/resetCredits/` are ported from T3 Code (https://github.com/pingdotgg/t3code). Each such file carries a header naming the T3 Code source it came from. T3 Code is distributed under the MIT License:
 
 ```
 MIT License
@@ -25,3 +25,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Paseo
+
+The Pi mark in `client/glyphs.ts` is copied from Paseo (https://github.com/getpaseo/paseo), `packages/app/src/components/icons/pi-icon.tsx`. Paseo is Copyright (c) 2025-present Mohamed Boudra and distributed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
