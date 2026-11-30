@@ -9,6 +9,7 @@ import {
   outcomeText,
   popoverPlacement,
   resetCreditChoices,
+  resetCreditFailureText,
   withResetCredits,
 } from "./resetCredits.js";
 
@@ -142,6 +143,21 @@ describe("outcomeText", () => {
     expect(outcomeText("nothingToReset")).toBe("Nothing to reset right now.");
     expect(outcomeText("noCredit")).toBe("No reset credit left.");
     expect(outcomeText("alreadyRedeemed")).toBe("That credit was already redeemed.");
+  });
+});
+
+describe("resetCreditFailureText", () => {
+  it("shows the reason the server gave, falling back only when there is none", () => {
+    expect(resetCreditFailureText(new Error("Sign in to Claude again."))).toBe(
+      "Sign in to Claude again.",
+    );
+    expect(resetCreditFailureText("Socket closed")).toBe("Socket closed");
+    expect(resetCreditFailureText({ message: "This provider is disabled." })).toBe(
+      "This provider is disabled.",
+    );
+    for (const failure of [new Error(" "), "", {}, null, { message: 7 }]) {
+      expect(resetCreditFailureText(failure)).toBe("Could not use the reset credit.");
+    }
   });
 });
 

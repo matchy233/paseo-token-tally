@@ -24,6 +24,7 @@ import type { LimitPoolMember, LimitPoolReset } from "./limits.js";
 import { knownProvider, ProviderMark } from "./providers.js";
 import {
   outcomeText,
+  resetCreditFailureText,
   popoverPlacement,
   type Rect,
   type ResetCreditChoice,
@@ -443,8 +444,7 @@ function ResetCreditConfirm({
       onClose();
       onRedeemed();
     },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "Could not use the reset credit."),
+    onError: (error) => toast.error(resetCreditFailureText(error)),
   });
   return (
     <Modal

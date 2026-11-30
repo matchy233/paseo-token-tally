@@ -79,6 +79,19 @@ export function outcomeText(outcome: ResetCreditOutcome): string {
   return OUTCOME_TEXT[outcome];
 }
 
+/** The server's reason a reset credit could not be used, or a generic line when it gave none. */
+export function resetCreditFailureText(failure: unknown): string {
+  const reason =
+    typeof failure === "string"
+      ? failure
+      : typeof failure === "object" && failure !== null && "message" in failure
+        ? failure.message
+        : undefined;
+  return typeof reason === "string" && reason.trim() !== ""
+    ? reason
+    : "Could not use the reset credit.";
+}
+
 function clockTime(date: Date): string {
   const hours = date.getHours();
   const minutes = String(date.getMinutes()).padStart(2, "0");
