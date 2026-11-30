@@ -422,7 +422,7 @@ describe("usage service", () => {
 
     const summary = await service().readSummary(input);
     expect(summary.sources[1]?.message).toBe(
-      "1 malformed or inconsistent usage record(s) were skipped; usage may be incomplete.",
+      "1 malformed or inconsistent usage record was skipped; usage may be incomplete.",
     );
   });
 

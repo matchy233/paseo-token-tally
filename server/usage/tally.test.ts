@@ -42,6 +42,15 @@ describe("providerSource", () => {
     );
   });
 
+  it("names one skipped record in the singular", () => {
+    expect(providerSource("codex", [dir([])], tally(1, 1)).message).toBe(
+      "1 malformed or inconsistent usage record was skipped; usage may be incomplete.",
+    );
+    expect(providerSource("codex", [dir([])], tally(1, 2)).message).toBe(
+      "2 malformed or inconsistent usage records were skipped; usage may be incomplete.",
+    );
+  });
+
   it("stays ok with a warning when some paths were read", () => {
     expect(providerSource("codex", [dir([], 1), dir(null)], tally(3, 2))).toEqual({
       provider: "codex",
@@ -49,7 +58,7 @@ describe("providerSource", () => {
       sessions: 1,
       scannedFiles: 3,
       message:
-        "1 path(s) could not be read; usage may be incomplete. 2 malformed or inconsistent usage record(s) were skipped; usage may be incomplete.",
+        "1 path(s) could not be read; usage may be incomplete. 2 malformed or inconsistent usage records were skipped; usage may be incomplete.",
     });
   });
 });

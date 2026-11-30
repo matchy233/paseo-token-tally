@@ -145,7 +145,9 @@ export function providerSource(
     ...(unread > 0 ? [`${unread} path(s) could not be read; usage may be incomplete.`] : []),
     ...(malformed > 0
       ? [
-          `${malformed} malformed or inconsistent usage record(s) were skipped; usage may be incomplete.`,
+          `${malformed} malformed or inconsistent usage ${
+            malformed === 1 ? "record was" : "records were"
+          } skipped; usage may be incomplete.`,
         ]
       : []),
   ];
