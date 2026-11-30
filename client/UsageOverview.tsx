@@ -17,7 +17,6 @@ import {
   type UsageOverview as Overview,
 } from "./aggregate.js";
 import {
-  breakdownHourLabel,
   formatCount,
   formatPercent,
   formatTokenCount,
@@ -412,9 +411,7 @@ function PeriodTable({
               }}
             >
               <Text style={[text.body, firstColumn]}>
-                {resolution === "hour"
-                  ? breakdownHourLabel(row.period, windowPeriods)
-                  : formatPeriod(resolution, row.period)}
+                {formatPeriod(resolution, row.period, windowPeriods)}
               </Text>
               {providers.map((provider) => (
                 <Text key={provider} style={cell(COLUMN.provider)}>
