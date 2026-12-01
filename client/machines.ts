@@ -73,7 +73,7 @@ export function toggleMachine(
   return serverIds.every((id) => next.has(id)) ? hidden : next;
 }
 
-const STATE_TEXT: Record<Exclude<HostState, "ok" | "failed">, string> = {
+export const HOST_STATE_TEXT: Record<Exclude<HostState, "ok" | "failed">, string> = {
   offline: "offline",
   loading: "loading",
   "not-installed": "has no Token Tally plugin",
@@ -96,7 +96,7 @@ export function hostStatusText(host: HostUsage, timeZone: string): string | null
     return `${reason}from ${readTime(host.summary.readAt, timeZone)}`;
   }
   if (host.state === "failed") return `failed: ${host.message ?? "unknown error"}`;
-  return STATE_TEXT[host.state];
+  return HOST_STATE_TEXT[host.state];
 }
 
 /** The lines under the header; `hosts` are the selected machines in display order. */
