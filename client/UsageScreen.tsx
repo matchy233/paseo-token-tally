@@ -249,6 +249,9 @@ interface ContentProps {
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
   readonly onSetPrice: (model?: string) => void;
+  readonly localServerId: string;
+  /** Opens an agent in the app; absent on apps that cannot. */
+  readonly onOpenAgent?: (target: { serverId: string; agentId: string }) => void;
 }
 
 function ScreenContent(props: ContentProps) {
@@ -328,6 +331,8 @@ function ScreenContent(props: ContentProps) {
         }
         isKept={isKept}
         onToggle={onToggle}
+        onOpenAgent={props.onOpenAgent}
+        localServerId={props.localServerId}
       />
     </View>
   );
@@ -456,7 +461,7 @@ function ScreenControls({
   );
 }
 
-export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
+export function UsageScreen({ theme, layout, host, navigation }: PluginScreenProps) {
   const compact = layout.compact;
   const { preferences, update } = useUsagePreferences();
   const { metric: tab, range, filter } = preferences;
@@ -557,6 +562,8 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
             caption={caption}
             shown={shown}
             onSetPrice={(model) => setEditor(model === undefined ? {} : { model })}
+            localServerId={host.id}
+            onOpenAgent={navigation && ((target) => navigation.openAgent(target))}
           />
         </View>
       </ScrollView>

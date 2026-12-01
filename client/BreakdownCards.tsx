@@ -14,6 +14,7 @@ import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js
 import { ProviderMark, providerColors } from "./providers.js";
 import { HoverRow, Section, TABULAR, textStyles } from "./ui.js";
 
+type AgentTarget = NonNullable<AgentRow["target"]>;
 type CardDimension = "projects" | "agents";
 
 export interface BreakdownCardsProps {
@@ -27,6 +28,9 @@ export interface BreakdownCardsProps {
   readonly machineLabel: (serverId: string) => string;
   readonly isKept: (dimension: CardDimension, value: string) => boolean;
   readonly onToggle: (dimension: CardDimension, value: string) => void;
+  /** Present only when this Paseo app can open an agent, and then only for agents on `localServerId`. */
+  readonly onOpenAgent?: (target: AgentTarget) => void;
+  readonly localServerId: string;
 }
 
 const COLUMN = { index: 32, cost: 104, share: 80, tokens: 80 } as const;
@@ -130,6 +134,31 @@ function ShareLine({
         }}
       />
     </View>
+  );
+}
+
+function TextLink({
+  theme,
+  label,
+  accessibilityLabel,
+  onPress,
+}: {
+  readonly theme: PluginTheme;
+  readonly label: string;
+  readonly accessibilityLabel: string;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      hitSlop={6}
+      onPress={onPress}
+    >
+      <Text style={{ color: theme.colors.accent, fontSize: 12, lineHeight: 16, fontWeight: "500" }}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -341,7 +370,7 @@ function ProjectsCard(props: BreakdownCardsProps) {
 }
 
 function AgentsCard(props: BreakdownCardsProps) {
-  const { theme, compact, metric, agents, isKept, onToggle } = props;
+  const { theme, compact, metric, agents, isKept, onToggle, onOpenAgent, localServerId } = props;
   if (agents.length === 0) return null;
   const colors = providerColors(theme);
   const rows = rankRows(agents, metric);
@@ -351,6 +380,9 @@ function AgentsCard(props: BreakdownCardsProps) {
       <View>
         <TableHeader theme={theme} compact={compact} name="Agent" />
         {rows.map((agent, index) => {
+          const target = agent.target;
+          const open =
+            onOpenAgent && target?.serverId === localServerId ? () => onOpenAgent(target) : null;
           return (
             <BreakdownRow
               key={agent.key}
@@ -361,6 +393,14 @@ function AgentsCard(props: BreakdownCardsProps) {
                 index: index + 1,
                 title: agent.title,
                 leading: <ProviderMark provider={agent.provider} size={14} theme={theme} />,
+                trailing: open ? (
+                  <TextLink
+                    theme={theme}
+                    label="Open"
+                    accessibilityLabel={`Open ${agent.title}`}
+                    onPress={open}
+                  />
+                ) : null,
                 detail: detailLine([
                   agent.workspace,
                   agent.model,
