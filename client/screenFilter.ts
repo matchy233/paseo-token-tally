@@ -1,5 +1,5 @@
 import type { UsageBucket, UsageProvider } from "../shared/usage.js";
-import { ALL_PROVIDERS, type MergedUsageSummary } from "./aggregate.js";
+import { ALL_PROVIDERS, type MergedUsageSummary, PROVIDER_LABELS } from "./aggregate.js";
 
 export const FILTER_DIMENSIONS = ["providers", "machines", "models", "projects", "agents"] as const;
 export type FilterDimension = (typeof FILTER_DIMENSIONS)[number];
@@ -69,6 +69,21 @@ export function optionLabel(
     return summary.agents[value]?.title ?? "Untitled agent";
   }
   return value;
+}
+
+/** How a chip or menu names one kept value of any dimension. */
+export function valueLabel(
+  dimension: FilterDimension,
+  value: string,
+  machines: readonly { readonly serverId: string; readonly label: string }[],
+  summary: Pick<MergedUsageSummary, "projects" | "agents"> | undefined,
+): string {
+  if (dimension === "providers") return PROVIDER_LABELS[value as UsageProvider] ?? value;
+  if (dimension === "machines") {
+    return machines.find((machine) => machine.serverId === value)?.label ?? value;
+  }
+  if (dimension === "models" || summary === undefined) return value;
+  return optionLabel(summary, dimension, value);
 }
 
 /** Built from the unfiltered data plus the current selection, so no filter hides its own options. */

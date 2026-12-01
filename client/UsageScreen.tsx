@@ -32,10 +32,10 @@ import {
   machinesFromHidden,
   menuChecked,
   narrowsSessions,
-  optionLabel,
   type ScreenFilter,
   toggleFromMenu,
   toggleFromRow,
+  valueLabel,
   visibleProviders,
 } from "./screenFilter.js";
 import { FilterMenu, Segmented, textStyles } from "./ui.js";
@@ -449,14 +449,8 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
     />
   );
   const summary = data.usage?.summary;
-  const labelOf = (dimension: FilterDimension, value: string) => {
-    if (dimension === "providers") return PROVIDER_LABELS[value as UsageProvider] ?? value;
-    if (dimension === "machines") {
-      return hosts.find((entry) => entry.serverId === value)?.label ?? value;
-    }
-    if (dimension === "models" || !summary) return value;
-    return optionLabel(summary, dimension, value);
-  };
+  const labelOf = (dimension: FilterDimension, value: string) =>
+    valueLabel(dimension, value, hosts, summary);
   const filters = onLimits ? null : (
     <FilterBar
       theme={theme}
