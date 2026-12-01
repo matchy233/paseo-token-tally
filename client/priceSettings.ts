@@ -15,12 +15,14 @@ type Answer<Name extends keyof Rpcs> = Rpcs[Name] extends { output: infer Out ex
 export interface PriceSettingsTransport {
   read(): Promise<Answer<"read">>;
   write(input: { revision: string; values: PriceSettings }): Promise<Answer<"write">>;
+  reset(input: { revision: string }): Promise<Answer<"reset">>;
 }
 
 export function hostTransport(rpc: HostRpc): PriceSettingsTransport {
   return {
     read: () => rpc(priceSettingsRpc.read, {}),
     write: (input) => rpc(priceSettingsRpc.write, input),
+    reset: (input) => rpc(priceSettingsRpc.reset, input),
   };
 }
 
@@ -50,6 +52,8 @@ export interface PriceSettingsApi {
   read(): Promise<PriceSettingsReadResult>;
   /** Replaces the whole document. A `conflict` means another writer saved first: read again. */
   write(revision: string, values: PriceSettings): Promise<PriceSettingsWriteResult>;
+  /** Replaces the stored document, even one that no longer parses, with the defaults. */
+  reset(revision: string): Promise<PriceSettingsWriteResult>;
 }
 
 const failure = (error: unknown) => ({
@@ -72,19 +76,22 @@ export function priceSettingsApi(transport: PriceSettingsTransport): PriceSettin
         return failure(error);
       }
     },
-    async write(revision, values) {
-      try {
-        const answer = await transport.write({ revision, values });
-        if (answer.status !== "saved") return answer;
-        const saved = PriceSettings.safeParse(answer.values);
-        return saved.success
-          ? { status: "saved", revision: answer.revision, values: saved.data }
-          : { status: "invalid", error: saved.error.message };
-      } catch (error) {
-        return failure(error);
-      }
-    },
+    write: (revision, values) => settle(transport.write({ revision, values })),
+    reset: (revision) => settle(transport.reset({ revision })),
   };
+}
+
+async function settle(answer: Promise<Answer<"write">>): Promise<PriceSettingsWriteResult> {
+  try {
+    const settled = await answer;
+    if (settled.status !== "saved") return settled;
+    const saved = PriceSettings.safeParse(settled.values);
+    return saved.success
+      ? { status: "saved", revision: settled.revision, values: saved.data }
+      : { status: "invalid", error: saved.error.message };
+  } catch (error) {
+    return failure(error);
+  }
 }
 
 function without<Value>(record: Record<string, Value>, model: string): Record<string, Value> {

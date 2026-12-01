@@ -16,14 +16,15 @@ export function usePriceSettingsApis(
 ): ReadonlyMap<string, PriceSettingsApi> {
   const read = useRpc(priceSettingsRpc.read);
   const write = useRpc(priceSettingsRpc.write);
+  const reset = useRpc(priceSettingsRpc.reset);
   const key = serverIds.join("\n");
   return useMemo(() => {
-    const local = { read: () => read({}), write };
+    const local = { read: () => read({}), write, reset };
     return new Map(
       (key === "" ? [] : key.split("\n")).flatMap((serverId) => {
         const transport = transportFor(serverId, localServerId, local, getPluginRpc);
         return transport === null ? [] : [[serverId, priceSettingsApi(transport)] as const];
       }),
     );
-  }, [key, localServerId, read, write]);
+  }, [key, localServerId, read, write, reset]);
 }
