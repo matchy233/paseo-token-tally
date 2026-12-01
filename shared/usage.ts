@@ -75,6 +75,12 @@ export const PricingInfo = z.object({
   status: z.enum(["fresh", "cached", "unavailable"]),
   fetchedAt: z.string().nullable(),
   knownModels: Count,
+  /** Custom prices in force on this machine; absent from older servers. */
+  overrides: Count.optional(),
+  /** Model mappings in force; chains that loop are not counted. Absent from older servers. */
+  aliases: Count.optional(),
+  /** Why this machine's custom prices and mappings were ignored. */
+  overridesError: z.string().optional(),
 });
 
 export const UsageSummaryInput = z.object({

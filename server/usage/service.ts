@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 import { performance } from "node:perf_hooks";
 
+import type { PriceSettings } from "../../shared/priceSettings.js";
 import type { UsageProvider, UsageSummary, UsageSummaryInput } from "../../shared/usage.js";
 import { UsageAggregator } from "./aggregate.js";
 import { createAntigravityReader } from "./antigravity.js";
@@ -19,8 +20,10 @@ import {
 } from "./scanCache.js";
 import type { FetchApi } from "./cursor.js";
 import { grokUsageFormat } from "./grok.js";
+import { providerRateModel, resolveModelAliases } from "./modelAliases.js";
 import { museUsageFormat } from "./muse.js";
 import { piUsageFormat } from "./pi.js";
+import { createOverrideRateTable } from "./pricing.js";
 import {
   createCursorScanner,
   scanAntigravity,
@@ -69,7 +72,13 @@ export interface UsageServiceOptions {
   /** Calls Cursor's dashboard; the global `fetch` when absent. */
   readonly fetchApi?: FetchApi;
   readonly now: () => number;
+  /** This machine's price settings, read on every summary; none when absent. */
+  readonly readPriceSettings?: () => Promise<PriceSettingsRead>;
 }
+
+export type PriceSettingsRead =
+  | { readonly status: "ready"; readonly values: PriceSettings }
+  | { readonly status: "invalid"; readonly error: string };
 
 export interface UsageService {
   readSummary(input: UsageSummaryInput): Promise<UsageSummary>;
@@ -103,6 +112,23 @@ function parseWindow(input: UsageSummaryInput): { sinceMs: number; untilMs: numb
   const untilMs = Date.parse(input.until);
   if (!(untilMs > sinceMs)) throw new Error("`until` must be after `since`.");
   return { sinceMs, untilMs };
+}
+
+const NO_PRICE_SETTINGS = {
+  status: "ready",
+  values: { priceOverrides: {}, modelAliases: {} },
+} as const satisfies PriceSettingsRead;
+
+// A settings problem never blocks the summary; the table prices alone and the problem is reported.
+async function readPriceSettings(
+  read: UsageServiceOptions["readPriceSettings"],
+): Promise<PriceSettingsRead> {
+  if (read === undefined) return NO_PRICE_SETTINGS;
+  try {
+    return await read();
+  } catch (error) {
+    return { status: "invalid", error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 export function createUsageService(options: UsageServiceOptions): UsageService {
@@ -148,10 +174,18 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const scanned = [...transcripts.value, ...antigravity.value];
     const windowed = windowDirs(scanned, sinceMs, untilMs);
 
+    const settings = await readPriceSettings(options.readPriceSettings);
+    const { priceOverrides, modelAliases } =
+      settings.status === "ready" ? settings.values : NO_PRICE_SETTINGS.values;
+    const overrides = createOverrideRateTable(priceOverrides);
+    const aliases = resolveModelAliases(modelAliases);
+
     await ratesReady;
     const models = windowed.flatMap((dir) =>
       (dir.files ?? []).flatMap((file) =>
-        file.records.map((record) => record.rateModel ?? record.model),
+        file.records
+          .filter((record) => !overrides.has(record.model.trim()))
+          .map((record) => aliases.get(record.model) ?? record.rateModel ?? record.model),
       ),
     );
     await rates.refreshForUnlistedModels(new Set(models));
@@ -162,6 +196,9 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       sinceMs,
       untilMs,
       rates: rates.table(),
+      priceOverrides: overrides,
+      modelAliases: aliases,
+      rateModel: providerRateModel,
     });
     const tallies = countUsage(windowed, aggregator, SHARED_SESSION_PROVIDERS);
     const summary: UsageSummary = {
@@ -176,7 +213,12 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
           tallies.get(provider),
         ),
       ),
-      pricing: rates.info(),
+      pricing: {
+        ...rates.info(),
+        overrides: overrides.size,
+        aliases: aliases.size,
+        ...(settings.status === "invalid" ? { overridesError: settings.error } : {}),
+      },
       scanDurationMs: Math.max(0, Math.round(performance.now() - startedAt)),
     };
     await cacheFile.save(cache, options.now() - RETENTION_MS).catch(() => undefined);
