@@ -583,7 +583,6 @@ export function BreakdownCards(props: BreakdownCardsProps) {
     <>
       <ProjectsCard {...props} />
       <AgentsCard {...props} />
-      <CollaborationCard {...props} />
     </>
   );
 }
