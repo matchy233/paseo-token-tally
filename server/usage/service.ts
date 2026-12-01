@@ -50,6 +50,7 @@ import {
 } from "./sources.js";
 import { countUsage, providerSource, windowDirs } from "./tally.js";
 import { scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
+import { windowsPathOfWsl } from "./wslPath.js";
 
 // mtime slack covers a transcript written just before the window opened and touched again inside it.
 const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
@@ -175,10 +176,17 @@ class ScanCacheFile {
 function* cachedCwds(files: ScanCache): Generator<string> {
   for (const entry of files.values()) {
     for (const record of [...entry.records, ...entry.tailRecords]) {
-      if (record.cwd !== undefined) yield record.cwd;
+      const cwd = hostPath(record.cwd);
+      if (cwd !== undefined) yield cwd;
     }
   }
 }
+
+/** A Windows host reads the cwd of a session run in WSL as the folder it names there. */
+const hostPath: (cwd: string | undefined) => string | undefined =
+  process.platform === "win32"
+    ? (cwd) => (cwd === undefined ? undefined : windowsPathOfWsl(cwd))
+    : (cwd) => cwd;
 
 function projectConventions(
   environment: Readonly<Record<string, string | undefined>>,
@@ -203,11 +211,11 @@ function attributionSessions(dirs: readonly ScannedDir[]): AttributionSession[] 
         if (held === undefined) {
           sessions.set(record.sessionId, {
             sessionId: record.sessionId,
-            cwd: record.cwd,
+            cwd: hostPath(record.cwd),
             parentSessionId: record.parentSessionId,
           });
         } else {
-          held.cwd ??= record.cwd;
+          held.cwd ??= hostPath(record.cwd);
           held.parentSessionId ??= record.parentSessionId;
         }
       }
