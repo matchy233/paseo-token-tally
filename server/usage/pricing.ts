@@ -1,5 +1,6 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
-// Source: apps/server/src/usage/usagePricing.ts. T3's per-user price overrides are left out.
+// Source: apps/server/src/usage/usagePricing.ts.
+import type { ModelPriceOverride } from "../../shared/priceSettings.js";
 import type { CategoryCost, TokenTotals } from "../../shared/usage.js";
 import type { UsageRecord, UsageSpeed } from "./records.js";
 
@@ -32,6 +33,32 @@ export interface ModelRate extends SpeedRates {
 }
 
 export type RateTable = ReadonlyMap<string, ModelRate>;
+
+/** Custom IDs keep their case, provider prefix, and variant suffix. */
+export function createOverrideRateTable(
+  overrides: Readonly<Record<string, ModelPriceOverride>>,
+): RateTable {
+  return new Map(
+    Object.entries(overrides).map(([model, prices]) => {
+      const cacheCreationCostPerToken =
+        (prices.cacheWriteCostPerMillionTokens ?? prices.inputCostPerMillionTokens) / 1_000_000;
+      return [
+        model.trim(),
+        {
+          inputCostPerToken: prices.inputCostPerMillionTokens / 1_000_000,
+          outputCostPerToken: prices.outputCostPerMillionTokens / 1_000_000,
+          cacheReadCostPerToken:
+            (prices.cacheReadCostPerMillionTokens ?? prices.inputCostPerMillionTokens) / 1_000_000,
+          cacheCreationCostPerToken,
+          cacheCreation1hCostPerToken: cacheCreationCostPerToken,
+          fast: null,
+          ultrafast: null,
+          contextTiers: [],
+        },
+      ];
+    }),
+  );
+}
 
 type LiteLlmEntry = Readonly<Record<string, unknown>>;
 
@@ -315,7 +342,13 @@ export type PricedRecord = Pick<
   | "reportedCostUsd"
 >;
 
-function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
+function recordRate(
+  table: RateTable,
+  record: PricedRecord,
+  overrides?: RateTable,
+): ModelRate | null {
+  const override = overrides?.get(record.model.trim());
+  if (override !== undefined) return override;
   const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
   return rate ?? lookupRate(table, record.model);
 }
@@ -366,9 +399,14 @@ function finiteCost(value: number | null): number | null {
 }
 
 /** Reasoning tokens are already included in outputTokens; do not charge twice. */
-export function priceUsage(table: RateTable, record: PricedRecord): PricedUsage {
-  const reported = finiteCost(record.reportedCostUsd);
-  const rate = recordRate(table, record);
+export function priceUsage(
+  table: RateTable,
+  record: PricedRecord,
+  overrides?: RateTable,
+): PricedUsage {
+  const rate = recordRate(table, record, overrides);
+  // A custom price replaces the provider's cost too.
+  const reported = overrides?.has(record.model.trim()) ? null : finiteCost(record.reportedCostUsd);
   if (rate === null) {
     return reported === null
       ? unsplitCost(0, "unpriced")
@@ -396,8 +434,12 @@ export function priceUsage(table: RateTable, record: PricedRecord): PricedUsage 
   };
 }
 
-export function cacheSavingsUsd(table: RateTable, record: PricedRecord): number {
-  const rate = recordRate(table, record);
+export function cacheSavingsUsd(
+  table: RateTable,
+  record: PricedRecord,
+  overrides?: RateTable,
+): number {
+  const rate = recordRate(table, record, overrides);
   if (rate === null) return 0;
   const rates = ratesAt(rate, record.speed, record.totals, record.modelCalls);
   return record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
