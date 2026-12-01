@@ -7,6 +7,9 @@ import * as NodePath from "node:path";
 import type { TokenTotals } from "../../shared/usage.js";
 import {
   asObject,
+  nonEmptyString,
+  optional,
+  originFields,
   parseTimestampMs,
   type TranscriptFormat,
   type UsageRecord,
@@ -150,6 +153,9 @@ export interface CodexScanState {
   model: string;
   speed: UsageSpeed;
   sessionId: string;
+  /** Both are absent in states saved before they were kept. */
+  cwd?: string;
+  parentSessionId?: string;
   lastUsageSignature: string | null;
   lastCumulativeUsage: CodexTokenUsage | null;
   sequenceStartSignature?: string;
@@ -191,9 +197,6 @@ function isUnreportedRequest(value: unknown): value is CodexUnreportedRequest {
   );
 }
 
-const optional = (value: unknown, check: (value: unknown) => boolean) =>
-  value === undefined || check(value);
-
 function isCodexScanState(value: unknown): value is CodexScanState {
   const state = asObject(value);
   return (
@@ -201,6 +204,8 @@ function isCodexScanState(value: unknown): value is CodexScanState {
     typeof state["model"] === "string" &&
     SPEEDS.includes(state["speed"]) &&
     typeof state["sessionId"] === "string" &&
+    optional(state["cwd"], (v) => typeof v === "string") &&
+    optional(state["parentSessionId"], (v) => typeof v === "string") &&
     (state["lastUsageSignature"] === null || typeof state["lastUsageSignature"] === "string") &&
     (state["lastCumulativeUsage"] === null || isCodexTokenUsage(state["lastCumulativeUsage"])) &&
     optional(state["sequenceStartSignature"], (v) => typeof v === "string") &&
@@ -224,11 +229,11 @@ function isCodexScanState(value: unknown): value is CodexScanState {
 /** Forks copy and restamp parent history in a burst (0-40ms gaps); genuine child usage follows a model turn (5s+ observed). */
 const FORK_COPY_MAX_GAP_MS = 1000;
 
-function isForkedSessionMeta(payload: Record<string, unknown>): boolean {
-  if (typeof payload["forked_from_id"] === "string") return true;
+/** A fork names its origin; a subagent thread names the thread that spawned it. */
+function parentThreadId(payload: Record<string, unknown>): string | undefined {
   const subagent = asObject(asObject(payload["source"])?.["subagent"]);
   const spawn = asObject(subagent?.["thread_spawn"]);
-  return typeof spawn?.["parent_thread_id"] === "string";
+  return nonEmptyString(payload["forked_from_id"]) ?? nonEmptyString(spawn?.["parent_thread_id"]);
 }
 
 // The first usage line past the copied burst ends suppression for the rest of the rollout.
@@ -287,8 +292,12 @@ function readSessionMeta(
   state.sawSessionMeta = true;
   const id = payload["id"] ?? payload["session_id"];
   if (typeof id === "string") state.sessionId = id;
+  const cwd = nonEmptyString(payload["cwd"]);
+  if (cwd !== undefined) state.cwd = cwd;
+  const parent = parentThreadId(payload);
+  if (parent !== undefined) state.parentSessionId = parent;
   const metaTimestampMs = parseTimestampMs(record["timestamp"]);
-  if (metaTimestampMs !== null && isForkedSessionMeta(payload)) {
+  if (metaTimestampMs !== null && parent !== undefined) {
     state.suppressingForkCopies = true;
     state.forkCopyAnchorMs = metaTimestampMs;
   }
@@ -512,6 +521,7 @@ function codexRequestRecord(
     timestampMs,
     model,
     sessionId: state.sessionId,
+    ...originFields(state.cwd, state.parentSessionId),
     totals,
     reportedCostUsd: null,
     speed,
