@@ -2,7 +2,7 @@
 // Source: apps/server/src/usage/usageAggregation.ts. Buckets here are local days or local hours
 // in the requested zone, cut from one exact [since, until) window.
 import type { CategoryCost, UsageBucket, UsageResolution } from "../../shared/usage.js";
-import { cacheSavingsUsd, priceUsage, type RateTable } from "./pricing.js";
+import { cacheSavingsUsd, lookupRate, priceUsage, type RateTable } from "./pricing.js";
 import { EMPTY_TOTALS, type UsageRecord } from "./records.js";
 
 const QUARTER_HOUR_MS = 15 * 60 * 1000;
@@ -61,6 +61,10 @@ export interface AggregateOptions {
   /** Exclusive. */
   readonly untilMs: number;
   readonly rates: RateTable;
+  readonly priceOverrides?: RateTable;
+  /** From `resolveModelAliases`. Mapped records bucket and price as their target. */
+  readonly modelAliases?: ReadonlyMap<string, string>;
+  readonly rateModel?: (provider: UsageRecord["provider"], model: string) => string | undefined;
 }
 
 function covers(held: UsageRecord, copy: UsageRecord): boolean {
@@ -137,7 +141,8 @@ export class UsageAggregator {
   }
 
   /** True when the record counts inside the window; keyed copies merge into the first one. */
-  add(record: UsageRecord): boolean {
+  add(input: UsageRecord): boolean {
+    const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
       const held = this.#seen.get(record.dedupeKey);
       if (held !== undefined) {
@@ -154,6 +159,18 @@ export class UsageAggregator {
     // Keyed usage is counted in finish(), once all its copies are merged.
     if (record.dedupeKey === null) this.#accumulate(bucket, record);
     return true;
+  }
+
+  // Aliases use the target's rate. Only an unpriced target goes through the provider's own rate naming.
+  #mapModel(record: UsageRecord): UsageRecord {
+    const model = this.#options.modelAliases?.get(record.model);
+    if (model === undefined) return record;
+    const { rateModel: _rateModel, ...rest } = record;
+    const rateModel =
+      lookupRate(this.#options.rates, model) === null
+        ? this.#options.rateModel?.(record.provider, model)
+        : undefined;
+    return rateModel === undefined ? { ...rest, model } : { ...rest, model, rateModel };
   }
 
   #bucketFor(record: UsageRecord): MutableBucket {
@@ -175,7 +192,7 @@ export class UsageAggregator {
   }
 
   #accumulate(bucket: MutableBucket, record: UsageRecord): void {
-    const priced = priceUsage(this.#options.rates, record);
+    const priced = priceUsage(this.#options.rates, record, this.#options.priceOverrides);
     for (const key of Object.keys(bucket.totals) as (keyof MutableBucket["totals"])[]) {
       bucket.totals[key] += record.totals[key];
     }
@@ -185,7 +202,10 @@ export class UsageAggregator {
         bucket.categoryCostUsd[key] += priced.categoryCostUsd[key];
       }
     }
-    bucket.cacheSavingsUsd += Math.max(0, cacheSavingsUsd(this.#options.rates, record));
+    bucket.cacheSavingsUsd += Math.max(
+      0,
+      cacheSavingsUsd(this.#options.rates, record, this.#options.priceOverrides),
+    );
     bucket.records += 1;
     if (priced.costSource === "unpriced") {
       bucket.unpricedRecords += 1;
