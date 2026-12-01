@@ -131,6 +131,24 @@ function transcriptStoreId(dirs: readonly ScannedDir[]): string | undefined {
   return createHash("sha256").update(JSON.stringify(sample)).digest("hex");
 }
 
+function unreadMessage(count: number): string {
+  return `${count} path(s) could not be read; usage may be incomplete.`;
+}
+
+function malformedMessage(count: number): string {
+  return `${count} malformed or inconsistent usage ${
+    count === 1 ? "record was" : "records were"
+  } skipped; usage may be incomplete.`;
+}
+
+function sourceMessage(unread: number, malformed: number): string | null {
+  const messages = [
+    ...(unread > 0 ? [unreadMessage(unread)] : []),
+    ...(malformed > 0 ? [malformedMessage(malformed)] : []),
+  ];
+  return messages.length === 0 ? null : messages.join(" ");
+}
+
 /** `dirs` are the provider's scanned directories before windowing, so a missing one stays null. */
 export function providerSource(
   provider: UsageProvider,
@@ -141,22 +159,12 @@ export function providerSource(
   const malformed = tally?.malformed ?? 0;
   const scannedFiles = tally?.scannedFiles ?? 0;
   const storeId = transcriptStoreId(dirs);
-  const messages = [
-    ...(unread > 0 ? [`${unread} path(s) could not be read; usage may be incomplete.`] : []),
-    ...(malformed > 0
-      ? [
-          `${malformed} malformed or inconsistent usage ${
-            malformed === 1 ? "record was" : "records were"
-          } skipped; usage may be incomplete.`,
-        ]
-      : []),
-  ];
   return {
     provider,
     status: sourceStatus(dirs, unread, scannedFiles),
     sessions: tally?.sessions.size ?? 0,
     scannedFiles,
-    message: messages.length === 0 ? null : messages.join(" "),
+    message: sourceMessage(unread, malformed),
     ...(storeId === undefined ? {} : { storeId }),
   };
 }

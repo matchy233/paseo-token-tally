@@ -344,30 +344,44 @@ function sumCategories(cost: CategoryCost): number {
   return cost.input + cost.cacheRead + cost.cacheWrite + cost.output;
 }
 
+function speedPremiumUsd(
+  record: PricedRecord,
+  rate: ModelRate,
+  listCostUsd: number,
+): number {
+  if (record.speed === "standard") return 0;
+  const standard = costByCategory(
+    record,
+    ratesAt(rate, "standard", record.totals, record.modelCalls),
+  );
+  return listCostUsd - sumCategories(standard);
+}
+
+function unsplitCost(costUsd: number, costSource: CostSource): PricedUsage {
+  return { costUsd, costSource, categoryCostUsd: null, speedPremiumUsd: 0 };
+}
+
+function finiteCost(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) ? value : null;
+}
+
 /** Reasoning tokens are already included in outputTokens; do not charge twice. */
 export function priceUsage(table: RateTable, record: PricedRecord): PricedUsage {
-  const { totals, reportedCostUsd } = record;
-  const reported =
-    reportedCostUsd !== null && Number.isFinite(reportedCostUsd) ? reportedCostUsd : null;
-  const unsplit = (costUsd: number, costSource: CostSource): PricedUsage => ({
-    costUsd,
-    costSource,
-    categoryCostUsd: null,
-    speedPremiumUsd: 0,
-  });
+  const reported = finiteCost(record.reportedCostUsd);
   const rate = recordRate(table, record);
   if (rate === null) {
-    return reported === null ? unsplit(0, "unpriced") : unsplit(reported, "providerReported");
+    return reported === null
+      ? unsplitCost(0, "unpriced")
+      : unsplitCost(reported, "providerReported");
   }
 
-  const listCost = costByCategory(record, ratesAt(rate, record.speed, totals, record.modelCalls));
+  const listCost = costByCategory(
+    record,
+    ratesAt(rate, record.speed, record.totals, record.modelCalls),
+  );
   const listCostUsd = sumCategories(listCost);
-  if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported");
-  const premiumUsd =
-    record.speed === "standard"
-      ? 0
-      : listCostUsd -
-        sumCategories(costByCategory(record, ratesAt(rate, "standard", totals, record.modelCalls)));
+  if (reported !== null && listCostUsd <= 0) return unsplitCost(reported, "providerReported");
+  const premiumUsd = speedPremiumUsd(record, rate, listCostUsd);
   const scale = reported === null ? 1 : reported / listCostUsd;
   return {
     costUsd: reported ?? listCostUsd,

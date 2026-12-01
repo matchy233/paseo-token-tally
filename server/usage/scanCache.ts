@@ -130,39 +130,52 @@ function rowNames(row: readonly unknown[], models: readonly string[]) {
   return { model: at(models, row[1]), rateModel, speed: at(SPEEDS, row[10]) };
 }
 
+const RECORD_FIELDS = 14;
+
+function isRecordRow(row: readonly unknown[]): boolean {
+  const [timestampMs, , , uncached, cached, creation, output, reasoning, key, cost, , , oneHour, calls] =
+    row;
+  const counts = [uncached, cached, creation, output, reasoning, oneHour, calls];
+  return (
+    isFiniteNumber(timestampMs) &&
+    counts.every(isCount) &&
+    isNullableKey(key) &&
+    isNullableCost(cost)
+  );
+}
+
+function optionalFields(oneHour: number, calls: number) {
+  return {
+    ...(oneHour > 0 ? { cacheCreation1hTokens: oneHour } : {}),
+    ...(calls > 1 ? { modelCalls: calls } : {}),
+  };
+}
+
 function decodeRecord(
   row: unknown,
   provider: UsageProvider,
   models: readonly string[],
   sessions: readonly string[],
 ): UsageRecord | null {
-  if (!Array.isArray(row) || row.length !== 14) return null;
+  if (!Array.isArray(row) || row.length !== RECORD_FIELDS || !isRecordRow(row)) return null;
+  const { model, rateModel, speed } = rowNames(row, models);
+  if (model === undefined || speed === undefined || rateModel === undefined) return null;
   const [
     timestampMs,
     ,
     session,
-    uncached,
-    cached,
-    creation,
-    output,
-    reasoning,
-    key,
-    cost,
+    uncachedInputTokens,
+    cachedInputTokens,
+    cacheCreationTokens,
+    outputTokens,
+    reasoningTokens,
+    dedupeKey,
+    reportedCostUsd,
     ,
     ,
     oneHour,
     calls,
   ] = row;
-  const counts = [uncached, cached, creation, output, reasoning, oneHour];
-  const names = rowNames(row, models);
-  const { model, rateModel, speed } = names;
-  const valid =
-    isFiniteNumber(timestampMs) &&
-    counts.every(isCount) &&
-    isCount(calls) &&
-    isNullableKey(key) &&
-    isNullableCost(cost);
-  if (!valid || model === undefined || speed === undefined || rateModel === undefined) return null;
   return {
     provider,
     timestampMs,
@@ -170,17 +183,16 @@ function decodeRecord(
     ...(rateModel === null ? {} : { rateModel }),
     sessionId: at(sessions, session) ?? "",
     totals: {
-      uncachedInputTokens: uncached,
-      cachedInputTokens: cached,
-      cacheCreationTokens: creation,
-      outputTokens: output,
-      reasoningTokens: reasoning,
+      uncachedInputTokens,
+      cachedInputTokens,
+      cacheCreationTokens,
+      outputTokens,
+      reasoningTokens,
     },
-    ...(oneHour > 0 ? { cacheCreation1hTokens: oneHour } : {}),
-    ...(calls > 1 ? { modelCalls: calls } : {}),
-    reportedCostUsd: cost,
+    ...optionalFields(oneHour, calls),
+    reportedCostUsd,
     speed,
-    dedupeKey: key,
+    dedupeKey,
   };
 }
 

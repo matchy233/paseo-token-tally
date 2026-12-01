@@ -63,32 +63,46 @@ export interface AggregateOptions {
   readonly rates: RateTable;
 }
 
+function covers(held: UsageRecord, copy: UsageRecord): boolean {
+  const channels = Object.keys(held.totals) as (keyof UsageRecord["totals"])[];
+  return (
+    channels.every((channel) => copy.totals[channel] <= held.totals[channel]) &&
+    (copy.cacheCreation1hTokens ?? 0) <= (held.cacheCreation1hTokens ?? 0)
+  );
+}
+
+function maximumTotals(a: UsageRecord["totals"], b: UsageRecord["totals"]): UsageRecord["totals"] {
+  const channels = Object.keys(a) as (keyof UsageRecord["totals"])[];
+  return Object.fromEntries(
+    channels.map((channel) => [channel, Math.max(a[channel], b[channel])]),
+  ) as UsageRecord["totals"];
+}
+
+function maximumCost(a: number | null, b: number | null): number | null {
+  return a === null || b === null ? (a ?? b) : Math.max(a, b);
+}
+
+function addsNothing(
+  held: UsageRecord,
+  copy: UsageRecord,
+  modelCalls: number,
+  reportedCostUsd: number | null,
+): boolean {
+  return (
+    covers(held, copy) &&
+    modelCalls <= (held.modelCalls ?? 0) &&
+    reportedCostUsd === held.reportedCostUsd
+  );
+}
+
 /**
  * Partial copies share a billed message's key: keep each token channel's maximum and the larger
  * reported cost, and the first copy's time, model, session and speed so it stays in its bucket.
  */
 export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRecord {
-  const a = held.totals;
-  const b = copy.totals;
-  const reportedCostUsd =
-    held.reportedCostUsd === null || copy.reportedCostUsd === null
-      ? (held.reportedCostUsd ?? copy.reportedCostUsd)
-      : Math.max(held.reportedCostUsd, copy.reportedCostUsd);
-  const heldModelCalls = held.modelCalls ?? 0;
-  const copyModelCalls = copy.modelCalls ?? 0;
-  const modelCalls = Math.max(heldModelCalls, copyModelCalls);
-  if (
-    b.uncachedInputTokens <= a.uncachedInputTokens &&
-    b.cachedInputTokens <= a.cachedInputTokens &&
-    b.cacheCreationTokens <= a.cacheCreationTokens &&
-    b.outputTokens <= a.outputTokens &&
-    b.reasoningTokens <= a.reasoningTokens &&
-    (copy.cacheCreation1hTokens ?? 0) <= (held.cacheCreation1hTokens ?? 0) &&
-    copyModelCalls <= heldModelCalls &&
-    reportedCostUsd === held.reportedCostUsd
-  ) {
-    return held;
-  }
+  const reportedCostUsd = maximumCost(held.reportedCostUsd, copy.reportedCostUsd);
+  const modelCalls = Math.max(held.modelCalls ?? 0, copy.modelCalls ?? 0);
+  if (addsNothing(held, copy, modelCalls, reportedCostUsd)) return held;
   const cacheCreation1hTokens = Math.max(
     held.cacheCreation1hTokens ?? 0,
     copy.cacheCreation1hTokens ?? 0,
@@ -97,13 +111,7 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
     ...held,
     ...(cacheCreation1hTokens > 0 ? { cacheCreation1hTokens } : {}),
     ...(modelCalls > 1 ? { modelCalls } : {}),
-    totals: {
-      uncachedInputTokens: Math.max(a.uncachedInputTokens, b.uncachedInputTokens),
-      cachedInputTokens: Math.max(a.cachedInputTokens, b.cachedInputTokens),
-      cacheCreationTokens: Math.max(a.cacheCreationTokens, b.cacheCreationTokens),
-      outputTokens: Math.max(a.outputTokens, b.outputTokens),
-      reasoningTokens: Math.max(a.reasoningTokens, b.reasoningTokens),
-    },
+    totals: maximumTotals(held.totals, copy.totals),
     reportedCostUsd,
   };
 }
