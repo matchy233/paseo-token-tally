@@ -30,6 +30,7 @@ import {
 import { isPriceEdit, PRICE_FIELDS } from "./priceForm.js";
 import type { PriceSettingsApi } from "./priceSettings.js";
 import { Section, Segmented, textStyles } from "./ui.js";
+import { usageSummaryKey } from "./useMachineUsage.js";
 import { usePriceSettingsApis } from "./usePriceSettings.js";
 
 interface Attempt {
@@ -497,7 +498,7 @@ export function PriceEditor({
     for (const target of to) {
       void queryClient.invalidateQueries({ queryKey: ["price-settings", target.serverId] });
       // Sync with the query key in useMachineUsage.ts: costs re-price on the next summary.
-      void queryClient.invalidateQueries({ queryKey: ["usage-summary", target.serverId] });
+      void queryClient.invalidateQueries({ queryKey: usageSummaryKey(target.serverId) });
     }
     const allSaved = [...results.values()].every((result) => result.status === "saved");
     if (allSaved && change.kind !== "remove") {

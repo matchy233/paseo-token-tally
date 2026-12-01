@@ -38,6 +38,11 @@ function askOtherHost(serverId: string, input: UsageWindow["input"]): Promise<Us
   return getPluginRpc(serverId)(getUsageSummary, input);
 }
 
+/** Prefix of one machine's summary queries; invalidating it reloads that machine's figures. */
+export function usageSummaryKey(serverId: string) {
+  return ["usage-summary", serverId] as const;
+}
+
 function useMachineList(host: { id: string; label: string }): readonly PluginHostSummary[] {
   const listed = useHostList();
   return useMemo(
@@ -147,7 +152,7 @@ export function useMachineUsage(
   );
   return useQueries({
     queries: machines.map((machine) => ({
-      queryKey: ["usage-summary", machine.serverId, range, timeZone] as const,
+      queryKey: [...usageSummaryKey(machine.serverId), range, timeZone] as const,
       queryFn: async (): Promise<HostAnswer> => {
         const request = usageWindow(range, new Date(), timeZone);
         const summary =
