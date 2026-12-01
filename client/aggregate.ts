@@ -226,6 +226,8 @@ export interface ModelTotals extends Amount {
   readonly tokenShare: number;
   /** Every record of this model lacked a price, so its cost is unknown rather than zero. */
   readonly unpriced: boolean;
+  /** Tokens of the records that had no known price. */
+  readonly unpricedTokens: number;
 }
 
 export interface PeriodTotals extends Amount {
@@ -268,6 +270,7 @@ interface ModelAccumulator extends MutableAmount {
   model: string;
   records: number;
   unpricedRecords: number;
+  unpricedTokens: number;
 }
 
 const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
@@ -322,10 +325,12 @@ function addToModel(byModel: Map<string, ModelAccumulator>, entry: UsageBucket, 
     totalTokens: 0,
     records: 0,
     unpricedRecords: 0,
+    unpricedTokens: 0,
   };
   addAmount(model, entry.costUsd, tokens);
   model.records += entry.records;
   model.unpricedRecords += entry.unpricedRecords;
+  model.unpricedTokens += entry.unpricedTokens ?? 0;
   byModel.set(key, model);
 }
 
@@ -402,6 +407,7 @@ export function summarizeUsage(
         costShare: share(model.costUsd, total.costUsd),
         tokenShare: share(model.totalTokens, total.totalTokens),
         unpriced: model.records > 0 && model.unpricedRecords === model.records,
+        unpricedTokens: model.unpricedTokens,
       }),
     )
     .sort((left, right) => right.costUsd - left.costUsd || right.totalTokens - left.totalTokens);
