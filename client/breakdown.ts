@@ -106,10 +106,12 @@ function machineAmounts(
   buckets: readonly MergedUsageBucket[],
   roots: Readonly<Record<string, string | null>>,
 ): MachineAmount[] {
-  const machines = [...groupBy(buckets, (bucket) => bucket.serverId)].map(([serverId, group]) => ({
+  const used = groupBy(buckets, (bucket) => bucket.serverId);
+  const serverIds = new Set([...used.keys(), ...Object.keys(roots)]);
+  const machines = [...serverIds].map((serverId) => ({
     serverId,
     root: roots[serverId] ?? null,
-    ...amountOf(group),
+    ...amountOf(used.get(serverId) ?? []),
   }));
   return rankRows(machines, "cost");
 }
