@@ -1,5 +1,6 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/server/src/usage/UsageService.ts, rewritten as plain async code.
+import * as NodeFSSync from "node:fs";
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 import { performance } from "node:perf_hooks";
@@ -26,6 +27,7 @@ import { providerRateModel, resolveModelAliases } from "./modelAliases.js";
 import { museUsageFormat } from "./muse.js";
 import { piUsageFormat } from "./pi.js";
 import { createOverrideRateTable, type RateTable } from "./pricing.js";
+import { createProjectResolver } from "./projectResolver.js";
 import { createProjectFinder } from "./projectRoots.js";
 import { retainSinceMs, type HistorySettingsRead } from "./retention.js";
 import {
@@ -248,7 +250,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const attributed = attribute(
       attributionSessions(windowed),
       await directoryReady,
-      createProjectFinder(),
+      createProjectResolver({ find: createProjectFinder(), fs: NodeFSSync }),
     );
     const aggregator = new UsageAggregator(
       {
