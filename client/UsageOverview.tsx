@@ -34,6 +34,33 @@ interface OverviewProps {
   readonly metric: UsageMetric;
   readonly resolution: UsageResolution;
   readonly notices: readonly string[];
+  /** Opens the custom price editor, with `model` filled in when given. */
+  readonly onSetPrice?: (model?: string) => void;
+}
+
+function SetPriceLink({
+  theme,
+  label,
+  accessibilityLabel,
+  onPress,
+}: {
+  readonly theme: PluginTheme;
+  readonly label: string;
+  readonly accessibilityLabel: string;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      hitSlop={6}
+      onPress={onPress}
+    >
+      <Text style={{ color: theme.colors.accent, fontSize: 12, lineHeight: 16, fontWeight: "500" }}>
+        {label}
+      </Text>
+    </Pressable>
+  );
 }
 
 const sessionsLabel = (count: number) =>
@@ -43,7 +70,8 @@ function Headline({
   theme,
   overview,
   metric,
-}: Pick<OverviewProps, "theme" | "overview" | "metric">) {
+  onSetPrice,
+}: Pick<OverviewProps, "theme" | "overview" | "metric" | "onSetPrice">) {
   const text = textStyles(theme);
   const [explained, setExplained] = useState(false);
   const unpricedShare = overview.records > 0 ? overview.unpricedRecords / overview.records : 0;
@@ -82,6 +110,14 @@ function Headline({
             ? `Cost at API list prices. Excludes ${formatPercent(unpricedShare)} unpriced records.`
             : "Cost at API list prices, not what your plan bills."}
         </Text>
+      ) : null}
+      {metric === "cost" && explained && onSetPrice ? (
+        <SetPriceLink
+          theme={theme}
+          label={unpricedShare > 0 ? "Set prices for unpriced models" : "Custom prices"}
+          accessibilityLabel="Open custom prices"
+          onPress={() => onSetPrice()}
+        />
       ) : null}
     </View>
   );
@@ -250,7 +286,8 @@ function ModelTable({
   compact,
   overview,
   metric,
-}: Pick<OverviewProps, "theme" | "compact" | "overview" | "metric">) {
+  onSetPrice,
+}: Pick<OverviewProps, "theme" | "compact" | "overview" | "metric" | "onSetPrice">) {
   const text = textStyles(theme);
   const colors = providerColors(theme);
   const models = sortModels(overview.models, metric);
@@ -310,6 +347,14 @@ function ModelTable({
                   <Text numberOfLines={1} style={[text.body, { flexShrink: 1 }]}>
                     {model.model}
                   </Text>
+                  {model.unpriced && onSetPrice ? (
+                    <SetPriceLink
+                      theme={theme}
+                      label="Set price"
+                      accessibilityLabel={`Set price for ${model.model}`}
+                      onPress={() => onSetPrice(model.model)}
+                    />
+                  ) : null}
                 </View>
                 {value > 0 && peak > 0 ? (
                   <View

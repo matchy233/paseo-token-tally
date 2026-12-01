@@ -18,8 +18,11 @@ import {
 } from "./aggregate.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
+import type { HostUsage } from "./hosts.js";
 import { MachineFilter } from "./MachineFilter.js";
 import { machineNotice } from "./machines.js";
+import { overrideNotices } from "./priceEditor.js";
+import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
 import { FilterMenu, Segmented, textStyles } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
@@ -112,6 +115,26 @@ function RefreshButton({
   );
 }
 
+function PricesButton({
+  theme,
+  onPress,
+}: {
+  readonly theme: PluginTheme;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Custom prices"
+      onPress={onPress}
+      hitSlop={6}
+      style={{ padding: 6, borderRadius: 6 }}
+    >
+      <Icon name="Tag" size={16} color={theme.colors.foregroundMuted} />
+    </Pressable>
+  );
+}
+
 function useLimitsData(onLimits: boolean) {
   const readLimits = limitsReader(usePaseo());
   const queryClient = useQueryClient();
@@ -186,17 +209,22 @@ function ScreenBody({
   visible,
   data,
   caption,
-}: {
-  readonly theme: PluginTheme;
-  readonly compact: boolean;
-  readonly tab: UsageTab;
-  readonly visible: ReadonlySet<UsageProvider>;
-  readonly data: UsageData;
+  shown,
+  onSetPrice,
+}: ContentProps & {
   /** Which machines the figures cover, or which host the limits come from, one fact per line. */
   readonly caption: readonly string[] | null;
 }) {
   const content = (
-    <ScreenContent theme={theme} compact={compact} tab={tab} visible={visible} data={data} />
+    <ScreenContent
+      theme={theme}
+      compact={compact}
+      tab={tab}
+      visible={visible}
+      data={data}
+      shown={shown}
+      onSetPrice={onSetPrice}
+    />
   );
   if (!caption) return content;
   return (
@@ -213,27 +241,27 @@ function ScreenBody({
   );
 }
 
-function ScreenContent({
-  theme,
-  compact,
-  tab,
-  visible,
-  data,
-}: {
+interface ContentProps {
   readonly theme: PluginTheme;
   readonly compact: boolean;
   readonly tab: UsageTab;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly data: UsageData;
-}) {
+  /** The machines the machine filter leaves selected. */
+  readonly shown: readonly HostUsage[];
+  readonly onSetPrice: (model?: string) => void;
+}
+
+function ScreenContent({ theme, compact, tab, visible, data, shown, onSetPrice }: ContentProps) {
   const overview = useMemo(
     () =>
       data.usage ? summarizeUsage(data.usage.summary, data.usage.request.periods, visible) : null,
     [data.usage, visible],
   );
   const notices = useMemo(
-    () => (data.usage ? usageNotices(data.usage.summary, visible) : []),
-    [data.usage, visible],
+    () =>
+      data.usage ? [...usageNotices(data.usage.summary, visible), ...overrideNotices(shown)] : [],
+    [data.usage, visible, shown],
   );
   if (data.limitsUnavailable) {
     return (
@@ -274,6 +302,7 @@ function ScreenContent({
         metric={tab}
         resolution={data.usage.request.input.resolution}
         notices={notices}
+        onSetPrice={onSetPrice}
       />
     </View>
   );
@@ -343,9 +372,14 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const [range, setRange] = useState<UsageRange>("24h");
   const [visible, setVisible] = useState<ReadonlySet<UsageProvider>>(ALL_PROVIDERS);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(ALL_MACHINES);
+  const [editor, setEditor] = useState<{ model?: string } | null>(null);
   const timeZone = useMemo(localTimeZone, []);
   const data = useUsageData(host, tab, range, timeZone, hidden);
   const { hosts, merged } = data.machines;
+  const shown = useMemo(
+    () => hosts.filter((entry) => !hidden.has(entry.serverId)),
+    [hosts, hidden],
+  );
   const onLimits = tab === "limits";
   const filterable = hosts.filter((entry) => entry.state !== "not-installed").length > 1;
   const machineFilter =
@@ -362,11 +396,7 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
     ? hosts.length > 1
       ? [`Limits from ${host.label}`]
       : null
-    : machineNotice(
-        hosts.filter((entry) => !hidden.has(entry.serverId)),
-        merged,
-        timeZone,
-      );
+    : machineNotice(shown, merged, timeZone);
 
   const period =
     tab === "limits" ? null : (
@@ -387,8 +417,16 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
       onChange={setTab}
     />
   );
-  const refresh = data.limitsUnavailable ? null : (
+  const refreshButton = data.limitsUnavailable ? null : (
     <RefreshButton theme={theme} busy={data.refreshing} onPress={data.refresh} />
+  );
+  const refresh = onLimits ? (
+    refreshButton
+  ) : (
+    <View style={{ flexDirection: "row", alignItems: "center" }}>
+      <PricesButton theme={theme} onPress={() => setEditor({})} />
+      {refreshButton}
+    </View>
   );
   // On a phone the tabs sit on their own row so hiding the period on Limits cannot shift them,
   // and refresh moves up beside the breadcrumb.
@@ -437,9 +475,20 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
             visible={visible}
             data={data}
             caption={caption}
+            shown={shown}
+            onSetPrice={(model) => setEditor(model === undefined ? {} : { model })}
           />
         </View>
       </ScrollView>
+      {editor ? (
+        <PriceEditor
+          theme={theme}
+          hosts={shown}
+          localServerId={host.id}
+          initialModel={editor.model}
+          onClose={() => setEditor(null)}
+        />
+      ) : null}
     </View>
   );
 }
