@@ -14,7 +14,7 @@ import { type ComparedChange, type Comparison, rowChange } from "./comparison.js
 import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js";
 import { ProviderMark, providerColors } from "./providers.js";
 import { TABULAR } from "./scale.js";
-import { ChangeNote, HoverRow, Section, TextLink, textStyles } from "./ui.js";
+import { ChangeNote, HoverRow, TextLink, textStyles } from "./ui.js";
 
 type AgentTarget = NonNullable<AgentRow["target"]>;
 
@@ -340,60 +340,66 @@ function useToggleSet(): [ReadonlySet<string>, (key: string) => void] {
   return [members, toggle];
 }
 
-function ProjectsCard(props: BreakdownCardsProps) {
+function NoRows({ theme }: Pick<BreakdownCardsProps, "theme">) {
+  return (
+    <Text style={[textStyles(theme).muted, { textAlign: "center", paddingVertical: 24 }]}>
+      No activity in this window.
+    </Text>
+  );
+}
+
+export function ProjectTable(props: BreakdownCardsProps) {
   const { theme, compact, metric, projects, machines } = props;
   const showMachines = machines.length > 1;
   const machineLabel = (serverId: string) => labelOf(machines, serverId);
   const [expanded, toggleExpanded] = useToggleSet();
-  if (projects.length === 0) return null;
   const rows = rankRows(projects, metric);
   const peak = peakOf(rows, metric);
   return (
-    <Section theme={theme} title="Projects" gap={12}>
-      <View>
-        <TableHeader theme={theme} compact={compact} name="Project" />
-        {rows.map((project, index) => {
-          const open = expanded.has(project.key);
-          const split = showMachines && project.machines.length > 1;
-          return (
-            <View key={project.key}>
-              <BreakdownRow
+    <View>
+      <TableHeader theme={theme} compact={compact} name="Project" />
+      {rows.length === 0 ? <NoRows theme={theme} /> : null}
+      {rows.map((project, index) => {
+        const open = expanded.has(project.key);
+        const split = showMachines && project.machines.length > 1;
+        return (
+          <View key={project.key}>
+            <BreakdownRow
+              theme={theme}
+              compact={compact}
+              metric={metric}
+              row={{
+                index: index + 1,
+                title: project.name,
+                trailing: showMachines ? (
+                  <Machines
+                    theme={theme}
+                    project={project}
+                    machineLabel={machineLabel}
+                    open={split ? open : null}
+                    onExpand={() => toggleExpanded(project.key)}
+                  />
+                ) : null,
+                detail: projectDetail(project),
+                change: rowChange(props.comparison, "projects", project.key, project, metric),
+                amount: project,
+                barColor: theme.colors.foregroundMuted,
+                peak,
+              }}
+            />
+            {split && open ? (
+              <MachineRows
                 theme={theme}
                 compact={compact}
                 metric={metric}
-                row={{
-                  index: index + 1,
-                  title: project.name,
-                  trailing: showMachines ? (
-                    <Machines
-                      theme={theme}
-                      project={project}
-                      machineLabel={machineLabel}
-                      open={split ? open : null}
-                      onExpand={() => toggleExpanded(project.key)}
-                    />
-                  ) : null,
-                  detail: projectDetail(project),
-                  change: rowChange(props.comparison, "projects", project.key, project, metric),
-                  amount: project,
-                  barColor: theme.colors.foregroundMuted,
-                  peak,
-                }}
+                machines={project.machines}
+                machineLabel={machineLabel}
               />
-              {split && open ? (
-                <MachineRows
-                  theme={theme}
-                  compact={compact}
-                  metric={metric}
-                  machines={project.machines}
-                  machineLabel={machineLabel}
-                />
-              ) : null}
-            </View>
-          );
-        })}
-      </View>
-    </Section>
+            ) : null}
+          </View>
+        );
+      })}
+    </View>
   );
 }
 
@@ -417,45 +423,34 @@ function OpenLink({
   );
 }
 
-function AgentsCard(props: BreakdownCardsProps) {
+export function AgentTable(props: BreakdownCardsProps) {
   const { theme, compact, metric, agents } = props;
-  if (agents.length === 0) return null;
   const colors = providerColors(theme);
   const rows = rankRows(agents, metric);
   const peak = peakOf(rows, metric);
   return (
-    <Section theme={theme} title="Agents" gap={12}>
-      <View>
-        <TableHeader theme={theme} compact={compact} name="Agent" />
-        {rows.map((agent, index) => (
-          <BreakdownRow
-            key={agent.key}
-            theme={theme}
-            compact={compact}
-            metric={metric}
-            row={{
-              index: index + 1,
-              title: agent.title,
-              leading: <ProviderMark provider={agent.provider} size={14} theme={theme} />,
-              trailing: <OpenLink {...props} agent={agent} />,
-              detail: agentDetail(agent),
-              change: rowChange(props.comparison, "agents", agent.key, agent, metric),
-              amount: agent,
-              barColor: colors[agent.provider],
-              peak,
-            }}
-          />
-        ))}
-      </View>
-    </Section>
-  );
-}
-
-export function BreakdownCards(props: BreakdownCardsProps) {
-  return (
-    <>
-      <ProjectsCard {...props} />
-      <AgentsCard {...props} />
-    </>
+    <View>
+      <TableHeader theme={theme} compact={compact} name="Agent" />
+      {rows.length === 0 ? <NoRows theme={theme} /> : null}
+      {rows.map((agent, index) => (
+        <BreakdownRow
+          key={agent.key}
+          theme={theme}
+          compact={compact}
+          metric={metric}
+          row={{
+            index: index + 1,
+            title: agent.title,
+            leading: <ProviderMark provider={agent.provider} size={14} theme={theme} />,
+            trailing: <OpenLink {...props} agent={agent} />,
+            detail: agentDetail(agent),
+            change: rowChange(props.comparison, "agents", agent.key, agent, metric),
+            amount: agent,
+            barColor: colors[agent.provider],
+            peak,
+          }}
+        />
+      ))}
+    </View>
   );
 }

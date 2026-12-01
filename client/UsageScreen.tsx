@@ -15,7 +15,7 @@ import {
   type UsageMetric,
   usageNotices,
 } from "./aggregate.js";
-import { BreakdownCards } from "./BreakdownCards.js";
+import { AgentTable, ProjectTable } from "./BreakdownCards.js";
 import { DimensionMenu, FilterBar } from "./FilterBar.js";
 import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
@@ -300,6 +300,17 @@ function UsageFigures({
     () => [...usageNotices(usage.summary, visible), ...overrideNotices(shown)],
     [usage, visible, shown],
   );
+  const table = {
+    theme,
+    compact,
+    metric,
+    projects: figures.projects,
+    agents: figures.agents,
+    machines: shown,
+    onOpenAgent: props.onOpenAgent,
+    onlineMachines,
+    comparison: compared,
+  };
   return (
     <View style={{ opacity: data.stale ? 0.5 : 1, gap: 24 }}>
       <UsageOverview
@@ -315,17 +326,7 @@ function UsageFigures({
           typeof historyShortfall === "number" ? retentionNote(historyShortfall, span) : undefined
         }
         onOpenHistory={props.onOpenHistory}
-      />
-      <BreakdownCards
-        theme={theme}
-        compact={compact}
-        metric={metric}
-        projects={figures.projects}
-        agents={figures.agents}
-        machines={shown}
-        onOpenAgent={props.onOpenAgent}
-        onlineMachines={onlineMachines}
-        comparison={compared}
+        tables={{ project: <ProjectTable {...table} />, agent: <AgentTable {...table} /> }}
       />
     </View>
   );

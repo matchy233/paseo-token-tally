@@ -2,7 +2,7 @@
 // apps/web/src/components/usage/UsagePage.tsx (UsageOverview) and UsageShareBar.tsx.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Pressable, ScrollView, Text, View, type TextStyle } from "react-native";
 import type { UsageResolution } from "../shared/usage.js";
 import {
@@ -37,6 +37,8 @@ interface OverviewProps {
   /** Why there is no comparison: a machine keeps too little history. Shown where the change goes. */
   readonly historyNote?: string;
   readonly onOpenHistory?: () => void;
+  /** The Breakdown's Project and Agent views, which T3's Model / Hour switch lacks. */
+  readonly tables: { readonly project: ReactNode; readonly agent: ReactNode };
 }
 
 
@@ -525,8 +527,16 @@ function PeriodTable({
   );
 }
 
+type BreakdownView = "model" | "project" | "agent" | "time";
+
+function BreakdownContent({ view, ...props }: OverviewProps & { readonly view: BreakdownView }) {
+  if (view === "model") return <ModelTable {...props} />;
+  if (view === "time") return <PeriodTable {...props} />;
+  return props.tables[view];
+}
+
 function Breakdown(props: OverviewProps) {
-  const [mode, setMode] = useState<"model" | "time">("model");
+  const [view, setView] = useState<BreakdownView>("model");
   return (
     <Section
       theme={props.theme}
@@ -536,16 +546,18 @@ function Breakdown(props: OverviewProps) {
         <Segmented
           theme={props.theme}
           label="Usage breakdown"
-          value={mode}
-          onChange={setMode}
+          value={view}
+          onChange={setView}
           options={[
             { value: "model", label: "Model" },
+            { value: "project", label: "Project" },
+            { value: "agent", label: "Agent" },
             { value: "time", label: props.resolution === "hour" ? "Hour" : "Day" },
           ]}
         />
       }
     >
-      {mode === "model" ? <ModelTable {...props} /> : <PeriodTable {...props} />}
+      <BreakdownContent {...props} view={view} />
     </Section>
   );
 }
