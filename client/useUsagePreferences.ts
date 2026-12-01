@@ -1,10 +1,10 @@
 import { useSettings } from "@getpaseo/plugin/client";
 import { useEffect, useState } from "react";
 import {
+  pendingSave,
   readPreferences,
-  samePreferences,
+  storedPreferences,
   USAGE_PREFERENCES,
-  UsagePreferencesSchema,
   type UsagePreferences,
 } from "./usagePreferences.js";
 
@@ -16,18 +16,13 @@ const DEFAULTS = readPreferences(undefined);
  */
 export function useUsagePreferences() {
   const settings = useSettings(USAGE_PREFERENCES);
-  const stored = settings.status === "ready" ? readPreferences(settings.values) : null;
   const [local, setLocal] = useState<UsagePreferences | null>(null);
-  const preferences = local ?? stored ?? DEFAULTS;
-  const writable = settings.status === "ready" || settings.status === "invalid";
-  const revision = writable ? settings.revision : null;
-  const behind = local !== null && (stored === null || !samePreferences(local, stored));
+  const preferences = local ?? storedPreferences(settings) ?? DEFAULTS;
+  const pending = pendingSave(local, settings);
   useEffect(() => {
-    if (local !== null && behind && revision !== null && !settings.saving) {
-      void settings.save(UsagePreferencesSchema.parse(local), revision);
-    }
-    // `settings` is a new object each render; listing it would save on every render.
-  }, [behind, revision, local, settings.saving]);
+    if (pending && !settings.saving) void settings.save(pending.values, pending.revision);
+    // `settings` and `pending` are new objects each render; listing them would save every render.
+  }, [local, pending?.revision, settings.saving]);
   const update = (patch: Partial<UsagePreferences>) => setLocal({ ...preferences, ...patch });
   return { preferences, update };
 }

@@ -47,3 +47,27 @@ export function readPreferences(values: unknown): UsagePreferences {
 export function samePreferences(left: UsagePreferences, right: UsagePreferences): boolean {
   return JSON.stringify(readPreferences(left)) === JSON.stringify(readPreferences(right));
 }
+
+/** The parts of the device setting's state that decide what the screen shows and saves. */
+export type StoredView =
+  | { readonly status: "loading" }
+  | { readonly status: "error" }
+  | { readonly status: "invalid"; readonly revision: string }
+  | { readonly status: "ready"; readonly values: unknown; readonly revision: string };
+
+export function storedPreferences(view: StoredView): UsagePreferences | null {
+  return view.status === "ready" ? readPreferences(view.values) : null;
+}
+
+export interface PendingSave {
+  readonly values: z.output<typeof UsagePreferencesSchema>;
+  readonly revision: string;
+}
+
+/** What to write so the stored copy matches the screen, or null when nothing needs writing. */
+export function pendingSave(local: UsagePreferences | null, view: StoredView): PendingSave | null {
+  if (local === null || view.status === "loading" || view.status === "error") return null;
+  const stored = storedPreferences(view);
+  if (stored !== null && samePreferences(local, stored)) return null;
+  return { values: UsagePreferencesSchema.parse(local), revision: view.revision };
+}
