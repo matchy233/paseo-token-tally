@@ -13,6 +13,7 @@ import {
   PROVIDER_ORDER,
   providerFilterLabel,
   summarizeUsage,
+  type UsageMetric,
   usageNotices,
 } from "./aggregate.js";
 import { agentBreakdown, projectBreakdown, sessionsKnown } from "./breakdown.js";
@@ -254,11 +255,17 @@ interface ContentProps {
   readonly onOpenAgent?: (target: { serverId: string; agentId: string }) => void;
 }
 
-function ScreenContent(props: ContentProps) {
-  const { theme, compact, tab, visible, filter, onFilterChange, data, shown, onSetPrice } = props;
+function UsageFigures({
+  usage,
+  metric,
+  ...props
+}: Omit<ContentProps, "tab"> & {
+  readonly usage: NonNullable<UsageData["usage"]>;
+  readonly metric: UsageMetric;
+}) {
+  const { theme, compact, visible, filter, onFilterChange, data, shown } = props;
   const figures = useMemo(() => {
-    if (!data.usage) return null;
-    const { summary, request } = data.usage;
+    const { summary, request } = usage;
     const filtered = { ...summary, buckets: filterBuckets(summary.buckets, filter) };
     const counted = !narrowsSessions(filter);
     const known = sessionsKnown(filter);
@@ -267,12 +274,45 @@ function ScreenContent(props: ContentProps) {
       projects: projectBreakdown(filtered, known),
       agents: agentBreakdown(filtered, known),
     };
-  }, [data.usage, visible, filter]);
+  }, [usage, visible, filter]);
   const notices = useMemo(
-    () =>
-      data.usage ? [...usageNotices(data.usage.summary, visible), ...overrideNotices(shown)] : [],
-    [data.usage, visible, shown],
+    () => [...usageNotices(usage.summary, visible), ...overrideNotices(shown)],
+    [usage, visible, shown],
   );
+  const isKept = (dimension: FilterDimension, value: string) => filter[dimension].includes(value);
+  const onToggle = (dimension: FilterDimension, value: string) =>
+    onFilterChange(toggleFromRow(filter, dimension, value));
+  return (
+    <View style={{ opacity: data.stale ? 0.5 : 1, gap: 24 }}>
+      <UsageOverview
+        theme={theme}
+        compact={compact}
+        overview={figures.overview}
+        metric={metric}
+        resolution={usage.request.input.resolution}
+        notices={notices}
+        onSetPrice={props.onSetPrice}
+        isKept={isKept}
+        onToggle={onToggle}
+      />
+      <BreakdownCards
+        theme={theme}
+        compact={compact}
+        metric={metric}
+        projects={figures.projects}
+        agents={figures.agents}
+        machines={shown}
+        isKept={isKept}
+        onToggle={onToggle}
+        onOpenAgent={props.onOpenAgent}
+        localServerId={props.localServerId}
+      />
+    </View>
+  );
+}
+
+function ScreenContent(props: ContentProps) {
+  const { theme, compact, tab, visible, data } = props;
   if (data.limitsUnavailable) {
     return (
       <Text style={textStyles(theme).muted}>
@@ -302,40 +342,8 @@ function ScreenContent(props: ContentProps) {
       <LoadingBlock theme={theme} />
     );
   }
-  if (!figures || !data.usage) return <LoadingBlock theme={theme} />;
-  const isKept = (dimension: FilterDimension, value: string) => filter[dimension].includes(value);
-  const onToggle = (dimension: FilterDimension, value: string) =>
-    onFilterChange(toggleFromRow(filter, dimension, value));
-  return (
-    <View style={{ opacity: data.stale ? 0.5 : 1, gap: 24 }}>
-      <UsageOverview
-        theme={theme}
-        compact={compact}
-        overview={figures.overview}
-        metric={tab}
-        resolution={data.usage.request.input.resolution}
-        notices={notices}
-        onSetPrice={onSetPrice}
-        isKept={isKept}
-        onToggle={onToggle}
-      />
-      <BreakdownCards
-        theme={theme}
-        compact={compact}
-        metric={tab}
-        projects={figures.projects}
-        agents={figures.agents}
-        showMachines={shown.length > 1}
-        machineLabel={(serverId) =>
-          shown.find((entry) => entry.serverId === serverId)?.label ?? serverId
-        }
-        isKept={isKept}
-        onToggle={onToggle}
-        onOpenAgent={props.onOpenAgent}
-        localServerId={props.localServerId}
-      />
-    </View>
-  );
+  if (!data.usage) return <LoadingBlock theme={theme} />;
+  return <UsageFigures {...props} usage={data.usage} metric={tab} />;
 }
 
 function ScreenHeader({

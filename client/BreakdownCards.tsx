@@ -23,9 +23,8 @@ export interface BreakdownCardsProps {
   readonly metric: UsageMetric;
   readonly projects: readonly ProjectRow[];
   readonly agents: readonly AgentRow[];
-  /** Whether rows name the machines they ran on; pointless when the screen reads one machine. */
-  readonly showMachines: boolean;
-  readonly machineLabel: (serverId: string) => string;
+  /** The machines the screen reads; rows name machines only when there is more than one. */
+  readonly machines: readonly { readonly serverId: string; readonly label: string }[];
   readonly isKept: (dimension: CardDimension, value: string) => boolean;
   readonly onToggle: (dimension: CardDimension, value: string) => void;
   /** Present only when this Paseo app can open an agent, and then only for agents on `localServerId`. */
@@ -243,7 +242,8 @@ function MachineRows({
   metric,
   machines,
   machineLabel,
-}: Pick<BreakdownCardsProps, "theme" | "compact" | "metric" | "machineLabel"> & {
+}: Pick<BreakdownCardsProps, "theme" | "compact" | "metric"> & {
+  readonly machineLabel: (serverId: string) => string;
   readonly machines: readonly MachineAmount[];
 }) {
   const text = textStyles(theme);
@@ -280,22 +280,82 @@ function MachineRows({
   );
 }
 
+const sessionsPart = (sessions: number | null) =>
+  sessions === null ? null : countLabel(sessions, "session", "sessions");
+
+const projectDetail = (project: ProjectRow) =>
+  detailLine([
+    project.agents > 0 ? countLabel(project.agents, "agent", "agents") : null,
+    sessionsPart(project.sessions),
+  ]);
+
+const agentDetail = (agent: AgentRow) =>
+  detailLine([agent.workspace, agent.model, sessionsPart(agent.sessions)]);
+
+/** A chip per machine; `open` is null when the project has no per-machine split to show. */
+function Machines({
+  theme,
+  project,
+  machineLabel,
+  open,
+  onExpand,
+}: Pick<BreakdownCardsProps, "theme"> & {
+  readonly machineLabel: (serverId: string) => string;
+  readonly project: ProjectRow;
+  readonly open: boolean | null;
+  readonly onExpand: () => void;
+}) {
+  return (
+    <>
+      {project.machines.map((machine) => (
+        <MachineChip key={machine.serverId} theme={theme} label={machineLabel(machine.serverId)} />
+      ))}
+      {open === null ? null : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${open ? "Hide" : "Show"} machines for ${project.name}`}
+          aria-expanded={open}
+          hitSlop={6}
+          onPress={onExpand}
+        >
+          <Icon
+            name={open ? "ChevronUp" : "ChevronDown"}
+            size={14}
+            color={theme.colors.foregroundMuted}
+          />
+        </Pressable>
+      )}
+    </>
+  );
+}
+
 function peakOf(rows: readonly BreakdownAmount[], metric: UsageMetric): number {
   return rows.reduce((max, row) => Math.max(max, metricValue(row, metric)), 0);
 }
 
-function ProjectsCard(props: BreakdownCardsProps) {
-  const { theme, compact, metric, projects, showMachines, machineLabel, isKept, onToggle } = props;
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  if (projects.length === 0) return null;
-  const rows = rankRows(projects, metric);
-  const peak = peakOf(rows, metric);
-  const toggleExpanded = (key: string) =>
-    setExpanded((open) => {
-      const next = new Set(open);
+function labelOf(machines: BreakdownCardsProps["machines"], serverId: string): string {
+  return machines.find((machine) => machine.serverId === serverId)?.label ?? serverId;
+}
+
+function useToggleSet(): [ReadonlySet<string>, (key: string) => void] {
+  const [members, setMembers] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (key: string) =>
+    setMembers((current) => {
+      const next = new Set(current);
       if (!next.delete(key)) next.add(key);
       return next;
     });
+  return [members, toggle];
+}
+
+function ProjectsCard(props: BreakdownCardsProps) {
+  const { theme, compact, metric, projects, machines, isKept, onToggle } = props;
+  const showMachines = machines.length > 1;
+  const machineLabel = (serverId: string) => labelOf(machines, serverId);
+  const [expanded, toggleExpanded] = useToggleSet();
+  if (projects.length === 0) return null;
+  const rows = rankRows(projects, metric);
+  const peak = peakOf(rows, metric);
   return (
     <Section theme={theme} title="Projects" gap={12}>
       <View>
@@ -303,32 +363,6 @@ function ProjectsCard(props: BreakdownCardsProps) {
         {rows.map((project, index) => {
           const open = expanded.has(project.key);
           const split = showMachines && project.machines.length > 1;
-          const trailing = showMachines ? (
-            <>
-              {project.machines.map((machine) => (
-                <MachineChip
-                  key={machine.serverId}
-                  theme={theme}
-                  label={machineLabel(machine.serverId)}
-                />
-              ))}
-              {split ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`${open ? "Hide" : "Show"} machines for ${project.name}`}
-                  aria-expanded={open}
-                  hitSlop={6}
-                  onPress={() => toggleExpanded(project.key)}
-                >
-                  <Icon
-                    name={open ? "ChevronUp" : "ChevronDown"}
-                    size={14}
-                    color={theme.colors.foregroundMuted}
-                  />
-                </Pressable>
-              ) : null}
-            </>
-          ) : null;
           return (
             <View key={project.key}>
               <BreakdownRow
@@ -338,13 +372,16 @@ function ProjectsCard(props: BreakdownCardsProps) {
                 row={{
                   index: index + 1,
                   title: project.name,
-                  trailing,
-                  detail: detailLine([
-                    project.agents > 0 ? countLabel(project.agents, "agent", "agents") : null,
-                    project.sessions === null
-                      ? null
-                      : countLabel(project.sessions, "session", "sessions"),
-                  ]),
+                  trailing: showMachines ? (
+                    <Machines
+                      theme={theme}
+                      project={project}
+                      machineLabel={machineLabel}
+                      open={split ? open : null}
+                      onExpand={() => toggleExpanded(project.key)}
+                    />
+                  ) : null,
+                  detail: projectDetail(project),
                   amount: project,
                   barColor: theme.colors.foregroundMuted,
                   peak,
@@ -401,13 +438,7 @@ function AgentsCard(props: BreakdownCardsProps) {
                     onPress={open}
                   />
                 ) : null,
-                detail: detailLine([
-                  agent.workspace,
-                  agent.model,
-                  agent.sessions === null
-                    ? null
-                    : countLabel(agent.sessions, "session", "sessions"),
-                ]),
+                detail: agentDetail(agent),
                 amount: agent,
                 barColor: colors[agent.provider],
                 peak,

@@ -302,6 +302,22 @@ function headerCell(
   return { ...textStyles(theme).label, width, textAlign: align, paddingVertical: 8 };
 }
 
+function UnpricedTokens({
+  theme,
+  tokens,
+}: {
+  readonly theme: PluginTheme;
+  readonly tokens: number;
+}) {
+  if (tokens <= 0) return null;
+  const verb = Math.round(tokens) === 1 ? "has" : "have";
+  return (
+    <Text style={textStyles(theme).label}>
+      {`${formatTokenCount(tokens)} ${verb} no known price`}
+    </Text>
+  );
+}
+
 function ModelTable({
   theme,
   compact,
@@ -385,11 +401,7 @@ function ModelTable({
                     />
                   ) : null}
                 </View>
-                {model.unpricedTokens > 0 ? (
-                  <Text style={text.label}>
-                    {`${formatTokenCount(model.unpricedTokens)} ${Math.round(model.unpricedTokens) === 1 ? "has" : "have"} no known price`}
-                  </Text>
-                ) : null}
+                <UnpricedTokens theme={theme} tokens={model.unpricedTokens} />
                 {value > 0 && peak > 0 ? (
                   <View
                     aria-hidden
