@@ -4,6 +4,8 @@ import * as NodePath from "node:path";
 
 import {
   asObject,
+  optional,
+  originFields,
   parseTimestampMs,
   tokenCount,
   totalTokens,
@@ -13,10 +15,14 @@ import {
 
 interface PiState {
   sessionId: string;
+  /** Absent in states saved before the header's cwd was kept. */
+  cwd?: string;
 }
 
-const isPiState = (value: unknown): value is PiState =>
-  typeof asObject(value)?.["sessionId"] === "string";
+const isPiState = (value: unknown): value is PiState => {
+  const state = asObject(value);
+  return typeof state?.["sessionId"] === "string" && optional(state["cwd"], (v) => typeof v === "string");
+};
 
 const text = (value: unknown): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;
@@ -40,6 +46,9 @@ function parsePiRecord(parsed: unknown, state: PiState): readonly UsageRecord[] 
   if (entry["type"] === "session") {
     const id = text(entry["id"]);
     if (id !== null) state.sessionId = id;
+    const cwd = text(entry["cwd"]);
+    if (cwd === null) delete state.cwd;
+    else state.cwd = cwd;
     return [];
   }
   const id = text(entry["id"]);
@@ -79,6 +88,7 @@ function parsePiRecord(parsed: unknown, state: PiState): readonly UsageRecord[] 
       model,
       ...(rateModel === null ? {} : { rateModel }),
       sessionId: state.sessionId,
+      ...originFields(state.cwd),
       totals,
       reportedCostUsd,
       speed: "standard",
