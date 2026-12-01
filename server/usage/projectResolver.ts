@@ -50,9 +50,7 @@ function folderProject(path: string): ProjectInfo {
 
 /** Paseo names a repository's worktrees folder after this hash of its root path. */
 export function paseoWorktreeId(root: string): string {
-  const digest = createHash("sha256").update(root).digest();
-  let value = 0n;
-  for (let index = 0; index < 8; index += 1) value = (value << 8n) | BigInt(digest[index] ?? 0);
+  const value = createHash("sha256").update(root).digest().readBigUInt64BE(0);
   return value.toString(36).padStart(13, "0").slice(0, 8);
 }
 
@@ -63,11 +61,9 @@ function otherDriveCase(path: string): string {
   return flipped + path.slice(1);
 }
 
-function below(base: string, path: string): string[] | null {
-  const relative = NodePath.relative(base, path);
-  if (relative === "" || relative === ".." || relative.startsWith(`..${NodePath.sep}`)) return null;
-  if (NodePath.isAbsolute(relative)) return null;
-  return relative.split(NodePath.sep);
+/** The folders of `path` under `base`; outside `base` the first one is `..` or a drive. */
+function below(base: string, path: string): string[] {
+  return NodePath.relative(base, path).split(NodePath.sep);
 }
 
 function sameProject(a: ProjectInfo | undefined, b: ProjectInfo): boolean {
@@ -116,18 +112,14 @@ class WorktreeIndex {
   }
 
   #paseoWorktree(path: string): ProjectInfo | null {
-    const segments = below(this.#conventions.paseoWorktrees, path);
-    return segments !== null && segments.length >= 2
-      ? (this.#byWorktreeId.get(segments[0] ?? "") ?? null)
-      : null;
+    const [id = "", ...rest] = below(this.#conventions.paseoWorktrees, path);
+    return rest.length > 0 ? (this.#byWorktreeId.get(id) ?? null) : null;
   }
 
   #t3Worktree(path: string): ProjectInfo | null {
     const home = this.#conventions.t3Home;
-    const segments = below(home, path);
-    if (segments === null || segments.length < 2) return null;
-    const [kind, name = ""] = segments;
-    if (kind !== "worktrees" && kind !== "projects") return null;
+    const [kind, name] = below(home, path);
+    if ((kind !== "worktrees" && kind !== "projects") || name === undefined) return null;
     const root = NodePath.join(home, kind, name);
     return this.#byName.get(name.toLowerCase()) ?? { key: `dir:${name}`, name, root, remote: null };
   }
