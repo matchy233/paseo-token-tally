@@ -396,6 +396,62 @@ function ScreenHeader({
   );
 }
 
+function ScreenControls({
+  theme,
+  compact,
+  tab,
+  range,
+  onTabChange,
+  onRangeChange,
+  refresh,
+}: {
+  readonly theme: PluginTheme;
+  readonly compact: boolean;
+  readonly tab: UsageTab;
+  readonly range: UsageRange;
+  readonly onTabChange: (tab: UsageTab) => void;
+  readonly onRangeChange: (range: UsageRange) => void;
+  readonly refresh: ReactNode;
+}) {
+  const period =
+    tab === "limits" ? null : (
+      <Segmented
+        theme={theme}
+        label="Usage period"
+        options={RANGE_OPTIONS}
+        value={range}
+        onChange={onRangeChange}
+      />
+    );
+  const metric = (
+    <Segmented
+      theme={theme}
+      label="Usage metric"
+      options={TAB_OPTIONS}
+      value={tab}
+      onChange={onTabChange}
+    />
+  );
+  // On a phone the tabs sit on their own row so hiding the period on Limits cannot shift them,
+  // and refresh moves up beside the breadcrumb.
+  return compact ? (
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: "row" }}>{metric}</View>
+      {period ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
+          {period}
+        </ScrollView>
+      ) : null}
+    </View>
+  ) : (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      {period}
+      {metric}
+      {refresh}
+    </View>
+  );
+}
+
 export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const compact = layout.compact;
   const { preferences, update } = useUsagePreferences();
@@ -429,25 +485,6 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
       : null
     : machineNotice(shown, merged, timeZone);
 
-  const period =
-    tab === "limits" ? null : (
-      <Segmented
-        theme={theme}
-        label="Usage period"
-        options={RANGE_OPTIONS}
-        value={range}
-        onChange={setRange}
-      />
-    );
-  const metric = (
-    <Segmented
-      theme={theme}
-      label="Usage metric"
-      options={TAB_OPTIONS}
-      value={tab}
-      onChange={setTab}
-    />
-  );
   const summary = data.usage?.summary;
   const labelOf = (dimension: FilterDimension, value: string) =>
     valueLabel(dimension, value, hosts, summary);
@@ -471,23 +508,16 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
       {refreshButton}
     </View>
   );
-  // On a phone the tabs sit on their own row so hiding the period on Limits cannot shift them,
-  // and refresh moves up beside the breadcrumb.
-  const controls = compact ? (
-    <View style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row" }}>{metric}</View>
-      {period ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
-          {period}
-        </ScrollView>
-      ) : null}
-    </View>
-  ) : (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      {period}
-      {metric}
-      {refresh}
-    </View>
+  const controls = (
+    <ScreenControls
+      theme={theme}
+      compact={compact}
+      tab={tab}
+      range={range}
+      onTabChange={setTab}
+      onRangeChange={setRange}
+      refresh={refresh}
+    />
   );
 
   return (
