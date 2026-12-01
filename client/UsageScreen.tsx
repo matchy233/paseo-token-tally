@@ -11,7 +11,6 @@ import type { UsageProvider } from "../shared/usage.js";
 import {
   PROVIDER_LABELS,
   PROVIDER_ORDER,
-  providerFilterLabel,
   type UsageMetric,
   usageNotices,
 } from "./aggregate.js";
@@ -29,13 +28,13 @@ import { overrideNotices, priceTargets } from "./priceEditor.js";
 import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
 import {
-  clearDimension,
+  allShown,
   type FilterDimension,
-  hiddenMachines,
-  machinesFromHidden,
-  menuChecked,
+  filterLabel,
+  isShown,
   type ScreenFilter,
-  toggleFromMenu,
+  showAll,
+  showValue,
   valueLabel,
   visibleProviders,
 } from "./screenFilter.js";
@@ -65,23 +64,28 @@ function ProviderFilter({
   readonly filter: ScreenFilter;
   readonly onChange: FilterChange;
 }) {
+  const all = allShown(filter, "providers", PROVIDER_ORDER);
+  const labelOf = (_: string, provider: string) => PROVIDER_LABELS[provider as UsageProvider];
   return (
     <FilterMenu
       theme={theme}
-      label={providerFilterLabel(visibleProviders(filter))}
+      label={filterLabel("providers", PROVIDER_ORDER, filter.providers, labelOf)}
       accessibilityLabel="Filter providers"
       all={{
         label: "All providers",
-        checked: filter.providers.length === 0,
-        onPress: () => onChange(clearDimension(filter, "providers")),
+        checked: all,
+        onPress: () => onChange(showAll(filter, "providers", PROVIDER_ORDER, !all)),
       }}
-      options={PROVIDER_ORDER.map((provider) => ({
-        key: provider,
-        label: PROVIDER_LABELS[provider],
-        checked: menuChecked(filter, "providers", provider),
-        onPress: () => onChange(toggleFromMenu(filter, "providers", provider, PROVIDER_ORDER)),
-        leading: <ProviderMark provider={provider} size={14} theme={theme} />,
-      }))}
+      options={PROVIDER_ORDER.map((provider) => {
+        const shown = isShown(filter, "providers", provider);
+        return {
+          key: provider,
+          label: PROVIDER_LABELS[provider],
+          checked: shown,
+          onPress: () => onChange(showValue(filter, "providers", provider, !shown)),
+          leading: <ProviderMark provider={provider} size={14} theme={theme} />,
+        };
+      })}
     />
   );
 }
@@ -195,10 +199,10 @@ function useUsageData(
   tab: UsageTab,
   range: UsageRange,
   timeZone: string,
-  keptMachines: readonly string[],
+  hiddenMachines: readonly string[],
 ) {
   const onLimits = tab === "limits";
-  const usage = useMachineUsage(host, range, timeZone, !onLimits, keptMachines);
+  const usage = useMachineUsage(host, range, timeZone, !onLimits, hiddenMachines);
   const limits = useLimitsData(onLimits);
   return {
     usage: usage.usage,
@@ -328,6 +332,9 @@ function UsageFigures({
 
 function ScreenContent(props: ContentProps) {
   const { theme, compact, tab, visible, data } = props;
+  if (tab !== "limits" && props.shown.length === 0) {
+    return <Text style={textStyles(theme).muted}>Select a machine to see usage.</Text>;
+  }
   if (data.limitsUnavailable) {
     return (
       <Text style={textStyles(theme).muted}>
@@ -542,9 +549,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const timeZone = useMemo(localTimeZone, []);
   const data = useUsageData(host, tab, range, timeZone, filter.machines);
   const { hosts, merged } = data.machines;
-  const serverIds = hosts.map((entry) => entry.serverId);
-  const hidden = hiddenMachines(filter.machines, serverIds);
-  const shown = hosts.filter((entry) => !hidden.has(entry.serverId));
+  const shown = hosts.filter((entry) => isShown(filter, "machines", entry.serverId));
   const onLimits = tab === "limits";
   const earlierSince = data.usage && Date.parse(earlierWindow(data.usage.request.input).since);
   const historyShortfall = useRetentionShortfall(merged.counted, host.id, earlierSince);
@@ -558,9 +563,9 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
       <MachineFilter
         theme={theme}
         hosts={hosts}
-        hidden={hidden}
+        filter={filter}
         timeZone={timeZone}
-        onChange={(next) => setFilter({ ...filter, machines: machinesFromHidden(next, serverIds) })}
+        onChange={setFilter}
       />
     ) : null;
   const caption = onLimits

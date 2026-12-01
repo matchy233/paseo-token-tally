@@ -3,6 +3,7 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import { UsageProvider } from "../shared/usage.js";
+import { PROVIDER_ORDER } from "./aggregate.js";
 import type { ScreenFilter } from "./screenFilter.js";
 import type { UsageRange } from "./window.js";
 
@@ -33,11 +34,25 @@ export interface UsagePreferences {
   readonly filter: ScreenFilter;
 }
 
+/**
+ * Version 1 stored the values each filter kept; version 2 stores the values it hides, as T3.
+ * Providers have a fixed list, so their kept list inverts exactly; the other lists show all again.
+ */
+export function migratePreferences(values: unknown, fromVersion: number): unknown {
+  if (fromVersion >= 2 || typeof values !== "object" || values === null) return values;
+  const { filter } = values as { readonly filter?: { readonly providers?: unknown } };
+  const kept = Array.isArray(filter?.providers) ? (filter.providers as unknown[]) : [];
+  const providers =
+    kept.length === 0 ? [] : PROVIDER_ORDER.filter((provider) => !kept.includes(provider));
+  return { ...values, filter: { ...noFilter(), providers } };
+}
+
 export const USAGE_PREFERENCES = defineSettings({
   id: "usage-page",
   scope: "device",
-  version: 1,
+  version: 2,
   schema: UsagePreferencesSchema,
+  migrate: migratePreferences,
 });
 
 export function readPreferences(values: unknown): UsagePreferences {

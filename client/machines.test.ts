@@ -7,9 +7,7 @@ import {
   hostStateFromError,
   hostUsage,
   type MachineQuery,
-  machineFilterLabel,
   machineNotice,
-  toggleMachine,
 } from "./machines.js";
 
 const usage = summary([bucket("2026-11-26", "claude", "sonnet", 10, 100)]);
@@ -111,24 +109,6 @@ describe("hostUsage", () => {
 function host(serverId: string, label: string, fields: Partial<HostUsage> = {}): HostUsage {
   return { serverId, label, state: "ok", summary: usage, stale: false, ...fields };
 }
-
-describe("machineFilterLabel", () => {
-  const hosts = [host("a", "Desk"), host("b", "Laptop"), host("c", "Server")];
-
-  it("names all, one, or a count of the machines", () => {
-    expect(machineFilterLabel(hosts, new Set())).toBe("All machines");
-    expect(machineFilterLabel(hosts, new Set(["a", "c"]))).toBe("Laptop");
-    expect(machineFilterLabel(hosts, new Set(["c"]))).toBe("2 machines");
-  });
-});
-
-describe("toggleMachine", () => {
-  it("hides and shows a machine but never hides the last one", () => {
-    expect([...toggleMachine(["a", "b"], new Set(), "a")]).toEqual(["a"]);
-    expect([...toggleMachine(["a", "b"], new Set(["a"]), "a")]).toEqual([]);
-    expect([...toggleMachine(["a", "b"], new Set(["a"]), "b")]).toEqual(["a"]);
-  });
-});
 
 describe("machineNotice", () => {
   const notice = (hosts: HostUsage[], counted: string[], skipped = []) =>

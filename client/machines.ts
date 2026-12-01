@@ -52,27 +52,6 @@ export function hostUsage(query: HostQuery): HostUsage {
   return { serverId, label, state: "loading" };
 }
 
-export function machineFilterLabel(
-  hosts: readonly Pick<HostUsage, "serverId" | "label">[],
-  hidden: ReadonlySet<string>,
-): string {
-  const shown = hosts.filter((host) => !hidden.has(host.serverId));
-  if (shown.length === hosts.length) return "All machines";
-  const [only] = shown;
-  return shown.length === 1 && only ? only.label : `${shown.length} machines`;
-}
-
-export function toggleMachine(
-  serverIds: readonly string[],
-  hidden: ReadonlySet<string>,
-  serverId: string,
-): ReadonlySet<string> {
-  const next = new Set(hidden);
-  if (next.has(serverId)) next.delete(serverId);
-  else next.add(serverId);
-  return serverIds.every((id) => next.has(id)) ? hidden : next;
-}
-
 export const HOST_STATE_TEXT: Record<Exclude<HostState, "ok" | "failed">, string> = {
   offline: "offline",
   loading: "loading",

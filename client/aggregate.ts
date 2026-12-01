@@ -49,12 +49,6 @@ export function knownProvider(providerId: string): UsageProvider | null {
   );
 }
 
-export function providerFilterLabel(visible: ReadonlySet<UsageProvider>): string {
-  if (visible.size === PROVIDER_ORDER.length) return "All providers";
-  const [only] = [...visible];
-  return visible.size === 1 && only ? PROVIDER_LABELS[only] : `${visible.size} providers`;
-}
-
 /** Read problems worth showing above the overview. Missing CLIs are normal and stay quiet. */
 export function usageNotices(summary: UsageSummary, visible: ReadonlySet<UsageProvider>): string[] {
   const notices = summary.sources

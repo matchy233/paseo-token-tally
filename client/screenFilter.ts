@@ -5,7 +5,7 @@ export const FILTER_DIMENSIONS = ["providers", "machines", "models", "projects",
 export type FilterDimension = (typeof FILTER_DIMENSIONS)[number];
 type BucketDimension = "providers" | "models" | "projects" | "agents";
 
-/** Per dimension, the values the screen keeps; an empty list keeps every value. */
+/** Per dimension, the values the screen hides, as T3's provider menu; an empty list shows all. */
 export type ScreenFilter = { readonly [Dimension in FilterDimension]: readonly string[] };
 
 export const NO_FILTER: ScreenFilter = {
@@ -32,9 +32,10 @@ export function filterBuckets<Bucket extends UsageBucket>(
   buckets: readonly Bucket[],
   filter: ScreenFilter,
 ): Bucket[] {
-  const narrowed = BUCKET_DIMENSIONS.filter((dimension) => filter[dimension].length > 0);
   return buckets.filter((bucket) =>
-    narrowed.every((dimension) => filter[dimension].includes(BUCKET_VALUE[dimension](bucket))),
+    BUCKET_DIMENSIONS.every((dimension) =>
+      isShown(filter, dimension, BUCKET_VALUE[dimension](bucket)),
+    ),
   );
 }
 
@@ -44,9 +45,7 @@ export function narrowsSessions(filter: ScreenFilter): boolean {
 }
 
 export function visibleProviders(filter: ScreenFilter): ReadonlySet<UsageProvider> {
-  return filter.providers.length === 0
-    ? ALL_PROVIDERS
-    : new Set(filter.providers as readonly UsageProvider[]);
+  return new Set([...ALL_PROVIDERS].filter((provider) => isShown(filter, "providers", provider)));
 }
 
 export interface FilterChoice {
@@ -88,7 +87,7 @@ export function valueLabel(
   return optionLabel(summary, dimension, value);
 }
 
-/** Built from the unfiltered data plus the current selection, so no filter hides its own options. */
+/** Built from the unfiltered data plus the hidden values, so no filter hides its own options. */
 export function filterOptions(
   summary: Labelled,
   dimension: "models" | "projects" | "agents",
@@ -110,43 +109,38 @@ export function searchOptions<Option extends { readonly label: string }>(
     : options.filter((option) => option.label.toLowerCase().includes(needle));
 }
 
-export function menuChecked(filter: ScreenFilter, dimension: FilterDimension, value: string) {
-  return filter[dimension].length === 0 || filter[dimension].includes(value);
+export function isShown(filter: ScreenFilter, dimension: FilterDimension, value: string): boolean {
+  return !filter[dimension].includes(value);
 }
 
-/**
- * A checkbox menu over `universe`: with everything shown, a press hides that value; otherwise it
- * flips the value. Keeping every value again clears the dimension; the last value stays checked.
- */
-export function toggleFromMenu(
+export function showValue(
   filter: ScreenFilter,
   dimension: FilterDimension,
   value: string,
+  shown: boolean,
+): ScreenFilter {
+  const hidden = filter[dimension].filter((entry) => entry !== value);
+  return { ...filter, [dimension]: shown ? hidden : [...hidden, value] };
+}
+
+/** The "All" item is checked while every value in `universe` is shown. */
+export function allShown(
+  filter: ScreenFilter,
+  dimension: FilterDimension,
   universe: readonly string[],
-): ScreenFilter {
-  const kept = filter[dimension].length === 0 ? universe : filter[dimension];
-  const next = kept.includes(value)
-    ? kept.filter((entry) => entry !== value)
-    : universe.filter((entry) => entry === value || kept.includes(entry));
-  if (next.length === 0) return filter;
-  return { ...filter, [dimension]: universe.every((entry) => next.includes(entry)) ? [] : next };
+): boolean {
+  return universe.every((value) => isShown(filter, dimension, value));
 }
 
-/** A tapped breakdown row narrows to its value, or takes it out when it is already kept. */
-export function toggleFromRow(
+/** T3's "All" item: checking it shows everything, unchecking it hides all of `universe`. */
+export function showAll(
   filter: ScreenFilter,
   dimension: FilterDimension,
-  value: string,
+  universe: readonly string[],
+  shown: boolean,
 ): ScreenFilter {
-  const kept = filter[dimension];
-  return {
-    ...filter,
-    [dimension]: kept.includes(value) ? kept.filter((entry) => entry !== value) : [...kept, value],
-  };
-}
-
-export function clearDimension(filter: ScreenFilter, dimension: FilterDimension): ScreenFilter {
-  return { ...filter, [dimension]: [] };
+  const hidden = shown ? [] : [...new Set([...filter[dimension], ...universe])];
+  return { ...filter, [dimension]: hidden };
 }
 
 const NOUNS: Record<FilterDimension, string> = {
@@ -159,26 +153,14 @@ const NOUNS: Record<FilterDimension, string> = {
 
 export function filterLabel(
   dimension: FilterDimension,
-  kept: readonly string[],
+  universe: readonly string[],
+  hidden: readonly string[],
   labelOf: (dimension: FilterDimension, value: string) => string,
 ): string {
-  const [only] = kept;
-  if (only === undefined) return `All ${NOUNS[dimension]}`;
-  return kept.length === 1 ? labelOf(dimension, only) : `${kept.length} ${NOUNS[dimension]}`;
-}
-
-/** A kept list that names no listed machine shows them all rather than none. */
-export function hiddenMachines(
-  kept: readonly string[],
-  serverIds: readonly string[],
-): ReadonlySet<string> {
-  if (!serverIds.some((serverId) => kept.includes(serverId))) return new Set();
-  return new Set(serverIds.filter((serverId) => !kept.includes(serverId)));
-}
-
-export function machinesFromHidden(
-  hidden: ReadonlySet<string>,
-  serverIds: readonly string[],
-): string[] {
-  return hidden.size === 0 ? [] : serverIds.filter((serverId) => !hidden.has(serverId));
+  const shown = universe.filter((value) => !hidden.includes(value));
+  const noun = NOUNS[dimension];
+  if (shown.length === universe.length) return `All ${noun}`;
+  const [only] = shown;
+  if (only === undefined) return `No ${noun}`;
+  return shown.length === 1 ? labelOf(dimension, only) : `${shown.length} ${noun}`;
 }

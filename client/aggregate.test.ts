@@ -4,7 +4,6 @@ import {
   breakdownPeriods,
   costTypeSegments,
   knownProvider,
-  providerFilterLabel,
   rankProviders,
   sortModels,
   summarizeUsage,
@@ -211,14 +210,6 @@ describe("knownProvider", () => {
     expect(knownProvider("pi")).toBe("pi");
     expect(knownProvider("copilot")).toBeNull();
     expect(knownProvider("openrouter-host")).toBeNull();
-  });
-});
-
-describe("providerFilterLabel", () => {
-  it("names the selection", () => {
-    expect(providerFilterLabel(ALL_PROVIDERS)).toBe("All providers");
-    expect(providerFilterLabel(new Set(["claude"] as const))).toBe("Claude Code");
-    expect(providerFilterLabel(new Set(["claude", "codex"] as const))).toBe("2 providers");
   });
 });
 

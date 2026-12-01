@@ -2,13 +2,14 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { View } from "react-native";
 import type { MergedUsageSummary } from "./aggregate.js";
 import {
-  clearDimension,
+  allShown,
   type FilterDimension,
   filterLabel,
   filterOptions,
-  menuChecked,
+  isShown,
   type ScreenFilter,
-  toggleFromMenu,
+  showAll,
+  showValue,
 } from "./screenFilter.js";
 import { FilterMenu } from "./ui.js";
 
@@ -41,23 +42,27 @@ function DimensionMenu({
   // One option is no choice at all, e.g. projects on a server that reports none.
   if (options.length < 2 && filter[dimension].length === 0) return null;
   const universe = options.map((option) => option.value);
+  const all = allShown(filter, dimension, universe);
   return (
     <FilterMenu
       theme={theme}
       searchable={`Search ${noun}`}
-      label={filterLabel(dimension, filter[dimension], labelOf)}
+      label={filterLabel(dimension, universe, filter[dimension], labelOf)}
       accessibilityLabel={`Filter ${noun}`}
       all={{
         label: `All ${noun}`,
-        checked: filter[dimension].length === 0,
-        onPress: () => onChange(clearDimension(filter, dimension)),
+        checked: all,
+        onPress: () => onChange(showAll(filter, dimension, universe, !all)),
       }}
-      options={options.map((option) => ({
-        key: option.value,
-        label: option.label,
-        checked: menuChecked(filter, dimension, option.value),
-        onPress: () => onChange(toggleFromMenu(filter, dimension, option.value, universe)),
-      }))}
+      options={options.map((option) => {
+        const shown = isShown(filter, dimension, option.value);
+        return {
+          key: option.value,
+          label: option.label,
+          checked: shown,
+          onPress: () => onChange(showValue(filter, dimension, option.value, !shown)),
+        };
+      })}
     />
   );
 }
