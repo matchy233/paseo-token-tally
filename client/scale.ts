@@ -46,8 +46,10 @@ export function roles(theme: PluginTheme) {
     muted: colors.foregroundMuted,
     /** `border-border`, also `bg-border` for separators. */
     border: colors.border,
-    /** `bg-muted/50` row hover and `bg-accent` menu highlight. */
+    /** `bg-muted/50` row hover. */
     hover: colors.surface1,
+    /** `bg-accent` on a highlighted menu item, one step above the popover. */
+    highlight: colors.surface2,
     /** `bg-input/40`, the segmented track. */
     track: colors.surface2,
     /** `bg-popover` behind menus and popovers. */

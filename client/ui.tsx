@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
-import { TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
 import {
   Pressable,
@@ -211,8 +211,9 @@ export interface FilterOption {
 }
 
 /**
- * The breadcrumb dropdown with an "All" row on top and a checkbox row per option; `searchable`
- * adds a field, named by its value, that narrows the rows by label.
+ * T3's checkbox menu (`MenuPopup` with `MenuCheckboxItem`s): an "All" item, a separator, then an
+ * item per option. Items toggle without closing the menu. `searchable` adds T3's
+ * `MenuSearchInput`, named by its value, that narrows the items by label.
  */
 export function FilterMenu({
   theme,
@@ -230,37 +231,12 @@ export function FilterMenu({
   readonly searchable?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const [query, setQuery] = useState("");
+  const role = roles(theme);
   const shown = searchOptions(options, query);
-  const row = (option: FilterOption) => (
-    <Pressable
-      key={option.key}
-      accessibilityRole="checkbox"
-      aria-checked={option.checked}
-      onPress={option.onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 7,
-        borderRadius: 6,
-      }}
-    >
-      <View style={{ width: 14 }}>
-        {option.checked ? <Icon name="Check" size={14} color={theme.colors.foreground} /> : null}
-      </View>
-      {option.leading}
-      <View style={{ flexShrink: 1 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{option.label}</Text>
-        {option.detail ? (
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{option.detail}</Text>
-        ) : null}
-      </View>
-    </Pressable>
-  );
   return (
-    <View style={{ zIndex: 20 }}>
+    <View style={{ zIndex: 20, minWidth: 0 }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
@@ -269,71 +245,166 @@ export function FilterMenu({
           setOpen((value) => !value);
           setQuery("");
         }}
-        style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+        onHoverIn={() => setHovered(true)}
+        onHoverOut={() => setHovered(false)}
+        style={{ flexDirection: "row", alignItems: "center", gap: space(0.5), minWidth: 0 }}
       >
-        <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "500" }}>
+        <Text
+          numberOfLines={1}
+          style={{
+            color: role.foreground,
+            ...TEXT.sm,
+            fontWeight: WEIGHT.medium,
+            textDecorationLine: hovered || open ? "underline" : "none",
+          }}
+        >
           {label}
         </Text>
-        <Icon name="ChevronDown" size={14} color={theme.colors.foregroundMuted} />
+        <View style={{ opacity: hovered || open ? 1 : 0.6 }}>
+          <Icon name="ChevronDown" size={ICON["3.5"]} color={role.muted} />
+        </View>
       </Pressable>
       {open ? (
         <View
           style={{
             position: "absolute",
-            top: 28,
-            left: -8,
-            minWidth: 200,
-            padding: 4,
-            borderRadius: 10,
+            top: TEXT.sm.lineHeight + space(1),
+            left: 0,
+            minWidth: 160,
+            padding: space(1),
+            borderRadius: RADIUS.lg,
             borderWidth: 1,
-            borderColor: theme.colors.border,
-            backgroundColor: theme.colors.surface1,
+            borderColor: role.border,
+            backgroundColor: role.popover,
             shadowColor: "#000",
-            shadowOpacity: 0.12,
-            shadowRadius: 12,
-            shadowOffset: { width: 0, height: 4 },
+            shadowOpacity: 0.55,
+            shadowRadius: 20,
+            shadowOffset: { width: 0, height: 16 },
             elevation: 6,
           }}
         >
           {searchable ? (
-            <TextInput
-              accessibilityLabel={searchable}
-              value={query}
-              placeholder="Search"
-              placeholderTextColor={theme.colors.foregroundMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              onChangeText={setQuery}
-              style={{
-                margin: 4,
-                paddingHorizontal: 8,
-                paddingVertical: 5,
-                borderRadius: 6,
-                borderWidth: 1,
-                borderColor: theme.colors.border,
-                color: theme.colors.foreground,
-                fontSize: 13,
-              }}
-            />
+            <MenuSearch theme={theme} label={searchable} value={query} onChange={setQuery} />
           ) : null}
-          {row({
-            ...all,
-            key: "all",
-            onPress: () => {
-              all.onPress();
-              setOpen(false);
-            },
-          })}
+          <MenuCheckboxItem theme={theme} option={{ ...all, key: "all" }} />
+          <View
+            role="separator"
+            style={{
+              marginHorizontal: space(2),
+              marginVertical: space(1),
+              height: 1,
+              backgroundColor: role.border,
+            }}
+          />
           <ScrollView style={{ maxHeight: 320 }}>
-            {shown.map(row)}
+            {shown.map((option) => (
+              <MenuCheckboxItem key={option.key} theme={theme} option={option} />
+            ))}
             {shown.length === 0 ? (
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, padding: 10 }}>
-                No matches.
-              </Text>
+              <Text style={{ color: role.muted, ...TEXT.xs, padding: space(2) }}>No matches.</Text>
             ) : null}
           </ScrollView>
         </View>
       ) : null}
+    </View>
+  );
+}
+
+const ROW: ViewStyle = { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" };
+
+/** T3's `MenuCheckboxItem`: a 1rem check column, the label, and any detail on the right. */
+function MenuCheckboxItem({
+  theme,
+  option,
+}: {
+  readonly theme: PluginTheme;
+  readonly option: FilterOption;
+}) {
+  const [highlighted, setHighlighted] = useState(false);
+  const role = roles(theme);
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      aria-checked={option.checked}
+      accessibilityLabel={option.label}
+      onPress={option.onPress}
+      onHoverIn={() => setHighlighted(true)}
+      onHoverOut={() => setHighlighted(false)}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: space(2),
+        minHeight: space(7),
+        paddingVertical: space(1),
+        paddingStart: space(2),
+        paddingEnd: space(4),
+        borderRadius: RADIUS.sm,
+        backgroundColor: highlighted ? role.highlight : "transparent",
+      }}
+    >
+      <View style={{ width: ICON["4"] }}>
+        {option.checked ? <Icon name="Check" size={ICON["4"]} color={role.foreground} /> : null}
+      </View>
+      <View style={[ROW, { gap: space(3) }]}>
+        <View style={[ROW, { gap: space(2) }]}>
+          {option.leading}
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: role.foreground, ...TEXT.sm }}>
+            {option.label}
+          </Text>
+        </View>
+        {option.detail ? (
+          <Text style={{ color: role.muted, ...TEXT.xs }}>{option.detail}</Text>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
+/** T3's `MenuSearchInput`: an underlined field with a search icon. */
+function MenuSearch({
+  theme,
+  label,
+  value,
+  onChange,
+}: {
+  readonly theme: PluginTheme;
+  readonly label: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+}) {
+  const role = roles(theme);
+  return (
+    <View style={{ paddingHorizontal: space(2), paddingTop: space(1.5), paddingBottom: space(1) }}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space(1),
+          paddingBottom: space(1.5),
+          borderBottomWidth: 1,
+          borderColor: role.border,
+        }}
+      >
+        <View style={{ opacity: 0.55 }}>
+          <Icon name="Search" size={ICON["4"]} color={role.muted} />
+        </View>
+        <TextInput
+          accessibilityLabel={label}
+          value={value}
+          placeholder="Search"
+          placeholderTextColor={role.muted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          onChangeText={onChange}
+          style={{
+            flex: 1,
+            height: space(6.5),
+            color: role.foreground,
+            ...TEXT.sm,
+            lineHeight: space(6.5),
+          }}
+        />
+      </View>
     </View>
   );
 }
