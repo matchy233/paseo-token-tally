@@ -164,42 +164,75 @@ const FIRST_PARTY_PROVIDERS = new Set([
   "xai",
 ]);
 
-/** Drops models missing input or output rates to avoid understating cost. */
-export function parseRateTable(document: unknown): RateTable {
+function readModelRate(raw: unknown): ModelRate | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const entry = raw as LiteLlmEntry;
+  const standard = readTokenRates(entry, "");
+  if (standard === null) return null;
+  return {
+    ...readSpeedRates(entry, standard),
+    contextTiers: readContextTiers(entry, standard),
+  };
+}
+
+function readListedRates(document: unknown): Map<string, ModelRate> {
   const table = new Map<string, ModelRate>();
   if (typeof document !== "object" || document === null) return table;
-
   for (const [name, raw] of Object.entries(document as Record<string, unknown>)) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const entry = raw as LiteLlmEntry;
-    const standard = readTokenRates(entry, "");
-    if (standard === null) continue;
-
+    const rate = readModelRate(raw);
     const key = normalizeRateKey(name);
-    if (key.length === 0) continue;
-    table.set(key, {
-      ...readSpeedRates(entry, standard),
-      contextTiers: readContextTiers(entry, standard),
-    });
+    if (rate !== null && key.length > 0) table.set(key, rate);
   }
+  return table;
+}
 
-  const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
-  for (const [key, rate] of table) {
-    const slash = key.indexOf("/");
-    const alias = slash === -1 ? bedrockBaseModelName(key) : bareModelName(key);
-    if (alias.length === 0 || alias === key || table.has(alias)) continue;
-    const firstParty = slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash));
-    const held = aliasCandidates.get(alias);
-    if (held === undefined || (firstParty && !held.firstParty)) {
-      aliasCandidates.set(alias, { rate, firstParty });
-    } else if (held.rate !== null && firstParty === held.firstParty) {
-      aliasCandidates.set(alias, { rate: mergeAliasRate(held.rate, rate), firstParty });
-    }
+interface AliasCandidate {
+  rate: ModelRate | null;
+  firstParty: boolean;
+}
+
+function bareAlias(
+  table: RateTable,
+  key: string,
+): { alias: string; firstParty: boolean } | null {
+  const slash = key.indexOf("/");
+  const alias = slash === -1 ? bedrockBaseModelName(key) : bareModelName(key);
+  if (alias.length === 0 || alias === key || table.has(alias)) return null;
+  return {
+    alias,
+    firstParty: slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash)),
+  };
+}
+
+function collectAlias(
+  candidates: Map<string, AliasCandidate>,
+  table: RateTable,
+  key: string,
+  rate: ModelRate,
+): void {
+  const candidate = bareAlias(table, key);
+  if (candidate === null) return;
+  const { alias, firstParty } = candidate;
+  const held = candidates.get(alias);
+  if (held === undefined || (firstParty && !held.firstParty)) {
+    candidates.set(alias, { rate, firstParty });
+  } else if (held.rate !== null && firstParty === held.firstParty) {
+    candidates.set(alias, { rate: mergeAliasRate(held.rate, rate), firstParty });
   }
-  for (const [alias, { rate }] of aliasCandidates) {
+}
+
+function addBareAliases(table: Map<string, ModelRate>): void {
+  const candidates = new Map<string, AliasCandidate>();
+  for (const [key, rate] of table) collectAlias(candidates, table, key, rate);
+  for (const [alias, { rate }] of candidates) {
     if (rate !== null) table.set(alias, rate);
   }
+}
 
+/** Drops models missing input or output rates to avoid understating cost. */
+export function parseRateTable(document: unknown): RateTable {
+  const table = readListedRates(document);
+  addBareAliases(table);
   return table;
 }
 

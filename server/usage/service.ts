@@ -148,6 +148,22 @@ async function activePrices(read: UsageServiceOptions["readPriceSettings"]): Pro
   };
 }
 
+function rateModels(
+  windowed: readonly ScannedDir[],
+  overrides: RateTable,
+  aliases: ReadonlyMap<string, string>,
+): Set<string> {
+  return new Set(
+    windowed.flatMap((dir) =>
+      (dir.files ?? []).flatMap((file) =>
+        file.records
+          .filter((record) => !overrides.has(record.model.trim()))
+          .map((record) => aliases.get(record.model) ?? record.rateModel ?? record.model),
+      ),
+    ),
+  );
+}
+
 export function createUsageService(options: UsageServiceOptions): UsageService {
   const rates = createRatesLoader({
     cachePath: NodePath.join(options.dataDir, "litellm-rates.json"),
@@ -194,14 +210,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const { overrides, aliases, error } = await activePrices(options.readPriceSettings);
 
     await ratesReady;
-    const models = windowed.flatMap((dir) =>
-      (dir.files ?? []).flatMap((file) =>
-        file.records
-          .filter((record) => !overrides.has(record.model.trim()))
-          .map((record) => aliases.get(record.model) ?? record.rateModel ?? record.model),
-      ),
-    );
-    await rates.refreshForUnlistedModels(new Set(models));
+    await rates.refreshForUnlistedModels(rateModels(windowed, overrides, aliases));
 
     const aggregator = new UsageAggregator({
       timeZone: input.timeZone,
