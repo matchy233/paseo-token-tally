@@ -516,12 +516,14 @@ type ScreenDialogKind =
 function ScreenDialog({
   theme,
   dialog,
+  hosts,
   shown,
   localServerId,
   onClose,
 }: {
   readonly theme: PluginTheme;
   readonly dialog: ScreenDialogKind;
+  readonly hosts: readonly HostUsage[];
   readonly shown: readonly HostUsage[];
   readonly localServerId: string;
   readonly onClose: () => void;
@@ -530,9 +532,11 @@ function ScreenDialog({
     return (
       <PriceEditor
         theme={theme}
-        hosts={shown}
+        hosts={hosts}
         localServerId={localServerId}
-        initialSelected={null}
+        initialSelected={
+          shown.length === hosts.length ? null : new Set(shown.map((entry) => entry.serverId))
+        }
         initialModel={dialog.model}
         onClose={onClose}
       />
@@ -708,6 +712,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
         <ScreenDialog
           theme={theme}
           dialog={dialog}
+          hosts={hosts}
           shown={shown}
           localServerId={host.id}
           onClose={() => setDialog(null)}
