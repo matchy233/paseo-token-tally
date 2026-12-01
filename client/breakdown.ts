@@ -61,13 +61,16 @@ export function sessionsKnown(filter: ScreenFilter): SessionsKnown {
   };
 }
 
-export function rankRows<Row extends Amount>(rows: readonly Row[], metric: UsageMetric): Row[] {
+/** Larger first on the metric, then on the other one. */
+export function byAmount(metric: UsageMetric): (left: Amount, right: Amount) => number {
   const other: UsageMetric = metric === "cost" ? "tokens" : "cost";
-  return [...rows].sort(
-    (left, right) =>
-      metricValue(right, metric) - metricValue(left, metric) ||
-      metricValue(right, other) - metricValue(left, other),
-  );
+  return (left, right) =>
+    metricValue(right, metric) - metricValue(left, metric) ||
+    metricValue(right, other) - metricValue(left, other);
+}
+
+export function rankRows<Row extends Amount>(rows: readonly Row[], metric: UsageMetric): Row[] {
+  return [...rows].sort(byAmount(metric));
 }
 
 function groupBy(
