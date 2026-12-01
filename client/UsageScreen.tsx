@@ -9,6 +9,7 @@ import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { listResetCredits } from "../shared/resetCredits.js";
 import type { UsageProvider } from "../shared/usage.js";
 import {
+  type MergedUsageSummary,
   PROVIDER_LABELS,
   PROVIDER_ORDER,
   type UsageMetric,
@@ -399,8 +400,8 @@ function ScreenHeader({
   readonly controls: ReactNode;
   /** A second row under the breadcrumb: the machine, model and agent menus. */
   readonly filters: ReactNode;
-  /** Sits at the right end of the breadcrumb row. */
-  readonly trailing?: ReactNode;
+  /** Sits at the right end of the breadcrumb row on a compact screen. */
+  readonly trailing: ReactNode;
 }) {
   const role = roles(theme);
   return (
@@ -443,7 +444,7 @@ function ScreenHeader({
               </>
             ) : null}
           </View>
-          {trailing ? <View style={{ marginLeft: "auto" }}>{trailing}</View> : null}
+          {compact ? <View style={{ marginLeft: "auto" }}>{trailing}</View> : null}
         </View>
         {controls}
       </View>
@@ -554,6 +555,69 @@ function ScreenDialog({
   );
 }
 
+const NO_MENUS = { project: null, filters: null };
+const COMPACT_PAGE = { paddingHorizontal: 16, paddingTop: 20 };
+const WIDE_PAGE = { paddingHorizontal: 24, paddingTop: 32 };
+
+function limitsCaption(hosts: readonly HostUsage[], label: string): readonly string[] | null {
+  return hosts.length > 1 ? [`Limits from ${label}`] : null;
+}
+
+/** Prices then refresh; Limits has no prices, and no refresh when the app cannot read limits. */
+function HeaderActions({
+  theme,
+  data,
+  onLimits,
+  onOpenPrices,
+}: {
+  readonly theme: PluginTheme;
+  readonly data: Pick<ContentProps["data"], "limitsUnavailable" | "refreshing" | "refresh">;
+  readonly onLimits: boolean;
+  readonly onOpenPrices: () => void;
+}) {
+  const refresh = data.limitsUnavailable ? null : (
+    <RefreshButton theme={theme} busy={data.refreshing} onPress={data.refresh} />
+  );
+  if (onLimits) return refresh;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center" }}>
+      <PricesButton theme={theme} onPress={onOpenPrices} />
+      {refresh}
+    </View>
+  );
+}
+
+/** The project menu for the breadcrumb and the row under it; Limits has neither. */
+function screenMenus(
+  view: {
+    readonly theme: PluginTheme;
+    readonly hosts: readonly HostUsage[];
+    readonly summary: MergedUsageSummary | undefined;
+    readonly filter: ScreenFilter;
+    readonly timeZone: string;
+  },
+  onChange: FilterChange,
+) {
+  const { theme, hosts, summary, filter, timeZone } = view;
+  const labelOf = (dimension: FilterDimension, value: string) =>
+    valueLabel(dimension, value, hosts, summary);
+  const menu = { theme, filter, labelOf, onChange };
+  const filterable = hosts.filter((entry) => entry.state !== "not-installed").length > 1;
+  const machines = filterable ? (
+    <MachineFilter
+      theme={theme}
+      hosts={hosts}
+      filter={filter}
+      timeZone={timeZone}
+      onChange={onChange}
+    />
+  ) : null;
+  return {
+    project: summary ? <DimensionMenu {...menu} dimension="projects" summary={summary} /> : null,
+    filters: <FilterBar {...menu} machines={machines} summary={summary} />,
+  };
+}
+
 export function UsageScreen({ theme, layout, host, navigation }: PluginScreenProps) {
   const compact = layout.compact;
   const { preferences, update } = useUsagePreferences();
@@ -574,57 +638,19 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   useUsageShortcuts(root, onLimits, (shortcut) =>
     shortcut.kind === "tab" ? setTab(shortcut.tab) : setRange(shortcut.range),
   );
-  const filterable = hosts.filter((entry) => entry.state !== "not-installed").length > 1;
-  const machineFilter =
-    filterable && !onLimits ? (
-      <MachineFilter
-        theme={theme}
-        hosts={hosts}
-        filter={filter}
-        timeZone={timeZone}
-        onChange={setFilter}
-      />
-    ) : null;
   const caption = onLimits
-    ? hosts.length > 1
-      ? [`Limits from ${host.label}`]
-      : null
+    ? limitsCaption(hosts, host.label)
     : machineNotice(shown, merged, timeZone);
-
-  const summary = data.usage?.summary;
-  const labelOf = (dimension: FilterDimension, value: string) =>
-    valueLabel(dimension, value, hosts, summary);
-  const project =
-    onLimits || !summary ? null : (
-      <DimensionMenu
-        theme={theme}
-        dimension="projects"
-        summary={summary}
-        filter={filter}
-        labelOf={labelOf}
-        onChange={setFilter}
-      />
-    );
-  const filters = onLimits ? null : (
-    <FilterBar
+  const menus = onLimits
+    ? NO_MENUS
+    : screenMenus({ theme, hosts, summary: data.usage?.summary, filter, timeZone }, setFilter);
+  const refresh = (
+    <HeaderActions
       theme={theme}
-      machines={machineFilter}
-      summary={summary}
-      filter={filter}
-      labelOf={labelOf}
-      onChange={setFilter}
+      data={data}
+      onLimits={onLimits}
+      onOpenPrices={() => setDialog({ kind: "prices" })}
     />
-  );
-  const refreshButton = data.limitsUnavailable ? null : (
-    <RefreshButton theme={theme} busy={data.refreshing} onPress={data.refresh} />
-  );
-  const refresh = onLimits ? (
-    refreshButton
-  ) : (
-    <View style={{ flexDirection: "row", alignItems: "center" }}>
-      <PricesButton theme={theme} onPress={() => setDialog({ kind: "prices" })} />
-      {refreshButton}
-    </View>
   );
   const controls = (
     <ScreenControls
@@ -645,18 +671,17 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
         compact={compact}
         filter={filter}
         onFilterChange={setFilter}
-        project={project}
+        project={menus.project}
         controls={controls}
-        filters={filters}
-        trailing={compact ? refresh : null}
+        filters={menus.filters}
+        trailing={refresh}
       />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ alignItems: "center" }}>
         <View
           style={{
             width: "100%",
             maxWidth: 1104,
-            paddingHorizontal: compact ? 16 : 24,
-            paddingTop: compact ? 20 : 32,
+            ...(compact ? COMPACT_PAGE : WIDE_PAGE),
             paddingBottom: 48,
           }}
         >
