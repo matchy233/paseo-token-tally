@@ -1,7 +1,6 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/server/src/usage/UsageService.ts, rewritten as plain async code.
 import * as NodeFSSync from "node:fs";
-import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 import { performance } from "node:perf_hooks";
 
@@ -15,9 +14,10 @@ import {
 import { UsageAggregator } from "./aggregate.js";
 import { attribute, countSessions, type AttributionSession } from "./attribution.js";
 import { createAntigravityReader } from "./antigravity.js";
+import { CacheFile, sameEntries, type CacheCodec } from "./cacheFile.js";
 import { claudeUsageFormat } from "./claude.js";
 import { codexUsageFormat } from "./codex.js";
-import { createRatesLoader, writeFileAtomically, type FetchJson } from "./rates.js";
+import { createRatesLoader, type FetchJson } from "./rates.js";
 import type { TranscriptFormat } from "./records.js";
 import {
   decodeScanCache,
@@ -111,66 +111,18 @@ export interface UsageService {
   flush(): Promise<void>;
 }
 
-function sameEntries(a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, unknown>): boolean {
-  if (a.size !== b.size) return false;
-  for (const [key, value] of a) if (b.get(key) !== value) return false;
-  return true;
-}
+const SCAN_CODEC: CacheCodec<ScanState> = {
+  empty: () => ({ files: new Map(), projects: new Map() }),
+  decode: (text) => decodeScanCache(text, FORMATS),
+  encode: ({ files, projects }) => encodeScanCache(files, projects),
+  copy: ({ files, projects }) => ({ files: new Map(files), projects: new Map(projects) }),
+  same: (a, b) => sameEntries(a.files, b.files) && sameEntries(a.projects, b.projects),
+};
 
-/**
- * Saved transcript parses and project memory, loaded once. Scans replace entries rather than edit
- * them, so a write is needed only when an entry differs from the last one loaded or written.
- */
-class ScanCacheFile {
-  readonly #path: string;
-  #loaded: Promise<ScanState> | null = null;
-  #saved: ScanState | null = null;
-  #writing: Promise<void> = Promise.resolve();
-
-  constructor(dataDir: string) {
-    this.#path = NodePath.join(dataDir, SCAN_CACHE_FILE_NAME);
-  }
-
-  load(): Promise<ScanState> {
-    return (this.#loaded ??= NodeFS.readFile(this.#path, "utf8")
-      .then(
-        (text) => decodeScanCache(text, FORMATS),
-        () => ({ files: new Map(), projects: new Map() }),
-      )
-      .then((state) => {
-        this.#saved = { files: new Map(state.files), projects: new Map(state.projects) };
-        return state;
-      }));
-  }
-
-  /** Writes the cache once the answer has gone out; `flush` waits for it. */
-  saveLater(state: ScanState, retainSinceMs: number): void {
-    this.#writing = this.#writing.then(async () => {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      await this.#save(state, retainSinceMs);
-    });
-  }
-
-  flush(): Promise<void> {
-    return this.#writing;
-  }
-
-  async #save({ files, projects }: ScanState, retainSinceMs: number): Promise<void> {
-    for (const [path, entry] of files) if (entry.mtimeMs < retainSinceMs) files.delete(path);
-    forgetProjects(projects, cachedCwds(files));
-    const saved = this.#saved;
-    if (saved !== null && sameEntries(files, saved.files) && sameEntries(projects, saved.projects)) {
-      return;
-    }
-    this.#saved = { files: new Map(files), projects: new Map(projects) };
-    try {
-      const text = encodeScanCache(files, projects);
-      await NodeFS.mkdir(NodePath.dirname(this.#path), { recursive: true });
-      await writeFileAtomically(this.#path, text);
-    } catch {
-      this.#saved = null;
-    }
-  }
+/** Drops what is older than the retained history, and the projects no saved record names. */
+function retainScanState({ files, projects }: ScanState, retainSinceMs: number): void {
+  for (const [path, entry] of files) if (entry.mtimeMs < retainSinceMs) files.delete(path);
+  forgetProjects(projects, cachedCwds(files));
 }
 
 function* cachedCwds(files: ScanCache): Generator<string> {
@@ -287,7 +239,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     fetchJson: options.fetchJson,
     now: options.now,
   });
-  const cacheFile = new ScanCacheFile(options.dataDir);
+  const cacheFile = new CacheFile(NodePath.join(options.dataDir, SCAN_CACHE_FILE_NAME), SCAN_CODEC);
   const antigravityReader = createAntigravityReader();
   const scanCursor = createCursorScanner(options.fetchApi ?? fetch, options.now);
   const holdMs = options.holdMs ?? HOLD_MS;
@@ -396,7 +348,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       scanDurationMs: Math.max(0, Math.round(performance.now() - startedAt)),
     };
     const retainSince = await retainSinceMs(options.now(), options.readHistorySettings);
-    cacheFile.saveLater(state, retainSince);
+    cacheFile.saveLater(state, (saved) => retainScanState(saved, retainSince));
     return summary;
   }
 
