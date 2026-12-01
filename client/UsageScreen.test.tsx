@@ -31,6 +31,8 @@ vi.mock("@getpaseo/plugin/client", () => ({
   useRpc: ({ name }: { name: string }) => {
     if (name === getUsageSummary.name) return summarizeHere;
     if (name === listResetCredits.name) return listCredits;
+    if (name.startsWith("settings.history."))
+      return async () => ({ status: "ready", revision: "missing", values: { retentionDays: 90 } });
     if (name === redeemResetCredit.name)
       return () => Promise.reject(new Error("Unexpected redemption"));
     throw new Error(`Unexpected RPC: ${name}`);

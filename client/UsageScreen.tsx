@@ -2,7 +2,7 @@
 // apps/web/src/components/usage/UsagePage.tsx (header, filters and page layout).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
@@ -17,14 +17,15 @@ import {
 } from "./aggregate.js";
 import { BreakdownCards } from "./BreakdownCards.js";
 import { FilterBar } from "./FilterBar.js";
-import { comparison, earlierSpan } from "./comparison.js";
+import { HistorySettingsView } from "./HistorySettings.js";
+import { comparison, earlierSpan, retentionNote } from "./comparison.js";
 import { screenFigures } from "./figures.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
 import type { HostUsage } from "./hosts.js";
 import { MachineFilter } from "./MachineFilter.js";
 import { machineNotice } from "./machines.js";
-import { overrideNotices } from "./priceEditor.js";
+import { overrideNotices, priceTargets } from "./priceEditor.js";
 import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
 import {
@@ -44,8 +45,9 @@ import { FilterMenu, Segmented, textStyles } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
 import { useUsagePreferences } from "./useUsagePreferences.js";
+import { useRetentionShortfall } from "./useRetentionShortfall.js";
 import { useUsageShortcuts } from "./useUsageShortcuts.js";
-import { localTimeZone, RANGE_OPTIONS, type UsageRange } from "./window.js";
+import { earlierWindow, localTimeZone, RANGE_OPTIONS, type UsageRange } from "./window.js";
 
 type FilterChange = (next: ScreenFilter) => void;
 
@@ -251,22 +253,22 @@ interface ContentProps {
   readonly onSetPrice: (model?: string) => void;
   /** Opens an agent in the app; absent on apps that cannot. */
   readonly onOpenAgent?: (target: { serverId: string; agentId: string }) => void;
+  /** See `useRetentionShortfall`: a number hides every change and says what to keep instead. */
+  readonly historyShortfall: number | null | undefined;
+  readonly onOpenHistory: () => void;
 }
 
 function useComparison(
-  usage: NonNullable<UsageData["usage"]>,
+  span: string,
   earlier: UsageData["machines"]["earlier"],
+  historyShortfall: number | null | undefined,
   visible: ReadonlySet<UsageProvider>,
   filter: ScreenFilter,
 ) {
   return useMemo(() => {
-    if (!earlier) return undefined;
-    const span = earlierSpan({
-      resolution: usage.request.input.resolution,
-      periods: usage.request.periods.length,
-    });
+    if (!earlier || historyShortfall !== null) return undefined;
     return comparison(screenFigures(earlier, [], visible, filter), span);
-  }, [usage, earlier, visible, filter]);
+  }, [span, earlier, historyShortfall, visible, filter]);
 }
 
 function UsageFigures({
@@ -283,7 +285,12 @@ function UsageFigures({
     () => screenFigures(usage.summary, usage.request.periods, visible, filter),
     [usage, visible, filter],
   );
-  const compared = useComparison(usage, data.machines.earlier, visible, filter);
+  const span = earlierSpan({
+    resolution: usage.request.input.resolution,
+    periods: usage.request.periods.length,
+  });
+  const { historyShortfall } = props;
+  const compared = useComparison(span, data.machines.earlier, historyShortfall, visible, filter);
   const notices = useMemo(
     () => [...usageNotices(usage.summary, visible), ...overrideNotices(shown)],
     [usage, visible, shown],
@@ -304,6 +311,10 @@ function UsageFigures({
         isKept={isKept}
         onToggle={onToggle}
         comparison={compared}
+        historyNote={
+          typeof historyShortfall === "number" ? retentionNote(historyShortfall, span) : undefined
+        }
+        onOpenHistory={props.onOpenHistory}
       />
       <BreakdownCards
         theme={theme}
@@ -489,6 +500,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const setFilter = (next: ScreenFilter) => update({ filter: next });
   const visible = useMemo(() => visibleProviders(filter), [filter]);
   const [editor, setEditor] = useState<{ model?: string } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const timeZone = useMemo(localTimeZone, []);
   const data = useUsageData(host, tab, range, timeZone, filter.machines);
   const { hosts, merged } = data.machines;
@@ -496,6 +508,8 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const hidden = hiddenMachines(filter.machines, serverIds);
   const shown = hosts.filter((entry) => !hidden.has(entry.serverId));
   const onLimits = tab === "limits";
+  const earlierSince = data.usage && Date.parse(earlierWindow(data.usage.request.input).since);
+  const historyShortfall = useRetentionShortfall(merged.counted, host.id, earlierSince);
   const root = useRef<View>(null);
   useUsageShortcuts(root, onLimits, (shortcut) =>
     shortcut.kind === "tab" ? setTab(shortcut.tab) : setRange(shortcut.range),
@@ -586,6 +600,8 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
             shown={shown}
             onSetPrice={(model) => setEditor(model === undefined ? {} : { model })}
             onOpenAgent={navigation && ((target) => navigation.openAgent(target))}
+            historyShortfall={historyShortfall}
+            onOpenHistory={() => setHistoryOpen(true)}
           />
         </View>
       </ScrollView>
@@ -597,6 +613,17 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
           initialModel={editor.model}
           onClose={() => setEditor(null)}
         />
+      ) : null}
+      {historyOpen ? (
+        <Modal title="Usage history" open onOpenChange={setHistoryOpen}>
+          <Modal.Content>
+            <HistorySettingsView
+              theme={theme}
+              machines={priceTargets(shown, () => true)}
+              localServerId={host.id}
+            />
+          </Modal.Content>
+        </Modal>
       ) : null}
     </View>
   );

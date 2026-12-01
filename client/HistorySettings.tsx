@@ -218,7 +218,7 @@ export function HistorySettingsView({
   };
   const reachable = machines.filter((machine) => apis.has(machine.serverId));
   return (
-    <Section theme={theme} title="Usage history" gap={16}>
+    <View style={{ gap: 16 }}>
       <Text style={text.muted}>
         Each machine keeps the usage it has read, so totals stay right after Claude Code deletes old
         transcripts (after 30 days by default). Lowering the limit deletes older history on the next
@@ -237,7 +237,7 @@ export function HistorySettingsView({
           />
         ))
       )}
-    </Section>
+    </View>
   );
 }
 
@@ -245,7 +245,9 @@ export function HistorySettingsScreen({ theme, host }: PluginSurfaceProps) {
   const machines = historyTargets(useMachineList(host));
   return (
     <ScrollView contentContainerStyle={{ padding: 16 }}>
-      <HistorySettingsView theme={theme} machines={machines} localServerId={host.id} />
+      <Section theme={theme} title="Usage history" gap={16}>
+        <HistorySettingsView theme={theme} machines={machines} localServerId={host.id} />
+      </Section>
     </ScrollView>
   );
 }

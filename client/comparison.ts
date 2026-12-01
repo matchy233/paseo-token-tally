@@ -1,3 +1,4 @@
+import { DEFAULT_RETENTION_DAYS } from "../shared/historySettings.js";
 import {
   type Amount,
   metricValue,
@@ -103,4 +104,31 @@ export function changeLabel(change: ComparedChange): string {
   const size = formatPercent(Math.abs(change.ratio));
   if (change.ratio > 0) return `Up ${size} from ${span}`;
   return change.ratio < 0 ? `Down ${size} from ${span}` : `No change from ${span}`;
+}
+
+const DAY_MS = 86_400_000;
+
+/** A machine's stored history limit in days, null for unlimited, or one it could not read. */
+export type RetentionSetting = number | null | "unreadable";
+
+/**
+ * A machine prunes usage whose transcripts are older than its limit, and that usage may exist
+ * nowhere else, so an earlier window starting before any counted machine's limit reads too low.
+ * Returns the whole days of history the comparison needs, or null when every machine keeps them.
+ */
+export function retentionShortfall(
+  counted: readonly RetentionSetting[],
+  earlierSince: number,
+  now: number,
+): number | null {
+  const needed = Math.ceil((now - earlierSince) / DAY_MS);
+  const short = counted.some((setting) => {
+    const days = setting === "unreadable" ? DEFAULT_RETENTION_DAYS : setting;
+    return days !== null && days < needed;
+  });
+  return short ? needed : null;
+}
+
+export function retentionNote(days: number, span: string): string {
+  return `Keep at least ${days} days of history to compare with ${span}`;
 }

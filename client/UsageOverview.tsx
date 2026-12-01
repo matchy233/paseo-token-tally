@@ -37,6 +37,9 @@ interface OverviewProps {
   readonly onToggle?: (dimension: RowDimension, value: string) => void;
   /** The window before under the same filter; absent until every machine has answered for it. */
   readonly comparison?: Comparison;
+  /** Why there is no comparison: a machine keeps too little history. Shown where the change goes. */
+  readonly historyNote?: string;
+  readonly onOpenHistory?: () => void;
 }
 
 type RowDimension = "providers" | "models";
@@ -50,7 +53,12 @@ function Headline({
   metric,
   onSetPrice,
   comparison,
-}: Pick<OverviewProps, "theme" | "overview" | "metric" | "onSetPrice" | "comparison">) {
+  historyNote,
+  onOpenHistory,
+}: Pick<
+  OverviewProps,
+  "theme" | "overview" | "metric" | "onSetPrice" | "comparison" | "historyNote" | "onOpenHistory"
+>) {
   const text = textStyles(theme);
   const [explained, setExplained] = useState(false);
   const unpricedShare = overview.records > 0 ? overview.unpricedRecords / overview.records : 0;
@@ -67,11 +75,17 @@ function Headline({
       >
         {metric === "cost" ? formatUsd(overview.costUsd) : formatTokens(overview.totalTokens)}
       </Text>
-      <ChangeNote
-        theme={theme}
-        long
-        change={overviewChange(comparison, overview, (figures) => metricValue(figures, metric))}
-      />
+      {historyNote && onOpenHistory ? (
+        <Pressable accessibilityRole="link" hitSlop={6} onPress={onOpenHistory}>
+          <Text style={[text.label, { textDecorationLine: "underline" }]}>{historyNote}</Text>
+        </Pressable>
+      ) : (
+        <ChangeNote
+          theme={theme}
+          long
+          change={overviewChange(comparison, overview, (figures) => metricValue(figures, metric))}
+        />
+      )}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Text style={text.label}>
           {[sessionsLabel(overview.sessions), metric === "cost" ? "API estimate" : ""]
