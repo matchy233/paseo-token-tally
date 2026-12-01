@@ -19,7 +19,8 @@ import { breakdownHourLabel, formatDayShort, formatTokens, formatUsd } from "./f
 import { glassStyle, withAlpha } from "./glass.js";
 import { drawsSvgImages } from "./platform.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
-import { TABULAR, textStyles } from "./ui.js";
+import { TABULAR } from "./scale.js";
+import { textStyles } from "./ui.js";
 
 const PLOT_HEIGHT = 224;
 const AXIS_WIDTH = 56;

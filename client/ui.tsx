@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
+import { TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
 import {
   Pressable,
@@ -13,23 +14,15 @@ import {
   type ViewStyle,
 } from "react-native";
 
-export const TABULAR: TextStyle["fontVariant"] = ["tabular-nums"];
-
 export function textStyles(theme: PluginTheme) {
   const { foreground, foregroundMuted } = theme.colors;
   return {
-    sectionTitle: { color: foreground, fontSize: 14, lineHeight: 20, fontWeight: "500" },
-    label: { color: foregroundMuted, fontSize: 12, lineHeight: 16 },
-    body: { color: foreground, fontSize: 14, lineHeight: 20 },
-    muted: { color: foregroundMuted, fontSize: 14, lineHeight: 20 },
-    figure: {
-      color: foreground,
-      fontSize: 16,
-      lineHeight: 24,
-      fontWeight: "500",
-      fontVariant: TABULAR,
-    },
-    axis: { color: foregroundMuted, fontSize: 10, lineHeight: 14, fontVariant: TABULAR },
+    sectionTitle: { color: foreground, ...TEXT.sm, fontWeight: WEIGHT.medium },
+    label: { color: foregroundMuted, ...TEXT.xs },
+    body: { color: foreground, ...TEXT.sm },
+    muted: { color: foregroundMuted, ...TEXT.sm },
+    figure: { color: foreground, ...TEXT.base, fontWeight: WEIGHT.medium, fontVariant: TABULAR },
+    axis: { color: foregroundMuted, ...TEXT["3xs"], fontVariant: TABULAR },
   } satisfies Record<string, TextStyle>;
 }
 

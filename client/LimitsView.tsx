@@ -36,7 +36,8 @@ import { SensitiveText } from "./RedactedText.js";
 import { SegmentPopoverRoot, SegmentTrigger, type SegmentPayload } from "./SegmentPopover.js";
 import { formatDuration, formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
-import { TABULAR, textStyles } from "./ui.js";
+import { TABULAR } from "./scale.js";
+import { textStyles } from "./ui.js";
 
 const PACE: Record<LimitPace, { readonly icon: string; readonly label: string }> = {
   ahead: { icon: "TrendingUp", label: "Ahead of pace: spending faster than the window elapses" },

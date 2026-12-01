@@ -20,7 +20,8 @@ import { formatCount, formatPercent, formatTokenCount, formatTokens, formatUsd }
 import { type Comparison, modelChange, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { formatMetric, formatPeriod, UsageChart } from "./UsageChart.js";
-import { ChangeNote, HoverRow, Section, Segmented, TABULAR, TextLink, textStyles } from "./ui.js";
+import { TABULAR } from "./scale.js";
+import { ChangeNote, HoverRow, Section, Segmented, TextLink, textStyles } from "./ui.js";
 
 interface OverviewProps {
   readonly theme: PluginTheme;

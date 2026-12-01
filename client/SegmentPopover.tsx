@@ -35,7 +35,7 @@ import {
   type RedeemAttempt,
   type SegmentDetailModel,
 } from "./segmentDetails.js";
-import { TABULAR } from "./ui.js";
+import { TABULAR } from "./scale.js";
 
 const POPOVER_WIDTH = 288;
 /** Long enough to cross the 6px gap from a segment into its popover. */

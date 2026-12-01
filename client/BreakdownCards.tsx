@@ -14,7 +14,8 @@ import { type CollaborationNode, type CollaborationTree, rankTrees } from "./col
 import { type ComparedChange, type Comparison, rowChange } from "./comparison.js";
 import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js";
 import { ProviderMark, providerColors } from "./providers.js";
-import { ChangeNote, HoverRow, Section, TABULAR, TextLink, textStyles } from "./ui.js";
+import { TABULAR } from "./scale.js";
+import { ChangeNote, HoverRow, Section, TextLink, textStyles } from "./ui.js";
 
 type AgentTarget = NonNullable<AgentRow["target"]>;
 type CardDimension = "projects" | "agents";
