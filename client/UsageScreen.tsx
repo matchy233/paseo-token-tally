@@ -15,7 +15,7 @@ import {
   usageNotices,
 } from "./aggregate.js";
 import { BreakdownCards } from "./BreakdownCards.js";
-import { FilterBar } from "./FilterBar.js";
+import { DimensionMenu, FilterBar } from "./FilterBar.js";
 import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
 import { screenFigures } from "./figures.js";
@@ -27,6 +27,7 @@ import { machineNotice } from "./machines.js";
 import { overrideNotices, priceTargets } from "./priceEditor.js";
 import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
+import { roles, space, TEXT, WEIGHT } from "./scale.js";
 import {
   allShown,
   type FilterDimension,
@@ -368,12 +369,23 @@ function ScreenContent(props: ContentProps) {
   return <UsageFigures {...props} usage={data.usage} metric={tab} />;
 }
 
+const breadcrumb = { ...TEXT.sm, fontWeight: WEIGHT.medium } as const;
+
+/** T3's `WorkspaceBreadcrumbSeparator`: a "/" in `text-icon-muted`. */
+function BreadcrumbSeparator({ theme }: { readonly theme: PluginTheme }) {
+  return (
+    <Text aria-hidden style={[breadcrumb, { color: roles(theme).muted }]}>
+      /
+    </Text>
+  );
+}
+
 function ScreenHeader({
   theme,
   compact,
   filter,
   onFilterChange,
-  machineFilter,
+  project,
   controls,
   filters,
   trailing,
@@ -382,13 +394,15 @@ function ScreenHeader({
   readonly compact: boolean;
   readonly filter: ScreenFilter;
   readonly onFilterChange: FilterChange;
-  readonly machineFilter: ReactNode;
+  /** The current breadcrumb item, after providers; null when there is no project to choose. */
+  readonly project: ReactNode;
   readonly controls: ReactNode;
-  /** A second row under the breadcrumb: the narrower filters and their chips. */
+  /** A second row under the breadcrumb: the machine, model and agent menus. */
   readonly filters: ReactNode;
   /** Sits at the right end of the breadcrumb row. */
   readonly trailing?: ReactNode;
 }) {
+  const role = roles(theme);
   return (
     <View
       style={{
@@ -411,21 +425,24 @@ function ScreenHeader({
           justifyContent: "space-between",
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, zIndex: 20 }}>
-          <Text
-            accessibilityRole="header"
-            style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), zIndex: 20 }}>
+          <View
+            role="navigation"
+            aria-label="Usage breadcrumb"
+            style={{ flexDirection: "row", alignItems: "center", gap: space(3), minWidth: 0 }}
           >
-            Usage
-          </Text>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>/</Text>
-          <ProviderFilter theme={theme} filter={filter} onChange={onFilterChange} />
-          {machineFilter ? (
-            <>
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>/</Text>
-              {machineFilter}
-            </>
-          ) : null}
+            <Text accessibilityRole="header" style={[breadcrumb, { color: role.muted }]}>
+              Usage
+            </Text>
+            <BreadcrumbSeparator theme={theme} />
+            <ProviderFilter theme={theme} filter={filter} onChange={onFilterChange} />
+            {project ? (
+              <>
+                <BreadcrumbSeparator theme={theme} />
+                {project}
+              </>
+            ) : null}
+          </View>
           {trailing ? <View style={{ marginLeft: "auto" }}>{trailing}</View> : null}
         </View>
         {controls}
@@ -577,9 +594,21 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const summary = data.usage?.summary;
   const labelOf = (dimension: FilterDimension, value: string) =>
     valueLabel(dimension, value, hosts, summary);
+  const project =
+    onLimits || !summary ? null : (
+      <DimensionMenu
+        theme={theme}
+        dimension="projects"
+        summary={summary}
+        filter={filter}
+        labelOf={labelOf}
+        onChange={setFilter}
+      />
+    );
   const filters = onLimits ? null : (
     <FilterBar
       theme={theme}
+      machines={machineFilter}
       summary={summary}
       filter={filter}
       labelOf={labelOf}
@@ -616,7 +645,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
         compact={compact}
         filter={filter}
         onFilterChange={setFilter}
-        machineFilter={machineFilter}
+        project={project}
         controls={controls}
         filters={filters}
         trailing={compact ? refresh : null}

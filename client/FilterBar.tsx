@@ -1,4 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import type { ReactNode } from "react";
 import { View } from "react-native";
 import type { MergedUsageSummary } from "./aggregate.js";
 import {
@@ -11,28 +12,21 @@ import {
   showAll,
   showValue,
 } from "./screenFilter.js";
+import { space } from "./scale.js";
 import { FilterMenu } from "./ui.js";
-
-const MENUS = [
-  { dimension: "models", noun: "models" },
-  { dimension: "projects", noun: "projects" },
-  { dimension: "agents", noun: "agents" },
-] as const;
 
 type Labelled = Pick<MergedUsageSummary, "buckets" | "projects" | "agents">;
 
-function DimensionMenu({
+export function DimensionMenu({
   theme,
   dimension,
-  noun,
   summary,
   filter,
   labelOf,
   onChange,
 }: {
   readonly theme: PluginTheme;
-  readonly dimension: (typeof MENUS)[number]["dimension"];
-  readonly noun: string;
+  readonly dimension: "models" | "projects" | "agents";
   readonly summary: Labelled;
   readonly filter: ScreenFilter;
   readonly labelOf: (dimension: FilterDimension, value: string) => string;
@@ -46,11 +40,11 @@ function DimensionMenu({
   return (
     <FilterMenu
       theme={theme}
-      searchable={`Search ${noun}`}
+      searchable={`Search ${dimension}`}
       label={filterLabel(dimension, universe, filter[dimension], labelOf)}
-      accessibilityLabel={`Filter ${noun}`}
+      accessibilityLabel={`Filter ${dimension}`}
       all={{
-        label: `All ${noun}`,
+        label: `All ${dimension}`,
         checked: all,
         onPress: () => onChange(showAll(filter, dimension, universe, !all)),
       }}
@@ -67,15 +61,17 @@ function DimensionMenu({
   );
 }
 
-/** Model, project and agent menus. */
+/** The row under the breadcrumb: the machine menu, then the model and agent menus. */
 export function FilterBar({
   theme,
+  machines,
   summary,
   filter,
   labelOf,
   onChange,
 }: {
   readonly theme: PluginTheme;
+  readonly machines: ReactNode;
   /** The data before the screen filter, so no filter hides its own options. */
   readonly summary: Labelled | undefined;
   readonly filter: ScreenFilter;
@@ -83,14 +79,14 @@ export function FilterBar({
   readonly onChange: (next: ScreenFilter) => void;
 }) {
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space(3) }}>
+      {machines}
       {summary
-        ? MENUS.map(({ dimension, noun }) => (
+        ? (["models", "agents"] as const).map((dimension) => (
             <DimensionMenu
               key={dimension}
               theme={theme}
               dimension={dimension}
-              noun={noun}
               summary={summary}
               filter={filter}
               labelOf={labelOf}
