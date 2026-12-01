@@ -15,7 +15,7 @@ import {
   type UsageMetric,
   usageNotices,
 } from "./aggregate.js";
-import { AgentTable, ProjectTable } from "./BreakdownCards.js";
+import { AgentTable, ProjectTable } from "./BreakdownTables.js";
 import { DimensionMenu, FilterBar } from "./FilterBar.js";
 import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";

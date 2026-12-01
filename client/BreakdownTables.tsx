@@ -18,7 +18,7 @@ import { ChangeNote, HoverRow, TextLink, textStyles } from "./ui.js";
 
 type AgentTarget = NonNullable<AgentRow["target"]>;
 
-export interface BreakdownCardsProps {
+export interface BreakdownTableProps {
   readonly theme: PluginTheme;
   readonly compact: boolean;
   readonly metric: UsageMetric;
@@ -196,7 +196,7 @@ function BreakdownRow({
   compact,
   metric,
   row,
-}: Pick<BreakdownCardsProps, "theme" | "compact" | "metric"> & { readonly row: RowFrame }) {
+}: Pick<BreakdownTableProps, "theme" | "compact" | "metric"> & { readonly row: RowFrame }) {
   const text = textStyles(theme);
   return (
     <HoverRow
@@ -234,7 +234,7 @@ function MachineRows({
   metric,
   machines,
   machineLabel,
-}: Pick<BreakdownCardsProps, "theme" | "compact" | "metric"> & {
+}: Pick<BreakdownTableProps, "theme" | "compact" | "metric"> & {
   readonly machineLabel: (serverId: string) => string;
   readonly machines: readonly MachineAmount[];
 }) {
@@ -291,7 +291,7 @@ function Machines({
   machineLabel,
   open,
   onExpand,
-}: Pick<BreakdownCardsProps, "theme"> & {
+}: Pick<BreakdownTableProps, "theme"> & {
   readonly machineLabel: (serverId: string) => string;
   readonly project: ProjectRow;
   readonly open: boolean | null;
@@ -325,7 +325,7 @@ function peakOf(rows: readonly BreakdownAmount[], metric: UsageMetric): number {
   return rows.reduce((max, row) => Math.max(max, metricValue(row, metric)), 0);
 }
 
-function labelOf(machines: BreakdownCardsProps["machines"], serverId: string): string {
+function labelOf(machines: BreakdownTableProps["machines"], serverId: string): string {
   return machines.find((machine) => machine.serverId === serverId)?.label ?? serverId;
 }
 
@@ -340,7 +340,7 @@ function useToggleSet(): [ReadonlySet<string>, (key: string) => void] {
   return [members, toggle];
 }
 
-function NoRows({ theme }: Pick<BreakdownCardsProps, "theme">) {
+function NoRows({ theme }: Pick<BreakdownTableProps, "theme">) {
   return (
     <Text style={[textStyles(theme).muted, { textAlign: "center", paddingVertical: 24 }]}>
       No activity in this window.
@@ -348,7 +348,7 @@ function NoRows({ theme }: Pick<BreakdownCardsProps, "theme">) {
   );
 }
 
-export function ProjectTable(props: BreakdownCardsProps) {
+export function ProjectTable(props: BreakdownTableProps) {
   const { theme, compact, metric, projects, machines } = props;
   const showMachines = machines.length > 1;
   const machineLabel = (serverId: string) => labelOf(machines, serverId);
@@ -408,7 +408,7 @@ function OpenLink({
   theme,
   onOpenAgent,
   onlineMachines,
-}: Pick<BreakdownCardsProps, "theme" | "onOpenAgent" | "onlineMachines"> & {
+}: Pick<BreakdownTableProps, "theme" | "onOpenAgent" | "onlineMachines"> & {
   readonly agent: AgentRow;
 }) {
   const target = agent.target;
@@ -423,7 +423,7 @@ function OpenLink({
   );
 }
 
-export function AgentTable(props: BreakdownCardsProps) {
+export function AgentTable(props: BreakdownTableProps) {
   const { theme, compact, metric, agents } = props;
   const colors = providerColors(theme);
   const rows = rankRows(agents, metric);
