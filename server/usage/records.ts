@@ -55,6 +55,23 @@ export function parseTimestampMs(value: unknown): number | null {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
+export const optional = (value: unknown, check: (value: unknown) => boolean) =>
+  value === undefined || check(value);
+
+export const nonEmptyString = (value: unknown): string | undefined =>
+  typeof value === "string" && value.length > 0 ? value : undefined;
+
+/** The record fields for where a session ran, leaving out the ones that are unknown. */
+export function originFields(
+  cwd: string | undefined,
+  parentSessionId?: string,
+): Pick<UsageRecord, "cwd" | "parentSessionId"> {
+  return {
+    ...(cwd === undefined ? {} : { cwd }),
+    ...(parentSessionId === undefined ? {} : { parentSessionId }),
+  };
+}
+
 export function asObject(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)

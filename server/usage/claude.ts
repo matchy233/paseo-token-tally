@@ -4,6 +4,8 @@ import * as NodePath from "node:path";
 
 import {
   asObject,
+  nonEmptyString,
+  originFields,
   parseTimestampMs,
   tokenCount,
   type TranscriptFormat,
@@ -72,6 +74,7 @@ function parseClaudeRecord(parsed: unknown): readonly UsageRecord[] {
     timestampMs,
     model,
     sessionId: stringOrNull(record["sessionId"]) ?? "",
+    ...originFields(nonEmptyString(record["cwd"])),
     totals: usageTotals(usage),
     ...cacheCreation1h(usage),
     reportedCostUsd: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
@@ -96,6 +99,7 @@ function advisorRecords(executor: UsageRecord, iterations: unknown): UsageRecord
       timestampMs: executor.timestampMs,
       model,
       sessionId: executor.sessionId,
+      ...originFields(executor.cwd),
       totals: usageTotals(advisor),
       ...cacheCreation1h(advisor),
       reportedCostUsd: null,
