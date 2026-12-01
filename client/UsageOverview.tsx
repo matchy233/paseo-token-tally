@@ -63,8 +63,8 @@ function SetPriceLink({
   );
 }
 
-const sessionsLabel = (count: number) =>
-  `${formatCount(count)} ${count === 1 ? "session" : "sessions"}`;
+const sessionsLabel = (count: number | null) =>
+  count === null ? "" : `${formatCount(count)} ${count === 1 ? "session" : "sessions"}`;
 
 function Headline({
   theme,
@@ -90,8 +90,9 @@ function Headline({
       </Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Text style={text.label}>
-          {sessionsLabel(overview.sessions)}
-          {metric === "cost" ? " · API estimate" : ""}
+          {[sessionsLabel(overview.sessions), metric === "cost" ? "API estimate" : ""]
+            .filter(Boolean)
+            .join(" · ")}
         </Text>
         {metric === "cost" ? (
           <Pressable
@@ -161,8 +162,7 @@ function ProviderRows({
                     fontVariant: TABULAR,
                   }}
                 >
-                  {"  "}
-                  {sessionsLabel(entry.sessions)}
+                  {entry.sessions === null ? "" : `  ${sessionsLabel(entry.sessions)}`}
                 </Text>
               </Text>
             </View>

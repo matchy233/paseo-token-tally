@@ -191,7 +191,8 @@ export interface Amount {
 
 export interface ProviderTotals extends Amount {
   readonly provider: UsageProvider;
-  readonly sessions: number;
+  /** Null when a filter narrower than providers leaves the count without a true figure. */
+  readonly sessions: number | null;
   readonly costShare: number;
   readonly tokenShare: number;
 }
@@ -218,7 +219,7 @@ export interface TokenSplit {
 }
 
 export interface UsageOverview extends Amount, TokenSplit {
-  readonly sessions: number;
+  readonly sessions: number | null;
   readonly cacheSavingsUsd: number;
   readonly categoryCost: CategoryCost;
   readonly records: number;
@@ -320,6 +321,7 @@ export function summarizeUsage(
   summary: UsageSummary,
   periods: readonly string[],
   visible: ReadonlySet<UsageProvider>,
+  countSessions = true,
 ): UsageOverview {
   const total: MutableAmount = { costUsd: 0, totalTokens: 0 };
   const running: Running = {
@@ -350,6 +352,8 @@ export function summarizeUsage(
     summary.sources
       .filter((source) => source.provider === provider)
       .reduce((sum, source) => sum + source.sessions, 0);
+  const sessionCount = (providers: readonly UsageProvider[]) =>
+    countSessions ? providers.reduce((sum, provider) => sum + sessionsOf(provider), 0) : null;
 
   const providers = PROVIDER_ORDER.flatMap((provider): ProviderTotals[] => {
     const amount = byProvider.get(provider);
@@ -359,7 +363,7 @@ export function summarizeUsage(
       {
         provider,
         ...amount,
-        sessions: sessionsOf(provider),
+        sessions: sessionCount([provider]),
         costShare: share(amount.costUsd, total.costUsd),
         tokenShare: share(amount.totalTokens, total.totalTokens),
       },
@@ -383,10 +387,7 @@ export function summarizeUsage(
   return {
     ...total,
     ...running.split,
-    sessions: PROVIDER_ORDER.filter((provider) => visible.has(provider)).reduce(
-      (sum, provider) => sum + sessionsOf(provider),
-      0,
-    ),
+    sessions: sessionCount(PROVIDER_ORDER.filter((provider) => visible.has(provider))),
     cacheSavingsUsd: running.cacheSavingsUsd,
     categoryCost: running.categoryCost,
     records: running.records,
