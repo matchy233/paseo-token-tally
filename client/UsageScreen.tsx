@@ -555,7 +555,6 @@ function ScreenDialog({
   );
 }
 
-const NO_MENUS = { project: null, filters: null };
 const COMPACT_PAGE = { paddingHorizontal: 16, paddingTop: 20 };
 const WIDE_PAGE = { paddingHorizontal: 24, paddingTop: 32 };
 
@@ -641,9 +640,10 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const caption = onLimits
     ? limitsCaption(hosts, host.label)
     : machineNotice(shown, merged, timeZone);
-  const menus = onLimits
-    ? NO_MENUS
-    : screenMenus({ theme, hosts, summary: data.usage?.summary, filter, timeZone }, setFilter);
+  const menus = screenMenus(
+    { theme, hosts, summary: data.usage?.summary, filter, timeZone },
+    setFilter,
+  );
   const refresh = (
     <HeaderActions
       theme={theme}
@@ -673,7 +673,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
         onFilterChange={setFilter}
         project={menus.project}
         controls={controls}
-        filters={menus.filters}
+        filters={onLimits ? null : menus.filters}
         trailing={refresh}
       />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ alignItems: "center" }}>
