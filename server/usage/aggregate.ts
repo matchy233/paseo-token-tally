@@ -53,6 +53,13 @@ interface MutableBucket {
   unpricedTokens: number;
 }
 
+export interface Attribution {
+  readonly project: string | null;
+  readonly agent: string | null;
+}
+
+export type AttributionLookup = (record: UsageRecord) => Attribution;
+
 export interface AggregateOptions {
   readonly timeZone: string;
   readonly resolution: UsageResolution;
@@ -134,9 +141,14 @@ export class UsageAggregator {
   readonly #seen = new Map<string, Contribution>();
   readonly #label: (timestampMs: number) => string;
   readonly #options: AggregateOptions;
+  readonly #attribution: AttributionLookup;
 
-  constructor(options: AggregateOptions) {
+  constructor(
+    options: AggregateOptions,
+    attribution: AttributionLookup = () => ({ project: null, agent: null }),
+  ) {
     this.#options = options;
+    this.#attribution = attribution;
     this.#label = makeBucketLabeler(options.timeZone, options.resolution);
   }
 
@@ -174,7 +186,14 @@ export class UsageAggregator {
   }
 
   #bucketFor(record: UsageRecord): MutableBucket {
-    const key = [this.#label(record.timestampMs), record.provider, record.model].join(SEPARATOR);
+    const { project, agent } = this.#attribution(record);
+    const key = [
+      this.#label(record.timestampMs),
+      record.provider,
+      record.model,
+      project ?? "",
+      agent ?? "",
+    ].join(SEPARATOR);
     let bucket = this.#buckets.get(key);
     if (bucket === undefined) {
       bucket = {
@@ -224,12 +243,15 @@ export class UsageAggregator {
     this.#seen.clear();
     const buckets: UsageBucket[] = [];
     for (const [key, bucket] of this.#buckets) {
-      const [label = "", provider = "", model = ""] = key.split(SEPARATOR);
+      const [label = "", provider = "", model = "", project = "", agent = ""] =
+        key.split(SEPARATOR);
       const category = bucket.categoryCostUsd;
       buckets.push({
         bucket: label,
         provider: provider as UsageBucket["provider"],
         model,
+        project: project || null,
+        agent: agent || null,
         totals: { ...bucket.totals },
         costUsd: bucket.costUsd,
         categoryCostUsd: {
@@ -248,7 +270,9 @@ export class UsageAggregator {
       (a, b) =>
         a.bucket.localeCompare(b.bucket) ||
         a.provider.localeCompare(b.provider) ||
-        a.model.localeCompare(b.model),
+        a.model.localeCompare(b.model) ||
+        (a.project ?? "").localeCompare(b.project ?? "") ||
+        (a.agent ?? "").localeCompare(b.agent ?? ""),
     );
   }
 }

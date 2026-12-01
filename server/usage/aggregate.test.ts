@@ -52,6 +52,8 @@ describe("UsageAggregator", () => {
     expect(usage.finish()).toEqual([
       {
         bucket: "2026-11-20",
+        project: null,
+        agent: null,
         provider: "claude",
         model: "claude-opus-5-5",
         totals: {

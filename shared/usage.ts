@@ -46,6 +46,8 @@ export const UsageBucket = z.object({
   bucket: z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2})?$/),
   provider: UsageProvider,
   model: z.string().min(1),
+  project: z.string().nullable().optional(),
+  agent: z.string().nullable().optional(),
   totals: TokenTotals,
   costUsd: Usd,
   categoryCostUsd: CategoryCost,
@@ -96,11 +98,28 @@ export const UsageSummaryInput = z.object({
 });
 export type UsageSummaryInput = z.infer<typeof UsageSummaryInput>;
 
+export const UsageProject = z.object({
+  name: z.string(),
+  root: z.string().nullable(),
+  remote: z.string().nullable(),
+});
+
+export const UsageAgent = z.object({
+  title: z.string().nullable(),
+  provider: z.string(),
+  project: z.string().nullable(),
+  workspace: z.string().nullable(),
+  parentId: z.string().nullable(),
+  archived: z.boolean(),
+});
+
 export const UsageSummary = z.object({
   readAt: z.string(),
   resolution: UsageResolution,
   timeZone: z.string(),
   buckets: z.array(UsageBucket),
+  projects: z.record(z.string(), UsageProject).optional(),
+  agents: z.record(z.string(), UsageAgent).optional(),
   sources: z.array(ProviderSource),
   pricing: PricingInfo,
   scanDurationMs: Count,
