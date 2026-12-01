@@ -613,7 +613,7 @@ function screenMenus(
     />
   ) : null;
   return {
-    project: summary ? <DimensionMenu {...menu} dimension="projects" summary={summary} /> : null,
+    project: <DimensionMenu {...menu} dimension="projects" summary={summary} />,
     filters: <FilterBar {...menu} machines={machines} summary={summary} />,
   };
 }
