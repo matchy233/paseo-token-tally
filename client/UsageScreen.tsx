@@ -4,7 +4,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { listResetCredits } from "../shared/resetCredits.js";
 import type { UsageProvider } from "../shared/usage.js";
@@ -39,13 +39,14 @@ import {
   valueLabel,
   visibleProviders,
 } from "./screenFilter.js";
+import type { UsageTab } from "./shortcuts.js";
 import { FilterMenu, Segmented, textStyles } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
 import { useUsagePreferences } from "./useUsagePreferences.js";
+import { useUsageShortcuts } from "./useUsageShortcuts.js";
 import { localTimeZone, RANGE_OPTIONS, type UsageRange } from "./window.js";
 
-type UsageTab = "cost" | "tokens" | "limits";
 type FilterChange = (next: ScreenFilter) => void;
 
 const TAB_OPTIONS = [
@@ -495,6 +496,10 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const hidden = hiddenMachines(filter.machines, serverIds);
   const shown = hosts.filter((entry) => !hidden.has(entry.serverId));
   const onLimits = tab === "limits";
+  const root = useRef<View>(null);
+  useUsageShortcuts(root, onLimits, (shortcut) =>
+    shortcut.kind === "tab" ? setTab(shortcut.tab) : setRange(shortcut.range),
+  );
   const filterable = hosts.filter((entry) => entry.state !== "not-installed").length > 1;
   const machineFilter =
     filterable && !onLimits ? (
@@ -548,7 +553,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+    <View ref={root} style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
       <ScreenHeader
         theme={theme}
         compact={compact}
