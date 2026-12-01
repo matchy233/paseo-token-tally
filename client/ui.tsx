@@ -204,6 +204,50 @@ export interface FilterOption {
   readonly detail?: string | null;
 }
 
+function MenuTrigger({
+  theme,
+  label,
+  accessibilityLabel,
+  open,
+  onPress,
+}: {
+  readonly theme: PluginTheme;
+  readonly label: string;
+  readonly accessibilityLabel: string;
+  readonly open: boolean;
+  readonly onPress: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const role = roles(theme);
+  const lit = hovered || open;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      aria-expanded={open}
+      onPress={onPress}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
+      style={{ flexDirection: "row", alignItems: "center", gap: space(0.5), minWidth: 0 }}
+    >
+      <Text
+        numberOfLines={1}
+        style={{
+          color: role.foreground,
+          ...TEXT.sm,
+          fontWeight: WEIGHT.medium,
+          textDecorationLine: lit ? "underline" : "none",
+        }}
+      >
+        {label}
+      </Text>
+      <View style={{ opacity: lit ? 1 : 0.6 }}>
+        <Icon name="ChevronDown" size={ICON["3.5"]} color={role.muted} />
+      </View>
+    </Pressable>
+  );
+}
+
 /**
  * T3's checkbox menu (`MenuPopup` with `MenuCheckboxItem`s): an "All" item, a separator, then an
  * item per option. Items toggle without closing the menu. `searchable` adds T3's
@@ -225,39 +269,21 @@ export function FilterMenu({
   readonly searchable?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [hovered, setHovered] = useState(false);
   const [query, setQuery] = useState("");
   const role = roles(theme);
   const shown = searchOptions(options, query);
   return (
     <View style={{ zIndex: 20, minWidth: 0 }}>
-      <Pressable
-        accessibilityRole="button"
+      <MenuTrigger
+        theme={theme}
+        label={label}
         accessibilityLabel={accessibilityLabel}
-        aria-expanded={open}
+        open={open}
         onPress={() => {
           setOpen((value) => !value);
           setQuery("");
         }}
-        onHoverIn={() => setHovered(true)}
-        onHoverOut={() => setHovered(false)}
-        style={{ flexDirection: "row", alignItems: "center", gap: space(0.5), minWidth: 0 }}
-      >
-        <Text
-          numberOfLines={1}
-          style={{
-            color: role.foreground,
-            ...TEXT.sm,
-            fontWeight: WEIGHT.medium,
-            textDecorationLine: hovered || open ? "underline" : "none",
-          }}
-        >
-          {label}
-        </Text>
-        <View style={{ opacity: hovered || open ? 1 : 0.6 }}>
-          <Icon name="ChevronDown" size={ICON["3.5"]} color={role.muted} />
-        </View>
-      </Pressable>
+      />
       {open ? (
         <View
           style={{
