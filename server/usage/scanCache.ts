@@ -5,7 +5,7 @@ import { mergeUsageCopies } from "./aggregate.js";
 import type { TranscriptFormat, UsageRecord, UsageSpeed } from "./records.js";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./transcripts.js";
 
-const SCAN_CACHE_VERSION = 2;
+const SCAN_CACHE_VERSION = 3;
 export const SCAN_CACHE_FILE_NAME = `scan-cache-v${SCAN_CACHE_VERSION}.json`;
 
 /** One transcript's parse, keyed in the cache by its path. */
@@ -39,6 +39,8 @@ type SerializedRecord = readonly [
   rateModelIndex: number | null,
   cacheCreation1hTokens: number,
   modelCalls: number,
+  pathIndex: number | null,
+  parentSessionIndex: number | null,
 ];
 
 interface SerializedFile {
@@ -71,6 +73,7 @@ class Interner {
 export function encodeScanCache(cache: ScanCache): string {
   const models = new Interner();
   const sessions = new Interner();
+  const paths = new Interner();
   const encodeRecord = (record: UsageRecord): SerializedRecord => [
     record.timestampMs,
     models.of(record.model),
@@ -86,6 +89,8 @@ export function encodeScanCache(cache: ScanCache): string {
     record.rateModel === undefined ? null : models.of(record.rateModel),
     record.cacheCreation1hTokens ?? 0,
     record.modelCalls ?? 1,
+    record.cwd === undefined ? null : paths.of(record.cwd),
+    record.parentSessionId === undefined ? null : sessions.of(record.parentSessionId),
   ];
   const files: Record<string, SerializedFile> = {};
   for (const [path, entry] of cache) {
@@ -106,6 +111,7 @@ export function encodeScanCache(cache: ScanCache): string {
     version: SCAN_CACHE_VERSION,
     models: models.values,
     sessions: sessions.values,
+    paths: paths.values,
     files,
   });
 }
@@ -124,13 +130,28 @@ const isNullableCost = isNullable(isFiniteNumber);
 const at = <T>(table: readonly T[], index: unknown): T | undefined =>
   isCount(index) ? table[index] : undefined;
 
-/** Interned names a row points at; undefined when an index is out of range. */
-function rowNames(row: readonly unknown[], models: readonly string[]) {
-  const rateModel = row[11] === null ? null : at(models, row[11]);
-  return { model: at(models, row[1]), rateModel, speed: at(SPEEDS, row[10]) };
+/** The interned strings rows point into. */
+interface NameTables {
+  readonly models: readonly string[];
+  readonly sessions: readonly string[];
+  readonly paths: readonly string[];
 }
 
-const RECORD_FIELDS = 14;
+const nullableAt = <T>(table: readonly T[], index: unknown): T | null | undefined =>
+  index === null ? null : at(table, index);
+
+/** Interned names a row points at; undefined when an index is out of range. */
+function rowNames(row: readonly unknown[], { models, sessions, paths }: NameTables) {
+  return {
+    model: at(models, row[1]),
+    rateModel: nullableAt(models, row[11]),
+    speed: at(SPEEDS, row[10]),
+    cwd: nullableAt(paths, row[14]),
+    parentSessionId: nullableAt(sessions, row[15]),
+  };
+}
+
+const RECORD_FIELDS = 16;
 
 function isRecordRow(row: readonly unknown[]): boolean {
   const [timestampMs, , , uncached, cached, creation, output, reasoning, key, cost, , , oneHour, calls] =
@@ -151,15 +172,11 @@ function optionalFields(oneHour: number, calls: number) {
   };
 }
 
-function decodeRecord(
-  row: unknown,
-  provider: UsageProvider,
-  models: readonly string[],
-  sessions: readonly string[],
-): UsageRecord | null {
+function decodeRecord(row: unknown, provider: UsageProvider, tables: NameTables): UsageRecord | null {
   if (!Array.isArray(row) || row.length !== RECORD_FIELDS || !isRecordRow(row)) return null;
-  const { model, rateModel, speed } = rowNames(row, models);
+  const { model, rateModel, speed, cwd, parentSessionId } = rowNames(row, tables);
   if (model === undefined || speed === undefined || rateModel === undefined) return null;
+  if (cwd === undefined || parentSessionId === undefined) return null;
   const [
     timestampMs,
     ,
@@ -181,7 +198,9 @@ function decodeRecord(
     timestampMs,
     model,
     ...(rateModel === null ? {} : { rateModel }),
-    sessionId: at(sessions, session) ?? "",
+    sessionId: at(tables.sessions, session) ?? "",
+    ...(cwd === null ? {} : { cwd }),
+    ...(parentSessionId === null ? {} : { parentSessionId }),
     totals: {
       uncachedInputTokens,
       cachedInputTokens,
@@ -199,13 +218,12 @@ function decodeRecord(
 function decodeRecords(
   rows: unknown,
   provider: UsageProvider,
-  models: readonly string[],
-  sessions: readonly string[],
+  tables: NameTables,
 ): UsageRecord[] | null {
   if (!Array.isArray(rows)) return null;
   const records: UsageRecord[] = [];
   for (const row of rows) {
-    const record = decodeRecord(row, provider, models, sessions);
+    const record = decodeRecord(row, provider, tables);
     // Reject the whole entry: a partial survivor would look warm and hide usage until the file changes.
     if (record === null) return null;
     records.push(record);
@@ -229,6 +247,9 @@ function isPosition(entry: Partial<SerializedFile>): boolean {
 const isValidState = (format: TranscriptFormat<unknown>, state: unknown) =>
   state === null || format.state?.isValid(state) === true;
 
+const isStringTable = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
 const isDated = (value: unknown): value is number[] =>
   Array.isArray(value) && value.every(Number.isFinite);
 
@@ -250,14 +271,13 @@ function entryHeader(raw: unknown, formats: ReadonlyMap<UsageProvider, Transcrip
 function decodeFile(
   raw: unknown,
   formats: ReadonlyMap<UsageProvider, TranscriptFormat<unknown>>,
-  models: readonly string[],
-  sessions: readonly string[],
+  tables: NameTables,
 ): CachedFile | null {
   const header = entryHeader(raw, formats);
   if (header === null) return null;
   const { entry, format } = header;
-  const records = decodeRecords(entry.r, format.provider, models, sessions);
-  const tailRecords = decodeRecords(entry.t, format.provider, models, sessions);
+  const records = decodeRecords(entry.r, format.provider, tables);
+  const tailRecords = decodeRecords(entry.t, format.provider, tables);
   if (records === null || tailRecords === null) return null;
   return {
     size: entry.s,
@@ -291,13 +311,12 @@ export function decodeScanCache(
     string,
     unknown
   >;
-  const { version, models, sessions, files } = root;
+  const { version, models, sessions, paths, files } = root;
   if (version !== SCAN_CACHE_VERSION || typeof files !== "object" || files === null) return cache;
-  if (!Array.isArray(models) || !models.every((value) => typeof value === "string")) return cache;
-  if (!Array.isArray(sessions) || !sessions.every((value) => typeof value === "string"))
-    return cache;
+  if (![models, sessions, paths].every(isStringTable)) return cache;
+  const tables = { models, sessions, paths } as NameTables;
   for (const [path, raw] of Object.entries(files)) {
-    const entry = decodeFile(raw, formats, models, sessions);
+    const entry = decodeFile(raw, formats, tables);
     if (entry !== null) cache.set(path, entry);
   }
   return cache;

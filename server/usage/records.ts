@@ -12,6 +12,10 @@ export interface UsageRecord {
   /** The rate-table name when it differs from `model`. */
   readonly rateModel?: string;
   readonly sessionId: string;
+  /** The working directory the session ran in, when the transcript names it. */
+  readonly cwd?: string;
+  /** The session this one was spawned or forked from, when the transcript names it. */
+  readonly parentSessionId?: string;
   readonly totals: TokenTotals;
   /** The part of `totals.cacheCreationTokens` written with a 1-hour TTL. */
   readonly cacheCreation1hTokens?: number;
