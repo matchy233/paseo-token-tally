@@ -100,15 +100,15 @@ describe("scan cache codec", () => {
       ],
     ]);
 
-    expect(decodeScanCache(encodeScanCache(cache), formats)).toEqual(cache);
+    expect(decodeScanCache(encodeScanCache(cache), formats).files).toEqual(cache);
   });
 
   it("decodes unreadable or foreign documents to an empty cache", () => {
-    expect(decodeScanCache("{oops", formats).size).toBe(0);
-    expect(decodeScanCache("null", formats).size).toBe(0);
+    expect(decodeScanCache("{oops", formats).files.size).toBe(0);
+    expect(decodeScanCache("null", formats).files.size).toBe(0);
     const saved = JSON.parse(encodeScanCache(new Map([["/a.jsonl", entry()]])));
-    expect(decodeScanCache(JSON.stringify({ ...saved, version: 99 }), formats).size).toBe(0);
-    expect(decodeScanCache(JSON.stringify({ ...saved, models: [7] }), formats).size).toBe(0);
+    expect(decodeScanCache(JSON.stringify({ ...saved, version: 99 }), formats).files.size).toBe(0);
+    expect(decodeScanCache(JSON.stringify({ ...saved, models: [7] }), formats).files.size).toBe(0);
   });
 
   it("drops a corrupt entry and keeps the rest", () => {
@@ -134,7 +134,7 @@ describe("scan cache codec", () => {
     saved.files["/bad-state.jsonl"].cs.model = 5;
     saved.files["/unknown-provider.jsonl"] = { ...saved.files["/good.jsonl"], p: "pi" };
 
-    expect([...decodeScanCache(JSON.stringify(saved), formats).keys()]).toEqual(["/good.jsonl"]);
+    expect([...decodeScanCache(JSON.stringify(saved), formats).files.keys()]).toEqual(["/good.jsonl"]);
   });
 
   it("rejects records with invalid fields", () => {
@@ -150,7 +150,7 @@ describe("scan cache codec", () => {
     ] as const) {
       const broken = structuredClone(saved);
       broken.files["/a.jsonl"].r[0] = row.with(index, value);
-      expect(decodeScanCache(JSON.stringify(broken), formats).size, `field ${index}`).toBe(0);
+      expect(decodeScanCache(JSON.stringify(broken), formats).files.size, `field ${index}`).toBe(0);
     }
   });
 });

@@ -20,6 +20,7 @@ import {
   encodeScanCache,
   SCAN_CACHE_FILE_NAME,
   type ScanCache,
+  type ScanState,
 } from "./scanCache.js";
 import type { FetchApi } from "./cursor.js";
 import { grokUsageFormat } from "./grok.js";
@@ -27,7 +28,7 @@ import { providerRateModel, resolveModelAliases } from "./modelAliases.js";
 import { museUsageFormat } from "./muse.js";
 import { piUsageFormat } from "./pi.js";
 import { createOverrideRateTable, type RateTable } from "./pricing.js";
-import { createProjectResolver } from "./projectResolver.js";
+import { createProjectResolver, forgetProjects } from "./projectResolver.js";
 import { createProjectFinder } from "./projectRoots.js";
 import { retainSinceMs, type HistorySettingsRead } from "./retention.js";
 import {
@@ -90,26 +91,35 @@ export interface UsageService {
   readSummary(input: UsageSummaryInput, paseo?: AgentDirectoryClient): Promise<UsageSummary>;
 }
 
-/** Saved transcript parses, loaded once and written back after each scan. */
+/** Saved transcript parses and project memory, loaded once and written back after each scan. */
 class ScanCacheFile {
   readonly #path: string;
-  #loaded: Promise<ScanCache> | null = null;
+  #loaded: Promise<ScanState> | null = null;
 
   constructor(dataDir: string) {
     this.#path = NodePath.join(dataDir, SCAN_CACHE_FILE_NAME);
   }
 
-  load(): Promise<ScanCache> {
+  load(): Promise<ScanState> {
     return (this.#loaded ??= NodeFS.readFile(this.#path, "utf8").then(
       (text) => decodeScanCache(text, FORMATS),
-      () => new Map(),
+      () => ({ files: new Map(), projects: new Map() }),
     ));
   }
 
-  async save(cache: ScanCache, retainSinceMs: number): Promise<void> {
-    for (const [path, entry] of cache) if (entry.mtimeMs < retainSinceMs) cache.delete(path);
+  async save({ files, projects }: ScanState, retainSinceMs: number): Promise<void> {
+    for (const [path, entry] of files) if (entry.mtimeMs < retainSinceMs) files.delete(path);
+    forgetProjects(projects, cachedCwds(files));
     await NodeFS.mkdir(NodePath.dirname(this.#path), { recursive: true });
-    await writeFileAtomically(this.#path, encodeScanCache(cache));
+    await writeFileAtomically(this.#path, encodeScanCache(files, projects));
+  }
+}
+
+function* cachedCwds(files: ScanCache): Generator<string> {
+  for (const entry of files.values()) {
+    for (const record of [...entry.records, ...entry.tailRecords]) {
+      if (record.cwd !== undefined) yield record.cwd;
+    }
   }
 }
 
@@ -231,7 +241,8 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const windowStartMs = sinceMs - MTIME_SLACK_MS;
     const refresh = input.refresh === true;
     const read = refresh ? createAntigravityReader() : antigravityReader;
-    const cache = await cacheFile.load();
+    const state = await cacheFile.load();
+    const { files: cache, projects: projectMemory } = state;
     // Antigravity has its own cache. Wait for both scans to settle before releasing the queue.
     const [transcripts, antigravity] = await Promise.allSettled([
       scanTranscripts(cache, windowStartMs, refresh),
@@ -247,11 +258,17 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     await ratesReady;
     await rates.refreshForUnlistedModels(rateModels(windowed, overrides, aliases));
 
+    const projects = createProjectResolver({
+      find: createProjectFinder(),
+      fs: NodeFSSync,
+      memory: projectMemory,
+    });
     const attributed = attribute(
       attributionSessions(windowed),
       await directoryReady,
-      createProjectResolver({ find: createProjectFinder(), fs: NodeFSSync }),
+      projects.resolve,
     );
+    for (const { cwd } of attributionSessions(scanned)) if (cwd !== undefined) projects.remember(cwd);
     const aggregator = new UsageAggregator(
       {
         timeZone: input.timeZone,
@@ -295,7 +312,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       scanDurationMs: Math.max(0, Math.round(performance.now() - startedAt)),
     };
     const retainSince = await retainSinceMs(options.now(), options.readHistorySettings);
-    await cacheFile.save(cache, retainSince).catch(() => undefined);
+    await cacheFile.save(state, retainSince).catch(() => undefined);
     return summary;
   }
 

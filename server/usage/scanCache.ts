@@ -2,10 +2,12 @@
 // Source: apps/server/src/usage/usageScanCache.ts, with a smaller file format of its own.
 import type { UsageProvider } from "../../shared/usage.js";
 import { mergeUsageCopies } from "./aggregate.js";
+import type { ProjectMemory } from "./projectResolver.js";
+import type { ProjectInfo } from "./projectRoots.js";
 import type { TranscriptFormat, UsageRecord, UsageSpeed } from "./records.js";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./transcripts.js";
 
-const SCAN_CACHE_VERSION = 3;
+const SCAN_CACHE_VERSION = 4;
 export const SCAN_CACHE_FILE_NAME = `scan-cache-v${SCAN_CACHE_VERSION}.json`;
 
 /** One transcript's parse, keyed in the cache by its path. */
@@ -21,6 +23,12 @@ export interface CachedFile {
 }
 
 export type ScanCache = Map<string, CachedFile>;
+
+/** The saved document: transcript parses, and the project each working folder had when first seen. */
+export interface ScanState {
+  readonly files: ScanCache;
+  readonly projects: ProjectMemory;
+}
 
 const SPEEDS: readonly UsageSpeed[] = ["standard", "fast", "ultrafast"];
 
@@ -70,7 +78,7 @@ class Interner {
   }
 }
 
-export function encodeScanCache(cache: ScanCache): string {
+export function encodeScanCache(cache: ScanCache, projects: ProjectMemory = new Map()): string {
   const models = new Interner();
   const sessions = new Interner();
   const paths = new Interner();
@@ -113,6 +121,9 @@ export function encodeScanCache(cache: ScanCache): string {
     sessions: sessions.values,
     paths: paths.values,
     files,
+    projects: Object.fromEntries(
+      [...projects].map(([cwd, { key, name, root, remote }]) => [cwd, [key, name, root, remote]]),
+    ),
   });
 }
 
@@ -295,31 +306,50 @@ function decodeFile(
   };
 }
 
+function decodeProject(row: unknown): ProjectInfo | null {
+  if (!Array.isArray(row) || row.length !== 4) return null;
+  const [key, name, root, remote] = row;
+  if (typeof key !== "string" || typeof name !== "string") return null;
+  if (typeof root !== "string" || !isNullableKey(remote)) return null;
+  return { key, name, root, remote };
+}
+
+function decodeProjects(raw: unknown): ProjectMemory {
+  const projects: ProjectMemory = new Map();
+  if (typeof raw !== "object" || raw === null) return projects;
+  for (const [cwd, row] of Object.entries(raw)) {
+    const project = decodeProject(row);
+    if (project !== null) projects.set(cwd, project);
+  }
+  return projects;
+}
+
 /** Unreadable or foreign documents decode to an empty cache; bad entries are dropped one by one. */
 export function decodeScanCache(
   text: string,
   formats: ReadonlyMap<UsageProvider, TranscriptFormat<unknown>>,
-): ScanCache {
+): ScanState {
   const cache: ScanCache = new Map();
+  const empty = { files: cache, projects: new Map() };
   let document: unknown;
   try {
     document = JSON.parse(text);
   } catch {
-    return cache;
+    return empty;
   }
   const root = (typeof document === "object" && document !== null ? document : {}) as Record<
     string,
     unknown
   >;
-  const { version, models, sessions, paths, files } = root;
-  if (version !== SCAN_CACHE_VERSION || typeof files !== "object" || files === null) return cache;
-  if (![models, sessions, paths].every(isStringTable)) return cache;
+  const { version, models, sessions, paths, files, projects } = root;
+  if (version !== SCAN_CACHE_VERSION || typeof files !== "object" || files === null) return empty;
+  if (![models, sessions, paths].every(isStringTable)) return empty;
   const tables = { models, sessions, paths } as NameTables;
   for (const [path, raw] of Object.entries(files)) {
     const entry = decodeFile(raw, formats, tables);
     if (entry !== null) cache.set(path, entry);
   }
-  return cache;
+  return { files: cache, projects: decodeProjects(projects) };
 }
 
 /** Pass only newline-terminated records: an unterminated tail can still change. */
