@@ -100,10 +100,9 @@ it("reads Cost from the screen's host when the app has no cross-host plugin RPC"
   const client = renderUsage();
 
   await screen.findAllByText("No activity in this window.");
-  expect(summarizeHere).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ resolution: "hour" }),
-  );
-  expect(client.getQueryCache().findAll({ queryKey: ["usage-summary"] })).toHaveLength(1);
+  expect(summarizeHere).toHaveBeenCalledWith(expect.objectContaining({ resolution: "hour" }));
+  const queries = client.getQueryCache().findAll({ queryKey: ["usage-summary"] });
+  expect(new Set(queries.map((query) => query.queryKey[1]))).toEqual(new Set(["selected"]));
   expect(screen.queryByRole("button", { name: "Filter machines" })).toBeNull();
 });
 

@@ -113,3 +113,10 @@ function dayWindow(days: number, now: Date, timeZone: string): UsageWindow {
 export function usageWindow(range: UsageRange, now: Date, timeZone: string): UsageWindow {
   return range === "24h" ? hourWindow(now, timeZone) : dayWindow(RANGE_DAYS[range], now, timeZone);
 }
+
+/** The same length of time that ends where `input` starts, for the period comparison. */
+export function earlierWindow(input: UsageSummaryInput): UsageSummaryInput {
+  const since = Date.parse(input.since);
+  const length = Date.parse(input.until) - since;
+  return { ...input, since: new Date(since - length).toISOString(), until: input.since };
+}

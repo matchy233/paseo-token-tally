@@ -8,9 +8,10 @@ import {
   type MergedUsageSummary,
 } from "./aggregate.js";
 import { getPluginRpc } from "./forkSdk.js";
+import type { MergedUsage } from "./hosts.js";
 import { combineMachines, hostStateFromError, type MachineView } from "./machines.js";
 import { hiddenMachines } from "./screenFilter.js";
-import { usageWindow, type UsageRange, type UsageWindow } from "./window.js";
+import { earlierWindow, usageWindow, type UsageRange, type UsageWindow } from "./window.js";
 
 /** Reopening Usage shows the last answer at once and refreshes behind it, as T3 does. */
 export const KEEP_MS = 30 * 60_000;
@@ -29,9 +30,21 @@ interface MergedHostAnswer extends HostAnswer {
   readonly summary: MergedUsageSummary;
 }
 
-export interface MachineUsage extends Omit<MachineView<HostAnswer>, "usage"> {
+interface CurrentUsage extends Omit<MachineView<HostAnswer>, "usage"> {
   readonly usage: MergedHostAnswer | undefined;
+  /** Machines whose answer is for the screen's own range, not another range kept on screen. */
+  readonly fresh: readonly string[];
   readonly refresh: () => void;
+}
+
+interface EarlierUsage {
+  readonly summary: MergedUsageSummary | undefined;
+  readonly refresh: () => void;
+}
+
+export interface MachineUsage extends Omit<CurrentUsage, "fresh"> {
+  /** The same length of time just before the window, merged as the window is; absent until every counted machine has answered. */
+  readonly earlier: MergedUsageSummary | undefined;
 }
 
 function askOtherHost(serverId: string, input: UsageWindow["input"]): Promise<UsageSummary> {
@@ -43,6 +56,13 @@ function askOtherHost(serverId: string, input: UsageWindow["input"]): Promise<Us
 export function usageSummaryKey(serverId: string) {
   return ["usage-summary", serverId] as const;
 }
+
+const SUMMARY_QUERY = {
+  staleTime: 60_000,
+  gcTime: KEEP_MS,
+  retry: (failures: number, error: Error) =>
+    failures < 2 && hostStateFromError(error).state === "failed",
+};
 
 function useMachineList(host: { id: string; label: string }): readonly PluginHostSummary[] {
   const listed = useHostList();
@@ -57,18 +77,16 @@ function useMachineList(host: { id: string; label: string }): readonly PluginHos
 
 function countedSummaries(
   machines: readonly PluginHostSummary[],
-  results: readonly UseQueryResult<HostAnswer>[],
-  view: MachineView<HostAnswer>,
+  results: readonly UseQueryResult<{ readonly summary: UsageSummary }>[],
+  merged: MergedUsage,
 ): MachineSummaryContribution[] {
   const contributions: MachineSummaryContribution[] = [];
-  for (const serverId of view.merged.counted) {
+  for (const serverId of merged.counted) {
     const index = machines.findIndex((machine) => machine.serverId === serverId);
     const answer = results[index]?.data;
     if (answer === undefined) continue;
     const skipped = new Set(
-      view.merged.skipped
-        .filter((entry) => entry.serverId === serverId)
-        .map((entry) => entry.provider),
+      merged.skipped.filter((entry) => entry.serverId === serverId).map((entry) => entry.provider),
     );
     contributions.push({
       serverId,
@@ -103,14 +121,14 @@ function mergedHostAnswer(
     ...view.usage,
     summary: mergeMachineSummaries(
       view.usage.summary,
-      countedSummaries(machines, results, view),
+      countedSummaries(machines, results, view.merged),
     ),
   };
 }
 
 function refreshMachines(
   machines: readonly PluginHostSummary[],
-  results: readonly UseQueryResult<HostAnswer>[],
+  results: readonly UseQueryResult<unknown>[],
   live: readonly string[],
 ): void {
   machines.forEach((machine, index) => {
@@ -125,17 +143,40 @@ function combineResults(
   localServerId: string,
   kept: readonly string[],
   results: readonly UseQueryResult<HostAnswer>[],
-): MachineUsage {
+): CurrentUsage {
   const view = combineMachines(
     machines.map((machine, index) => machineQuery(machine, results[index]!)),
     localServerId,
-    hiddenMachines(kept, machines.map((machine) => machine.serverId)),
+    hiddenMachines(
+      kept,
+      machines.map((machine) => machine.serverId),
+    ),
   );
   return {
     ...view,
     usage: mergedHostAnswer(machines, results, view),
+    fresh: machines.flatMap((machine, index) => {
+      const result = results[index]!;
+      return result.data && !result.isPlaceholderData ? [machine.serverId] : [];
+    }),
     refresh: () => refreshMachines(machines, results, view.live),
   };
+}
+
+function combineEarlier(
+  machines: readonly PluginHostSummary[],
+  current: CurrentUsage,
+  results: readonly UseQueryResult<{ readonly summary: UsageSummary }>[],
+): EarlierUsage {
+  const asked = current.live.filter((serverId) => current.fresh.includes(serverId));
+  const refresh = () => refreshMachines(machines, results, asked);
+  const answered = (serverId: string) =>
+    results[machines.findIndex((machine) => machine.serverId === serverId)]?.data !== undefined;
+  if (!current.usage || current.stale || !current.merged.counted.every(answered)) {
+    return { summary: undefined, refresh };
+  }
+  const contributions = countedSummaries(machines, results, current.merged);
+  return { summary: mergeMachineSummaries(current.usage.summary, contributions), refresh };
 }
 
 export function useMachineUsage(
@@ -148,28 +189,52 @@ export function useMachineUsage(
 ): MachineUsage {
   const summarizeHere = useRpc(getUsageSummary);
   const machines = useMachineList(host);
+  const ask = (serverId: string, input: UsageWindow["input"]) =>
+    serverId === host.id ? summarizeHere(input) : askOtherHost(serverId, input);
   const combine = useCallback(
     (results: UseQueryResult<HostAnswer>[]) => combineResults(machines, host.id, kept, results),
     [machines, host.id, kept],
   );
-  return useQueries({
+  const current = useQueries({
     queries: machines.map((machine) => ({
       queryKey: [...usageSummaryKey(machine.serverId), range, timeZone] as const,
       queryFn: async (): Promise<HostAnswer> => {
         const request = usageWindow(range, new Date(), timeZone);
-        const summary =
-          machine.serverId === host.id
-            ? await summarizeHere(request.input)
-            : await askOtherHost(machine.serverId, request.input);
-        return { request, summary };
+        return { request, summary: await ask(machine.serverId, request.input) };
       },
       placeholderData: keepPreviousData,
-      staleTime: 60_000,
-      gcTime: KEEP_MS,
       enabled: enabled && machine.status === "online",
-      retry: (failures: number, error: Error) =>
-        failures < 2 && hostStateFromError(error).state === "failed",
+      ...SUMMARY_QUERY,
     })),
     combine,
   });
+  const combineEarlierResults = useCallback(
+    (results: UseQueryResult<{ readonly summary: UsageSummary }>[]) =>
+      combineEarlier(machines, current, results),
+    [machines, current],
+  );
+  const earlier = useQueries({
+    queries: machines.map((machine) => ({
+      queryKey: [...usageSummaryKey(machine.serverId), "earlier", range, timeZone] as const,
+      queryFn: async () => {
+        const input = earlierWindow(usageWindow(range, new Date(), timeZone).input);
+        return { summary: await ask(machine.serverId, input) };
+      },
+      // Asked only once the machine's current figures are in, so it never delays them.
+      enabled: enabled && machine.status === "online" && current.fresh.includes(machine.serverId),
+      ...SUMMARY_QUERY,
+    })),
+    combine: combineEarlierResults,
+  });
+  return useMemo(() => {
+    const { fresh: _fresh, ...usage } = current;
+    return {
+      ...usage,
+      earlier: earlier.summary,
+      refresh: () => {
+        current.refresh();
+        earlier.refresh();
+      },
+    };
+  }, [current, earlier]);
 }
