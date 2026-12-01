@@ -8,7 +8,7 @@ import type { PriceSettings } from "../../shared/priceSettings.js";
 import type { UsageProvider, UsageSummary, UsageSummaryInput } from "../../shared/usage.js";
 import { loadAgentDirectory, type AgentDirectoryClient } from "../agentDirectory.js";
 import { UsageAggregator } from "./aggregate.js";
-import { attribute, type AttributionSession } from "./attribution.js";
+import { attribute, countSessions, type AttributionSession } from "./attribution.js";
 import { createAntigravityReader } from "./antigravity.js";
 import { claudeUsageFormat } from "./claude.js";
 import { codexUsageFormat } from "./codex.js";
@@ -264,13 +264,18 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
         attributed.sessions.get(record.sessionId) ?? { project: null, agent: null },
     );
     const tallies = countUsage(windowed, aggregator, SHARED_SESSION_PROVIDERS);
+    const counted = countSessions(
+      attributed,
+      [...tallies.values()].flatMap((tally) => [...tally.sessions]),
+    );
     const summary: UsageSummary = {
       readAt: new Date(options.now()).toISOString(),
       resolution: input.resolution,
       timeZone: input.timeZone,
       buckets: aggregator.finish(),
-      projects: attributed.projects,
-      agents: attributed.agents,
+      projects: counted.projects,
+      agents: counted.agents,
+      outsideSessions: counted.outsideSessions,
       sources: PROVIDERS.map((provider) =>
         providerSource(
           provider,

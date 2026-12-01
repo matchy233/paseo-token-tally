@@ -102,6 +102,11 @@ export const UsageProject = z.object({
   name: z.string(),
   root: z.string().nullable(),
   remote: z.string().nullable(),
+  /**
+   * Distinct sessions with a record inside the time window. Follows the window only, not the
+   * provider or model filters. Absent from older servers.
+   */
+  sessions: Count.optional(),
 });
 
 export const UsageAgent = z.object({
@@ -111,6 +116,14 @@ export const UsageAgent = z.object({
   workspace: z.string().nullable(),
   parentId: z.string().nullable(),
   archived: z.boolean(),
+  /** Distinct sessions with a record inside the time window; follows the window only. */
+  sessions: Count.optional(),
+  /**
+   * Of `sessions`, those that reached this agent through a parent session, not by a direct
+   * match, such as Codex child threads. Claude subagents share their parent's session id and
+   * are not counted here. Follows the window only.
+   */
+  childSessions: Count.optional(),
 });
 
 export const UsageSummary = z.object({
@@ -120,6 +133,8 @@ export const UsageSummary = z.object({
   buckets: z.array(UsageBucket),
   projects: z.record(z.string(), UsageProject).optional(),
   agents: z.record(z.string(), UsageAgent).optional(),
+  /** Distinct sessions inside the window that belong to no Paseo agent. Follows the window only. */
+  outsideSessions: Count.optional(),
   sources: z.array(ProviderSource),
   pricing: PricingInfo,
   scanDurationMs: Count,
