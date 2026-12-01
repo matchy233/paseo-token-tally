@@ -6,7 +6,9 @@ import { performance } from "node:perf_hooks";
 
 import type { PriceSettings } from "../../shared/priceSettings.js";
 import type { UsageProvider, UsageSummary, UsageSummaryInput } from "../../shared/usage.js";
+import { loadAgentDirectory, type AgentDirectoryClient } from "../agentDirectory.js";
 import { UsageAggregator } from "./aggregate.js";
+import { attribute, type AttributionSession } from "./attribution.js";
 import { createAntigravityReader } from "./antigravity.js";
 import { claudeUsageFormat } from "./claude.js";
 import { codexUsageFormat } from "./codex.js";
@@ -24,6 +26,7 @@ import { providerRateModel, resolveModelAliases } from "./modelAliases.js";
 import { museUsageFormat } from "./muse.js";
 import { piUsageFormat } from "./pi.js";
 import { createOverrideRateTable, type RateTable } from "./pricing.js";
+import { createProjectFinder } from "./projectRoots.js";
 import {
   createCursorScanner,
   scanAntigravity,
@@ -81,7 +84,7 @@ export type PriceSettingsRead =
   | { readonly status: "invalid"; readonly error: string };
 
 export interface UsageService {
-  readSummary(input: UsageSummaryInput): Promise<UsageSummary>;
+  readSummary(input: UsageSummaryInput, paseo?: AgentDirectoryClient): Promise<UsageSummary>;
 }
 
 /** Saved transcript parses, loaded once and written back after each scan. */
@@ -105,6 +108,31 @@ class ScanCacheFile {
     await NodeFS.mkdir(NodePath.dirname(this.#path), { recursive: true });
     await writeFileAtomically(this.#path, encodeScanCache(cache));
   }
+}
+
+function attributionSessions(dirs: readonly ScannedDir[]): AttributionSession[] {
+  const sessions = new Map<
+    string,
+    { sessionId: string; cwd?: string; parentSessionId?: string }
+  >();
+  for (const dir of dirs) {
+    for (const file of dir.files ?? []) {
+      for (const record of file.records) {
+        const held = sessions.get(record.sessionId);
+        if (held === undefined) {
+          sessions.set(record.sessionId, {
+            sessionId: record.sessionId,
+            cwd: record.cwd,
+            parentSessionId: record.parentSessionId,
+          });
+        } else {
+          held.cwd ??= record.cwd;
+          held.parentSessionId ??= record.parentSessionId;
+        }
+      }
+    }
+  }
+  return [...sessions.values()];
 }
 
 function parseWindow(input: UsageSummaryInput): { sinceMs: number; untilMs: number } {
@@ -189,9 +217,13 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     return scanned;
   }
 
-  async function scan(input: UsageSummaryInput): Promise<UsageSummary> {
+  async function scan(
+    input: UsageSummaryInput,
+    paseo: AgentDirectoryClient | undefined,
+  ): Promise<UsageSummary> {
     const startedAt = performance.now();
     const { sinceMs, untilMs } = parseWindow(input);
+    const directoryReady = loadAgentDirectory(paseo);
     const ratesReady = rates.ensure();
     const windowStartMs = sinceMs - MTIME_SLACK_MS;
     const refresh = input.refresh === true;
@@ -212,22 +244,33 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     await ratesReady;
     await rates.refreshForUnlistedModels(rateModels(windowed, overrides, aliases));
 
-    const aggregator = new UsageAggregator({
-      timeZone: input.timeZone,
-      resolution: input.resolution,
-      sinceMs,
-      untilMs,
-      rates: rates.table(),
-      priceOverrides: overrides,
-      modelAliases: aliases,
-      rateModel: providerRateModel,
-    });
+    const attributed = attribute(
+      attributionSessions(windowed),
+      await directoryReady,
+      createProjectFinder(),
+    );
+    const aggregator = new UsageAggregator(
+      {
+        timeZone: input.timeZone,
+        resolution: input.resolution,
+        sinceMs,
+        untilMs,
+        rates: rates.table(),
+        priceOverrides: overrides,
+        modelAliases: aliases,
+        rateModel: providerRateModel,
+      },
+      (record) =>
+        attributed.sessions.get(record.sessionId) ?? { project: null, agent: null },
+    );
     const tallies = countUsage(windowed, aggregator, SHARED_SESSION_PROVIDERS);
     const summary: UsageSummary = {
       readAt: new Date(options.now()).toISOString(),
       resolution: input.resolution,
       timeZone: input.timeZone,
       buckets: aggregator.finish(),
+      projects: attributed.projects,
+      agents: attributed.agents,
       sources: PROVIDERS.map((provider) =>
         providerSource(
           provider,
@@ -250,8 +293,8 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
   // One scan at a time: scans share the file cache.
   let queue: Promise<unknown> = Promise.resolve();
   return {
-    readSummary(input) {
-      const result = queue.then(() => scan(input));
+    readSummary(input, paseo) {
+      const result = queue.then(() => scan(input, paseo));
       queue = result.catch(() => undefined);
       return result;
     },

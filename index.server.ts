@@ -9,7 +9,7 @@ export default function contribute(server: PluginServerContext) {
   const prices = server.registerSettings(priceSettings);
   const usage = createDaemonUsageService(() => prices.read());
   const resetCredits = createDaemonResetCreditService();
-  server.handle(getUsageSummary, (input) => usage.readSummary(input));
+  server.handle(getUsageSummary, (input, ctx) => usage.readSummary(input, ctx.paseo));
   server.handle(listResetCredits, () => resetCredits.list());
   server.handle(redeemResetCredit, (input) => resetCredits.use(input));
   return () => {};
