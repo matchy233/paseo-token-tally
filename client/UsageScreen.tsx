@@ -322,6 +322,7 @@ function UsageFigures({
         metric={metric}
         projects={figures.projects}
         agents={figures.agents}
+        trees={figures.trees}
         machines={shown}
         isKept={isKept}
         onToggle={onToggle}
