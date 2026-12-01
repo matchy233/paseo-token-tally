@@ -81,13 +81,24 @@ export function createProjectResolver(options: ProjectResolverOptions): ProjectR
   const byName = new Map<string, ProjectInfo | null>();
   const existingFolder = (path: string) => (isDirectory(fs, path) ? folderProject(path) : null);
 
-  const index = (project: ProjectInfo): void => {
+  const index = (project: ProjectInfo): boolean => {
+    let changed = false;
     for (const root of new Set([project.root, otherDriveCase(project.root)])) {
-      byWorktreeId.set(paseoWorktreeId(root), project);
+      const id = paseoWorktreeId(root);
+      if (sameProject(byWorktreeId.get(id), project)) continue;
+      byWorktreeId.set(id, project);
+      changed = true;
     }
     const name = NodePath.basename(project.root).toLowerCase();
     const known = byName.get(name);
-    byName.set(name, known === undefined || known?.key === project.key ? project : null);
+    if (known === undefined) {
+      byName.set(name, project);
+      changed = true;
+    } else if (known !== null && known.key !== project.key) {
+      byName.set(name, null);
+      changed = true;
+    }
+    return changed;
   };
 
   const paseoWorktree = (path: string): ProjectInfo | null => {
@@ -118,13 +129,14 @@ export function createProjectResolver(options: ProjectResolverOptions): ProjectR
 
   return {
     prime(cwds) {
-      for (const project of memory.values()) index(project);
+      let learned = false;
+      for (const project of memory.values()) learned = index(project) || learned;
       for (const cwd of cwds) {
         const path = NodePath.resolve(cwd);
         const project = find(path) ?? memory.get(path);
-        if (project !== undefined && project !== null) index(project);
+        if (project !== undefined && project !== null) learned = index(project) || learned;
       }
-      resolved = new Map();
+      if (learned) resolved = new Map();
     },
     resolve(cwd) {
       const path = NodePath.resolve(cwd);

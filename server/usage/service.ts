@@ -7,7 +7,11 @@ import { performance } from "node:perf_hooks";
 
 import type { PriceSettings } from "../../shared/priceSettings.js";
 import type { UsageProvider, UsageSummary, UsageSummaryInput } from "../../shared/usage.js";
-import { loadAgentDirectory, type AgentDirectoryClient } from "../agentDirectory.js";
+import {
+  loadAgentDirectory,
+  type AgentDirectoryClient,
+  type AgentInfo,
+} from "../agentDirectory.js";
 import { UsageAggregator } from "./aggregate.js";
 import { attribute, countSessions, type AttributionSession } from "./attribution.js";
 import { createAntigravityReader } from "./antigravity.js";
@@ -28,10 +32,13 @@ import { providerRateModel, resolveModelAliases } from "./modelAliases.js";
 import { museUsageFormat } from "./muse.js";
 import { piUsageFormat } from "./pi.js";
 import { createOverrideRateTable, type RateTable } from "./pricing.js";
+import { holdFor } from "./hold.js";
 import {
   createProjectResolver,
   forgetProjects,
   type ProjectConventions,
+  type ProjectMemory,
+  type ProjectResolver,
 } from "./projectResolver.js";
 import { createProjectFinder } from "./projectRoots.js";
 import { retainSinceMs, type HistorySettingsRead } from "./retention.js";
@@ -66,6 +73,7 @@ const TRANSCRIPT_FORMATS = [
   museUsageFormat,
 ] as readonly TranscriptFormat<unknown>[];
 const FORMATS = new Map(TRANSCRIPT_FORMATS.map((format) => [format.provider, format]));
+const HOLD_MS = 10_000;
 const SHARED_SESSION_PROVIDERS = new Set(
   TRANSCRIPT_FORMATS.filter((format) => format.sharedSessionsAcrossFiles).map(
     (format) => format.provider,
@@ -85,6 +93,11 @@ export interface UsageServiceOptions {
   readonly readPriceSettings?: () => Promise<PriceSettingsRead>;
   /** How long saved transcript parses are kept, read on every summary; 90 days when absent. */
   readonly readHistorySettings?: () => Promise<HistorySettingsRead>;
+  /**
+   * How long the agent directory and the project lookups are reused between requests; 10 s when
+   * absent, 0 to look everything up again each time.
+   */
+  readonly holdMs?: number;
 }
 
 export type PriceSettingsRead =
@@ -229,6 +242,11 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
   const cacheFile = new ScanCacheFile(options.dataDir);
   const antigravityReader = createAntigravityReader();
   const scanCursor = createCursorScanner(options.fetchApi ?? fetch, options.now);
+  const holdMs = options.holdMs ?? HOLD_MS;
+  const holdDirectory = holdFor<AgentDirectoryClient | undefined, Promise<Map<string, AgentInfo>>>(
+    holdMs,
+  );
+  const holdResolver = holdFor<ProjectMemory, ProjectResolver>(holdMs);
 
   async function scanTranscripts(
     cache: ScanCache,
@@ -251,7 +269,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
   ): Promise<UsageSummary> {
     const startedAt = performance.now();
     const { sinceMs, untilMs } = parseWindow(input);
-    const directoryReady = loadAgentDirectory(paseo);
+    const directoryReady = holdDirectory(paseo, () => loadAgentDirectory(paseo));
     const ratesReady = rates.ensure();
     const windowStartMs = sinceMs - MTIME_SLACK_MS;
     const refresh = input.refresh === true;
@@ -273,12 +291,14 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     await ratesReady;
     await rates.refreshForUnlistedModels(rateModels(windowed, overrides, aliases));
 
-    const projects = createProjectResolver({
-      find: createProjectFinder(),
-      fs: NodeFSSync,
-      memory: projectMemory,
-      conventions: projectConventions(options.environment, options.home),
-    });
+    const projects = holdResolver(projectMemory, () =>
+      createProjectResolver({
+        find: createProjectFinder(),
+        fs: NodeFSSync,
+        memory: projectMemory,
+        conventions: projectConventions(options.environment, options.home),
+      }),
+    );
     const directory = await directoryReady;
     const seen = attributionSessions(scanned).flatMap(({ cwd }) => (cwd === undefined ? [] : [cwd]));
     projects.prime([...seen, ...[...directory.values()].map((agent) => agent.projectRoot)]);
