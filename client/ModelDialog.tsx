@@ -1,9 +1,9 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/web/src/components/usage/UsageModelDialog.tsx.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Modal } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import type { UsageResolution } from "../shared/usage.js";
+import { Dialog, DialogFooter, DialogPanel } from "./Dialog.js";
 import {
   costTypeSegments,
   type ModelTotals,
@@ -39,19 +39,18 @@ export function ModelDialog({
 }) {
   const { theme, model, usage } = props;
   const label = PROVIDER_LABELS[model.provider];
+  const footer = model.unpricedTokens > 0;
   return (
-    <Modal
+    <Dialog
+      theme={theme}
       title={model.model}
       icon={<ProviderMark provider={model.provider} size={20} theme={theme} />}
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+      description={model.unpriced ? label : `${label} · ${formatPercent(model.costShare)} of cost`}
+      maxWidth={768}
+      overlayFrom={640}
+      onClose={onClose}
     >
-      <Modal.Content>
-        <Text style={textStyles(theme).muted}>
-          {model.unpriced ? label : `${label} · ${formatPercent(model.costShare)} of cost`}
-        </Text>
+      <DialogPanel beforeFooter={footer}>
         <View style={{ gap: space(8) }}>
           <Stats {...props} />
           {/* Unpriced cost is unknown, not zero, so its trend shows tokens. */}
@@ -64,9 +63,9 @@ export function ModelDialog({
           />
           <TypeBars {...props} />
         </View>
-        <UnpricedFooter {...props} />
-      </Modal.Content>
-    </Modal>
+      </DialogPanel>
+      {footer ? <UnpricedFooter {...props} /> : null}
+    </Dialog>
   );
 }
 
@@ -119,24 +118,15 @@ function UnpricedFooter({
   model,
   onSetPrice,
 }: DialogProps & { readonly onSetPrice?: () => void }) {
-  if (model.unpricedTokens <= 0) return null;
   const verb = Math.round(model.unpricedTokens) === 1 ? "has" : "have";
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        flexWrap: "wrap",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: space(2),
-      }}
-    >
+    <DialogFooter>
       <Text style={textStyles(theme).label}>
         {`${formatTokenCount(model.unpricedTokens)} ${verb} no known price`}
       </Text>
       {onSetPrice ? (
         <TextButton theme={theme} label="Set price" primary onPress={onSetPrice} />
       ) : null}
-    </View>
+    </DialogFooter>
   );
 }
