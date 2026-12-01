@@ -3,12 +3,7 @@ import { useMemo } from "react";
 
 import { priceSettingsRpc } from "../shared/priceSettings.js";
 import { getPluginRpc } from "./forkSdk.js";
-import {
-  hostTransport,
-  priceSettingsApi,
-  type PriceSettingsApi,
-  type PriceSettingsTransport,
-} from "./priceSettings.js";
+import { priceSettingsApi, transportFor, type PriceSettingsApi } from "./priceSettings.js";
 
 /**
  * The price settings of one machine: the app's own host (`localServerId`) goes through the
@@ -22,9 +17,8 @@ export function usePriceSettingsApi(
   const read = useRpc(priceSettingsRpc.read);
   const write = useRpc(priceSettingsRpc.write);
   return useMemo(() => {
-    let transport: PriceSettingsTransport | null = null;
-    if (serverId === localServerId) transport = { read: () => read({}), write };
-    else if (getPluginRpc !== undefined) transport = hostTransport(getPluginRpc(serverId));
+    const local = { read: () => read({}), write };
+    const transport = transportFor(serverId, localServerId, local, getPluginRpc);
     return transport === null ? null : priceSettingsApi(transport);
   }, [serverId, localServerId, read, write]);
 }

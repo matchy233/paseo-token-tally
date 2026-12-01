@@ -24,6 +24,16 @@ export function hostTransport(rpc: HostRpc): PriceSettingsTransport {
   };
 }
 
+export function transportFor(
+  serverId: string,
+  localServerId: string,
+  local: PriceSettingsTransport,
+  rpcFor?: (serverId: string) => HostRpc,
+): PriceSettingsTransport | null {
+  if (serverId === localServerId) return local;
+  return rpcFor === undefined ? null : hostTransport(rpcFor(serverId));
+}
+
 /** One machine's price settings and the revision a write must name. */
 export type PriceSettingsReadResult =
   | { status: "ready"; revision: string; values: PriceSettings }
