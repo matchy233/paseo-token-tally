@@ -209,12 +209,16 @@ function MenuTrigger({
   label,
   accessibilityLabel,
   open,
+  outline,
+  disabled,
   onPress,
 }: {
   readonly theme: PluginTheme;
   readonly label: string;
   readonly accessibilityLabel: string;
   readonly open: boolean;
+  readonly outline: boolean;
+  readonly disabled: boolean;
   readonly onPress: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
@@ -225,10 +229,14 @@ function MenuTrigger({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       aria-expanded={open}
+      disabled={disabled}
       onPress={onPress}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
-      style={{ flexDirection: "row", alignItems: "center", gap: space(0.5), minWidth: 0 }}
+      style={[
+        { flexDirection: "row", alignItems: "center", gap: space(0.5), minWidth: 0 },
+        outline ? outlineTrigger(role, lit, disabled) : null,
+      ]}
     >
       <Text
         numberOfLines={1}
@@ -236,7 +244,7 @@ function MenuTrigger({
           color: role.foreground,
           ...TEXT.sm,
           fontWeight: WEIGHT.medium,
-          textDecorationLine: lit ? "underline" : "none",
+          textDecorationLine: !outline && lit ? "underline" : "none",
         }}
       >
         {label}
@@ -260,6 +268,8 @@ export function FilterMenu({
   all,
   options,
   searchable,
+  outline = false,
+  disabled = false,
 }: {
   readonly theme: PluginTheme;
   readonly label: string;
@@ -267,6 +277,9 @@ export function FilterMenu({
   readonly all: Omit<FilterOption, "key" | "leading" | "detail">;
   readonly options: readonly FilterOption[];
   readonly searchable?: string;
+  /** Draws the trigger as T3's `Button variant="outline" size="sm"` instead of a text link. */
+  readonly outline?: boolean;
+  readonly disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -279,6 +292,8 @@ export function FilterMenu({
         label={label}
         accessibilityLabel={accessibilityLabel}
         open={open}
+        outline={outline}
+        disabled={disabled}
         onPress={() => {
           setOpen((value) => !value);
           setQuery("");
@@ -288,7 +303,7 @@ export function FilterMenu({
         <View
           style={{
             position: "absolute",
-            top: TEXT.sm.lineHeight + space(1),
+            top: (outline ? space(7) : TEXT.sm.lineHeight) + space(1),
             left: 0,
             minWidth: 160,
             padding: space(1),
@@ -331,6 +346,23 @@ export function FilterMenu({
 }
 
 const ROW: ViewStyle = { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" };
+
+function outlineTrigger(
+  role: ReturnType<typeof roles>,
+  hovered: boolean,
+  disabled: boolean,
+): ViewStyle {
+  return {
+    height: space(7),
+    gap: space(1.5),
+    paddingHorizontal: space(2.5) - 1,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: role.border,
+    backgroundColor: hovered ? role.highlight : role.popover,
+    opacity: disabled ? 0.64 : 1,
+  };
+}
 
 /** T3's `MenuCheckboxItem`: a 1rem check column, the label, and any detail on the right. */
 function MenuCheckboxItem({
