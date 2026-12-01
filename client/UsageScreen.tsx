@@ -15,6 +15,8 @@ import {
   summarizeUsage,
   usageNotices,
 } from "./aggregate.js";
+import { agentBreakdown, projectBreakdown, sessionsKnown } from "./breakdown.js";
+import { BreakdownCards } from "./BreakdownCards.js";
 import { FilterBar } from "./FilterBar.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
@@ -251,12 +253,17 @@ interface ContentProps {
 
 function ScreenContent(props: ContentProps) {
   const { theme, compact, tab, visible, filter, onFilterChange, data, shown, onSetPrice } = props;
-  const overview = useMemo(() => {
+  const figures = useMemo(() => {
     if (!data.usage) return null;
     const { summary, request } = data.usage;
-    const buckets = filterBuckets(summary.buckets, filter);
+    const filtered = { ...summary, buckets: filterBuckets(summary.buckets, filter) };
     const counted = !narrowsSessions(filter);
-    return summarizeUsage({ ...summary, buckets }, request.periods, visible, counted);
+    const known = sessionsKnown(filter);
+    return {
+      overview: summarizeUsage(filtered, request.periods, visible, counted),
+      projects: projectBreakdown(filtered, known),
+      agents: agentBreakdown(filtered, known),
+    };
   }, [data.usage, visible, filter]);
   const notices = useMemo(
     () =>
@@ -292,19 +299,35 @@ function ScreenContent(props: ContentProps) {
       <LoadingBlock theme={theme} />
     );
   }
-  if (!overview || !data.usage) return <LoadingBlock theme={theme} />;
+  if (!figures || !data.usage) return <LoadingBlock theme={theme} />;
+  const isKept = (dimension: FilterDimension, value: string) => filter[dimension].includes(value);
+  const onToggle = (dimension: FilterDimension, value: string) =>
+    onFilterChange(toggleFromRow(filter, dimension, value));
   return (
-    <View style={{ opacity: data.stale ? 0.5 : 1 }}>
+    <View style={{ opacity: data.stale ? 0.5 : 1, gap: 24 }}>
       <UsageOverview
         theme={theme}
         compact={compact}
-        overview={overview}
+        overview={figures.overview}
         metric={tab}
         resolution={data.usage.request.input.resolution}
         notices={notices}
         onSetPrice={onSetPrice}
-        isKept={(dimension, value) => filter[dimension].includes(value)}
-        onToggle={(dimension, value) => onFilterChange(toggleFromRow(filter, dimension, value))}
+        isKept={isKept}
+        onToggle={onToggle}
+      />
+      <BreakdownCards
+        theme={theme}
+        compact={compact}
+        metric={tab}
+        projects={figures.projects}
+        agents={figures.agents}
+        showMachines={shown.length > 1}
+        machineLabel={(serverId) =>
+          shown.find((entry) => entry.serverId === serverId)?.label ?? serverId
+        }
+        isKept={isKept}
+        onToggle={onToggle}
       />
     </View>
   );
