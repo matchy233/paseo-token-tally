@@ -213,33 +213,14 @@ function useUsageData(
 type UsageData = ReturnType<typeof useUsageData>;
 
 function ScreenBody({
-  theme,
-  compact,
-  tab,
-  visible,
-  filter,
-  onFilterChange,
-  data,
   caption,
-  shown,
-  onSetPrice,
+  ...props
 }: ContentProps & {
   /** Which machines the figures cover, or which host the limits come from, one fact per line. */
   readonly caption: readonly string[] | null;
 }) {
-  const content = (
-    <ScreenContent
-      theme={theme}
-      compact={compact}
-      tab={tab}
-      visible={visible}
-      filter={filter}
-      onFilterChange={onFilterChange}
-      data={data}
-      shown={shown}
-      onSetPrice={onSetPrice}
-    />
-  );
+  const { theme } = props;
+  const content = <ScreenContent {...props} />;
   if (!caption) return content;
   return (
     <View style={{ gap: 16 }}>
