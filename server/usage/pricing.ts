@@ -398,6 +398,11 @@ function finiteCost(value: number | null): number | null {
   return value !== null && Number.isFinite(value) ? value : null;
 }
 
+// A custom price replaces the provider's cost too.
+function reportedCost(record: PricedRecord, overrides?: RateTable): number | null {
+  return overrides?.has(record.model.trim()) ? null : finiteCost(record.reportedCostUsd);
+}
+
 /** Reasoning tokens are already included in outputTokens; do not charge twice. */
 export function priceUsage(
   table: RateTable,
@@ -405,8 +410,7 @@ export function priceUsage(
   overrides?: RateTable,
 ): PricedUsage {
   const rate = recordRate(table, record, overrides);
-  // A custom price replaces the provider's cost too.
-  const reported = overrides?.has(record.model.trim()) ? null : finiteCost(record.reportedCostUsd);
+  const reported = reportedCost(record, overrides);
   if (rate === null) {
     return reported === null
       ? unsplitCost(0, "unpriced")

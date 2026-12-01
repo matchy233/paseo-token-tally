@@ -23,7 +23,7 @@ import { grokUsageFormat } from "./grok.js";
 import { providerRateModel, resolveModelAliases } from "./modelAliases.js";
 import { museUsageFormat } from "./muse.js";
 import { piUsageFormat } from "./pi.js";
-import { createOverrideRateTable } from "./pricing.js";
+import { createOverrideRateTable, type RateTable } from "./pricing.js";
 import {
   createCursorScanner,
   scanAntigravity,
@@ -131,6 +131,23 @@ async function readPriceSettings(
   }
 }
 
+interface ActivePrices {
+  readonly overrides: RateTable;
+  readonly aliases: ReadonlyMap<string, string>;
+  readonly error?: string;
+}
+
+async function activePrices(read: UsageServiceOptions["readPriceSettings"]): Promise<ActivePrices> {
+  const settings = await readPriceSettings(read);
+  const { priceOverrides, modelAliases } =
+    settings.status === "ready" ? settings.values : NO_PRICE_SETTINGS.values;
+  return {
+    overrides: createOverrideRateTable(priceOverrides),
+    aliases: resolveModelAliases(modelAliases),
+    ...(settings.status === "invalid" ? { error: settings.error } : {}),
+  };
+}
+
 export function createUsageService(options: UsageServiceOptions): UsageService {
   const rates = createRatesLoader({
     cachePath: NodePath.join(options.dataDir, "litellm-rates.json"),
@@ -174,11 +191,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const scanned = [...transcripts.value, ...antigravity.value];
     const windowed = windowDirs(scanned, sinceMs, untilMs);
 
-    const settings = await readPriceSettings(options.readPriceSettings);
-    const { priceOverrides, modelAliases } =
-      settings.status === "ready" ? settings.values : NO_PRICE_SETTINGS.values;
-    const overrides = createOverrideRateTable(priceOverrides);
-    const aliases = resolveModelAliases(modelAliases);
+    const { overrides, aliases, error } = await activePrices(options.readPriceSettings);
 
     await ratesReady;
     const models = windowed.flatMap((dir) =>
@@ -217,7 +230,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
         ...rates.info(),
         overrides: overrides.size,
         aliases: aliases.size,
-        ...(settings.status === "invalid" ? { overridesError: settings.error } : {}),
+        ...(error === undefined ? {} : { overridesError: error }),
       },
       scanDurationMs: Math.max(0, Math.round(performance.now() - startedAt)),
     };

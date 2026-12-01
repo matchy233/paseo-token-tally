@@ -21,13 +21,16 @@ export type PriceFormResult =
   | { ok: true; model: string; price: ModelPriceOverride }
   | { ok: false; errors: PriceFormErrors };
 
+const fieldText = (value: number | undefined) => value?.toString() ?? "";
+
 export function priceForm(model = "", price?: ModelPriceOverride): PriceForm {
+  const stored: Partial<ModelPriceOverride> = price ?? {};
   return {
     model,
-    inputCostPerMillionTokens: price?.inputCostPerMillionTokens.toString() ?? "",
-    outputCostPerMillionTokens: price?.outputCostPerMillionTokens.toString() ?? "",
-    cacheReadCostPerMillionTokens: price?.cacheReadCostPerMillionTokens?.toString() ?? "",
-    cacheWriteCostPerMillionTokens: price?.cacheWriteCostPerMillionTokens?.toString() ?? "",
+    inputCostPerMillionTokens: fieldText(stored.inputCostPerMillionTokens),
+    outputCostPerMillionTokens: fieldText(stored.outputCostPerMillionTokens),
+    cacheReadCostPerMillionTokens: fieldText(stored.cacheReadCostPerMillionTokens),
+    cacheWriteCostPerMillionTokens: fieldText(stored.cacheWriteCostPerMillionTokens),
   };
 }
 
