@@ -106,29 +106,69 @@ export type PriceSettingsRead =
 
 export interface UsageService {
   readSummary(input: UsageSummaryInput, paseo?: AgentDirectoryClient): Promise<UsageSummary>;
+  /** Resolves once the scan cache writes started by earlier summaries have finished. */
+  flush(): Promise<void>;
 }
 
-/** Saved transcript parses and project memory, loaded once and written back after each scan. */
+function sameEntries(a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, unknown>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) if (b.get(key) !== value) return false;
+  return true;
+}
+
+/**
+ * Saved transcript parses and project memory, loaded once. Scans replace entries rather than edit
+ * them, so a write is needed only when an entry differs from the last one loaded or written.
+ */
 class ScanCacheFile {
   readonly #path: string;
   #loaded: Promise<ScanState> | null = null;
+  #saved: ScanState | null = null;
+  #writing: Promise<void> = Promise.resolve();
 
   constructor(dataDir: string) {
     this.#path = NodePath.join(dataDir, SCAN_CACHE_FILE_NAME);
   }
 
   load(): Promise<ScanState> {
-    return (this.#loaded ??= NodeFS.readFile(this.#path, "utf8").then(
-      (text) => decodeScanCache(text, FORMATS),
-      () => ({ files: new Map(), projects: new Map() }),
-    ));
+    return (this.#loaded ??= NodeFS.readFile(this.#path, "utf8")
+      .then(
+        (text) => decodeScanCache(text, FORMATS),
+        () => ({ files: new Map(), projects: new Map() }),
+      )
+      .then((state) => {
+        this.#saved = { files: new Map(state.files), projects: new Map(state.projects) };
+        return state;
+      }));
   }
 
-  async save({ files, projects }: ScanState, retainSinceMs: number): Promise<void> {
+  /** Writes the cache once the answer has gone out; `flush` waits for it. */
+  saveLater(state: ScanState, retainSinceMs: number): void {
+    this.#writing = this.#writing.then(async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await this.#save(state, retainSinceMs);
+    });
+  }
+
+  flush(): Promise<void> {
+    return this.#writing;
+  }
+
+  async #save({ files, projects }: ScanState, retainSinceMs: number): Promise<void> {
     for (const [path, entry] of files) if (entry.mtimeMs < retainSinceMs) files.delete(path);
     forgetProjects(projects, cachedCwds(files));
-    await NodeFS.mkdir(NodePath.dirname(this.#path), { recursive: true });
-    await writeFileAtomically(this.#path, encodeScanCache(files, projects));
+    const saved = this.#saved;
+    if (saved !== null && sameEntries(files, saved.files) && sameEntries(projects, saved.projects)) {
+      return;
+    }
+    this.#saved = { files: new Map(files), projects: new Map(projects) };
+    try {
+      const text = encodeScanCache(files, projects);
+      await NodeFS.mkdir(NodePath.dirname(this.#path), { recursive: true });
+      await writeFileAtomically(this.#path, text);
+    } catch {
+      this.#saved = null;
+    }
   }
 }
 
@@ -347,7 +387,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       scanDurationMs: Math.max(0, Math.round(performance.now() - startedAt)),
     };
     const retainSince = await retainSinceMs(options.now(), options.readHistorySettings);
-    await cacheFile.save(state, retainSince).catch(() => undefined);
+    cacheFile.saveLater(state, retainSince);
     return summary;
   }
 
@@ -359,5 +399,6 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       queue = result.catch(() => undefined);
       return result;
     },
+    flush: () => cacheFile.flush(),
   };
 }

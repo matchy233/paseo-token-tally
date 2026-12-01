@@ -12,7 +12,15 @@ import {
   seedAntigravityDatabase,
 } from "./antigravity.fixtures.js";
 import type { FetchApi } from "./cursor.js";
-import { createUsageService } from "./service.js";
+import { createUsageService as createService } from "./service.js";
+
+const started: { flush(): Promise<void> }[] = [];
+const createUsageService: typeof createService = (options) => {
+  const made = createService(options);
+  started.push(made);
+  return made;
+};
+const flushAll = () => Promise.all(started.map((made) => made.flush()));
 
 let root: string;
 let home: string;
@@ -24,6 +32,8 @@ beforeEach(async () => {
   await NodeFS.mkdir(home, { recursive: true });
 });
 afterEach(async () => {
+  await flushAll();
+  started.length = 0;
   await NodeFS.rm(root, { recursive: true, force: true });
 });
 
@@ -340,6 +350,7 @@ describe("usage service", () => {
     const file = NodePath.join(home, ".claude", "projects", "p", "a.jsonl");
     await write(file, [claudeTurn("m1", "2026-11-20T01:00:00Z")]);
     await service().readSummary(input);
+    await flushAll();
     await NodeFS.rm(file);
 
     const summary = await service().readSummary(input);
