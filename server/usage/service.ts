@@ -27,6 +27,7 @@ import { museUsageFormat } from "./muse.js";
 import { piUsageFormat } from "./pi.js";
 import { createOverrideRateTable, type RateTable } from "./pricing.js";
 import { createProjectFinder } from "./projectRoots.js";
+import { retainSinceMs, type HistorySettingsRead } from "./retention.js";
 import {
   createCursorScanner,
   scanAntigravity,
@@ -38,8 +39,6 @@ import { scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
 
 // mtime slack covers a transcript written just before the window opened and touched again inside it.
 const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
-// T3's default usage history retention: saved parses of older transcripts are dropped.
-const RETENTION_MS = 92 * 24 * 60 * 60 * 1000;
 
 // Providers join this list as their readers land.
 const PROVIDERS: readonly UsageProvider[] = [
@@ -77,6 +76,8 @@ export interface UsageServiceOptions {
   readonly now: () => number;
   /** This machine's price settings, read on every summary; none when absent. */
   readonly readPriceSettings?: () => Promise<PriceSettingsRead>;
+  /** How long saved transcript parses are kept, read on every summary; 90 days when absent. */
+  readonly readHistorySettings?: () => Promise<HistorySettingsRead>;
 }
 
 export type PriceSettingsRead =
@@ -291,7 +292,8 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       },
       scanDurationMs: Math.max(0, Math.round(performance.now() - startedAt)),
     };
-    await cacheFile.save(cache, options.now() - RETENTION_MS).catch(() => undefined);
+    const retainSince = await retainSinceMs(options.now(), options.readHistorySettings);
+    await cacheFile.save(cache, retainSince).catch(() => undefined);
     return summary;
   }
 

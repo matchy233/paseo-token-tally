@@ -2,6 +2,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { fetchJson } from "./usage/rates.js";
+import type { HistorySettingsRead } from "./usage/retention.js";
 import {
   createUsageService,
   type PriceSettingsRead,
@@ -16,6 +17,7 @@ export function pluginDataDir(environment: NodeJS.ProcessEnv, home: string): str
 
 export function createDaemonUsageService(
   readPriceSettings: () => Promise<PriceSettingsRead>,
+  readHistorySettings: () => Promise<HistorySettingsRead>,
 ): UsageService {
   const home = NodeOS.homedir();
   return createUsageService({
@@ -25,5 +27,6 @@ export function createDaemonUsageService(
     fetchJson,
     now: Date.now,
     readPriceSettings,
+    readHistorySettings,
   });
 }
