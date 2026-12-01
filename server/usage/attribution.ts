@@ -47,14 +47,11 @@ function containsPath(root: string, cwd: string): boolean {
   );
 }
 
-function longestProjectRoot(cwd: string, directory: ReadonlyMap<string, AgentInfo>): string | null {
+function longestProjectRoot(cwd: string, roots: readonly string[]): string | null {
   let longest: string | null = null;
-  for (const info of new Set(directory.values())) {
-    if (
-      containsPath(info.projectRoot, cwd) &&
-      (longest === null || info.projectRoot.length > longest.length)
-    ) {
-      longest = info.projectRoot;
+  for (const root of roots) {
+    if (containsPath(root, cwd) && (longest === null || root.length > longest.length)) {
+      longest = root;
     }
   }
   return longest;
@@ -90,25 +87,26 @@ function findAgent(
 function findProject(
   session: AttributionSession,
   agent: AgentInfo | null,
-  directory: ReadonlyMap<string, AgentInfo>,
+  roots: readonly string[],
   projectOf: (cwd: string) => ProjectInfo | null,
 ): ProjectInfo | null {
   if (agent !== null) return projectOf(agent.projectRoot);
   if (!session.cwd) return null;
-  return projectOf(longestProjectRoot(session.cwd, directory) ?? session.cwd);
+  return projectOf(longestProjectRoot(session.cwd, roots) ?? session.cwd);
 }
 
 function recordAttribution(
   session: AttributionSession,
   inputSessions: ReadonlyMap<string, AttributionSession>,
   directory: ReadonlyMap<string, AgentInfo>,
+  roots: readonly string[],
   projectOf: (cwd: string) => ProjectInfo | null,
   sessions: Map<string, SessionAttribution>,
   projects: Map<string, AttributedProject>,
   agents: Map<string, AgentAttribution>,
 ): void {
   const { agent, inherited } = findAgent(session, inputSessions, directory);
-  const project = findProject(session, agent, directory, projectOf);
+  const project = findProject(session, agent, roots, projectOf);
   sessions.set(session.sessionId, {
     agent: agent?.id ?? null,
     project: project?.key ?? null,
@@ -138,8 +136,18 @@ export function attribute(
   const sessions = new Map<string, SessionAttribution>();
   const projects = new Map<string, AttributedProject>();
   const agents = new Map<string, AgentAttribution>();
+  const roots = [...new Set([...directory.values()].map((info) => info.projectRoot))];
   for (const session of inputSessions.values()) {
-    recordAttribution(session, inputSessions, directory, projectOf, sessions, projects, agents);
+    recordAttribution(
+      session,
+      inputSessions,
+      directory,
+      roots,
+      projectOf,
+      sessions,
+      projects,
+      agents,
+    );
   }
   return { sessions, projects: Object.fromEntries(projects), agents: Object.fromEntries(agents) };
 }
