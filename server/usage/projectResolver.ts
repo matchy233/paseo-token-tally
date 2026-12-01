@@ -74,14 +74,18 @@ function sameProject(a: ProjectInfo | undefined, b: ProjectInfo): boolean {
   return a?.key === b.key && a.name === b.name && a.root === b.root && a.remote === b.remote;
 }
 
-export function createProjectResolver(options: ProjectResolverOptions): ProjectResolver {
-  const { find, fs, memory, conventions } = options;
-  let resolved = new Map<string, ProjectInfo | null>();
+interface WorktreeIndex {
+  /** Learns a project; true when that changes what `find` answers. */
+  add(project: ProjectInfo): boolean;
+  /** The project a Paseo or T3 worktree path belongs to, when the project is known. */
+  find(path: string): ProjectInfo | null;
+}
+
+function createWorktreeIndex(conventions: ProjectConventions): WorktreeIndex {
   const byWorktreeId = new Map<string, ProjectInfo>();
   const byName = new Map<string, ProjectInfo | null>();
-  const existingFolder = (path: string) => (isDirectory(fs, path) ? folderProject(path) : null);
 
-  const index = (project: ProjectInfo): boolean => {
+  const addById = (project: ProjectInfo): boolean => {
     let changed = false;
     for (const root of new Set([project.root, otherDriveCase(project.root)])) {
       const id = paseoWorktreeId(root);
@@ -89,16 +93,16 @@ export function createProjectResolver(options: ProjectResolverOptions): ProjectR
       byWorktreeId.set(id, project);
       changed = true;
     }
+    return changed;
+  };
+
+  const addByName = (project: ProjectInfo): boolean => {
     const name = NodePath.basename(project.root).toLowerCase();
     const known = byName.get(name);
-    if (known === undefined) {
-      byName.set(name, project);
-      changed = true;
-    } else if (known !== null && known.key !== project.key) {
-      byName.set(name, null);
-      changed = true;
-    }
-    return changed;
+    if (known === undefined) byName.set(name, project);
+    else if (known !== null && known.key !== project.key) byName.set(name, null);
+    else return false;
+    return true;
   };
 
   const paseoWorktree = (path: string): ProjectInfo | null => {
@@ -114,40 +118,48 @@ export function createProjectResolver(options: ProjectResolverOptions): ProjectR
     const [kind, name = ""] = segments;
     if (kind !== "worktrees" && kind !== "projects") return null;
     const root = NodePath.join(conventions.t3Home, kind, name);
-    return (
-      byName.get(name.toLowerCase()) ?? {
-        key: `dir:${name}`,
-        name,
-        root,
-        remote: null,
-      }
-    );
+    return byName.get(name.toLowerCase()) ?? { key: `dir:${name}`, name, root, remote: null };
   };
 
-  const byConvention = (path: string): ProjectInfo | null =>
-    paseoWorktree(path) ?? t3Worktree(path);
+  return {
+    add(project) {
+      const byId = addById(project);
+      return addByName(project) || byId;
+    },
+    find: (path) => paseoWorktree(path) ?? t3Worktree(path),
+  };
+}
+
+export function createProjectResolver(options: ProjectResolverOptions): ProjectResolver {
+  const { find, fs, memory } = options;
+  const worktrees = createWorktreeIndex(options.conventions);
+  let resolved = new Map<string, ProjectInfo | null>();
+  const existingFolder = (path: string) => (isDirectory(fs, path) ? folderProject(path) : null);
 
   return {
     prime(cwds) {
       let learned = false;
-      for (const project of memory.values()) learned = index(project) || learned;
+      const learn = (project: ProjectInfo | null | undefined) => {
+        if (project !== null && project !== undefined) learned = worktrees.add(project) || learned;
+      };
+      for (const project of memory.values()) learn(project);
       for (const cwd of cwds) {
         const path = NodePath.resolve(cwd);
-        const project = find(path) ?? memory.get(path);
-        if (project !== undefined && project !== null) learned = index(project) || learned;
+        learn(find(path) ?? memory.get(path));
       }
       if (learned) resolved = new Map();
     },
     resolve(cwd) {
       const path = NodePath.resolve(cwd);
       if (resolved.has(path)) return resolved.get(path) ?? null;
-      const project = find(path) ?? memory.get(path) ?? byConvention(path) ?? existingFolder(path);
+      const project =
+        find(path) ?? memory.get(path) ?? worktrees.find(path) ?? existingFolder(path);
       resolved.set(path, project);
       return project;
     },
     remember(cwd) {
       const path = NodePath.resolve(cwd);
-      const inferred = memory.has(path) || byConvention(path) !== null;
+      const inferred = memory.has(path) || worktrees.find(path) !== null;
       const project = find(path) ?? (inferred ? null : existingFolder(path));
       if (project !== null && !sameProject(memory.get(path), project)) memory.set(path, project);
     },
