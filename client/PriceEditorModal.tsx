@@ -20,13 +20,15 @@ import {
   type PriceTarget,
   priceTargets,
   rateText,
+  readProblem,
+  retryTargets,
   saveSummary,
   writeDestinations,
   writeMachines,
   writeResultText,
 } from "./priceEditor.js";
 import { isPriceEdit, PRICE_FIELDS } from "./priceForm.js";
-import type { PriceSettingsApi, PriceSettingsReadResult } from "./priceSettings.js";
+import type { PriceSettingsApi } from "./priceSettings.js";
 import { Section, Segmented, textStyles } from "./ui.js";
 import { usePriceSettingsApis } from "./usePriceSettings.js";
 
@@ -413,19 +415,6 @@ function SaveStatus({
   );
 }
 
-function readProblem(
-  target: PriceTarget,
-  read: PriceSettingsReadResult | undefined,
-  error: unknown,
-) {
-  if (error) return `${target.label}: could not read prices · ${String(error)}`;
-  if (read?.status === "error") return `${target.label}: could not read prices · ${read.error}`;
-  if (read?.status === "invalid") {
-    return `${target.label}: stored prices are invalid · ${read.error}`;
-  }
-  return null;
-}
-
 function useMachineSettings(
   targets: readonly PriceTarget[],
   apis: ReadonlyMap<string, PriceSettingsApi>,
@@ -522,10 +511,7 @@ export function PriceEditor({
   };
   const retry = () => {
     if (!attempt) return;
-    const failed = attempt.destinations.filter(
-      (target) => attempt.results.get(target.serverId)?.status !== "saved",
-    );
-    void run(attempt.change, failed);
+    void run(attempt.change, retryTargets(attempt.destinations, attempt.results));
   };
 
   return (

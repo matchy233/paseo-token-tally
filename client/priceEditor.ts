@@ -14,6 +14,7 @@ import {
 } from "./priceForm.js";
 import {
   type PriceSettingsApi,
+  type PriceSettingsReadResult,
   removeAlias,
   removeOverride,
   setAlias,
@@ -27,7 +28,11 @@ export interface PriceTarget {
   readonly unavailable: string | null;
 }
 
-const UNWRITABLE = new Set<HostUsage["state"]>(["offline", "not-installed", "incompatible"]);
+function unwritable(state: HostUsage["state"]): string | null {
+  return state === "offline" || state === "not-installed" || state === "incompatible"
+    ? HOST_STATE_TEXT[state]
+    : null;
+}
 
 /** `hosts` are the machines the screen shows, in display order. */
 export function priceTargets(
@@ -36,11 +41,7 @@ export function priceTargets(
 ): PriceTarget[] {
   return hosts
     .filter((host) => reachable(host.serverId))
-    .map(({ serverId, label, state }) => ({
-      serverId,
-      label,
-      unavailable: UNWRITABLE.has(state) ? HOST_STATE_TEXT[state as keyof typeof HOST_STATE_TEXT] : null,
-    }));
+    .map(({ serverId, label, state }) => ({ serverId, label, unavailable: unwritable(state) }));
 }
 
 export function writeDestinations(
@@ -135,9 +136,12 @@ export interface SaveSummary {
 export function saveSummary(
   results: readonly { readonly label: string; readonly result: MachineWrite | null }[],
 ): SaveSummary {
-  if (results.some(({ result }) => result === null)) return { tone: "pending", text: "Saving…" };
-  const saved = results.filter(({ result }) => result?.status === "saved").map((r) => r.label);
-  const failed = results.filter(({ result }) => result?.status !== "saved").map((r) => r.label);
+  const saved: string[] = [];
+  const failed: string[] = [];
+  for (const { label, result } of results) {
+    if (result === null) return { tone: "pending", text: "Saving…" };
+    (result.status === "saved" ? saved : failed).push(label);
+  }
   if (failed.length === 0) {
     return {
       tone: "success",
@@ -213,7 +217,9 @@ export interface EditorForm {
 /** The form for `model`, filled with the first saved value among the rows. */
 export function editorForm(model: string, rows: readonly CustomRow[]): EditorForm {
   const saved = rows.find((row) => row.model === model)?.values[0]?.value;
-  if (saved?.kind === "alias") return { mode: "alias", price: priceForm(model), target: saved.target };
+  if (saved?.kind === "alias") {
+    return { mode: "alias", price: priceForm(model), target: saved.target };
+  }
   return { mode: "price", price: priceForm(model, saved?.price), target: "" };
 }
 
@@ -241,7 +247,9 @@ export function changeFromForm(
     return { ok: false, errors };
   }
   const parsed = parsePriceForm(form.price);
-  if (parsed.ok) return { ok: true, change: { kind: "price", model: parsed.model, price: parsed.price } };
+  if (parsed.ok) {
+    return { ok: true, change: { kind: "price", model: parsed.model, price: parsed.price } };
+  }
   const errors: EditorErrors = Object.fromEntries(
     Object.entries(parsed.errors).map(([key, error]) => [key, PRICE_ERROR_TEXT[error]]),
   );
@@ -258,4 +266,25 @@ export function overrideNotices(hosts: readonly HostUsage[]): string[] {
       ? [`${host.label} ignored its custom prices: ${error}`]
       : [`Custom prices ignored: ${error}`];
   });
+}
+
+/** Why a machine's saved prices are missing from the list, or null. */
+export function readProblem(
+  target: PriceTarget,
+  read: PriceSettingsReadResult | undefined,
+  error: unknown,
+): string | null {
+  if (error) return `${target.label}: could not read prices · ${String(error)}`;
+  if (read?.status === "error") return `${target.label}: could not read prices · ${read.error}`;
+  if (read?.status === "invalid") {
+    return `${target.label}: stored prices are invalid · ${read.error}`;
+  }
+  return null;
+}
+
+export function retryTargets(
+  destinations: readonly PriceTarget[],
+  results: ReadonlyMap<string, MachineWrite | null>,
+): PriceTarget[] {
+  return destinations.filter((target) => results.get(target.serverId)?.status !== "saved");
 }
