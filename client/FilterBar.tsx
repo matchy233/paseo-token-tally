@@ -46,7 +46,7 @@ function DimensionMenu({
   return (
     <FilterMenu
       theme={theme}
-      searchable
+      searchable={`Search ${noun}`}
       label={filterLabel(dimension, filter[dimension], labelOf)}
       accessibilityLabel={`Filter ${noun}`}
       all={{

@@ -188,7 +188,7 @@ export interface FilterOption {
 
 /**
  * The breadcrumb dropdown with an "All" row on top and a checkbox row per option; `searchable`
- * adds a field that narrows the rows by label.
+ * adds a field, named by its value, that narrows the rows by label.
  */
 export function FilterMenu({
   theme,
@@ -196,14 +196,14 @@ export function FilterMenu({
   accessibilityLabel,
   all,
   options,
-  searchable = false,
+  searchable,
 }: {
   readonly theme: PluginTheme;
   readonly label: string;
   readonly accessibilityLabel: string;
   readonly all: Omit<FilterOption, "key" | "leading" | "detail">;
   readonly options: readonly FilterOption[];
-  readonly searchable?: boolean;
+  readonly searchable?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -273,7 +273,7 @@ export function FilterMenu({
         >
           {searchable ? (
             <TextInput
-              accessibilityLabel={`Search ${label}`}
+              accessibilityLabel={searchable}
               value={query}
               placeholder="Search"
               placeholderTextColor={theme.colors.foregroundMuted}
