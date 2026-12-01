@@ -336,6 +336,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
         find: createProjectFinder(),
         fs: NodeFSSync,
         memory: projectMemory,
+        home: options.home,
         conventions: projectConventions(options.environment, options.home),
       }),
     );

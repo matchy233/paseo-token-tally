@@ -17,6 +17,8 @@ export interface ProjectResolverOptions {
   readonly find: (cwd: string) => ProjectInfo | null;
   readonly fs: ProjectFileSystem;
   readonly memory: ProjectMemory;
+  /** The home folder itself is never a project: sessions started there belong to no project. */
+  readonly home: string;
   readonly conventions: ProjectConventions;
 }
 
@@ -169,7 +171,10 @@ class LayeredResolver implements ProjectResolver {
   }
 
   #existingFolder(path: string): ProjectInfo | null {
-    return isDirectory(this.#options.fs, path) ? folderProject(path) : null;
+    const { fs, home } = this.#options;
+    return NodePath.relative(home, path) !== "" && isDirectory(fs, path)
+      ? folderProject(path)
+      : null;
   }
 }
 
