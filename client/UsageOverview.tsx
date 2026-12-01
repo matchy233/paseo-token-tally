@@ -385,6 +385,11 @@ function ModelTable({
                     />
                   ) : null}
                 </View>
+                {model.unpricedTokens > 0 ? (
+                  <Text style={text.label}>
+                    {`${formatTokenCount(model.unpricedTokens)} ${Math.round(model.unpricedTokens) === 1 ? "has" : "have"} no known price`}
+                  </Text>
+                ) : null}
                 {value > 0 && peak > 0 ? (
                   <View
                     aria-hidden
