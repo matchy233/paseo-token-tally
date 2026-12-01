@@ -1,11 +1,11 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/web/src/components/usage/UsagePriceOverrides.tsx (the custom model prices dialog).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Modal } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { PriceSettings, priceSettingsRpc } from "../shared/priceSettings.js";
+import { Dialog, DialogFooter, DialogPanel } from "./Dialog.js";
 import type { HostUsage } from "./hosts.js";
 import { machineReads, type PriceTarget, priceTargets } from "./priceEditor.js";
 import type { PriceSettingsApi } from "./priceSettings.js";
@@ -48,6 +48,9 @@ function useMachineSettings(
     combine: (results) => machineReads(targets, results),
   });
 }
+
+const DESCRIPTION =
+  "Prices and mappings apply to all past and future usage on the machines you select.";
 
 export function PriceEditor({
   theme,
@@ -93,40 +96,46 @@ export function PriceEditor({
     />
   ));
   const role = roles(theme);
+  const notices = (
+    <>
+      {settings.problems.map((problem) => (
+        <Text key={problem} style={{ color: role.destructive, ...TEXT.xs }}>
+          {problem}
+        </Text>
+      ))}
+      {resets}
+    </>
+  );
   return (
-    <Modal
+    <Dialog
+      theme={theme}
       title="Custom model prices"
-      open
-      onOpenChange={(open) => {
-        if (!open && !pending) onClose();
+      description={DESCRIPTION}
+      maxWidth={896}
+      overlayFrom={TABLE_MIN_WIDTH + 2 * (space(4) + space(6)) + 2}
+      onClose={() => {
+        if (!pending) onClose();
       }}
     >
-      <Modal.Content>
-        <Text style={{ color: role.muted, ...TEXT.sm }}>
-          Prices and mappings apply to all past and future usage on the machines you select.
-        </Text>
-        {settings.problems.map((problem) => (
-          <Text key={problem} style={{ color: role.destructive, ...TEXT.xs }}>
-            {problem}
-          </Text>
-        ))}
-        {resets}
-        {settings.loading ? (
+      {settings.loading ? (
+        <DialogPanel>
+          {notices}
           <ActivityIndicator accessibilityLabel="Loading prices" color={role.muted} />
-        ) : (
-          <PriceTable
-            theme={theme}
-            targets={tableTargets(targets, settings.machines)}
-            initialSelected={initialSelected}
-            initialModel={initialModel}
-            apis={apis}
-            pending={pending}
-            onPendingChange={setPending}
-            onSaved={reload}
-          />
-        )}
-      </Modal.Content>
-    </Modal>
+        </DialogPanel>
+      ) : (
+        <PriceTable
+          theme={theme}
+          targets={tableTargets(targets, settings.machines)}
+          initialSelected={initialSelected}
+          initialModel={initialModel}
+          apis={apis}
+          pending={pending}
+          notices={notices}
+          onPendingChange={setPending}
+          onSaved={reload}
+        />
+      )}
+    </Dialog>
   );
 }
 
@@ -165,6 +174,7 @@ function PriceTable({
   initialModel,
   apis,
   pending,
+  notices,
   onPendingChange,
   onSaved,
 }: {
@@ -174,6 +184,7 @@ function PriceTable({
   readonly initialModel: string | undefined;
   readonly apis: ReadonlyMap<string, PriceSettingsApi>;
   readonly pending: boolean;
+  readonly notices: ReactNode;
   readonly onPendingChange: (pending: boolean) => void;
   readonly onSaved: (serverId: string) => void;
 }) {
@@ -205,41 +216,44 @@ function PriceTable({
   const retry = failed.length > 0;
 
   return (
-    <View style={{ gap: space(4) }}>
-      <ApplyTo
-        theme={theme}
-        targets={targets}
-        selectedIds={selectedIds}
-        selected={selected}
-        disabled={pending || hasChanges}
-        onChange={(ids) => {
-          setSelectedIds(ids);
-          setAttempt(null);
-        }}
-      />
-      {selected.length === 0 ? (
-        <NoSelection theme={theme} hasMachines={targets.length > 0} />
-      ) : (
-        <TableBody
+    <>
+      <DialogPanel beforeFooter>
+        {notices}
+          <ApplyTo
           theme={theme}
+          targets={targets}
+          selectedIds={selectedIds}
           selected={selected}
-          models={models}
-          drafts={drafts}
-          attempted={attempt !== null}
-          errors={errors}
-          awaitingPrice={awaitingPrice}
-          locked={pending || retry}
-          onAdd={() => {
-            setNextRowId(nextRowId + 1);
-            changeDrafts([
-              ...drafts,
-              { id: `new:${nextRowId}`, model: "", isNew: true, values: {} },
-            ]);
+          disabled={pending || hasChanges}
+          onChange={(ids) => {
+            setSelectedIds(ids);
+            setAttempt(null);
           }}
-          onChange={changeDrafts}
         />
-      )}
-      {attempt ? <SaveStatus theme={theme} attempt={attempt} /> : null}
+        {selected.length === 0 ? (
+          <NoSelection theme={theme} hasMachines={targets.length > 0} />
+        ) : (
+          <TableBody
+            theme={theme}
+            selected={selected}
+            models={models}
+            drafts={drafts}
+            attempted={attempt !== null}
+            errors={errors}
+            awaitingPrice={awaitingPrice}
+            locked={pending || retry}
+            onAdd={() => {
+              setNextRowId(nextRowId + 1);
+              changeDrafts([
+                ...drafts,
+                { id: `new:${nextRowId}`, model: "", isNew: true, values: {} },
+              ]);
+            }}
+            onChange={changeDrafts}
+          />
+        )}
+        {attempt ? <SaveStatus theme={theme} attempt={attempt} /> : null}
+      </DialogPanel>
       <Footer
         theme={theme}
         destination={destinationLabel(selected)}
@@ -252,7 +266,7 @@ function PriceTable({
           void save(retry, retry ? attempt!.drafts : staged, retry ? failed : selected)
         }
       />
-    </View>
+    </>
   );
 }
 
@@ -390,7 +404,10 @@ function TableBody({
   );
 }
 
-/** T3's `min-w-180` table: as wide as the frame, never under 720px; narrower frames scroll. */
+/** T3's `min-w-180`. */
+const TABLE_MIN_WIDTH = 720;
+
+/** T3's table: as wide as the frame, never under its minimum; narrower frames scroll. */
 function TableFrame({ theme, children }: { readonly theme: PluginTheme; children: ReactNode }) {
   const [frame, setFrame] = useState(0);
   return (
@@ -405,7 +422,7 @@ function TableFrame({ theme, children }: { readonly theme: PluginTheme; children
       }}
     >
       <ScrollView horizontal>
-        <View style={{ width: Math.max(720, frame - 2) }}>{children}</View>
+        <View style={{ width: Math.max(TABLE_MIN_WIDTH, frame - 2) }}>{children}</View>
       </ScrollView>
     </View>
   );
@@ -469,15 +486,7 @@ function Footer({
 }) {
   const saveLabel = pending ? "Saving…" : failed ? "Retry failed saves" : "Save changes";
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        flexWrap: "wrap",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: space(2),
-      }}
-    >
+    <DialogFooter>
       <Text style={{ color: roles(theme).muted, ...TEXT.xs, flex: 1 }}>
         {hasChanges ? `Changes apply to ${destination}` : ""}
       </Text>
@@ -499,6 +508,6 @@ function Footer({
           onPress={onSave}
         />
       </View>
-    </View>
+    </DialogFooter>
   );
 }

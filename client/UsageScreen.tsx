@@ -23,6 +23,7 @@ import { modelUsage, screenFigures } from "./figures.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
 import type { HostUsage } from "./hosts.js";
+import { OverlayHost } from "./Dialog.js";
 import { MachineFilter } from "./MachineFilter.js";
 import { machineNotice } from "./machines.js";
 import { overrideNotices, priceTargets } from "./priceEditor.js";
@@ -671,53 +672,55 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   );
 
   return (
-    <View ref={root} style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
-      <ScreenHeader
-        theme={theme}
-        compact={compact}
-        filter={filter}
-        onFilterChange={setFilter}
-        project={menus.project}
-        controls={controls}
-        filters={onLimits ? null : menus.filters}
-        trailing={refresh}
-      />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ alignItems: "center" }}>
-        <View
-          style={{
-            width: "100%",
-            maxWidth: 1104,
-            ...(compact ? COMPACT_PAGE : WIDE_PAGE),
-            paddingBottom: 48,
-          }}
-        >
-          <ScreenBody
-            theme={theme}
-            compact={compact}
-            tab={tab}
-            visible={visible}
-            filter={filter}
-            onFilterChange={setFilter}
-            data={data}
-            caption={caption}
-            shown={shown}
-            onSetPrice={(model) => setDialog({ kind: "prices", model })}
-            onOpenAgent={navigation && ((target) => navigation.openAgent(target))}
-            historyShortfall={historyShortfall}
-            onOpenHistory={() => setDialog({ kind: "history" })}
-          />
-        </View>
-      </ScrollView>
-      {dialog ? (
-        <ScreenDialog
+    <OverlayHost>
+      <View ref={root} style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+        <ScreenHeader
           theme={theme}
-          dialog={dialog}
-          hosts={hosts}
-          shown={shown}
-          localServerId={host.id}
-          onClose={() => setDialog(null)}
+          compact={compact}
+          filter={filter}
+          onFilterChange={setFilter}
+          project={menus.project}
+          controls={controls}
+          filters={onLimits ? null : menus.filters}
+          trailing={refresh}
         />
-      ) : null}
-    </View>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ alignItems: "center" }}>
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 1104,
+              ...(compact ? COMPACT_PAGE : WIDE_PAGE),
+              paddingBottom: 48,
+            }}
+          >
+            <ScreenBody
+              theme={theme}
+              compact={compact}
+              tab={tab}
+              visible={visible}
+              filter={filter}
+              onFilterChange={setFilter}
+              data={data}
+              caption={caption}
+              shown={shown}
+              onSetPrice={(model) => setDialog({ kind: "prices", model })}
+              onOpenAgent={navigation && ((target) => navigation.openAgent(target))}
+              historyShortfall={historyShortfall}
+              onOpenHistory={() => setDialog({ kind: "history" })}
+            />
+          </View>
+        </ScrollView>
+        {dialog ? (
+          <ScreenDialog
+            theme={theme}
+            dialog={dialog}
+            hosts={hosts}
+            shown={shown}
+            localServerId={host.id}
+            onClose={() => setDialog(null)}
+          />
+        ) : null}
+      </View>
+    </OverlayHost>
   );
 }

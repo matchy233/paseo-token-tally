@@ -12,6 +12,7 @@ export const TEXT = {
   sm: { fontSize: 14, lineHeight: 20 },
   base: { fontSize: 16, lineHeight: 24 },
   lg: { fontSize: 18, lineHeight: 28 },
+  xl: { fontSize: 20, lineHeight: 28 },
   "2xl": { fontSize: 24, lineHeight: 32 },
   "4xl": { fontSize: 36, lineHeight: 40 },
 } as const satisfies Record<string, TextStyle>;
@@ -36,7 +37,7 @@ export function space(steps: number): number {
 }
 
 /** `rounded-*`, from `--radius: 0.5rem`. */
-export const RADIUS = { sm: 4, md: 6, lg: 8, xl: 12, full: 9999 } as const;
+export const RADIUS = { sm: 4, md: 6, lg: 8, xl: 12, "2xl": 16, full: 9999 } as const;
 
 /** Icon `size-*`. */
 export const ICON = { "3": 12, "3.5": 14, "4": 16, "4.5": 18 } as const;
