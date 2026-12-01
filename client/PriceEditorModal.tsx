@@ -6,6 +6,7 @@ import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { PriceSettings, priceSettingsRpc } from "../shared/priceSettings.js";
 import type { HostUsage } from "./hosts.js";
 import {
   changeFromForm,
@@ -14,26 +15,23 @@ import {
   type CustomRow,
   type EditorErrors,
   type EditorForm,
-  type InvalidMachine,
-  type MachineWrite,
   type PriceChange,
   type PriceTarget,
   machineReads,
   priceTargets,
   rateText,
-  resetMachine,
-  resetResultText,
   retryTargets,
   saveSummary,
   writeDestinations,
   writeMachines,
-  writeResultText,
 } from "./priceEditor.js";
 import { isPriceEdit, PRICE_FIELDS } from "./priceForm.js";
 import type { PriceSettingsApi } from "./priceSettings.js";
+import { type MachineWrite, writeResultText } from "./settingsApi.js";
 import { Section, Segmented, textStyles } from "./ui.js";
 import { usageSummaryKey } from "./useMachineUsage.js";
-import { usePriceSettingsApis } from "./usePriceSettings.js";
+import { useSettingsApis } from "./useSettingsApis.js";
+import { ResetInvalid, TextButton } from "./SettingsControls.js";
 
 interface Attempt {
   readonly change: PriceChange;
@@ -45,51 +43,6 @@ const MODE_OPTIONS = [
   { value: "price", label: "Price" },
   { value: "alias", label: "Map to" },
 ] as const;
-
-function TextButton({
-  theme,
-  label,
-  onPress,
-  disabled = false,
-  primary = false,
-  accessibilityLabel,
-}: {
-  readonly theme: PluginTheme;
-  readonly label: string;
-  readonly onPress: () => void;
-  readonly disabled?: boolean;
-  readonly primary?: boolean;
-  readonly accessibilityLabel?: string;
-}) {
-  const { colors } = theme;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
-      disabled={disabled}
-      onPress={onPress}
-      hitSlop={4}
-      style={{
-        paddingHorizontal: primary ? 14 : 8,
-        paddingVertical: primary ? 7 : 4,
-        borderRadius: 6,
-        backgroundColor: primary ? colors.accent : "transparent",
-        opacity: disabled ? 0.5 : 1,
-      }}
-    >
-      <Text
-        style={{
-          fontSize: 13,
-          lineHeight: 18,
-          fontWeight: "500",
-          color: primary ? colors.accentForeground : colors.foreground,
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
 
 function Field({
   theme,
@@ -436,78 +389,6 @@ function useMachineSettings(
   });
 }
 
-function ResetInvalid({
-  theme,
-  machine,
-  api,
-  disabled,
-  onReset,
-}: {
-  readonly theme: PluginTheme;
-  readonly machine: InvalidMachine;
-  readonly api: PriceSettingsApi;
-  readonly disabled: boolean;
-  readonly onReset: (serverId: string) => void;
-}) {
-  const text = textStyles(theme);
-  const [step, setStep] = useState<"idle" | "confirm" | "pending">("idle");
-  const [failure, setFailure] = useState<MachineWrite | null>(null);
-  const reset = async () => {
-    setStep("pending");
-    const result = await resetMachine(api, machine.revision);
-    setStep("idle");
-    if (result.status === "saved") onReset(machine.serverId);
-    else setFailure(result);
-  };
-  if (step === "idle") {
-    return (
-      <View style={{ gap: 2 }}>
-        <View style={{ flexDirection: "row" }}>
-          <TextButton
-            theme={theme}
-            label={`Reset prices on ${machine.label}`}
-            disabled={disabled}
-            onPress={() => {
-              setFailure(null);
-              setStep("confirm");
-            }}
-          />
-        </View>
-        {failure ? (
-          <Text style={[text.label, { color: theme.colors.statusDanger }]}>
-            {resetResultText(failure)}
-          </Text>
-        ) : null}
-      </View>
-    );
-  }
-  return (
-    <View accessibilityLiveRegion="polite" style={{ gap: 4 }}>
-      <Text style={text.label}>
-        {step === "pending"
-          ? resetResultText(null)
-          : `This deletes every custom price and mapping stored on ${machine.label}.`}
-      </Text>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <TextButton
-          theme={theme}
-          label="Cancel"
-          disabled={step === "pending"}
-          onPress={() => setStep("idle")}
-        />
-        <TextButton
-          theme={theme}
-          label="Reset"
-          primary
-          accessibilityLabel={`Confirm reset on ${machine.label}`}
-          disabled={step === "pending"}
-          onPress={() => void reset()}
-        />
-      </View>
-    </View>
-  );
-}
-
 export function PriceEditor({
   theme,
   hosts,
@@ -523,7 +404,9 @@ export function PriceEditor({
   readonly onClose: () => void;
 }) {
   const queryClient = useQueryClient();
-  const apis = usePriceSettingsApis(
+  const apis = useSettingsApis(
+    priceSettingsRpc,
+    PriceSettings,
     hosts.map((host) => host.serverId),
     localServerId,
   );
@@ -558,8 +441,9 @@ export function PriceEditor({
       to.map((target) => ({ serverId: target.serverId, api: apis.get(target.serverId)! })),
       change,
       (serverId, result) =>
-        setAttempt((previous) =>
-          previous && { ...previous, results: new Map(previous.results).set(serverId, result) },
+        setAttempt(
+          (previous) =>
+            previous && { ...previous, results: new Map(previous.results).set(serverId, result) },
         ),
     );
     setPending(false);
@@ -609,6 +493,8 @@ export function PriceEditor({
                   key={machine.serverId}
                   theme={theme}
                   machine={machine}
+                  label={`Reset prices on ${machine.label}`}
+                  warning={`This deletes every custom price and mapping stored on ${machine.label}.`}
                   api={apis.get(machine.serverId)!}
                   disabled={pending}
                   onReset={reload}

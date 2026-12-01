@@ -15,12 +15,12 @@ import {
 import {
   type PriceSettingsApi,
   type PriceSettingsReadResult,
-  type PriceSettingsWriteResult,
   removeAlias,
   removeOverride,
   setAlias,
   setOverride,
 } from "./priceSettings.js";
+import { type InvalidMachine, type MachineWrite, machineWrite } from "./settingsApi.js";
 
 export interface PriceTarget {
   readonly serverId: string;
@@ -72,11 +72,6 @@ export function applyChange(settings: PriceSettings, change: PriceChange): Price
   return removeAlias(removeOverride(settings, change.model), change.model);
 }
 
-export type MachineWrite =
-  | { readonly status: "saved" }
-  | { readonly status: "conflict"; readonly error: string }
-  | { readonly status: "failed"; readonly error: string };
-
 function canonical(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
@@ -100,21 +95,6 @@ async function writeMachine(api: PriceSettingsApi, change: PriceChange): Promise
   return machineWrite(await api.write(read.revision, next));
 }
 
-function machineWrite(written: PriceSettingsWriteResult): MachineWrite {
-  if (written.status === "saved") return { status: "saved" };
-  if (written.status === "conflict") return { status: "conflict", error: written.error };
-  return { status: "failed", error: written.error };
-}
-
-/** Puts back the defaults on a machine whose stored prices no longer parse. */
-export async function resetMachine(api: PriceSettingsApi, revision: string): Promise<MachineWrite> {
-  return machineWrite(await api.reset(revision));
-}
-
-export function resetResultText(result: MachineWrite | null): string {
-  return resultText(result, { pending: "Resetting…", done: "Reset.", failed: "Not reset" });
-}
-
 /** Machines settle on their own; one failure never hides another machine's result. */
 export async function writeMachines(
   destinations: readonly { readonly serverId: string; readonly api: PriceSettingsApi }[],
@@ -130,22 +110,6 @@ export async function writeMachines(
     }),
   );
   return new Map(destinations.map(({ serverId }) => [serverId, results.get(serverId)!]));
-}
-
-export function writeResultText(result: MachineWrite | null): string {
-  return resultText(result, { pending: "Saving…", done: "Saved", failed: "Not saved" });
-}
-
-function resultText(
-  result: MachineWrite | null,
-  words: { readonly pending: string; readonly done: string; readonly failed: string },
-): string {
-  if (result === null) return words.pending;
-  if (result.status === "saved") return words.done;
-  if (result.status === "conflict") {
-    return `${words.failed} · changed elsewhere at the same time, try again`;
-  }
-  return `${words.failed} · ${result.error}`;
 }
 
 export interface SaveSummary {
@@ -187,12 +151,14 @@ export interface CustomRow {
 
 function machineValues(settings: PriceSettings): [string, RateValue][] {
   return [
-    ...Object.entries(settings.priceOverrides).map(
-      ([model, price]): [string, RateValue] => [model, { kind: "price", price }],
-    ),
-    ...Object.entries(settings.modelAliases).map(
-      ([model, target]): [string, RateValue] => [model, { kind: "alias", target }],
-    ),
+    ...Object.entries(settings.priceOverrides).map(([model, price]): [string, RateValue] => [
+      model,
+      { kind: "price", price },
+    ]),
+    ...Object.entries(settings.modelAliases).map(([model, target]): [string, RateValue] => [
+      model,
+      { kind: "alias", target },
+    ]),
   ];
 }
 
@@ -309,13 +275,6 @@ export function retryTargets(
   return destinations.filter((target) => results.get(target.serverId)?.status !== "saved");
 }
 
-/** A machine whose stored prices no longer parse, and the revision a reset must name. */
-export interface InvalidMachine {
-  readonly serverId: string;
-  readonly label: string;
-  readonly revision: string;
-}
-
 export interface MachineRead {
   readonly data: PriceSettingsReadResult | undefined;
   readonly error: unknown;
@@ -329,7 +288,8 @@ export function machineReads(targets: readonly PriceTarget[], reads: readonly Ma
   const invalid: InvalidMachine[] = [];
   reads.forEach((read, index) => {
     const { serverId, label } = targets[index]!;
-    if (read.data?.status === "ready") machines.push({ serverId, label, settings: read.data.values });
+    if (read.data?.status === "ready")
+      machines.push({ serverId, label, settings: read.data.values });
     if (read.data?.status === "invalid") {
       invalid.push({ serverId, label, revision: read.data.revision });
     }
