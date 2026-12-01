@@ -28,18 +28,25 @@ export const PROVIDER_LABELS: Record<UsageProvider, string> = {
   muse: "Muse Code",
 };
 
+const PROVIDER_MARKERS = [
+  ["claude", ["claude", "anthropic"]],
+  ["codex", ["codex", "openai"]],
+  ["antigravity", ["antigravity", "gemini"]],
+  ["grok", ["grok"]],
+  ["cursor", ["cursor"]],
+  ["opencode", ["opencode"]],
+  ["muse", ["muse"]],
+] as const satisfies readonly (readonly [UsageProvider, readonly string[]])[];
+
 /** Maps a Paseo provider ID (e.g. from listUsage) onto a known usage provider. */
 export function knownProvider(providerId: string): UsageProvider | null {
   const id = providerId.toLowerCase();
-  if (id.includes("claude") || id.includes("anthropic")) return "claude";
-  if (id.includes("codex") || id.includes("openai")) return "codex";
-  if (id.includes("antigravity") || id.includes("gemini")) return "antigravity";
-  if (id.includes("grok")) return "grok";
-  if (id.includes("cursor")) return "cursor";
-  if (id.includes("opencode")) return "opencode";
-  if (id.includes("muse")) return "muse";
   if (id === "pi") return "pi";
-  return null;
+  return (
+    PROVIDER_MARKERS.find(([, markers]) =>
+      markers.some((marker) => id.includes(marker)),
+    )?.[0] ?? null
+  );
 }
 
 export function providerFilterLabel(visible: ReadonlySet<UsageProvider>): string {

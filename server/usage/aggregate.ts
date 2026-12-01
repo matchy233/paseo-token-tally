@@ -241,42 +241,47 @@ export class UsageAggregator {
       if (bucket !== null) this.#accumulate(bucket, record);
     }
     this.#seen.clear();
-    const buckets: UsageBucket[] = [];
-    for (const [key, bucket] of this.#buckets) {
-      const [label = "", provider = "", model = "", project = "", agent = ""] =
-        key.split(SEPARATOR);
-      const category = bucket.categoryCostUsd;
-      buckets.push({
-        bucket: label,
-        provider: provider as UsageBucket["provider"],
-        model,
-        project: project || null,
-        agent: agent || null,
-        totals: { ...bucket.totals },
-        costUsd: bucket.costUsd,
-        categoryCostUsd: {
-          input: roundUsd(category.input),
-          cacheRead: roundUsd(category.cacheRead),
-          cacheWrite: roundUsd(category.cacheWrite),
-          output: roundUsd(category.output),
-        },
-        cacheSavingsUsd: bucket.cacheSavingsUsd,
-        records: bucket.records,
-        unpricedRecords: bucket.unpricedRecords,
-        unpricedTokens: bucket.unpricedTokens,
-      });
-    }
-    return buckets.sort(
-      (a, b) =>
-        a.bucket.localeCompare(b.bucket) ||
-        a.provider.localeCompare(b.provider) ||
-        a.model.localeCompare(b.model) ||
-        (a.project ?? "").localeCompare(b.project ?? "") ||
-        (a.agent ?? "").localeCompare(b.agent ?? ""),
-    );
+    return [...this.#buckets]
+      .map(([key, bucket]) => finishedBucket(key, bucket))
+      .sort(compareBuckets);
   }
 }
 
 function roundUsd(value: number): number {
   return Math.round(value * 1e6) / 1e6;
+}
+
+function finishedBucket(key: string, bucket: MutableBucket): UsageBucket {
+  const [label = "", provider = "", model = "", project = "", agent = ""] =
+    key.split(SEPARATOR);
+  const category = bucket.categoryCostUsd;
+  return {
+    bucket: label,
+    provider: provider as UsageBucket["provider"],
+    model,
+    project: project || null,
+    agent: agent || null,
+    totals: { ...bucket.totals },
+    costUsd: bucket.costUsd,
+    categoryCostUsd: {
+      input: roundUsd(category.input),
+      cacheRead: roundUsd(category.cacheRead),
+      cacheWrite: roundUsd(category.cacheWrite),
+      output: roundUsd(category.output),
+    },
+    cacheSavingsUsd: bucket.cacheSavingsUsd,
+    records: bucket.records,
+    unpricedRecords: bucket.unpricedRecords,
+    unpricedTokens: bucket.unpricedTokens,
+  };
+}
+
+function compareBuckets(a: UsageBucket, b: UsageBucket): number {
+  return (
+    a.bucket.localeCompare(b.bucket) ||
+    a.provider.localeCompare(b.provider) ||
+    a.model.localeCompare(b.model) ||
+    (a.project ?? "").localeCompare(b.project ?? "") ||
+    (a.agent ?? "").localeCompare(b.agent ?? "")
+  );
 }

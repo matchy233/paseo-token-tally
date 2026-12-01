@@ -143,31 +143,54 @@ function parseGitConfigValue(raw: string): string {
   return trimGitWhitespace(out);
 }
 
+function remoteHeader(line: string): { section: string | null; rest: string } | null {
+  // Git preserves case in quoted remote subsections but lowercases legacy dotted ones,
+  // and accepts the first setting on the section header's own line.
+  const header = /^\[\s*remote(?:\s+"((?:\\.|[^"\\])+)"|\.([^\]\s]+))\s*\](.*)$/is.exec(line);
+  if (header === null) return null;
+  return {
+    section: header[1]?.replace(/\\(.)/g, "$1") ?? header[2]?.toLowerCase() ?? null,
+    rest: header[3] ?? "",
+  };
+}
+
+function remoteUrlSetting(line: string): string | null {
+  const match = /^url\s*=\s*(.*)$/is.exec(line);
+  if (match === null) return null;
+  const url = parseGitConfigValue(match[1] ?? "");
+  return url.length === 0 ? null : url;
+}
+
+function remoteConfigLine(
+  rawLine: string,
+  currentSection: string | null,
+): { section: string | null; url: string | null } {
+  let line = trimGitWhitespace(rawLine);
+  if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) {
+    return { section: currentSection, url: null };
+  }
+  const header = remoteHeader(line);
+  let section = currentSection;
+  if (header !== null) {
+    section = header.section;
+    line = trimGitWhitespace(header.rest);
+  } else if (line.startsWith("[")) {
+    return { section: null, url: null };
+  }
+  return { section, url: section === null ? null : remoteUrlSetting(line) };
+}
+
 /** The `origin` remote's url, else the first remote's, from the text of a git config file. */
 export function parseOriginUrlFromGitConfig(configText: string): string | null {
   let section: string | null = null;
   let originUrl: string | null = null;
   let firstRemoteUrl: string | null = null;
   for (const rawLine of gitConfigLines(configText)) {
-    let line = trimGitWhitespace(rawLine);
-    if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) continue;
-    // Git preserves case in quoted remote subsections but lowercases legacy dotted ones,
-    // and accepts the first setting on the section header's own line.
-    const header = /^\[\s*remote(?:\s+"((?:\\.|[^"\\])+)"|\.([^\]\s]+))\s*\](.*)$/is.exec(line);
-    if (header) {
-      section = header[1]?.replace(/\\(.)/g, "$1") ?? header[2]?.toLowerCase() ?? null;
-      line = trimGitWhitespace(header[3]!);
-    } else if (line.startsWith("[")) {
-      section = null;
-      continue;
-    }
-    if (section === null) continue;
-    const match = /^url\s*=\s*(.*)$/is.exec(line);
-    if (!match) continue;
-    const url = parseGitConfigValue(match[1] ?? "");
-    if (url.length === 0) continue;
-    if (section === "origin") originUrl ??= url;
-    else firstRemoteUrl ??= url;
+    const parsed = remoteConfigLine(rawLine, section);
+    section = parsed.section;
+    if (parsed.url === null) continue;
+    if (section === "origin") originUrl ??= parsed.url;
+    else firstRemoteUrl ??= parsed.url;
   }
   return originUrl ?? firstRemoteUrl;
 }
@@ -198,6 +221,25 @@ interface SshBlock {
   hostName?: string;
 }
 
+function setSshHostName(block: SshBlock | null, value: string): void {
+  if (block === null) return;
+  const hostName = unquote(value);
+  if (block.hostName === undefined && !hostName.includes("%")) block.hostName = hostName;
+}
+
+function updateSshBlock(blocks: SshBlock[], current: SshBlock | null, line: string): SshBlock | null {
+  const keyword = sshKeywordLine(line);
+  if (keyword === null || line.trim().startsWith("#")) return current;
+  if (keyword.key === "host") {
+    const block = { patterns: keyword.value.split(/\s+/).map(unquote).filter(Boolean) };
+    blocks.push(block);
+    return block;
+  }
+  if (keyword.key === "match") return null;
+  if (keyword.key === "hostname") setSshHostName(current, keyword.value);
+  return current;
+}
+
 /**
  * Reads `Host` blocks and their `HostName` from the text of an ssh config file. As in ssh, the first
  * `HostName` among the blocks that match an alias wins. `Match` blocks and `Include` are not read.
@@ -206,17 +248,7 @@ export function parseSshHostNames(configText: string): SshHostNames {
   const blocks: SshBlock[] = [];
   let current: SshBlock | null = null;
   for (const line of configText.split(/\r?\n/)) {
-    const keyword = sshKeywordLine(line);
-    if (keyword === null || line.trim().startsWith("#")) continue;
-    if (keyword.key === "host") {
-      current = { patterns: keyword.value.split(/\s+/).map(unquote).filter(Boolean) };
-      blocks.push(current);
-    } else if (keyword.key === "match") {
-      current = null;
-    } else if (keyword.key === "hostname" && current !== null) {
-      const hostName = unquote(keyword.value);
-      if (current.hostName === undefined && !hostName.includes("%")) current.hostName = hostName;
-    }
+    current = updateSshBlock(blocks, current, line);
   }
   return (alias) =>
     blocks.find(
@@ -242,6 +274,16 @@ function isSshRemoteUrl(remoteUrl: string): boolean {
   );
 }
 
+function canResolveSshHost(host: string, hostName: string | undefined): hostName is string {
+  return (
+    hostName !== undefined &&
+    SSH_HOST_NAME.test(hostName) &&
+    !IPV4.test(hostName) &&
+    hostName !== host.toLowerCase() &&
+    (!host.includes(".") || PUBLIC_FORGE_HOSTS.has(hostName))
+  );
+}
+
 /**
  * Keys an SSH remote by the host its ssh config alias (`Host github.com-personal`) points at. A
  * dotted host may be a forge whose SSH endpoint has another name, so only a public forge replaces it.
@@ -252,15 +294,7 @@ function resolveSshAlias(remoteUrl: string, hostNames: SshHostNames): string {
   const [, scheme = "", user = "", host = "", rest = ""] = match;
   if (PUBLIC_FORGE_HOSTS.has(host.toLowerCase())) return remoteUrl;
   const hostName = hostNames(host)?.toLowerCase();
-  if (
-    hostName === undefined ||
-    !SSH_HOST_NAME.test(hostName) ||
-    IPV4.test(hostName) ||
-    hostName === host.toLowerCase() ||
-    (host.includes(".") && !PUBLIC_FORGE_HOSTS.has(hostName))
-  ) {
-    return remoteUrl;
-  }
+  if (!canResolveSshHost(host, hostName)) return remoteUrl;
   return `${scheme}${user}${hostName}${rest}`;
 }
 

@@ -33,22 +33,37 @@ function readText(fs: ProjectFileSystem, path: string): string | null {
   }
 }
 
-function repositoryAt(folder: string, fs: ProjectFileSystem): RepositoryRoot | null | undefined {
-  const dotGit = NodePath.join(folder, ".git");
-  let stat: ReturnType<ProjectFileSystem["statSync"]>;
+function statOrUndefined(
+  fs: ProjectFileSystem,
+  path: string,
+): ReturnType<ProjectFileSystem["statSync"]> | undefined {
   try {
-    stat = fs.statSync(dotGit);
+    return fs.statSync(path);
   } catch {
     return undefined;
   }
-  if (stat.isDirectory()) return { root: folder, gitDir: dotGit };
-  if (!stat.isFile()) return null;
+}
+
+function worktreeRepository(
+  folder: string,
+  dotGit: string,
+  fs: ProjectFileSystem,
+): RepositoryRoot | null {
   const pointer = /^gitdir:\s*(.+)$/im.exec(readText(fs, dotGit) ?? "")?.[1]?.trim();
   if (!pointer) return null;
   const gitDir = NodePath.resolve(folder, pointer);
   const commonDir = readText(fs, NodePath.join(gitDir, "commondir"))?.trim();
   const commonGitDir = commonDir ? NodePath.resolve(gitDir, commonDir) : gitDir;
   return { root: NodePath.dirname(commonGitDir), gitDir: commonGitDir };
+}
+
+function repositoryAt(folder: string, fs: ProjectFileSystem): RepositoryRoot | null | undefined {
+  const dotGit = NodePath.join(folder, ".git");
+  const stat = statOrUndefined(fs, dotGit);
+  if (stat === undefined) return undefined;
+  if (stat.isDirectory()) return { root: folder, gitDir: dotGit };
+  if (!stat.isFile()) return null;
+  return worktreeRepository(folder, dotGit, fs);
 }
 
 function findRepository(cwd: string, fs: ProjectFileSystem): RepositoryRoot | null {
@@ -62,7 +77,11 @@ function findRepository(cwd: string, fs: ProjectFileSystem): RepositoryRoot | nu
   }
 }
 
-function identifyRepository(repository: RepositoryRoot, fs: ProjectFileSystem, hostNames: ReturnType<typeof parseSshHostNames>): ProjectInfo {
+function identifyRepository(
+  repository: RepositoryRoot,
+  fs: ProjectFileSystem,
+  hostNames: ReturnType<typeof parseSshHostNames>,
+): ProjectInfo {
   const config = readText(fs, NodePath.join(repository.gitDir, "config")) ?? "";
   const remote = parseOriginUrlFromGitConfig(config);
   const name = NodePath.basename(repository.root);

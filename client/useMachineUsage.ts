@@ -75,6 +75,45 @@ function countedSummaries(
   return contributions;
 }
 
+function machineQuery(machine: PluginHostSummary, result: UseQueryResult<HostAnswer> | undefined) {
+  return {
+    serverId: machine.serverId,
+    label: machine.label,
+    online: machine.status === "online",
+    data: result?.data,
+    placeholder: result?.isPlaceholderData ?? false,
+    fetching: result?.isFetching ?? false,
+    error: result?.error ?? null,
+  };
+}
+
+function mergedHostAnswer(
+  machines: readonly PluginHostSummary[],
+  results: readonly UseQueryResult<HostAnswer>[],
+  view: MachineView<HostAnswer>,
+): MergedHostAnswer | undefined {
+  if (view.usage === undefined || view.merged.summary === null) return undefined;
+  return {
+    ...view.usage,
+    summary: mergeMachineSummaries(
+      view.merged.summary,
+      countedSummaries(machines, results, view),
+    ),
+  };
+}
+
+function refreshMachines(
+  machines: readonly PluginHostSummary[],
+  results: readonly UseQueryResult<HostAnswer>[],
+  live: readonly string[],
+): void {
+  machines.forEach((machine, index) => {
+    if (live.includes(machine.serverId)) {
+      void results[index]?.refetch({ cancelRefetch: false });
+    }
+  });
+}
+
 function combineResults(
   machines: readonly PluginHostSummary[],
   localServerId: string,
@@ -82,38 +121,14 @@ function combineResults(
   results: readonly UseQueryResult<HostAnswer>[],
 ): MachineUsage {
   const view = combineMachines(
-    machines.map((machine, index) => ({
-      serverId: machine.serverId,
-      label: machine.label,
-      online: machine.status === "online",
-      data: results[index]?.data,
-      placeholder: results[index]?.isPlaceholderData ?? false,
-      fetching: results[index]?.isFetching ?? false,
-      error: results[index]?.error ?? null,
-    })),
+    machines.map((machine, index) => machineQuery(machine, results[index])),
     localServerId,
     hidden,
   );
-  const usage =
-    view.usage && view.merged.summary
-      ? {
-          ...view.usage,
-          summary: mergeMachineSummaries(
-            view.merged.summary,
-            countedSummaries(machines, results, view),
-          ),
-        }
-      : undefined;
   return {
     ...view,
-    usage,
-    refresh: () => {
-      machines.forEach((machine, index) => {
-        if (view.live.includes(machine.serverId)) {
-          void results[index]?.refetch({ cancelRefetch: false });
-        }
-      });
-    },
+    usage: mergedHostAnswer(machines, results, view),
+    refresh: () => refreshMachines(machines, results, view.live),
   };
 }
 

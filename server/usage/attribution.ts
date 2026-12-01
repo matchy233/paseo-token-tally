@@ -84,6 +84,33 @@ function findProject(
   return projectOf(longestProjectRoot(session.cwd, directory) ?? session.cwd);
 }
 
+function recordAttribution(
+  session: AttributionSession,
+  inputSessions: ReadonlyMap<string, AttributionSession>,
+  directory: ReadonlyMap<string, AgentInfo>,
+  projectOf: (cwd: string) => ProjectInfo | null,
+  sessions: Map<string, SessionAttribution>,
+  projects: Map<string, { name: string; root: string | null; remote: string | null }>,
+  agents: Map<string, AgentAttribution>,
+): void {
+  const agent = findAgent(session, inputSessions, directory);
+  const project = findProject(session, agent, directory, projectOf);
+  sessions.set(session.sessionId, { agent: agent?.id ?? null, project: project?.key ?? null });
+  if (project !== null) {
+    projects.set(project.key, { name: project.name, root: project.root, remote: project.remote });
+  }
+  if (agent !== null) {
+    agents.set(agent.id, {
+      title: agent.title,
+      provider: agent.provider,
+      project: project?.key ?? null,
+      workspace: agent.workspace,
+      parentId: agent.parentId,
+      archived: agent.archived,
+    });
+  }
+}
+
 export function attribute(
   input: Iterable<AttributionSession>,
   directory: ReadonlyMap<string, AgentInfo>,
@@ -94,22 +121,7 @@ export function attribute(
   const projects = new Map<string, { name: string; root: string | null; remote: string | null }>();
   const agents = new Map<string, AgentAttribution>();
   for (const session of inputSessions.values()) {
-    const agent = findAgent(session, inputSessions, directory);
-    const project = findProject(session, agent, directory, projectOf);
-    sessions.set(session.sessionId, { agent: agent?.id ?? null, project: project?.key ?? null });
-    if (project !== null) {
-      projects.set(project.key, { name: project.name, root: project.root, remote: project.remote });
-    }
-    if (agent !== null) {
-      agents.set(agent.id, {
-        title: agent.title,
-        provider: agent.provider,
-        project: project?.key ?? null,
-        workspace: agent.workspace,
-        parentId: agent.parentId,
-        archived: agent.archived,
-      });
-    }
+    recordAttribution(session, inputSessions, directory, projectOf, sessions, projects, agents);
   }
   return { sessions, projects: Object.fromEntries(projects), agents: Object.fromEntries(agents) };
 }
