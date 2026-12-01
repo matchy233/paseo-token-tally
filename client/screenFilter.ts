@@ -66,7 +66,7 @@ export function optionLabel(
   }
   if (dimension === "agents") {
     if (value === NONE_KEY) return "Outside Paseo";
-    return summary.agents[value]?.title ?? "Untitled agent";
+    return summary.agents[value]?.title || "Untitled agent";
   }
   return value;
 }
