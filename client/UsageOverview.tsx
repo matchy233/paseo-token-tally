@@ -12,10 +12,12 @@ import {
   rankProviders,
   sortModels,
   tokenTypeSegments,
+  type ModelTotals,
   type UsageMetric,
   type UsageOverview as Overview,
 } from "./aggregate.js";
 import { formatCount, formatPercent, formatTokenCount, formatTokens, formatUsd } from "./format.js";
+import { ModelDialog } from "./ModelDialog.js";
 import { type Comparison, modelChange, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { formatMetric, formatPeriod, UsageChart } from "./UsageChart.js";
@@ -39,6 +41,8 @@ interface OverviewProps {
   readonly onOpenHistory?: () => void;
   /** The Breakdown's Project and Agent views, which T3's Model / Hour switch lacks. */
   readonly tables: { readonly project: ReactNode; readonly agent: ReactNode };
+  /** A model's own figures, for its dialog. */
+  readonly modelUsage: (model: ModelTotals) => Overview;
 }
 
 
@@ -250,30 +254,16 @@ function headerCell(
   return { ...textStyles(theme).label, width, textAlign: align, paddingVertical: 8 };
 }
 
-function UnpricedTokens({
-  theme,
-  tokens,
-}: {
-  readonly theme: PluginTheme;
-  readonly tokens: number;
-}) {
-  if (tokens <= 0) return null;
-  const verb = Math.round(tokens) === 1 ? "has" : "have";
-  return (
-    <Text style={textStyles(theme).label}>
-      {`${formatTokenCount(tokens)} ${verb} no known price`}
-    </Text>
-  );
-}
-
 function ModelTable({
   theme,
   compact,
   overview,
   metric,
-  onSetPrice,
   comparison,
-}: Pick<OverviewProps, "theme" | "compact" | "overview" | "metric" | "onSetPrice" | "comparison">) {
+  onOpenModel,
+}: Pick<OverviewProps, "theme" | "compact" | "overview" | "metric" | "comparison"> & {
+  readonly onOpenModel: (key: string) => void;
+}) {
   const text = textStyles(theme);
   const colors = providerColors(theme);
   const models = sortModels(overview.models, metric);
@@ -311,11 +301,13 @@ function ModelTable({
           const value = metricValue(model, metric);
           const share =
             metric === "tokens" ? model.tokenShare : model.unpriced ? null : model.costShare;
+          const key = `${model.provider}:${model.model}`;
           return (
             <HoverRow
-              key={`${model.provider}:${model.model}`}
+              key={key}
               theme={theme}
               accessibilityLabel={model.model}
+              onPress={() => onOpenModel(key)}
               style={{
                 flexDirection: "row",
                 alignItems: "center",
@@ -337,16 +329,7 @@ function ModelTable({
                   >
                     {model.model}
                   </Text>
-                  {model.unpriced && onSetPrice ? (
-                    <TextLink
-                      theme={theme}
-                      label="Set price"
-                      accessibilityLabel={`Set price for ${model.model}`}
-                      onPress={() => onSetPrice(model.model)}
-                    />
-                  ) : null}
                 </View>
-                <UnpricedTokens theme={theme} tokens={model.unpricedTokens} />
                 <ChangeNote theme={theme} change={modelChange(comparison, model, metric)} />
                 {value > 0 && peak > 0 ? (
                   <View
@@ -469,14 +452,46 @@ function PeriodTable({
 
 type BreakdownView = "model" | "project" | "agent" | "time";
 
-function BreakdownContent({ view, ...props }: OverviewProps & { readonly view: BreakdownView }) {
+type ContentProps = OverviewProps & {
+  readonly view: BreakdownView;
+  readonly onOpenModel: (key: string) => void;
+};
+
+function BreakdownContent({ view, ...props }: ContentProps) {
   if (view === "model") return <ModelTable {...props} />;
   if (view === "time") return <PeriodTable {...props} />;
   return props.tables[view];
 }
 
+/** T3's `UsageModelDialogHost`: the dialog closes when its model leaves the window. */
+function OpenModel({
+  modelKey,
+  onClose,
+  ...props
+}: OverviewProps & { readonly modelKey: string | null; readonly onClose: () => void }) {
+  const { overview, onSetPrice } = props;
+  const model = overview.models.find((entry) => `${entry.provider}:${entry.model}` === modelKey);
+  if (!model) return null;
+  return (
+    <ModelDialog
+      {...props}
+      model={model}
+      usage={props.modelUsage(model)}
+      onSetPrice={
+        onSetPrice &&
+        (() => {
+          onClose();
+          onSetPrice(model.model);
+        })
+      }
+      onClose={onClose}
+    />
+  );
+}
+
 function Breakdown(props: OverviewProps) {
   const [view, setView] = useState<BreakdownView>("model");
+  const [modelKey, setModelKey] = useState<string | null>(null);
   return (
     <Section
       theme={props.theme}
@@ -497,7 +512,8 @@ function Breakdown(props: OverviewProps) {
         />
       }
     >
-      <BreakdownContent {...props} view={view} />
+      <BreakdownContent {...props} view={view} onOpenModel={setModelKey} />
+      <OpenModel {...props} modelKey={modelKey} onClose={() => setModelKey(null)} />
     </Section>
   );
 }

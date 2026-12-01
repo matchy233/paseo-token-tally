@@ -12,6 +12,7 @@ export const TEXT = {
   sm: { fontSize: 14, lineHeight: 20 },
   base: { fontSize: 16, lineHeight: 24 },
   lg: { fontSize: 18, lineHeight: 28 },
+  "2xl": { fontSize: 24, lineHeight: 32 },
   "4xl": { fontSize: 36, lineHeight: 40 },
 } as const satisfies Record<string, TextStyle>;
 

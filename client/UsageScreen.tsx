@@ -19,7 +19,7 @@ import { AgentTable, ProjectTable } from "./BreakdownTables.js";
 import { DimensionMenu, FilterBar } from "./FilterBar.js";
 import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
-import { screenFigures } from "./figures.js";
+import { modelUsage, screenFigures } from "./figures.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
 import type { HostUsage } from "./hosts.js";
@@ -327,6 +327,7 @@ function UsageFigures({
         }
         onOpenHistory={props.onOpenHistory}
         tables={{ project: <ProjectTable {...table} />, agent: <AgentTable {...table} /> }}
+        modelUsage={(model) => modelUsage(usage.summary, usage.request.periods, filter, model)}
       />
     </View>
   );

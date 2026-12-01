@@ -1,5 +1,10 @@
 import type { UsageProvider } from "../shared/usage.js";
-import { type MergedUsageSummary, summarizeUsage, type UsageOverview } from "./aggregate.js";
+import {
+  type MergedUsageSummary,
+  type ModelTotals,
+  summarizeUsage,
+  type UsageOverview,
+} from "./aggregate.js";
 import {
   type AgentRow,
   agentBreakdown,
@@ -29,4 +34,17 @@ export function screenFigures(
     projects: projectBreakdown(filtered, known),
     agents: agentBreakdown(filtered, known),
   };
+}
+
+/** One model's share of what `screenFigures` shows: the figures of T3's model dialog. */
+export function modelUsage(
+  summary: MergedUsageSummary,
+  periods: readonly string[],
+  filter: ScreenFilter,
+  model: Pick<ModelTotals, "provider" | "model">,
+): UsageOverview {
+  const buckets = filterBuckets(summary.buckets, filter).filter(
+    (bucket) => bucket.provider === model.provider && bucket.model === model.model,
+  );
+  return summarizeUsage({ ...summary, buckets }, periods, new Set([model.provider]), false);
 }
