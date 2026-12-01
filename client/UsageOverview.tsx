@@ -3,7 +3,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useState } from "react";
-import { Pressable, ScrollView, Text, View, type TextStyle } from "react-native";
+import { Platform, Pressable, ScrollView, Text, View, type TextStyle } from "react-native";
 import type { UsageResolution } from "../shared/usage.js";
 import {
   breakdownPeriods,
@@ -21,9 +21,10 @@ import { ModelDialog } from "./ModelDialog.js";
 import { type Comparison, modelChange, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { formatMetric, formatPeriod, UsageChart } from "./UsageChart.js";
-import { TABULAR } from "./scale.js";
+import { ICON, RADIUS, space, TABULAR, TEXT } from "./scale.js";
+import { glassStyle } from "./glass.js";
 import { ShareBar } from "./ShareBar.js";
-import { ChangeNote, HoverRow, Section, Segmented, TextLink, textStyles } from "./ui.js";
+import { ChangeNote, HoverRow, Section, Segmented, textStyles } from "./ui.js";
 
 interface OverviewProps {
   readonly theme: PluginTheme;
@@ -83,16 +84,14 @@ function Headline({
   theme,
   overview,
   metric,
-  onSetPrice,
   comparison,
   historyNote,
   onOpenHistory,
 }: Pick<
   OverviewProps,
-  "theme" | "overview" | "metric" | "onSetPrice" | "comparison" | "historyNote" | "onOpenHistory"
+  "theme" | "overview" | "metric" | "comparison" | "historyNote" | "onOpenHistory"
 >) {
   const text = textStyles(theme);
-  const [explained, setExplained] = useState(false);
   const unpricedShare = overview.records > 0 ? overview.unpricedRecords / overview.records : 0;
   return (
     <View style={{ gap: 4 }}>
@@ -121,31 +120,57 @@ function Headline({
             .filter(Boolean)
             .join(" · ")}
         </Text>
-        {metric === "cost" ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="About the API estimate"
-            hitSlop={8}
-            onPress={() => setExplained((value) => !value)}
-          >
-            <Icon name="Info" size={12} color={theme.colors.foregroundMuted} />
-          </Pressable>
+        {metric === "cost" && unpricedShare > 0 ? (
+          <UnpricedInfo theme={theme} share={unpricedShare} />
         ) : null}
       </View>
-      {metric === "cost" && explained ? (
-        <Text style={text.label}>
-          {unpricedShare > 0
-            ? `Cost at API list prices. Excludes ${formatPercent(unpricedShare)} unpriced records.`
-            : "Cost at API list prices, not what your plan bills."}
-        </Text>
-      ) : null}
-      {metric === "cost" && explained && onSetPrice ? (
-        <TextLink
-          theme={theme}
-          label={unpricedShare > 0 ? "Set prices for unpriced models" : "Custom prices"}
-          accessibilityLabel="Open custom prices"
-          onPress={() => onSetPrice()}
-        />
+    </View>
+  );
+}
+
+/** T3's tooltip-style popover on the API estimate: it opens on hover or press, above the icon. */
+function UnpricedInfo({ theme, share }: { readonly theme: PluginTheme; readonly share: number }) {
+  const [hovered, setHovered] = useState(false);
+  const [pressed, setPressed] = useState(false);
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Unpriced usage details"
+        hitSlop={8}
+        onPress={() => setPressed((value) => !value)}
+        onHoverIn={() => setHovered(true)}
+        onHoverOut={() => setHovered(false)}
+      >
+        <Icon name="Info" size={ICON["3"]} color={theme.colors.foregroundMuted} />
+      </Pressable>
+      {hovered || pressed ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            bottom: ICON["3"] + space(1),
+            left: -160,
+            right: -160,
+            alignItems: "center",
+            zIndex: 30,
+          }}
+        >
+          <View
+            style={{
+              ...glassStyle(theme.colors.surface0, Platform.OS === "web"),
+              borderRadius: RADIUS.md,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              paddingHorizontal: space(2),
+              paddingVertical: space(1),
+            }}
+          >
+            <Text style={{ color: theme.colors.foreground, ...TEXT.xs }}>
+              {`API estimate excludes ${formatPercent(share)} unpriced records.`}
+            </Text>
+          </View>
+        </View>
       ) : null}
     </View>
   );
