@@ -7,14 +7,12 @@ import {
   projectBreakdown,
   sessionsKnown,
 } from "./breakdown.js";
-import { type CollaborationTree, collaborationTrees } from "./collaboration.js";
 import { filterBuckets, narrowsSessions, type ScreenFilter } from "./screenFilter.js";
 
 export interface ScreenFigures {
   readonly overview: UsageOverview;
   readonly projects: readonly ProjectRow[];
   readonly agents: readonly AgentRow[];
-  readonly trees: readonly CollaborationTree[];
 }
 
 /** Everything the Cost and Tokens tabs show, after the screen filter. */
@@ -26,11 +24,9 @@ export function screenFigures(
 ): ScreenFigures {
   const filtered = { ...summary, buckets: filterBuckets(summary.buckets, filter) };
   const known = sessionsKnown(filter);
-  const agents = agentBreakdown(filtered, known);
   return {
     overview: summarizeUsage(filtered, periods, visible, !narrowsSessions(filter)),
     projects: projectBreakdown(filtered, known),
-    agents,
-    trees: collaborationTrees(agents, summary.agents, known.agents),
+    agents: agentBreakdown(filtered, known),
   };
 }

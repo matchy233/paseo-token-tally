@@ -133,16 +133,12 @@ export function HoverRow({
   children,
   onPress,
   accessibilityLabel,
-  selected,
-  expanded,
 }: {
   readonly theme: PluginTheme;
   readonly style: StyleProp<ViewStyle>;
   readonly children: ReactNode;
   readonly onPress?: () => void;
   readonly accessibilityLabel?: string;
-  readonly selected?: boolean;
-  readonly expanded?: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
   const shaded = [style, hovered ? { backgroundColor: theme.colors.surface1 } : null];
@@ -151,8 +147,6 @@ export function HoverRow({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
-        aria-selected={selected}
-        aria-expanded={expanded}
         onPress={onPress}
         onHoverIn={() => setHovered(true)}
         onHoverOut={() => setHovered(false)}

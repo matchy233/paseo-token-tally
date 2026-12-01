@@ -322,7 +322,6 @@ function UsageFigures({
         metric={metric}
         projects={figures.projects}
         agents={figures.agents}
-        trees={figures.trees}
         machines={shown}
         onOpenAgent={props.onOpenAgent}
         onlineMachines={onlineMachines}

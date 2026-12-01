@@ -10,7 +10,6 @@ import {
   type ProjectRow,
   rankRows,
 } from "./breakdown.js";
-import { type CollaborationNode, type CollaborationTree, rankTrees } from "./collaboration.js";
 import { type ComparedChange, type Comparison, rowChange } from "./comparison.js";
 import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js";
 import { ProviderMark, providerColors } from "./providers.js";
@@ -25,7 +24,6 @@ export interface BreakdownCardsProps {
   readonly metric: UsageMetric;
   readonly projects: readonly ProjectRow[];
   readonly agents: readonly AgentRow[];
-  readonly trees: readonly CollaborationTree[];
   /** The machines the screen reads; rows name machines only when there is more than one. */
   readonly machines: readonly { readonly serverId: string; readonly label: string }[];
   /** Present only when this Paseo app can open an agent. */
@@ -160,8 +158,7 @@ function MachineChip({ theme, label }: { readonly theme: PluginTheme; readonly l
 }
 
 interface RowFrame {
-  /** Null on rows nested under a ranked row. */
-  readonly index: number | null;
+  readonly index: number;
   readonly title: string;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
@@ -170,10 +167,6 @@ interface RowFrame {
   readonly amount: BreakdownAmount;
   readonly barColor: string;
   readonly peak: number;
-  readonly selected: boolean;
-  /** Absent rows do nothing when tapped. */
-  readonly onPress?: () => void;
-  readonly press?: { readonly label: string; readonly expanded: boolean };
 }
 
 function DetailLine({
@@ -208,10 +201,7 @@ function BreakdownRow({
   return (
     <HoverRow
       theme={theme}
-      accessibilityLabel={row.press?.label ?? row.title}
-      selected={row.selected}
-      expanded={row.press?.expanded}
-      onPress={row.onPress}
+      accessibilityLabel={row.title}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -388,7 +378,6 @@ function ProjectsCard(props: BreakdownCardsProps) {
                   amount: project,
                   barColor: theme.colors.foregroundMuted,
                   peak,
-                  selected: false,
                 }}
               />
               {split && open ? (
@@ -454,123 +443,7 @@ function AgentsCard(props: BreakdownCardsProps) {
               amount: agent,
               barColor: colors[agent.provider],
               peak,
-              selected: false,
             }}
-          />
-        ))}
-      </View>
-    </Section>
-  );
-}
-
-const treeDetail = (tree: CollaborationTree) =>
-  detailLine([
-    countLabel(tree.agents, "agent", "agents"),
-    `depth ${formatCount(tree.depth)}`,
-    `fan-out ${formatCount(tree.fanOut)}`,
-    tree.childSessions === null
-      ? null
-      : countLabel(tree.childSessions, "child session", "child sessions"),
-  ]);
-
-const INDENT = 16;
-
-/** A node's row, then, once opened, its children's rows one level further in. */
-function TreeRows(
-  props: BreakdownCardsProps & {
-    readonly node: CollaborationNode;
-    readonly index: number | null;
-    readonly level: number;
-    readonly detail: string;
-    readonly peak: number;
-    readonly expanded: ReadonlySet<string>;
-    readonly onExpand: (key: string) => void;
-  },
-) {
-  const { theme, compact, metric, node, level, expanded, onExpand } = props;
-  const agent = node.agent;
-  const open = expanded.has(agent.key);
-  const parent = node.children.length > 0;
-  return (
-    <>
-      <BreakdownRow
-        theme={theme}
-        compact={compact}
-        metric={metric}
-        row={{
-          index: props.index,
-          title: agent.title,
-          leading: (
-            <>
-              {level > 0 ? <View style={{ width: level * INDENT }} /> : null}
-              <ProviderMark provider={agent.provider} size={14} theme={theme} />
-            </>
-          ),
-          trailing: (
-            <>
-              <OpenLink {...props} agent={agent} />
-              {parent ? (
-                <Icon
-                  name={open ? "ChevronUp" : "ChevronDown"}
-                  size={14}
-                  color={theme.colors.foregroundMuted}
-                />
-              ) : null}
-            </>
-          ),
-          detail: props.detail,
-          change: null,
-          amount: node.amount,
-          barColor: providerColors(theme)[agent.provider],
-          peak: props.peak,
-          selected: false,
-          onPress: parent ? () => onExpand(agent.key) : undefined,
-          press: {
-            label: `${open ? "Hide" : "Show"} agents under ${agent.title}`,
-            expanded: open,
-          },
-        }}
-      />
-      {parent && open
-        ? node.children.map((child) => (
-            <TreeRows
-              key={child.agent.key}
-              {...props}
-              node={child}
-              index={null}
-              level={level + 1}
-              detail={agentDetail(child.agent)}
-            />
-          ))
-        : null}
-    </>
-  );
-}
-
-function CollaborationCard(props: BreakdownCardsProps) {
-  const { theme, compact, metric, trees } = props;
-  const [expanded, toggleExpanded] = useToggleSet();
-  if (trees.length === 0) return null;
-  const ranked = rankTrees(trees, metric);
-  const peak = peakOf(
-    ranked.map((tree) => tree.root.amount),
-    metric,
-  );
-  return (
-    <Section theme={theme} title="Collaboration" gap={12}>
-      <View>
-        <TableHeader theme={theme} compact={compact} name="Agent tree" />
-        {ranked.map((tree, index) => (
-          <TreeRows
-            key={tree.root.agent.key}
-            {...props}
-            node={tree.root}
-            index={index + 1}
-            level={0}
-            detail={treeDetail(tree)}
-            peak={peak}
-            expanded={expanded}
-            onExpand={toggleExpanded}
           />
         ))}
       </View>
