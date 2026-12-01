@@ -112,12 +112,7 @@ export async function resetMachine(api: PriceSettingsApi, revision: string): Pro
 }
 
 export function resetResultText(result: MachineWrite | null): string {
-  if (result === null) return "Resetting…";
-  if (result.status === "saved") return "Reset.";
-  if (result.status === "conflict") {
-    return "Not reset · changed elsewhere at the same time, try again";
-  }
-  return `Not reset · ${result.error}`;
+  return resultText(result, { pending: "Resetting…", done: "Reset.", failed: "Not reset" });
 }
 
 /** Machines settle on their own; one failure never hides another machine's result. */
@@ -138,12 +133,19 @@ export async function writeMachines(
 }
 
 export function writeResultText(result: MachineWrite | null): string {
-  if (result === null) return "Saving…";
-  if (result.status === "saved") return "Saved";
+  return resultText(result, { pending: "Saving…", done: "Saved", failed: "Not saved" });
+}
+
+function resultText(
+  result: MachineWrite | null,
+  words: { readonly pending: string; readonly done: string; readonly failed: string },
+): string {
+  if (result === null) return words.pending;
+  if (result.status === "saved") return words.done;
   if (result.status === "conflict") {
-    return "Not saved · changed elsewhere at the same time, try again";
+    return `${words.failed} · changed elsewhere at the same time, try again`;
   }
-  return `Not saved · ${result.error}`;
+  return `${words.failed} · ${result.error}`;
 }
 
 export interface SaveSummary {
