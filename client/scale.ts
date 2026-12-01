@@ -23,6 +23,10 @@ export const WEIGHT = {
   semibold: "600",
 } as const satisfies Record<string, TextStyle["fontWeight"]>;
 
+/** `font-mono`, T3's `--font-mono` stack: system fonts only. */
+export const MONO =
+  'ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace';
+
 /** `tabular-nums`. */
 export const TABULAR: TextStyle["fontVariant"] = ["tabular-nums"];
 

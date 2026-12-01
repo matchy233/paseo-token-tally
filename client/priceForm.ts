@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/web/src/components/usage/usagePriceForm.ts. Parsing reports field errors instead
-// of a bare null, and the model mapping form is new.
+// of a bare null.
 import type { ModelPriceOverride } from "../shared/priceSettings.js";
 
 export const PRICE_FIELDS = [
@@ -81,25 +81,4 @@ export function parsePriceForm(form: PriceForm): PriceFormResult {
         : { cacheWriteCostPerMillionTokens: rates.cacheWriteCostPerMillionTokens }),
     },
   };
-}
-
-export interface AliasForm {
-  model: string;
-  target: string;
-}
-
-export type AliasFormErrors = { model?: "required"; target?: "required" | "same" };
-
-export type AliasFormResult =
-  | { ok: true; model: string; target: string }
-  | { ok: false; errors: AliasFormErrors };
-
-export function parseAliasForm(form: AliasForm): AliasFormResult {
-  const model = form.model.trim();
-  const target = form.target.trim();
-  const errors: AliasFormErrors = {};
-  if (model === "") errors.model = "required";
-  if (target === "") errors.target = "required";
-  else if (target === model) errors.target = "same";
-  return Object.keys(errors).length > 0 ? { ok: false, errors } : { ok: true, model, target };
 }

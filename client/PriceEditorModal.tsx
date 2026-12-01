@@ -1,378 +1,38 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
-// Source: apps/web/src/components/usage/UsagePriceOverrides.tsx (the custom model prices dialog),
-// laid out as a list plus one add/edit form instead of T3's editable table.
+// Source: apps/web/src/components/usage/UsagePriceOverrides.tsx (the custom model prices dialog).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
+import { Modal } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { PriceSettings, priceSettingsRpc } from "../shared/priceSettings.js";
 import type { HostUsage } from "./hosts.js";
-import {
-  changeFromForm,
-  customRows,
-  editorForm,
-  type CustomRow,
-  type EditorErrors,
-  type EditorForm,
-  type PriceChange,
-  type PriceTarget,
-  machineReads,
-  priceTargets,
-  rateText,
-  retryTargets,
-  saveSummary,
-  writeDestinations,
-  writeMachines,
-} from "./priceEditor.js";
-import { isPriceEdit, PRICE_FIELDS } from "./priceForm.js";
+import { machineReads, type PriceTarget, priceTargets } from "./priceEditor.js";
 import type { PriceSettingsApi } from "./priceSettings.js";
-import { type MachineWrite, writeResultText } from "./settingsApi.js";
-import { Section, Segmented, textStyles } from "./ui.js";
+import { PriceRows, TableHeader } from "./PriceTableRows.js";
+import {
+  type Attempt,
+  customModels,
+  destinationLabel,
+  draftErrors,
+  failedTargets,
+  initialDrafts,
+  isEmptyDraft,
+  type PriceDraft,
+  selectionLabel,
+  startAttempt,
+  type TableTarget,
+  tableErrors,
+  tableTargets,
+  withResult,
+  writeTable,
+} from "./priceTable.js";
+import { RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
+import { writeResultText } from "./settingsApi.js";
+import { ResetInvalid, TextButton } from "./SettingsControls.js";
+import { FilterMenu } from "./ui.js";
 import { usageSummaryKey } from "./useMachineUsage.js";
 import { useSettingsApis } from "./useSettingsApis.js";
-import { ResetInvalid, TextButton } from "./SettingsControls.js";
-
-interface Attempt {
-  readonly change: PriceChange;
-  readonly destinations: readonly PriceTarget[];
-  readonly results: ReadonlyMap<string, MachineWrite | null>;
-}
-
-const MODE_OPTIONS = [
-  { value: "price", label: "Price" },
-  { value: "alias", label: "Map to" },
-] as const;
-
-function Field({
-  theme,
-  label,
-  value,
-  placeholder,
-  error,
-  numeric = false,
-  onChange,
-}: {
-  readonly theme: PluginTheme;
-  readonly label: string;
-  readonly value: string;
-  readonly placeholder?: string;
-  readonly error?: string;
-  readonly numeric?: boolean;
-  readonly onChange: (next: string) => void;
-}) {
-  const { colors } = theme;
-  const text = textStyles(theme);
-  return (
-    <View style={{ gap: 4, flexGrow: 1, flexBasis: numeric ? 120 : 240 }}>
-      <Text style={text.label}>{label}</Text>
-      <TextInput
-        accessibilityLabel={label}
-        value={value}
-        placeholder={placeholder}
-        placeholderTextColor={colors.foregroundMuted}
-        autoCapitalize="none"
-        autoCorrect={false}
-        inputMode={numeric ? "decimal" : "text"}
-        onChangeText={onChange}
-        style={{
-          ...text.body,
-          paddingHorizontal: 10,
-          paddingVertical: 6,
-          borderRadius: 6,
-          borderWidth: 1,
-          borderColor: error ? colors.statusDanger : colors.border,
-          backgroundColor: colors.surface0,
-        }}
-      />
-      {error ? (
-        <Text accessibilityRole="alert" style={[text.label, { color: colors.statusDanger }]}>
-          {error}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-function MachinePicker({
-  theme,
-  targets,
-  unticked,
-  disabled,
-  onChange,
-}: {
-  readonly theme: PluginTheme;
-  readonly targets: readonly PriceTarget[];
-  readonly unticked: ReadonlySet<string>;
-  readonly disabled: boolean;
-  readonly onChange: (next: ReadonlySet<string>) => void;
-}) {
-  const text = textStyles(theme);
-  const [only] = targets;
-  if (targets.length === 1 && only) {
-    return <Text style={text.label}>Saves to {only.label}</Text>;
-  }
-  return (
-    <Section theme={theme} title="Apply to" gap={4}>
-      {targets.map((target) => {
-        const checked = target.unavailable === null && !unticked.has(target.serverId);
-        const toggle = () => {
-          const next = new Set(unticked);
-          if (next.has(target.serverId)) next.delete(target.serverId);
-          else next.add(target.serverId);
-          onChange(next);
-        };
-        return (
-          <Pressable
-            key={target.serverId}
-            accessibilityRole="checkbox"
-            aria-checked={checked}
-            disabled={disabled || target.unavailable !== null}
-            onPress={toggle}
-            style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 }}
-          >
-            <View
-              style={{
-                width: 16,
-                height: 16,
-                borderRadius: 4,
-                borderWidth: 1,
-                borderColor: theme.colors.border,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              {checked ? <Icon name="Check" size={12} color={theme.colors.foreground} /> : null}
-            </View>
-            <Text style={text.body}>{target.label}</Text>
-            {target.unavailable ? <Text style={text.label}>{target.unavailable}</Text> : null}
-          </Pressable>
-        );
-      })}
-    </Section>
-  );
-}
-
-function CurrentList({
-  theme,
-  rows,
-  machineCount,
-  problems,
-  resets,
-  loading,
-  disabled,
-  onEdit,
-  onRemove,
-}: {
-  readonly theme: PluginTheme;
-  readonly rows: readonly CustomRow[];
-  readonly machineCount: number;
-  readonly problems: readonly string[];
-  /** A reset control per machine whose stored prices are invalid. */
-  readonly resets: ReactNode;
-  readonly loading: boolean;
-  readonly disabled: boolean;
-  readonly onEdit: (model: string) => void;
-  readonly onRemove: (model: string) => void;
-}) {
-  const text = textStyles(theme);
-  const { colors } = theme;
-  return (
-    <Section theme={theme} title="Custom prices and mappings" gap={4}>
-      {problems.map((problem) => (
-        <Text key={problem} style={[text.label, { color: colors.statusDanger }]}>
-          {problem}
-        </Text>
-      ))}
-      {resets}
-      {loading ? (
-        <ActivityIndicator accessibilityLabel="Loading prices" color={colors.foregroundMuted} />
-      ) : rows.length === 0 ? (
-        <Text style={text.muted}>No custom prices or mappings yet.</Text>
-      ) : (
-        rows.map((row) => (
-          <View
-            key={row.model}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-              paddingVertical: 8,
-              borderBottomWidth: 1,
-              borderBottomColor: colors.border,
-            }}
-          >
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text style={text.body}>{row.model}</Text>
-              {row.values.map(({ value, machines }) => (
-                <Text key={`${machines.join(",")}`} style={text.label}>
-                  {rateText(value)}
-                  {machineCount > 1 && (row.values.length > 1 || machines.length < machineCount)
-                    ? ` · ${machines.join(", ")}`
-                    : ""}
-                </Text>
-              ))}
-            </View>
-            <TextButton
-              theme={theme}
-              label="Edit"
-              accessibilityLabel={`Edit ${row.model}`}
-              disabled={disabled}
-              onPress={() => onEdit(row.model)}
-            />
-            <TextButton
-              theme={theme}
-              label="Remove"
-              accessibilityLabel={`Remove ${row.model}`}
-              disabled={disabled}
-              onPress={() => onRemove(row.model)}
-            />
-          </View>
-        ))
-      )}
-    </Section>
-  );
-}
-
-function FormView({
-  theme,
-  form,
-  errors,
-  existing,
-  disabled,
-  onChange,
-  onSave,
-  onClear,
-}: {
-  readonly theme: PluginTheme;
-  readonly form: EditorForm;
-  readonly errors: EditorErrors;
-  readonly existing: boolean;
-  readonly disabled: boolean;
-  readonly onChange: (next: EditorForm) => void;
-  readonly onSave: () => void;
-  readonly onClear: () => void;
-}) {
-  const text = textStyles(theme);
-  const setPrice = (key: keyof EditorForm["price"], value: string) =>
-    onChange({ ...form, price: { ...form.price, [key]: value } });
-  return (
-    <Section
-      theme={theme}
-      title={existing ? `Change ${form.price.model.trim()}` : "Add a model"}
-      gap={12}
-      aside={
-        <Segmented
-          theme={theme}
-          label="Price or mapping"
-          options={MODE_OPTIONS}
-          value={form.mode}
-          onChange={(mode) => onChange({ ...form, mode })}
-        />
-      }
-    >
-      <Field
-        theme={theme}
-        label="Model ID"
-        value={form.price.model}
-        placeholder="e.g. gpt-6.2-preview"
-        error={errors.model}
-        onChange={(value) => setPrice("model", value)}
-      />
-      {form.mode === "alias" ? (
-        <Field
-          theme={theme}
-          label="Map to"
-          value={form.target}
-          placeholder="The model whose prices it uses"
-          error={errors.target}
-          onChange={(target) => onChange({ ...form, target })}
-        />
-      ) : (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-          {PRICE_FIELDS.map((field) => (
-            <Field
-              key={field.key}
-              theme={theme}
-              numeric
-              label={field.label}
-              value={form.price[field.key]}
-              placeholder={field.optional ? "Input price" : "0.00"}
-              error={errors[field.key]}
-              onChange={(next) => {
-                if (isPriceEdit(form.price[field.key], next)) setPrice(field.key, next);
-              }}
-            />
-          ))}
-        </View>
-      )}
-      <Text style={text.label}>
-        {form.mode === "alias"
-          ? "Its usage counts, and is priced, as the model it maps to."
-          : "USD per million tokens. Blank cache prices use the input price; 0 means free."}
-      </Text>
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-        <TextButton theme={theme} label="Clear" disabled={disabled} onPress={onClear} />
-        <TextButton theme={theme} label="Save" primary disabled={disabled} onPress={onSave} />
-      </View>
-    </Section>
-  );
-}
-
-function SaveStatus({
-  theme,
-  attempt,
-  pending,
-  onRetry,
-}: {
-  readonly theme: PluginTheme;
-  readonly attempt: Attempt;
-  readonly pending: boolean;
-  readonly onRetry: () => void;
-}) {
-  const text = textStyles(theme);
-  const { colors } = theme;
-  const results = attempt.destinations.map((destination) => ({
-    serverId: destination.serverId,
-    label: destination.label,
-    result: attempt.results.get(destination.serverId) ?? null,
-  }));
-  const summary = saveSummary(results);
-  const tone = {
-    pending: colors.foregroundMuted,
-    success: colors.statusSuccess,
-    partial: colors.statusWarning,
-    failed: colors.statusDanger,
-  }[summary.tone];
-  return (
-    <View accessibilityLiveRegion="polite" style={{ gap: 4 }}>
-      <Text style={[text.body, { color: tone }]}>{summary.text}</Text>
-      {results.length > 1 || summary.tone !== "success"
-        ? results.map(({ serverId, label, result }) => (
-            <View key={serverId} style={{ flexDirection: "row", gap: 12 }}>
-              <Text style={[text.label, { flexShrink: 0 }]}>{label}</Text>
-              <Text
-                style={[
-                  text.label,
-                  { flex: 1, textAlign: "right" },
-                  result !== null && result.status !== "saved"
-                    ? { color: colors.statusDanger }
-                    : null,
-                ]}
-              >
-                {writeResultText(result)}
-              </Text>
-            </View>
-          ))
-        : null}
-      {summary.tone === "partial" || summary.tone === "failed" ? (
-        <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-          <TextButton theme={theme} label="Retry failed" disabled={pending} onPress={onRetry} />
-        </View>
-      ) : null}
-    </View>
-  );
-}
 
 function useMachineSettings(
   targets: readonly PriceTarget[],
@@ -393,13 +53,16 @@ export function PriceEditor({
   theme,
   hosts,
   localServerId,
+  initialSelected,
   initialModel,
   onClose,
 }: {
   readonly theme: PluginTheme;
-  /** The machines the usage screen shows, in display order. */
+  /** Every machine of the usage screen, in display order. */
   readonly hosts: readonly HostUsage[];
   readonly localServerId: string;
+  /** The machines the screen shows, or null when it shows them all. */
+  readonly initialSelected: ReadonlySet<string> | null;
   readonly initialModel: string | undefined;
   readonly onClose: () => void;
 }) {
@@ -411,119 +74,431 @@ export function PriceEditor({
     localServerId,
   );
   const targets = priceTargets(hosts, (serverId) => apis.has(serverId));
-  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
-  const destinations = writeDestinations(targets, unticked);
   const settings = useMachineSettings(targets, apis);
-  const shown = settings.machines.filter((machine) =>
-    destinations.some((destination) => destination.serverId === machine.serverId),
-  );
-  const rows = customRows(shown);
-  // Until the user types, the form follows the saved value of the model it opened with.
-  const [typed, setTyped] = useState<EditorForm | null>(null);
-  const form = typed ?? editorForm(initialModel ?? "", rows);
-  const [errors, setErrors] = useState<EditorErrors>({});
-  const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [pending, setPending] = useState(false);
-
   const reload = (serverId: string) => {
     void queryClient.invalidateQueries({ queryKey: ["price-settings", serverId] });
     void queryClient.invalidateQueries({ queryKey: usageSummaryKey(serverId) });
   };
-  const edit = (next: EditorForm) => {
-    setTyped(next);
-    setErrors({});
-  };
-  const run = async (change: PriceChange, to: readonly PriceTarget[]) => {
-    if (pending || to.length === 0) return;
-    setPending(true);
-    setAttempt({ change, destinations: to, results: new Map(to.map((t) => [t.serverId, null])) });
-    const results = await writeMachines(
-      to.map((target) => ({ serverId: target.serverId, api: apis.get(target.serverId)! })),
-      change,
-      (serverId, result) =>
-        setAttempt(
-          (previous) =>
-            previous && { ...previous, results: new Map(previous.results).set(serverId, result) },
-        ),
-    );
-    setPending(false);
-    for (const target of to) reload(target.serverId);
-    const allSaved = [...results.values()].every((result) => result.status === "saved");
-    if (allSaved && change.kind !== "remove") {
-      edit(editorForm("", []));
-    }
-  };
-  const save = () => {
-    const parsed = changeFromForm(form);
-    if (!parsed.ok) setErrors(parsed.errors);
-    else void run(parsed.change, destinations);
-  };
-  const retry = () => {
-    if (!attempt) return;
-    void run(attempt.change, retryTargets(attempt.destinations, attempt.results));
-  };
-
+  const resets = settings.invalid.map((machine) => (
+    <ResetInvalid
+      key={machine.serverId}
+      theme={theme}
+      machine={machine}
+      label={`Reset prices on ${machine.label}`}
+      warning={`This deletes every custom price and mapping stored on ${machine.label}.`}
+      api={apis.get(machine.serverId)!}
+      disabled={pending}
+      onReset={reload}
+    />
+  ));
+  const role = roles(theme);
   return (
     <Modal
-      title="Custom prices"
+      title="Custom model prices"
       open
       onOpenChange={(open) => {
         if (!open && !pending) onClose();
       }}
     >
       <Modal.Content>
-        {targets.length === 0 ? (
-          <Text style={textStyles(theme).muted}>No machine here can save custom prices.</Text>
+        <Text style={{ color: role.muted, ...TEXT.sm }}>
+          Prices and mappings apply to all past and future usage on the machines you select.
+        </Text>
+        {settings.problems.map((problem) => (
+          <Text key={problem} style={{ color: role.destructive, ...TEXT.xs }}>
+            {problem}
+          </Text>
+        ))}
+        {resets}
+        {settings.loading ? (
+          <ActivityIndicator accessibilityLabel="Loading prices" color={role.muted} />
         ) : (
-          <View style={{ gap: 20 }}>
-            <MachinePicker
-              theme={theme}
-              targets={targets}
-              unticked={unticked}
-              disabled={pending}
-              onChange={(next) => {
-                setUnticked(next);
-                setAttempt(null);
-              }}
-            />
-            <CurrentList
-              theme={theme}
-              resets={settings.invalid.map((machine) => (
-                <ResetInvalid
-                  key={machine.serverId}
-                  theme={theme}
-                  machine={machine}
-                  label={`Reset prices on ${machine.label}`}
-                  warning={`This deletes every custom price and mapping stored on ${machine.label}.`}
-                  api={apis.get(machine.serverId)!}
-                  disabled={pending}
-                  onReset={reload}
-                />
-              ))}
-              rows={rows}
-              machineCount={shown.length}
-              problems={settings.problems}
-              loading={settings.loading}
-              disabled={pending || destinations.length === 0}
-              onEdit={(model) => edit(editorForm(model, rows))}
-              onRemove={(model) => void run({ kind: "remove", model }, destinations)}
-            />
-            <FormView
-              theme={theme}
-              form={form}
-              errors={errors}
-              existing={rows.some((row) => row.model === form.price.model.trim())}
-              disabled={pending || destinations.length === 0}
-              onChange={edit}
-              onSave={save}
-              onClear={() => edit(editorForm("", []))}
-            />
-            {attempt ? (
-              <SaveStatus theme={theme} attempt={attempt} pending={pending} onRetry={retry} />
-            ) : null}
-          </View>
+          <PriceTable
+            theme={theme}
+            targets={tableTargets(targets, settings.machines)}
+            initialSelected={initialSelected}
+            initialModel={initialModel}
+            apis={apis}
+            pending={pending}
+            onPendingChange={setPending}
+            onSaved={reload}
+          />
         )}
       </Modal.Content>
     </Modal>
+  );
+}
+
+function useTableSave(
+  apis: ReadonlyMap<string, PriceSettingsApi>,
+  onPendingChange: (pending: boolean) => void,
+  onSaved: (serverId: string) => void,
+  onAllSaved: () => void,
+) {
+  const [attempt, setAttempt] = useState<Attempt | null>(null);
+  const save = async (
+    retry: boolean,
+    edits: readonly PriceDraft[],
+    destinations: readonly TableTarget[],
+  ) => {
+    if (destinations.length === 0 || edits.length === 0) return;
+    onPendingChange(true);
+    setAttempt((previous) => startAttempt(previous, retry, edits, destinations));
+    const results = await writeTable(
+      destinations.map((target) => ({ ...target, api: apis.get(target.serverId)! })),
+      edits,
+      (serverId, result) => setAttempt((previous) => withResult(previous, serverId, result)),
+    );
+    onPendingChange(false);
+    for (const target of destinations) onSaved(target.serverId);
+    if ([...results.values()].every((result) => result.status === "saved")) onAllSaved();
+  };
+  return { attempt, setAttempt, save };
+}
+
+/** Mounted once every machine's prices are read, so the first row can check what they hold. */
+function PriceTable({
+  theme,
+  targets,
+  initialSelected,
+  initialModel,
+  apis,
+  pending,
+  onPendingChange,
+  onSaved,
+}: {
+  readonly theme: PluginTheme;
+  readonly targets: readonly TableTarget[];
+  readonly initialSelected: ReadonlySet<string> | null;
+  readonly initialModel: string | undefined;
+  readonly apis: ReadonlyMap<string, PriceSettingsApi>;
+  readonly pending: boolean;
+  readonly onPendingChange: (pending: boolean) => void;
+  readonly onSaved: (serverId: string) => void;
+}) {
+  const [selectedIds, setSelectedIds] = useState(initialSelected);
+  const selected = targets.filter(
+    (target) => selectedIds === null || selectedIds.has(target.serverId),
+  );
+  const [drafts, setDrafts] = useState<readonly PriceDraft[]>(() =>
+    initialDrafts(initialModel, selected),
+  );
+  const [nextRowId, setNextRowId] = useState(0);
+  const { attempt, setAttempt, save } = useTableSave(apis, onPendingChange, onSaved, () =>
+    setDrafts([]),
+  );
+  const models = customModels(selected);
+  const staged = drafts.filter((draft) => !isEmptyDraft(draft));
+  const { errors, awaitingPrice } = draftErrors(
+    tableErrors(selected, staged),
+    drafts,
+    models,
+    attempt !== null,
+  );
+  const failed = failedTargets(attempt);
+  const hasChanges = staged.length > 0;
+  const changeDrafts = (next: readonly PriceDraft[]) => {
+    setDrafts(next);
+    setAttempt(null);
+  };
+  const retry = failed.length > 0;
+
+  return (
+    <View style={{ gap: space(4) }}>
+      <ApplyTo
+        theme={theme}
+        targets={targets}
+        selectedIds={selectedIds}
+        selected={selected}
+        disabled={pending || hasChanges}
+        onChange={(ids) => {
+          setSelectedIds(ids);
+          setAttempt(null);
+        }}
+      />
+      {selected.length === 0 ? (
+        <NoSelection theme={theme} hasMachines={targets.length > 0} />
+      ) : (
+        <TableBody
+          theme={theme}
+          selected={selected}
+          models={models}
+          drafts={drafts}
+          attempted={attempt !== null}
+          errors={errors}
+          awaitingPrice={awaitingPrice}
+          locked={pending || retry}
+          onAdd={() => {
+            setNextRowId(nextRowId + 1);
+            changeDrafts([
+              ...drafts,
+              { id: `new:${nextRowId}`, model: "", isNew: true, values: {} },
+            ]);
+          }}
+          onChange={changeDrafts}
+        />
+      )}
+      {attempt ? <SaveStatus theme={theme} attempt={attempt} /> : null}
+      <Footer
+        theme={theme}
+        destination={destinationLabel(selected)}
+        hasChanges={hasChanges}
+        failed={retry}
+        pending={pending}
+        canSave={retry || (hasChanges && errors.size === 0 && selected.length > 0)}
+        onDiscard={() => changeDrafts([])}
+        onSave={() =>
+          void save(retry, retry ? attempt!.drafts : staged, retry ? failed : selected)
+        }
+      />
+    </View>
+  );
+}
+
+function NoSelection({ theme, hasMachines }: { theme: PluginTheme; hasMachines: boolean }) {
+  return (
+    <Text style={{ color: roles(theme).muted, ...TEXT.sm }}>
+      {hasMachines
+        ? "Select a machine to see and change its model prices."
+        : "Connect a machine to set model prices."}
+    </Text>
+  );
+}
+
+function ApplyTo({
+  theme,
+  targets,
+  selectedIds,
+  selected,
+  disabled,
+  onChange,
+}: {
+  readonly theme: PluginTheme;
+  readonly targets: readonly TableTarget[];
+  readonly selectedIds: ReadonlySet<string> | null;
+  readonly selected: readonly TableTarget[];
+  readonly disabled: boolean;
+  readonly onChange: (ids: ReadonlySet<string> | null) => void;
+}) {
+  const role = roles(theme);
+  const label = selectionLabel(selectedIds, selected);
+  const toggle = (serverId: string) => {
+    const next = new Set(selected.map((target) => target.serverId));
+    if (next.has(serverId)) next.delete(serverId);
+    else next.add(serverId);
+    onChange(next.size === targets.length ? null : next);
+  };
+  return (
+    <View
+      style={{
+        zIndex: 20,
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: space(2),
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), minWidth: 0 }}>
+        <Text style={{ color: role.foreground, ...TEXT.sm, fontWeight: WEIGHT.medium }}>
+          Apply to
+        </Text>
+        <FilterMenu
+          theme={theme}
+          label={label}
+          accessibilityLabel={`Apply to: ${label}`}
+          outline
+          disabled={disabled}
+          all={{
+            label: "All machines",
+            checked: selectedIds === null,
+            onPress: () => onChange(selectedIds === null ? new Set() : null),
+          }}
+          options={targets.map((target) => ({
+            key: target.serverId,
+            label: target.label,
+            checked: selectedIds === null || selectedIds.has(target.serverId),
+            detail: target.unavailable,
+            onPress: () => toggle(target.serverId),
+          }))}
+        />
+      </View>
+      <Text style={{ color: role.muted, ...TEXT.xs }}>USD / million tokens</Text>
+    </View>
+  );
+}
+
+function TableBody({
+  theme,
+  selected,
+  models,
+  drafts,
+  attempted,
+  ...rows
+}: {
+  readonly theme: PluginTheme;
+  readonly selected: readonly TableTarget[];
+  readonly models: readonly string[];
+  readonly drafts: readonly PriceDraft[];
+  readonly attempted: boolean;
+  readonly errors: ReadonlyMap<string, string>;
+  readonly awaitingPrice: ReadonlySet<string>;
+  readonly locked: boolean;
+  readonly onAdd: () => void;
+  readonly onChange: (drafts: readonly PriceDraft[]) => void;
+}) {
+  const role = roles(theme);
+  const newModels = new Set(drafts.filter((draft) => draft.isNew).map((d) => d.model.trim()));
+  const shown: readonly PriceDraft[] = [
+    ...models
+      .filter((model) => !attempted || !newModels.has(model))
+      .map(
+        (model) =>
+          drafts.find((draft) => draft.id === `model:${model}`) ?? {
+            id: `model:${model}`,
+            model,
+            isNew: false,
+            values: {},
+          },
+      ),
+    ...drafts.filter((draft) => draft.isNew),
+  ];
+  const empty = selected.some((target) => target.settings === null)
+    ? "Some machine prices are unavailable."
+    : "No custom prices or mappings. Add a row to set one.";
+  return (
+    <>
+      <TableFrame theme={theme}>
+        <TableHeader theme={theme} locked={rows.locked} onAdd={rows.onAdd} />
+        {shown.length === 0 ? (
+          <Text style={{ color: role.muted, ...TEXT.xs, textAlign: "center", padding: space(8) }}>
+            {empty}
+          </Text>
+        ) : (
+          <PriceRows theme={theme} selected={selected} rows={shown} drafts={drafts} {...rows} />
+        )}
+      </TableFrame>
+      <Text style={{ color: role.muted, ...TEXT.xs }}>
+        Blank cache rates use the input price. Enter 0 for free tokens. A mapped model’s usage
+        counts as the model it maps to.
+        {selected.length > 1
+          ? " Mixed cells keep each machine’s rate until you edit them."
+          : ""}
+      </Text>
+    </>
+  );
+}
+
+/** T3's `min-w-180` table: as wide as the frame, never under 720px; narrower frames scroll. */
+function TableFrame({ theme, children }: { readonly theme: PluginTheme; children: ReactNode }) {
+  const [frame, setFrame] = useState(0);
+  return (
+    <View
+      onLayout={(event) => setFrame(event.nativeEvent.layout.width)}
+      style={{
+        minWidth: 0,
+        overflow: "hidden",
+        borderRadius: RADIUS.lg,
+        borderWidth: 1,
+        borderColor: roles(theme).border,
+      }}
+    >
+      <ScrollView horizontal>
+        <View style={{ width: Math.max(720, frame - 2) }}>{children}</View>
+      </ScrollView>
+    </View>
+  );
+}
+
+function SaveStatus({
+  theme,
+  attempt,
+}: {
+  readonly theme: PluginTheme;
+  readonly attempt: Attempt;
+}) {
+  const role = roles(theme);
+  return (
+    <View accessibilityRole="none" role="status" style={{ gap: space(1) }}>
+      {attempt.destinations.map((target) => {
+        const result = attempt.results.get(target.serverId) ?? null;
+        const failed = result !== null && result.status !== "saved";
+        return (
+          <View
+            key={target.serverId}
+            style={{ flexDirection: "row", justifyContent: "space-between", gap: space(3) }}
+          >
+            <Text numberOfLines={1} style={{ color: role.muted, ...TEXT.xs, flexShrink: 1 }}>
+              {target.label}
+            </Text>
+            <Text
+              style={{
+                color: failed ? role.destructive : role.muted,
+                ...TEXT.xs,
+                textAlign: "right",
+              }}
+            >
+              {writeResultText(result)}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function Footer({
+  theme,
+  destination,
+  hasChanges,
+  failed,
+  pending,
+  canSave,
+  onDiscard,
+  onSave,
+}: {
+  readonly theme: PluginTheme;
+  readonly destination: string;
+  readonly hasChanges: boolean;
+  readonly failed: boolean;
+  readonly pending: boolean;
+  readonly canSave: boolean;
+  readonly onDiscard: () => void;
+  readonly onSave: () => void;
+}) {
+  const saveLabel = pending ? "Saving…" : failed ? "Retry failed saves" : "Save changes";
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: space(2),
+      }}
+    >
+      <Text style={{ color: roles(theme).muted, ...TEXT.xs, flex: 1 }}>
+        {hasChanges ? `Changes apply to ${destination}` : ""}
+      </Text>
+      <View style={{ flexDirection: "row", gap: space(2) }}>
+        {hasChanges ? (
+          <TextButton
+            theme={theme}
+            label={failed ? "Discard pending changes" : "Discard changes"}
+            disabled={pending}
+            onPress={onDiscard}
+          />
+        ) : null}
+        <TextButton
+          theme={theme}
+          label={saveLabel}
+          accessibilityLabel={saveLabel}
+          primary
+          disabled={pending || !canSave}
+          onPress={onSave}
+        />
+      </View>
+    </View>
   );
 }

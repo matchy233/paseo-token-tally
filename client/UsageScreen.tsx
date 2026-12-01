@@ -144,7 +144,7 @@ function PricesButton({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Custom prices"
+      accessibilityLabel="Custom model prices"
       onPress={onPress}
       hitSlop={6}
       style={{ padding: 6, borderRadius: 6 }}
@@ -532,6 +532,7 @@ function ScreenDialog({
         theme={theme}
         hosts={shown}
         localServerId={localServerId}
+        initialSelected={null}
         initialModel={dialog.model}
         onClose={onClose}
       />
