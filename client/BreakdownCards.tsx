@@ -18,7 +18,6 @@ import { TABULAR } from "./scale.js";
 import { ChangeNote, HoverRow, Section, TextLink, textStyles } from "./ui.js";
 
 type AgentTarget = NonNullable<AgentRow["target"]>;
-type CardDimension = "projects" | "agents";
 
 export interface BreakdownCardsProps {
   readonly theme: PluginTheme;
@@ -29,8 +28,6 @@ export interface BreakdownCardsProps {
   readonly trees: readonly CollaborationTree[];
   /** The machines the screen reads; rows name machines only when there is more than one. */
   readonly machines: readonly { readonly serverId: string; readonly label: string }[];
-  readonly isKept: (dimension: CardDimension, value: string) => boolean;
-  readonly onToggle: (dimension: CardDimension, value: string) => void;
   /** Present only when this Paseo app can open an agent. */
   readonly onOpenAgent?: (target: AgentTarget) => void;
   /** Machines that can open an agent now; an agent on any other machine gets no Open link. */
@@ -174,7 +171,7 @@ interface RowFrame {
   readonly barColor: string;
   readonly peak: number;
   readonly selected: boolean;
-  /** Filters by the row unless `press` says otherwise; absent rows do nothing when tapped. */
+  /** Absent rows do nothing when tapped. */
   readonly onPress?: () => void;
   readonly press?: { readonly label: string; readonly expanded: boolean };
 }
@@ -211,7 +208,7 @@ function BreakdownRow({
   return (
     <HoverRow
       theme={theme}
-      accessibilityLabel={row.press?.label ?? `Filter by ${row.title}`}
+      accessibilityLabel={row.press?.label ?? row.title}
       selected={row.selected}
       expanded={row.press?.expanded}
       onPress={row.onPress}
@@ -354,7 +351,7 @@ function useToggleSet(): [ReadonlySet<string>, (key: string) => void] {
 }
 
 function ProjectsCard(props: BreakdownCardsProps) {
-  const { theme, compact, metric, projects, machines, isKept, onToggle } = props;
+  const { theme, compact, metric, projects, machines } = props;
   const showMachines = machines.length > 1;
   const machineLabel = (serverId: string) => labelOf(machines, serverId);
   const [expanded, toggleExpanded] = useToggleSet();
@@ -391,8 +388,7 @@ function ProjectsCard(props: BreakdownCardsProps) {
                   amount: project,
                   barColor: theme.colors.foregroundMuted,
                   peak,
-                  selected: isKept("projects", project.key),
-                  onPress: () => onToggle("projects", project.key),
+                  selected: false,
                 }}
               />
               {split && open ? (
@@ -433,7 +429,7 @@ function OpenLink({
 }
 
 function AgentsCard(props: BreakdownCardsProps) {
-  const { theme, compact, metric, agents, isKept, onToggle } = props;
+  const { theme, compact, metric, agents } = props;
   if (agents.length === 0) return null;
   const colors = providerColors(theme);
   const rows = rankRows(agents, metric);
@@ -458,8 +454,7 @@ function AgentsCard(props: BreakdownCardsProps) {
               amount: agent,
               barColor: colors[agent.provider],
               peak,
-              selected: isKept("agents", agent.key),
-              onPress: () => onToggle("agents", agent.key),
+              selected: false,
             }}
           />
         ))}

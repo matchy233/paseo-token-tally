@@ -124,8 +124,8 @@ export function Section({
 }
 
 /**
- * A table row that shades while the pointer is over it, as T3's `hover:bg-muted/50`. With
- * `onPress` the whole row is a button named `accessibilityLabel`.
+ * A table row that shades while the pointer is over it, as T3's `hover:bg-muted/50`, named
+ * `accessibilityLabel`. With `onPress` the whole row is a button.
  */
 export function HoverRow({
   theme,
@@ -164,6 +164,8 @@ export function HoverRow({
   }
   return (
     <View
+      role="row"
+      aria-label={accessibilityLabel}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       style={shaded}

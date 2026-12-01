@@ -32,10 +32,6 @@ interface OverviewProps {
   readonly notices: readonly string[];
   /** Opens the custom price editor, with `model` filled in when given. */
   readonly onSetPrice?: (model?: string) => void;
-  /** Whether a provider or model is among the values the screen filter keeps. */
-  readonly isKept?: (dimension: RowDimension, value: string) => boolean;
-  /** A tapped provider or model row narrows the screen filter to it, or takes it out again. */
-  readonly onToggle?: (dimension: RowDimension, value: string) => void;
   /** The window before under the same filter; absent until every machine has answered for it. */
   readonly comparison?: Comparison;
   /** Why there is no comparison: a machine keeps too little history. Shown where the change goes. */
@@ -43,7 +39,6 @@ interface OverviewProps {
   readonly onOpenHistory?: () => void;
 }
 
-type RowDimension = "providers" | "models";
 
 const sessionsLabel = (count: number | null) =>
   count === null ? "" : `${formatCount(count)} ${count === 1 ? "session" : "sessions"}`;
@@ -154,29 +149,14 @@ function ProviderRows({
   theme,
   overview,
   metric,
-  isKept,
-  onToggle,
   comparison,
-}: Pick<OverviewProps, "theme" | "overview" | "metric" | "isKept" | "onToggle" | "comparison">) {
+}: Pick<OverviewProps, "theme" | "overview" | "metric" | "comparison">) {
   const text = textStyles(theme);
   const colors = providerColors(theme);
   return (
     <>
       {rankProviders(overview.providers, metric).map((entry) => (
-        <HoverRow
-          key={entry.provider}
-          theme={theme}
-          style={{
-            gap: 4,
-            marginHorizontal: -8,
-            paddingHorizontal: 8,
-            paddingVertical: 4,
-            borderRadius: 6,
-          }}
-          accessibilityLabel={`Filter by ${PROVIDER_LABELS[entry.provider]}`}
-          selected={isKept?.("providers", entry.provider)}
-          onPress={onToggle && (() => onToggle("providers", entry.provider))}
-        >
+        <View key={entry.provider} style={{ gap: 4 }}>
           <View
             style={{
               flexDirection: "row",
@@ -223,7 +203,7 @@ function ProviderRows({
               change={rowChange(comparison, "providers", entry.provider, entry, metric)}
             />
           </View>
-        </HoverRow>
+        </View>
       ))}
     </>
   );
@@ -353,13 +333,8 @@ function ModelTable({
   overview,
   metric,
   onSetPrice,
-  isKept,
-  onToggle,
   comparison,
-}: Pick<
-  OverviewProps,
-  "theme" | "compact" | "overview" | "metric" | "onSetPrice" | "isKept" | "onToggle" | "comparison"
->) {
+}: Pick<OverviewProps, "theme" | "compact" | "overview" | "metric" | "onSetPrice" | "comparison">) {
   const text = textStyles(theme);
   const colors = providerColors(theme);
   const models = sortModels(overview.models, metric);
@@ -401,9 +376,7 @@ function ModelTable({
             <HoverRow
               key={`${model.provider}:${model.model}`}
               theme={theme}
-              accessibilityLabel={`Filter by ${model.model}`}
-              selected={isKept?.("models", model.model)}
-              onPress={onToggle && (() => onToggle("models", model.model))}
+              accessibilityLabel={model.model}
               style={{
                 flexDirection: "row",
                 alignItems: "center",

@@ -36,7 +36,6 @@ import {
   menuChecked,
   type ScreenFilter,
   toggleFromMenu,
-  toggleFromRow,
   valueLabel,
   visibleProviders,
 } from "./screenFilter.js";
@@ -295,9 +294,6 @@ function UsageFigures({
     () => [...usageNotices(usage.summary, visible), ...overrideNotices(shown)],
     [usage, visible, shown],
   );
-  const isKept = (dimension: FilterDimension, value: string) => filter[dimension].includes(value);
-  const onToggle = (dimension: FilterDimension, value: string) =>
-    onFilterChange(toggleFromRow(filter, dimension, value));
   return (
     <View style={{ opacity: data.stale ? 0.5 : 1, gap: 24 }}>
       <UsageOverview
@@ -308,8 +304,6 @@ function UsageFigures({
         resolution={usage.request.input.resolution}
         notices={notices}
         onSetPrice={props.onSetPrice}
-        isKept={isKept}
-        onToggle={onToggle}
         comparison={compared}
         historyNote={
           typeof historyShortfall === "number" ? retentionNote(historyShortfall, span) : undefined
@@ -324,8 +318,6 @@ function UsageFigures({
         agents={figures.agents}
         trees={figures.trees}
         machines={shown}
-        isKept={isKept}
-        onToggle={onToggle}
         onOpenAgent={props.onOpenAgent}
         onlineMachines={onlineMachines}
         comparison={compared}
