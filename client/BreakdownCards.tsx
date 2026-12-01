@@ -12,7 +12,7 @@ import {
 } from "./breakdown.js";
 import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js";
 import { ProviderMark, providerColors } from "./providers.js";
-import { HoverRow, Section, TABULAR, textStyles } from "./ui.js";
+import { HoverRow, Section, TABULAR, TextLink, textStyles } from "./ui.js";
 
 type AgentTarget = NonNullable<AgentRow["target"]>;
 type CardDimension = "projects" | "agents";
@@ -133,31 +133,6 @@ function ShareLine({
         }}
       />
     </View>
-  );
-}
-
-function TextLink({
-  theme,
-  label,
-  accessibilityLabel,
-  onPress,
-}: {
-  readonly theme: PluginTheme;
-  readonly label: string;
-  readonly accessibilityLabel: string;
-  readonly onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      hitSlop={6}
-      onPress={onPress}
-    >
-      <Text style={{ color: theme.colors.accent, fontSize: 12, lineHeight: 16, fontWeight: "500" }}>
-        {label}
-      </Text>
-    </Pressable>
   );
 }
 

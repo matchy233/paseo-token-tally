@@ -25,7 +25,7 @@ import {
 } from "./format.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { formatMetric, formatPeriod, UsageChart } from "./UsageChart.js";
-import { HoverRow, Section, Segmented, TABULAR, textStyles } from "./ui.js";
+import { HoverRow, Section, Segmented, TABULAR, TextLink, textStyles } from "./ui.js";
 
 interface OverviewProps {
   readonly theme: PluginTheme;
@@ -43,31 +43,6 @@ interface OverviewProps {
 }
 
 type RowDimension = "providers" | "models";
-
-function SetPriceLink({
-  theme,
-  label,
-  accessibilityLabel,
-  onPress,
-}: {
-  readonly theme: PluginTheme;
-  readonly label: string;
-  readonly accessibilityLabel: string;
-  readonly onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      hitSlop={6}
-      onPress={onPress}
-    >
-      <Text style={{ color: theme.colors.accent, fontSize: 12, lineHeight: 16, fontWeight: "500" }}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
 
 const sessionsLabel = (count: number | null) =>
   count === null ? "" : `${formatCount(count)} ${count === 1 ? "session" : "sessions"}`;
@@ -119,7 +94,7 @@ function Headline({
         </Text>
       ) : null}
       {metric === "cost" && explained && onSetPrice ? (
-        <SetPriceLink
+        <TextLink
           theme={theme}
           label={unpricedShare > 0 ? "Set prices for unpriced models" : "Custom prices"}
           accessibilityLabel="Open custom prices"
@@ -393,7 +368,7 @@ function ModelTable({
                     {model.model}
                   </Text>
                   {model.unpriced && onSetPrice ? (
-                    <SetPriceLink
+                    <TextLink
                       theme={theme}
                       label="Set price"
                       accessibilityLabel={`Set price for ${model.model}`}
