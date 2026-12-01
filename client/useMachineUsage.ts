@@ -64,7 +64,7 @@ const SUMMARY_QUERY = {
     failures < 2 && hostStateFromError(error).state === "failed",
 };
 
-function useMachineList(host: { id: string; label: string }): readonly PluginHostSummary[] {
+export function useMachineList(host: { id: string; label: string }): readonly PluginHostSummary[] {
   const listed = useHostList();
   return useMemo(
     () =>

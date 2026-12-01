@@ -1,4 +1,5 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { HistorySettingsScreen } from "./client/HistorySettings.js";
 import { UsageScreen } from "./client/UsageScreen.js";
 import { USAGE_SCREEN_ID, UsageSidebarItem } from "./client/UsageSidebarItem.js";
 
@@ -6,6 +7,12 @@ export default function contribute(client: PluginClientContext) {
   const cleanups = [
     client.addScreen({ id: USAGE_SCREEN_ID, title: "Usage", Component: UsageScreen }),
     client.addSidebarFooterItem({ id: "usage", title: "Usage", Component: UsageSidebarItem }),
+    client.addSettingsScreen({
+      id: "history",
+      title: "Usage history",
+      icon: "History",
+      Component: HistorySettingsScreen,
+    }),
     client.addCommandCenterItem({
       id: "open-usage",
       title: "Open usage",

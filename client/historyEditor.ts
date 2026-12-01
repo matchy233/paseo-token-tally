@@ -1,0 +1,67 @@
+import type { HistorySettings } from "../shared/historySettings.js";
+import { type MachineWrite, machineWrite, type SettingsApi } from "./settingsApi.js";
+
+/** What the history row's controls hold while the user edits them. */
+export interface HistoryForm {
+  readonly unlimited: boolean;
+  readonly days: string;
+}
+
+export function historyForm(settings: HistorySettings): HistoryForm {
+  return settings.retentionDays === null
+    ? { unlimited: true, days: "" }
+    : { unlimited: false, days: String(settings.retentionDays) };
+}
+
+export type ParsedHistory =
+  | { readonly ok: true; readonly values: HistorySettings }
+  | { readonly ok: false; readonly error: string };
+
+export function parseHistoryForm(form: HistoryForm): ParsedHistory {
+  if (form.unlimited) return { ok: true, values: { retentionDays: null } };
+  const days = form.days.trim();
+  if (!/^\d+$/.test(days) || Number(days) < 1) {
+    return { ok: false, error: "Enter a whole number of days, 1 or more." };
+  }
+  return { ok: true, values: { retentionDays: Number(days) } };
+}
+
+export function retentionText(retentionDays: number | null): string {
+  if (retentionDays === null) return "Unlimited";
+  return retentionDays === 1 ? "1 day" : `${retentionDays} days`;
+}
+
+export interface HistoryTarget {
+  readonly serverId: string;
+  readonly label: string;
+  /** Why the machine cannot be read or written now; null when it can. */
+  readonly unavailable: string | null;
+}
+
+/** Each machine, with the host status when it is not online. */
+export function historyTargets(
+  machines: readonly { serverId: string; label: string; status: string }[],
+): HistoryTarget[] {
+  return machines.map(({ serverId, label, status }) => ({
+    serverId,
+    label,
+    unavailable: status === "online" ? null : status,
+  }));
+}
+
+/** Writes against the revision read just before, so a concurrent save shows as a conflict. */
+export async function saveHistory(
+  api: SettingsApi<HistorySettings>,
+  values: HistorySettings,
+): Promise<MachineWrite> {
+  const current = await api.read();
+  if (current.status === "error") return { status: "failed", error: current.error };
+  if (current.status === "invalid") {
+    return { status: "failed", error: `its stored setting is invalid: ${current.error}` };
+  }
+  return machineWrite(await api.write(current.revision, values));
+}
+
+export function historySettingsKey(serverId: string) {
+  return ["history-settings", serverId] as const;
+}
