@@ -9,13 +9,13 @@ import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { listResetCredits } from "../shared/resetCredits.js";
 import type { UsageProvider } from "../shared/usage.js";
 import {
-  ALL_PROVIDERS,
   PROVIDER_LABELS,
   PROVIDER_ORDER,
   providerFilterLabel,
   summarizeUsage,
   usageNotices,
 } from "./aggregate.js";
+import { FilterBar } from "./FilterBar.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
 import type { HostUsage } from "./hosts.js";
@@ -24,12 +24,28 @@ import { machineNotice } from "./machines.js";
 import { overrideNotices } from "./priceEditor.js";
 import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
+import {
+  clearDimension,
+  type FilterDimension,
+  filterBuckets,
+  hiddenMachines,
+  machinesFromHidden,
+  menuChecked,
+  narrowsSessions,
+  optionLabel,
+  type ScreenFilter,
+  toggleFromMenu,
+  toggleFromRow,
+  visibleProviders,
+} from "./screenFilter.js";
 import { FilterMenu, Segmented, textStyles } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
+import { useUsagePreferences } from "./useUsagePreferences.js";
 import { localTimeZone, RANGE_OPTIONS, type UsageRange } from "./window.js";
 
 type UsageTab = "cost" | "tokens" | "limits";
+type FilterChange = (next: ScreenFilter) => void;
 
 const TAB_OPTIONS = [
   { value: "cost", label: "Cost" },
@@ -39,34 +55,28 @@ const TAB_OPTIONS = [
 
 function ProviderFilter({
   theme,
-  visible,
+  filter,
   onChange,
 }: {
   readonly theme: PluginTheme;
-  readonly visible: ReadonlySet<UsageProvider>;
-  readonly onChange: (next: ReadonlySet<UsageProvider>) => void;
+  readonly filter: ScreenFilter;
+  readonly onChange: FilterChange;
 }) {
-  const toggle = (provider: UsageProvider) => {
-    const next = new Set(visible);
-    if (next.has(provider)) next.delete(provider);
-    else next.add(provider);
-    if (next.size > 0) onChange(next);
-  };
   return (
     <FilterMenu
       theme={theme}
-      label={providerFilterLabel(visible)}
+      label={providerFilterLabel(visibleProviders(filter))}
       accessibilityLabel="Filter providers"
       all={{
         label: "All providers",
-        checked: visible.size === PROVIDER_ORDER.length,
-        onPress: () => onChange(ALL_PROVIDERS),
+        checked: filter.providers.length === 0,
+        onPress: () => onChange(clearDimension(filter, "providers")),
       }}
       options={PROVIDER_ORDER.map((provider) => ({
         key: provider,
         label: PROVIDER_LABELS[provider],
-        checked: visible.has(provider),
-        onPress: () => toggle(provider),
+        checked: menuChecked(filter, "providers", provider),
+        onPress: () => onChange(toggleFromMenu(filter, "providers", provider, PROVIDER_ORDER)),
         leading: <ProviderMark provider={provider} size={14} theme={theme} />,
       }))}
     />
@@ -182,10 +192,10 @@ function useUsageData(
   tab: UsageTab,
   range: UsageRange,
   timeZone: string,
-  hidden: ReadonlySet<string>,
+  keptMachines: readonly string[],
 ) {
   const onLimits = tab === "limits";
-  const usage = useMachineUsage(host, range, timeZone, !onLimits, hidden);
+  const usage = useMachineUsage(host, range, timeZone, !onLimits, keptMachines);
   const limits = useLimitsData(onLimits);
   return {
     usage: usage.usage,
@@ -207,6 +217,8 @@ function ScreenBody({
   compact,
   tab,
   visible,
+  filter,
+  onFilterChange,
   data,
   caption,
   shown,
@@ -221,6 +233,8 @@ function ScreenBody({
       compact={compact}
       tab={tab}
       visible={visible}
+      filter={filter}
+      onFilterChange={onFilterChange}
       data={data}
       shown={shown}
       onSetPrice={onSetPrice}
@@ -246,18 +260,23 @@ interface ContentProps {
   readonly compact: boolean;
   readonly tab: UsageTab;
   readonly visible: ReadonlySet<UsageProvider>;
+  readonly filter: ScreenFilter;
+  readonly onFilterChange: FilterChange;
   readonly data: UsageData;
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
   readonly onSetPrice: (model?: string) => void;
 }
 
-function ScreenContent({ theme, compact, tab, visible, data, shown, onSetPrice }: ContentProps) {
-  const overview = useMemo(
-    () =>
-      data.usage ? summarizeUsage(data.usage.summary, data.usage.request.periods, visible) : null,
-    [data.usage, visible],
-  );
+function ScreenContent(props: ContentProps) {
+  const { theme, compact, tab, visible, filter, onFilterChange, data, shown, onSetPrice } = props;
+  const overview = useMemo(() => {
+    if (!data.usage) return null;
+    const { summary, request } = data.usage;
+    const buckets = filterBuckets(summary.buckets, filter);
+    const counted = !narrowsSessions(filter);
+    return summarizeUsage({ ...summary, buckets }, request.periods, visible, counted);
+  }, [data.usage, visible, filter]);
   const notices = useMemo(
     () =>
       data.usage ? [...usageNotices(data.usage.summary, visible), ...overrideNotices(shown)] : [],
@@ -303,6 +322,8 @@ function ScreenContent({ theme, compact, tab, visible, data, shown, onSetPrice }
         resolution={data.usage.request.input.resolution}
         notices={notices}
         onSetPrice={onSetPrice}
+        isKept={(dimension, value) => filter[dimension].includes(value)}
+        onToggle={(dimension, value) => onFilterChange(toggleFromRow(filter, dimension, value))}
       />
     </View>
   );
@@ -311,18 +332,21 @@ function ScreenContent({ theme, compact, tab, visible, data, shown, onSetPrice }
 function ScreenHeader({
   theme,
   compact,
-  visible,
-  onVisibleChange,
+  filter,
+  onFilterChange,
   machineFilter,
   controls,
+  filters,
   trailing,
 }: {
   readonly theme: PluginTheme;
   readonly compact: boolean;
-  readonly visible: ReadonlySet<UsageProvider>;
-  readonly onVisibleChange: (next: ReadonlySet<UsageProvider>) => void;
+  readonly filter: ScreenFilter;
+  readonly onFilterChange: FilterChange;
   readonly machineFilter: ReactNode;
   readonly controls: ReactNode;
+  /** A second row under the breadcrumb: the narrower filters and their chips. */
+  readonly filters: ReactNode;
   /** Sits at the right end of the breadcrumb row. */
   readonly trailing?: ReactNode;
 }) {
@@ -330,56 +354,63 @@ function ScreenHeader({
     <View
       style={{
         zIndex: 10,
-        minHeight: 48,
         paddingLeft: compact ? 16 : 20,
         paddingRight: compact ? 8 : 12,
         paddingVertical: 8,
         gap: 8,
-        flexDirection: compact ? "column" : "row",
-        alignItems: compact ? "stretch" : "center",
-        justifyContent: "space-between",
         borderBottomWidth: 1,
         borderBottomColor: theme.colors.border,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, zIndex: 20 }}>
-        <Text
-          accessibilityRole="header"
-          style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}
-        >
-          Usage
-        </Text>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>/</Text>
-        <ProviderFilter theme={theme} visible={visible} onChange={onVisibleChange} />
-        {machineFilter ? (
-          <>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>/</Text>
-            {machineFilter}
-          </>
-        ) : null}
-        {trailing ? <View style={{ marginLeft: "auto" }}>{trailing}</View> : null}
+      <View
+        style={{
+          zIndex: 30,
+          minHeight: 32,
+          gap: 8,
+          flexDirection: compact ? "column" : "row",
+          alignItems: compact ? "stretch" : "center",
+          justifyContent: "space-between",
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, zIndex: 20 }}>
+          <Text
+            accessibilityRole="header"
+            style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}
+          >
+            Usage
+          </Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>/</Text>
+          <ProviderFilter theme={theme} filter={filter} onChange={onFilterChange} />
+          {machineFilter ? (
+            <>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>/</Text>
+              {machineFilter}
+            </>
+          ) : null}
+          {trailing ? <View style={{ marginLeft: "auto" }}>{trailing}</View> : null}
+        </View>
+        {controls}
       </View>
-      {controls}
+      {filters ? <View style={{ zIndex: 20 }}>{filters}</View> : null}
     </View>
   );
 }
 
-const ALL_MACHINES: ReadonlySet<string> = new Set();
-
 export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const compact = layout.compact;
-  const [tab, setTab] = useState<UsageTab>("cost");
-  const [range, setRange] = useState<UsageRange>("24h");
-  const [visible, setVisible] = useState<ReadonlySet<UsageProvider>>(ALL_PROVIDERS);
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(ALL_MACHINES);
+  const { preferences, update } = useUsagePreferences();
+  const { metric: tab, range, filter } = preferences;
+  const setTab = (metric: UsageTab) => update({ metric });
+  const setRange = (next: UsageRange) => update({ range: next });
+  const setFilter = (next: ScreenFilter) => update({ filter: next });
+  const visible = useMemo(() => visibleProviders(filter), [filter]);
   const [editor, setEditor] = useState<{ model?: string } | null>(null);
   const timeZone = useMemo(localTimeZone, []);
-  const data = useUsageData(host, tab, range, timeZone, hidden);
+  const data = useUsageData(host, tab, range, timeZone, filter.machines);
   const { hosts, merged } = data.machines;
-  const shown = useMemo(
-    () => hosts.filter((entry) => !hidden.has(entry.serverId)),
-    [hosts, hidden],
-  );
+  const serverIds = hosts.map((entry) => entry.serverId);
+  const hidden = hiddenMachines(filter.machines, serverIds);
+  const shown = hosts.filter((entry) => !hidden.has(entry.serverId));
   const onLimits = tab === "limits";
   const filterable = hosts.filter((entry) => entry.state !== "not-installed").length > 1;
   const machineFilter =
@@ -389,7 +420,7 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
         hosts={hosts}
         hidden={hidden}
         timeZone={timeZone}
-        onChange={setHidden}
+        onChange={(next) => setFilter({ ...filter, machines: machinesFromHidden(next, serverIds) })}
       />
     ) : null;
   const caption = onLimits
@@ -415,6 +446,24 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
       options={TAB_OPTIONS}
       value={tab}
       onChange={setTab}
+    />
+  );
+  const summary = data.usage?.summary;
+  const labelOf = (dimension: FilterDimension, value: string) => {
+    if (dimension === "providers") return PROVIDER_LABELS[value as UsageProvider] ?? value;
+    if (dimension === "machines") {
+      return hosts.find((entry) => entry.serverId === value)?.label ?? value;
+    }
+    if (dimension === "models" || !summary) return value;
+    return optionLabel(summary, dimension, value);
+  };
+  const filters = onLimits ? null : (
+    <FilterBar
+      theme={theme}
+      summary={summary}
+      filter={filter}
+      labelOf={labelOf}
+      onChange={setFilter}
     />
   );
   const refreshButton = data.limitsUnavailable ? null : (
@@ -452,10 +501,11 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
       <ScreenHeader
         theme={theme}
         compact={compact}
-        visible={visible}
-        onVisibleChange={setVisible}
+        filter={filter}
+        onFilterChange={setFilter}
         machineFilter={machineFilter}
         controls={controls}
+        filters={filters}
         trailing={compact ? refresh : null}
       />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ alignItems: "center" }}>
@@ -473,6 +523,8 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
             compact={compact}
             tab={tab}
             visible={visible}
+            filter={filter}
+            onFilterChange={setFilter}
             data={data}
             caption={caption}
             shown={shown}

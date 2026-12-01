@@ -9,6 +9,7 @@ import {
 } from "./aggregate.js";
 import { getPluginRpc } from "./forkSdk.js";
 import { combineMachines, hostStateFromError, type MachineView } from "./machines.js";
+import { hiddenMachines } from "./screenFilter.js";
 import { usageWindow, type UsageRange, type UsageWindow } from "./window.js";
 
 /** Reopening Usage shows the last answer at once and refreshes behind it, as T3 does. */
@@ -122,13 +123,13 @@ function refreshMachines(
 function combineResults(
   machines: readonly PluginHostSummary[],
   localServerId: string,
-  hidden: ReadonlySet<string>,
+  kept: readonly string[],
   results: readonly UseQueryResult<HostAnswer>[],
 ): MachineUsage {
   const view = combineMachines(
     machines.map((machine, index) => machineQuery(machine, results[index]!)),
     localServerId,
-    hidden,
+    hiddenMachines(kept, machines.map((machine) => machine.serverId)),
   );
   return {
     ...view,
@@ -142,13 +143,14 @@ export function useMachineUsage(
   range: UsageRange,
   timeZone: string,
   enabled: boolean,
-  hidden: ReadonlySet<string>,
+  /** The machines the screen filter keeps; empty keeps every machine. */
+  kept: readonly string[],
 ): MachineUsage {
   const summarizeHere = useRpc(getUsageSummary);
   const machines = useMachineList(host);
   const combine = useCallback(
-    (results: UseQueryResult<HostAnswer>[]) => combineResults(machines, host.id, hidden, results),
-    [machines, host.id, hidden],
+    (results: UseQueryResult<HostAnswer>[]) => combineResults(machines, host.id, kept, results),
+    [machines, host.id, kept],
   );
   return useQueries({
     queries: machines.map((machine) => ({

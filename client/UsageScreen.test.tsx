@@ -22,7 +22,12 @@ vi.mock("@getpaseo/plugin/client", () => ({
     { serverId: "other", label: "Other host", status: "online" },
   ],
   usePaseo,
-  useSettings: () => ({ status: "ready", values: { cardOrder: [] }, revision: "missing" }),
+  useSettings: () => ({
+    status: "ready",
+    values: { cardOrder: [] },
+    revision: "missing",
+    save: async () => true,
+  }),
   useRpc: ({ name }: { name: string }) => {
     if (name === getUsageSummary.name) return summarizeHere;
     if (name === listResetCredits.name) return listCredits;
