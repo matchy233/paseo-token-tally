@@ -127,22 +127,47 @@ export function Section({
   );
 }
 
-/** A table row that shades while the pointer is over it, as T3's `hover:bg-muted/50`. */
+/**
+ * A table row that shades while the pointer is over it, as T3's `hover:bg-muted/50`. With
+ * `onPress` the whole row is a button named `accessibilityLabel`.
+ */
 export function HoverRow({
   theme,
   style,
   children,
+  onPress,
+  accessibilityLabel,
+  selected,
 }: {
   readonly theme: PluginTheme;
   readonly style: StyleProp<ViewStyle>;
   readonly children: ReactNode;
+  readonly onPress?: () => void;
+  readonly accessibilityLabel?: string;
+  readonly selected?: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
+  const shaded = [style, hovered ? { backgroundColor: theme.colors.surface1 } : null];
+  if (onPress) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={{ selected }}
+        onPress={onPress}
+        onHoverIn={() => setHovered(true)}
+        onHoverOut={() => setHovered(false)}
+        style={shaded}
+      >
+        {children}
+      </Pressable>
+    );
+  }
   return (
     <View
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
-      style={[style, hovered ? { backgroundColor: theme.colors.surface1 } : null]}
+      style={shaded}
     >
       {children}
     </View>
