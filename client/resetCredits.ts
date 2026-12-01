@@ -79,14 +79,17 @@ export function outcomeText(outcome: ResetCreditOutcome): string {
   return OUTCOME_TEXT[outcome];
 }
 
+function failureReason(failure: unknown): unknown {
+  if (typeof failure === "string") return failure;
+  if (typeof failure === "object" && failure !== null && "message" in failure) {
+    return failure.message;
+  }
+  return undefined;
+}
+
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */
 export function resetCreditFailureText(failure: unknown): string {
-  const reason =
-    typeof failure === "string"
-      ? failure
-      : typeof failure === "object" && failure !== null && "message" in failure
-        ? failure.message
-        : undefined;
+  const reason = failureReason(failure);
   return typeof reason === "string" && reason.trim() !== ""
     ? reason
     : "Could not use the reset credit.";
