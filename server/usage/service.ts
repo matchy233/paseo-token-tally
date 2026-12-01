@@ -14,6 +14,7 @@ import {
 import { UsageAggregator } from "./aggregate.js";
 import { attribute, countSessions, type AttributionSession } from "./attribution.js";
 import { createAntigravityReader } from "./antigravity.js";
+import { ANTIGRAVITY_CACHE_FILE_NAME, ANTIGRAVITY_CODEC } from "./antigravityCache.js";
 import { CacheFile, sameEntries, type CacheCodec } from "./cacheFile.js";
 import { claudeUsageFormat } from "./claude.js";
 import { codexUsageFormat } from "./codex.js";
@@ -240,7 +241,10 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     now: options.now,
   });
   const cacheFile = new CacheFile(NodePath.join(options.dataDir, SCAN_CACHE_FILE_NAME), SCAN_CODEC);
-  const antigravityReader = createAntigravityReader();
+  const antigravityFile = new CacheFile(
+    NodePath.join(options.dataDir, ANTIGRAVITY_CACHE_FILE_NAME),
+    ANTIGRAVITY_CODEC,
+  );
   const scanCursor = createCursorScanner(options.fetchApi ?? fetch, options.now);
   const holdMs = options.holdMs ?? HOLD_MS;
   const holdDirectory = holdFor<AgentDirectoryClient | undefined, Promise<Map<string, AgentInfo>>>(
@@ -273,8 +277,9 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const ratesReady = rates.ensure();
     const windowStartMs = sinceMs - MTIME_SLACK_MS;
     const refresh = input.refresh === true;
-    const read = refresh ? createAntigravityReader() : antigravityReader;
-    const state = await cacheFile.load();
+    const [state, databases] = await Promise.all([cacheFile.load(), antigravityFile.load()]);
+    if (refresh) databases.clear();
+    const read = createAntigravityReader(databases);
     const { files: cache, projects: projectMemory } = state;
     // Antigravity has its own cache. Wait for both scans to settle before releasing the queue.
     const [transcripts, antigravity] = await Promise.allSettled([
@@ -349,6 +354,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     };
     const retainSince = await retainSinceMs(options.now(), options.readHistorySettings);
     cacheFile.saveLater(state, (saved) => retainScanState(saved, retainSince));
+    antigravityFile.saveLater(databases);
     return summary;
   }
 
@@ -373,6 +379,8 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       result.then(done, done);
       return result;
     },
-    flush: () => cacheFile.flush(),
+    flush: async () => {
+      await Promise.all([cacheFile.flush(), antigravityFile.flush()]);
+    },
   };
 }
