@@ -62,6 +62,107 @@ export function usageNotices(summary: UsageSummary, visible: ReadonlySet<UsagePr
   return notices;
 }
 
+export interface MergedUsageProject {
+  name: string;
+  root: string | null;
+  remote: string | null;
+  roots: Record<string, string | null>;
+}
+
+export interface MergedUsageSummary extends Omit<UsageSummary, "projects" | "agents"> {
+  projects: Record<string, MergedUsageProject>;
+  agents: NonNullable<UsageSummary["agents"]>;
+}
+
+export interface MachineSummaryContribution {
+  readonly serverId: string;
+  readonly summary: UsageSummary;
+}
+
+function qualifiedAgentId(serverId: string, agentId: string | null | undefined): string | null {
+  return agentId == null ? null : `${serverId}:${agentId}`;
+}
+
+function sumFields<T extends object>(left: T, right: T): T {
+  const values = left as Record<string, number>;
+  const other = right as Record<string, number>;
+  return Object.fromEntries(
+    Object.keys(values).map((key) => [key, values[key]! + (other[key] ?? 0)]),
+  ) as T;
+}
+
+function mergeAttributedBuckets(
+  contributions: readonly MachineSummaryContribution[],
+): UsageBucket[] {
+  const buckets = new Map<string, UsageBucket>();
+  for (const { serverId, summary } of contributions) {
+    for (const entry of summary.buckets) {
+      const project = entry.project ?? null;
+      const agent = qualifiedAgentId(serverId, entry.agent);
+      const key = JSON.stringify([entry.bucket, entry.provider, entry.model, project, agent]);
+      const prior = buckets.get(key);
+      if (prior === undefined) {
+        buckets.set(key, { ...entry, project, agent });
+        continue;
+      }
+      buckets.set(key, {
+        ...prior,
+        totals: sumFields(prior.totals, entry.totals),
+        categoryCostUsd: sumFields(prior.categoryCostUsd, entry.categoryCostUsd),
+        costUsd: prior.costUsd + entry.costUsd,
+        cacheSavingsUsd: prior.cacheSavingsUsd + entry.cacheSavingsUsd,
+        records: prior.records + entry.records,
+        unpricedRecords: prior.unpricedRecords + entry.unpricedRecords,
+        unpricedTokens: (prior.unpricedTokens ?? 0) + (entry.unpricedTokens ?? 0),
+      });
+    }
+  }
+  return [...buckets.values()];
+}
+
+function mergeProjects(contributions: readonly MachineSummaryContribution[]) {
+  const projects = new Map<string, MergedUsageProject>();
+  for (const { serverId, summary } of contributions) {
+    for (const [key, project] of Object.entries(summary.projects ?? {})) {
+      const held = projects.get(key);
+      if (held === undefined) {
+        projects.set(key, { ...project, roots: { [serverId]: project.root } });
+      } else {
+        held.roots[serverId] = project.root;
+        held.root ??= project.root;
+        held.remote ??= project.remote;
+      }
+    }
+  }
+  return Object.fromEntries(projects);
+}
+
+function mergeAgents(contributions: readonly MachineSummaryContribution[]) {
+  const agents = new Map<string, NonNullable<UsageSummary["agents"]>[string]>();
+  for (const { serverId, summary } of contributions) {
+    for (const [id, agent] of Object.entries(summary.agents ?? {})) {
+      agents.set(`${serverId}:${id}`, {
+        ...agent,
+        parentId: qualifiedAgentId(serverId, agent.parentId),
+      });
+    }
+  }
+  return Object.fromEntries(agents);
+}
+
+/** Rebuilds attribution after the host merger has selected sources, pricing and duplicate stores. */
+export function mergeMachineSummaries(
+  base: UsageSummary,
+  contributions: readonly MachineSummaryContribution[],
+): MergedUsageSummary {
+  return {
+    ...base,
+    buckets: mergeAttributedBuckets(contributions),
+    projects: mergeProjects(contributions),
+    agents: mergeAgents(contributions),
+  };
+}
+
 export interface Amount {
   readonly costUsd: number;
   readonly totalTokens: number;

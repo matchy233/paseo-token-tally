@@ -2,6 +2,11 @@ import { type PluginHostSummary, useHosts, useRpc } from "@getpaseo/plugin/clien
 import { keepPreviousData, type UseQueryResult, useQueries } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { getUsageSummary, type UsageSummary } from "../shared/usage.js";
+import {
+  mergeMachineSummaries,
+  type MachineSummaryContribution,
+  type MergedUsageSummary,
+} from "./aggregate.js";
 import { getPluginRpc } from "./forkSdk.js";
 import { combineMachines, hostStateFromError, type MachineView } from "./machines.js";
 import { usageWindow, type UsageRange, type UsageWindow } from "./window.js";
@@ -19,7 +24,12 @@ interface HostAnswer {
   readonly summary: UsageSummary;
 }
 
-export interface MachineUsage extends MachineView<HostAnswer> {
+interface MergedHostAnswer extends HostAnswer {
+  readonly summary: MergedUsageSummary;
+}
+
+export interface MachineUsage extends Omit<MachineView<HostAnswer>, "usage"> {
+  readonly usage: MergedHostAnswer | undefined;
   readonly refresh: () => void;
 }
 
@@ -37,6 +47,32 @@ function useMachineList(host: { id: string; label: string }): readonly PluginHos
         : [{ serverId: host.id, label: host.label, status: "online" as const }, ...listed],
     [listed, host.id, host.label],
   );
+}
+
+function countedSummaries(
+  machines: readonly PluginHostSummary[],
+  results: readonly UseQueryResult<HostAnswer>[],
+  view: MachineView<HostAnswer>,
+): MachineSummaryContribution[] {
+  const contributions: MachineSummaryContribution[] = [];
+  for (const serverId of view.merged.counted) {
+    const index = machines.findIndex((machine) => machine.serverId === serverId);
+    const answer = results[index]?.data;
+    if (answer === undefined) continue;
+    const skipped = new Set(
+      view.merged.skipped
+        .filter((entry) => entry.serverId === serverId)
+        .map((entry) => entry.provider),
+    );
+    contributions.push({
+      serverId,
+      summary: {
+        ...answer.summary,
+        buckets: answer.summary.buckets.filter((entry) => !skipped.has(entry.provider)),
+      },
+    });
+  }
+  return contributions;
 }
 
 function combineResults(
@@ -58,8 +94,19 @@ function combineResults(
     localServerId,
     hidden,
   );
+  const usage =
+    view.usage && view.merged.summary
+      ? {
+          ...view.usage,
+          summary: mergeMachineSummaries(
+            view.merged.summary,
+            countedSummaries(machines, results, view),
+          ),
+        }
+      : undefined;
   return {
     ...view,
+    usage,
     refresh: () => {
       machines.forEach((machine, index) => {
         if (view.live.includes(machine.serverId)) {
