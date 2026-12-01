@@ -47,6 +47,36 @@ type RowDimension = "providers" | "models";
 const sessionsLabel = (count: number | null) =>
   count === null ? "" : `${formatCount(count)} ${count === 1 ? "session" : "sessions"}`;
 
+/** The change from the window before, or why there is none to show. */
+function HeadlineChange({
+  theme,
+  overview,
+  metric,
+  comparison,
+  historyNote,
+  onOpenHistory,
+}: Pick<
+  OverviewProps,
+  "theme" | "overview" | "metric" | "comparison" | "historyNote" | "onOpenHistory"
+>) {
+  if (historyNote && onOpenHistory) {
+    return (
+      <Pressable accessibilityRole="link" hitSlop={6} onPress={onOpenHistory}>
+        <Text style={[textStyles(theme).label, { textDecorationLine: "underline" }]}>
+          {historyNote}
+        </Text>
+      </Pressable>
+    );
+  }
+  return (
+    <ChangeNote
+      theme={theme}
+      long
+      change={overviewChange(comparison, overview, (figures) => metricValue(figures, metric))}
+    />
+  );
+}
+
 function Headline({
   theme,
   overview,
@@ -75,17 +105,14 @@ function Headline({
       >
         {metric === "cost" ? formatUsd(overview.costUsd) : formatTokens(overview.totalTokens)}
       </Text>
-      {historyNote && onOpenHistory ? (
-        <Pressable accessibilityRole="link" hitSlop={6} onPress={onOpenHistory}>
-          <Text style={[text.label, { textDecorationLine: "underline" }]}>{historyNote}</Text>
-        </Pressable>
-      ) : (
-        <ChangeNote
-          theme={theme}
-          long
-          change={overviewChange(comparison, overview, (figures) => metricValue(figures, metric))}
-        />
-      )}
+      <HeadlineChange
+        theme={theme}
+        overview={overview}
+        metric={metric}
+        comparison={comparison}
+        historyNote={historyNote}
+        onOpenHistory={onOpenHistory}
+      />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Text style={text.label}>
           {[sessionsLabel(overview.sessions), metric === "cost" ? "API estimate" : ""]

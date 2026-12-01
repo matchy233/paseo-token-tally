@@ -19,7 +19,12 @@ import {
   retentionText,
   saveHistory,
 } from "./historyEditor.js";
-import { type MachineWrite, type SettingsApi, writeResultText } from "./settingsApi.js";
+import {
+  type MachineWrite,
+  type SettingsApi,
+  type SettingsReadResult,
+  writeResultText,
+} from "./settingsApi.js";
 import { ResetInvalid, TextButton } from "./SettingsControls.js";
 import { Section, Segmented, textStyles } from "./ui.js";
 import { useMachineList, usageSummaryKey } from "./useMachineUsage.js";
@@ -96,45 +101,28 @@ function DaysForm({
   );
 }
 
-function MachineHistory({
-  theme,
-  target,
-  api,
-  onSaved,
-}: {
+interface MachineProps {
   readonly theme: PluginTheme;
   readonly target: HistoryTarget;
   readonly api: SettingsApi<HistorySettings>;
   readonly onSaved: (serverId: string) => void;
-}) {
+}
+
+function ReadyHistory({
+  theme,
+  target,
+  api,
+  onSaved,
+  stored,
+}: MachineProps & { readonly stored: HistorySettings }) {
   const text = textStyles(theme);
-  const danger = [text.label, { color: theme.colors.statusDanger }];
-  const read = useQuery({
-    queryKey: historySettingsKey(target.serverId),
-    queryFn: () => api.read(),
-    enabled: target.unavailable === null,
-    staleTime: 0,
-  });
   // Until the user edits, the form follows the stored value.
   const [typed, setTyped] = useState<HistoryForm | null>(null);
   const [error, setError] = useState<string | null>(null);
   // undefined: nothing saved yet; null: a save is running.
   const [result, setResult] = useState<MachineWrite | null | undefined>(undefined);
-  const pending = result === null;
-
-  if (target.unavailable !== null) {
-    return <Text style={text.muted}>{`${target.label} · ${target.unavailable}`}</Text>;
-  }
-  const answer = read.data;
-  if (answer === undefined) {
-    return (
-      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-        <Text style={text.body}>{target.label}</Text>
-        <ActivityIndicator size="small" />
-      </View>
-    );
-  }
-  const save = async (form: HistoryForm) => {
+  const form = typed ?? historyForm(stored);
+  const save = async () => {
     const parsed = parseHistoryForm(form);
     if (!parsed.ok) {
       setError(parsed.error);
@@ -149,14 +137,47 @@ function MachineHistory({
   return (
     <View style={{ gap: 6 }}>
       <Text style={text.body}>
-        {answer.status === "ready"
-          ? `${target.label} · keeps ${retentionText(answer.values.retentionDays).toLowerCase()}`
-          : target.label}
+        {`${target.label} · keeps ${retentionText(stored.retentionDays).toLowerCase()}`}
       </Text>
+      <DaysForm
+        theme={theme}
+        target={target}
+        form={form}
+        error={error}
+        disabled={result === null}
+        onChange={(next) => {
+          setTyped(next);
+          setError(null);
+          setResult(undefined);
+        }}
+        onSave={() => void save()}
+      />
+      {result !== undefined ? (
+        <Text accessibilityLiveRegion="polite" style={text.label}>
+          {writeResultText(result)}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function UnreadHistory({
+  theme,
+  target,
+  api,
+  onSaved,
+  answer,
+}: MachineProps & {
+  readonly answer: Exclude<SettingsReadResult<HistorySettings>, { status: "ready" }>;
+}) {
+  const text = textStyles(theme);
+  const danger = [text.label, { color: theme.colors.statusDanger }];
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={text.body}>{target.label}</Text>
       {answer.status === "error" ? (
         <Text style={danger}>{`Could not read the setting · ${answer.error}`}</Text>
-      ) : null}
-      {answer.status === "invalid" ? (
+      ) : (
         <>
           <Text style={danger}>{`Stored setting is invalid · ${answer.error}`}</Text>
           <ResetInvalid
@@ -165,32 +186,40 @@ function MachineHistory({
             label={`Reset history on ${target.label}`}
             warning={`This puts ${target.label} back to the default of ${DEFAULT_RETENTION_DAYS} days.`}
             api={api}
-            disabled={pending}
+            disabled={false}
             onReset={onSaved}
           />
         </>
-      ) : null}
-      {answer.status === "ready" ? (
-        <DaysForm
-          theme={theme}
-          target={target}
-          form={typed ?? historyForm(answer.values)}
-          error={error}
-          disabled={pending}
-          onChange={(next) => {
-            setTyped(next);
-            setError(null);
-            setResult(undefined);
-          }}
-          onSave={() => void save(typed ?? historyForm(answer.values))}
-        />
-      ) : null}
-      {result !== undefined ? (
-        <Text accessibilityLiveRegion="polite" style={text.label}>
-          {writeResultText(result)}
-        </Text>
-      ) : null}
+      )}
     </View>
+  );
+}
+
+function MachineHistory(props: MachineProps) {
+  const { theme, target, api } = props;
+  const text = textStyles(theme);
+  const read = useQuery({
+    queryKey: historySettingsKey(target.serverId),
+    queryFn: () => api.read(),
+    enabled: target.unavailable === null,
+    staleTime: 0,
+  });
+  if (target.unavailable !== null) {
+    return <Text style={text.muted}>{`${target.label} · ${target.unavailable}`}</Text>;
+  }
+  const answer = read.data;
+  if (answer === undefined) {
+    return (
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <Text style={text.body}>{target.label}</Text>
+        <ActivityIndicator size="small" />
+      </View>
+    );
+  }
+  return answer.status === "ready" ? (
+    <ReadyHistory {...props} stored={answer.values} />
+  ) : (
+    <UnreadHistory {...props} answer={answer} />
   );
 }
 

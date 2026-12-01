@@ -37,6 +37,22 @@ function digit(press: KeyPress): string {
   return press.code.startsWith("Digit") ? press.code.slice("Digit".length) : press.key;
 }
 
+function tabShortcut(press: KeyPress): UsageShortcut | null {
+  const tab = TAB_KEYS[press.key.toLowerCase()];
+  return tab ? { kind: "tab", tab } : null;
+}
+
+function rangeShortcut(press: KeyPress, mac: boolean): UsageShortcut | null {
+  const { metaKey, ctrlKey } = press;
+  const mod = mac ? metaKey && !ctrlKey : ctrlKey && !metaKey;
+  if (!mod || !press.shiftKey || press.altKey) return null;
+  const range = RANGE_DIGITS[digit(press)];
+  return range ? { kind: "range", range } : null;
+}
+
+const plain = (press: KeyPress) =>
+  !press.metaKey && !press.ctrlKey && !press.shiftKey && !press.altKey;
+
 /** C, T and L pick a tab; Mod+Shift+1 to 4 pick a window, except on Limits. */
 export function usageShortcut(
   press: KeyPress,
@@ -45,13 +61,6 @@ export function usageShortcut(
   if (where.focus !== "screen" || press.repeat || press.isComposing || press.defaultPrevented) {
     return null;
   }
-  const { metaKey, ctrlKey, shiftKey, altKey } = press;
-  if (!metaKey && !ctrlKey && !shiftKey && !altKey) {
-    const tab = TAB_KEYS[press.key.toLowerCase()];
-    return tab ? { kind: "tab", tab } : null;
-  }
-  const mod = where.mac ? metaKey && !ctrlKey : ctrlKey && !metaKey;
-  if (!mod || !shiftKey || altKey || where.onLimits) return null;
-  const range = RANGE_DIGITS[digit(press)];
-  return range ? { kind: "range", range } : null;
+  if (plain(press)) return tabShortcut(press);
+  return where.onLimits ? null : rangeShortcut(press, where.mac);
 }

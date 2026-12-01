@@ -491,6 +491,52 @@ function ScreenControls({
   );
 }
 
+type ScreenDialogKind =
+  { readonly kind: "prices"; readonly model?: string } | { readonly kind: "history" };
+
+function ScreenDialog({
+  theme,
+  dialog,
+  shown,
+  localServerId,
+  onClose,
+}: {
+  readonly theme: PluginTheme;
+  readonly dialog: ScreenDialogKind;
+  readonly shown: readonly HostUsage[];
+  readonly localServerId: string;
+  readonly onClose: () => void;
+}) {
+  if (dialog.kind === "prices") {
+    return (
+      <PriceEditor
+        theme={theme}
+        hosts={shown}
+        localServerId={localServerId}
+        initialModel={dialog.model}
+        onClose={onClose}
+      />
+    );
+  }
+  return (
+    <Modal
+      title="Usage history"
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Modal.Content>
+        <HistorySettingsView
+          theme={theme}
+          machines={priceTargets(shown, () => true)}
+          localServerId={localServerId}
+        />
+      </Modal.Content>
+    </Modal>
+  );
+}
+
 export function UsageScreen({ theme, layout, host, navigation }: PluginScreenProps) {
   const compact = layout.compact;
   const { preferences, update } = useUsagePreferences();
@@ -499,8 +545,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const setRange = (next: UsageRange) => update({ range: next });
   const setFilter = (next: ScreenFilter) => update({ filter: next });
   const visible = useMemo(() => visibleProviders(filter), [filter]);
-  const [editor, setEditor] = useState<{ model?: string } | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [dialog, setDialog] = useState<ScreenDialogKind | null>(null);
   const timeZone = useMemo(localTimeZone, []);
   const data = useUsageData(host, tab, range, timeZone, filter.machines);
   const { hosts, merged } = data.machines;
@@ -550,7 +595,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
     refreshButton
   ) : (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
-      <PricesButton theme={theme} onPress={() => setEditor({})} />
+      <PricesButton theme={theme} onPress={() => setDialog({ kind: "prices" })} />
       {refreshButton}
     </View>
   );
@@ -598,32 +643,21 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
             data={data}
             caption={caption}
             shown={shown}
-            onSetPrice={(model) => setEditor(model === undefined ? {} : { model })}
+            onSetPrice={(model) => setDialog({ kind: "prices", model })}
             onOpenAgent={navigation && ((target) => navigation.openAgent(target))}
             historyShortfall={historyShortfall}
-            onOpenHistory={() => setHistoryOpen(true)}
+            onOpenHistory={() => setDialog({ kind: "history" })}
           />
         </View>
       </ScrollView>
-      {editor ? (
-        <PriceEditor
+      {dialog ? (
+        <ScreenDialog
           theme={theme}
-          hosts={shown}
+          dialog={dialog}
+          shown={shown}
           localServerId={host.id}
-          initialModel={editor.model}
-          onClose={() => setEditor(null)}
+          onClose={() => setDialog(null)}
         />
-      ) : null}
-      {historyOpen ? (
-        <Modal title="Usage history" open onOpenChange={setHistoryOpen}>
-          <Modal.Content>
-            <HistorySettingsView
-              theme={theme}
-              machines={priceTargets(shown, () => true)}
-              localServerId={host.id}
-            />
-          </Modal.Content>
-        </Modal>
       ) : null}
     </View>
   );
