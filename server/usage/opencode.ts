@@ -5,7 +5,7 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { asObject, totalTokens, type UsageRecord } from "./records.js";
+import { asObject, originFields, totalTokens, type UsageRecord } from "./records.js";
 
 const tokens = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
@@ -83,11 +83,46 @@ type Row = Record<string, unknown>;
 const isNotFound = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 const DATABASE_NAME = /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/;
 
+type Database = InstanceType<Sqlite["DatabaseSync"]>;
+
+const tableColumns = (db: Database, table: string): ReadonlySet<unknown> =>
+  new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).map((row) => row["name"]));
+
+interface SessionOrigin {
+  readonly cwd?: string;
+  readonly parentSessionId?: string;
+}
+
+/**
+ * Where each session ran and what spawned it. The columns are looked up rather than assumed:
+ * `directory` and `parent_id` are what OpenCode 1 stores and T3's fixtures show, and a version 2
+ * fork names its origin in `fork_session_id`. A table or column that is absent leaves it unknown.
+ */
+function sessionOrigins(db: Database, tables: ReadonlySet<string>): Map<string, SessionOrigin> {
+  const origins = new Map<string, SessionOrigin>();
+  for (const table of ["session", "session_v2"]) {
+    const columns = tableColumns(db, table);
+    if (!tables.has(table) || !columns.has("id")) continue;
+    const parent = ["parent_id", "fork_session_id"].find((name) => columns.has(name)) ?? "NULL";
+    const select = [
+      "id",
+      columns.has("directory") ? "directory" : "NULL AS directory",
+      `${parent} AS parent`,
+    ];
+    for (const row of db.prepare(`SELECT ${select.join(", ")} FROM ${table}`).all() as Row[]) {
+      const id = text(row["id"]);
+      if (id === "" || origins.has(id)) continue;
+      const cwd = text(row["directory"]) || undefined;
+      origins.set(id, originFields(cwd, text(row["parent"]) || undefined));
+    }
+  }
+  return origins;
+}
+
 /** Each fork copies its parent's messages through a boundary under new ids; name the original. */
-function forkLineage(db: InstanceType<Sqlite["DatabaseSync"]>, tables: ReadonlySet<string>) {
+function forkLineage(db: Database, tables: ReadonlySet<string>) {
   const forks = new Map<string, { parent: string; lastCopiedSeq: number; created: number }>();
-  const columns = (table: string) =>
-    new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).map((row) => row["name"]));
+  const columns = (table: string) => tableColumns(db, table);
   if (
     !tables.has("session_v2") ||
     !tables.has("session_message") ||
@@ -134,6 +169,7 @@ function readDatabase(sqlite: Sqlite, path: string, sinceMs: number): UsageRecor
     );
     if (!tables.has("message") && !tables.has("session_message")) throw new Error("no messages");
     const forks = forkLineage(db, tables);
+    const origins = sessionOrigins(db, tables);
     const original = (sessionId: string, seq: number, created: number) => {
       const visited = new Set<string>();
       let session = sessionId;
@@ -155,9 +191,7 @@ function readDatabase(sqlite: Sqlite, path: string, sinceMs: number): UsageRecor
     const originals = new Set<string>();
     for (const table of ["message", "session_message"] as const) {
       if (!tables.has(table)) continue;
-      const columns = new Set(
-        (db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).map((row) => row["name"]),
-      );
+      const columns = tableColumns(db, table);
       const timestamp = columns.has("time_created") ? "time_created" : "NULL";
       const seq =
         table === "session_message" && forks.size > 0 && columns.has("seq") ? "seq" : "NULL";
@@ -192,7 +226,7 @@ function readDatabase(sqlite: Sqlite, path: string, sinceMs: number): UsageRecor
           if (originals.has(copyOf)) continue;
           originals.add(copyOf);
         }
-        records.push(record);
+        records.push({ ...record, ...origins.get(record.sessionId) });
       }
     }
     return records;
