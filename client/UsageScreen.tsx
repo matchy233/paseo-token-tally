@@ -250,7 +250,6 @@ interface ContentProps {
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
   readonly onSetPrice: (model?: string) => void;
-  readonly localServerId: string;
   /** Opens an agent in the app; absent on apps that cannot. */
   readonly onOpenAgent?: (target: { serverId: string; agentId: string }) => void;
 }
@@ -264,6 +263,7 @@ function UsageFigures({
   readonly metric: UsageMetric;
 }) {
   const { theme, compact, visible, filter, onFilterChange, data, shown } = props;
+  const onlineMachines = useMemo(() => new Set(data.machines.live), [data.machines.live]);
   const figures = useMemo(() => {
     const { summary, request } = usage;
     const filtered = { ...summary, buckets: filterBuckets(summary.buckets, filter) };
@@ -305,7 +305,7 @@ function UsageFigures({
         isKept={isKept}
         onToggle={onToggle}
         onOpenAgent={props.onOpenAgent}
-        localServerId={props.localServerId}
+        onlineMachines={onlineMachines}
       />
     </View>
   );
@@ -570,7 +570,6 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
             caption={caption}
             shown={shown}
             onSetPrice={(model) => setEditor(model === undefined ? {} : { model })}
-            localServerId={host.id}
             onOpenAgent={navigation && ((target) => navigation.openAgent(target))}
           />
         </View>

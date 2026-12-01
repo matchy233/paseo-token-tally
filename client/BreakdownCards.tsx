@@ -27,9 +27,10 @@ export interface BreakdownCardsProps {
   readonly machines: readonly { readonly serverId: string; readonly label: string }[];
   readonly isKept: (dimension: CardDimension, value: string) => boolean;
   readonly onToggle: (dimension: CardDimension, value: string) => void;
-  /** Present only when this Paseo app can open an agent, and then only for agents on `localServerId`. */
+  /** Present only when this Paseo app can open an agent. */
   readonly onOpenAgent?: (target: AgentTarget) => void;
-  readonly localServerId: string;
+  /** Machines that can open an agent now; an agent on any other machine gets no Open link. */
+  readonly onlineMachines: ReadonlySet<string>;
 }
 
 const COLUMN = { index: 32, cost: 104, share: 80, tokens: 80 } as const;
@@ -382,7 +383,7 @@ function ProjectsCard(props: BreakdownCardsProps) {
 }
 
 function AgentsCard(props: BreakdownCardsProps) {
-  const { theme, compact, metric, agents, isKept, onToggle, onOpenAgent, localServerId } = props;
+  const { theme, compact, metric, agents, isKept, onToggle, onOpenAgent, onlineMachines } = props;
   if (agents.length === 0) return null;
   const colors = providerColors(theme);
   const rows = rankRows(agents, metric);
@@ -394,7 +395,9 @@ function AgentsCard(props: BreakdownCardsProps) {
         {rows.map((agent, index) => {
           const target = agent.target;
           const open =
-            onOpenAgent && target?.serverId === localServerId ? () => onOpenAgent(target) : null;
+            onOpenAgent && target && onlineMachines.has(target.serverId)
+              ? () => onOpenAgent(target)
+              : null;
           return (
             <BreakdownRow
               key={agent.key}
