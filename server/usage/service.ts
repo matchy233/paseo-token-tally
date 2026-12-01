@@ -393,10 +393,23 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
 
   // One scan at a time: scans share the file cache.
   let queue: Promise<unknown> = Promise.resolve();
+  // A request identical to one still waiting or running shares its scan.
+  const inflight = new Map<AgentDirectoryClient | undefined, Map<string, Promise<UsageSummary>>>();
   return {
     readSummary(input, paseo) {
+      const pending = inflight.get(paseo) ?? new Map<string, Promise<UsageSummary>>();
+      inflight.set(paseo, pending);
+      const key = JSON.stringify(input);
+      const shared = pending.get(key);
+      if (shared !== undefined) return shared;
       const result = queue.then(() => scan(input, paseo));
       queue = result.catch(() => undefined);
+      pending.set(key, result);
+      const done = () => {
+        pending.delete(key);
+        if (pending.size === 0) inflight.delete(paseo);
+      };
+      result.then(done, done);
       return result;
     },
     flush: () => cacheFile.flush(),
