@@ -12,13 +12,12 @@ import {
   PROVIDER_LABELS,
   PROVIDER_ORDER,
   providerFilterLabel,
-  summarizeUsage,
   type UsageMetric,
   usageNotices,
 } from "./aggregate.js";
-import { agentBreakdown, projectBreakdown, sessionsKnown } from "./breakdown.js";
 import { BreakdownCards } from "./BreakdownCards.js";
 import { FilterBar } from "./FilterBar.js";
+import { screenFigures } from "./figures.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
 import type { HostUsage } from "./hosts.js";
@@ -30,11 +29,9 @@ import { ProviderMark } from "./providers.js";
 import {
   clearDimension,
   type FilterDimension,
-  filterBuckets,
   hiddenMachines,
   machinesFromHidden,
   menuChecked,
-  narrowsSessions,
   type ScreenFilter,
   toggleFromMenu,
   toggleFromRow,
@@ -264,17 +261,10 @@ function UsageFigures({
 }) {
   const { theme, compact, visible, filter, onFilterChange, data, shown } = props;
   const onlineMachines = useMemo(() => new Set(data.machines.live), [data.machines.live]);
-  const figures = useMemo(() => {
-    const { summary, request } = usage;
-    const filtered = { ...summary, buckets: filterBuckets(summary.buckets, filter) };
-    const counted = !narrowsSessions(filter);
-    const known = sessionsKnown(filter);
-    return {
-      overview: summarizeUsage(filtered, request.periods, visible, counted),
-      projects: projectBreakdown(filtered, known),
-      agents: agentBreakdown(filtered, known),
-    };
-  }, [usage, visible, filter]);
+  const figures = useMemo(
+    () => screenFigures(usage.summary, usage.request.periods, visible, filter),
+    [usage, visible, filter],
+  );
   const notices = useMemo(
     () => [...usageNotices(usage.summary, visible), ...overrideNotices(shown)],
     [usage, visible, shown],
