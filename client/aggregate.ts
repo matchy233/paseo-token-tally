@@ -273,14 +273,14 @@ interface ModelAccumulator extends MutableAmount {
   unpricedTokens: number;
 }
 
-const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
+export const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
 
 function addAmount(target: MutableAmount, costUsd: number, totalTokens: number) {
   target.costUsd += costUsd;
   target.totalTokens += totalTokens;
 }
 
-function tokenCount(totals: TokenSplit): number {
+export function tokenCount(totals: TokenSplit): number {
   return (
     totals.uncachedInputTokens +
     totals.cachedInputTokens +
