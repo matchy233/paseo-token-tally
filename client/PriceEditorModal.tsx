@@ -4,7 +4,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { HostUsage } from "./hosts.js";
 import {
@@ -14,13 +14,15 @@ import {
   type CustomRow,
   type EditorErrors,
   type EditorForm,
-  type MachineSettings,
+  type InvalidMachine,
   type MachineWrite,
   type PriceChange,
   type PriceTarget,
+  machineReads,
   priceTargets,
   rateText,
-  readProblem,
+  resetMachine,
+  resetResultText,
   retryTargets,
   saveSummary,
   writeDestinations,
@@ -204,6 +206,7 @@ function CurrentList({
   rows,
   machineCount,
   problems,
+  resets,
   loading,
   disabled,
   onEdit,
@@ -213,6 +216,8 @@ function CurrentList({
   readonly rows: readonly CustomRow[];
   readonly machineCount: number;
   readonly problems: readonly string[];
+  /** A reset control per machine whose stored prices are invalid. */
+  readonly resets: ReactNode;
   readonly loading: boolean;
   readonly disabled: boolean;
   readonly onEdit: (model: string) => void;
@@ -227,6 +232,7 @@ function CurrentList({
           {problem}
         </Text>
       ))}
+      {resets}
       {loading ? (
         <ActivityIndicator accessibilityLabel="Loading prices" color={colors.foregroundMuted} />
       ) : rows.length === 0 ? (
@@ -427,21 +433,80 @@ function useMachineSettings(
       enabled: target.unavailable === null,
       staleTime: 0,
     })),
-    combine: (results) => {
-      const machines: MachineSettings[] = [];
-      const problems: string[] = [];
-      results.forEach((result, index) => {
-        const target = targets[index]!;
-        if (result.data?.status === "ready") {
-          const { serverId, label } = target;
-          machines.push({ serverId, label, settings: result.data.values });
-        }
-        const problem = readProblem(target, result.data, result.error);
-        if (problem) problems.push(problem);
-      });
-      return { machines, problems, loading: results.some((result) => result.isLoading) };
-    },
+    combine: (results) => machineReads(targets, results),
   });
+}
+
+function ResetInvalid({
+  theme,
+  machine,
+  api,
+  disabled,
+  onReset,
+}: {
+  readonly theme: PluginTheme;
+  readonly machine: InvalidMachine;
+  readonly api: PriceSettingsApi;
+  readonly disabled: boolean;
+  readonly onReset: (serverId: string) => void;
+}) {
+  const text = textStyles(theme);
+  const [step, setStep] = useState<"idle" | "confirm" | "pending">("idle");
+  const [failure, setFailure] = useState<MachineWrite | null>(null);
+  const reset = async () => {
+    setStep("pending");
+    const result = await resetMachine(api, machine.revision);
+    setStep("idle");
+    if (result.status === "saved") onReset(machine.serverId);
+    else setFailure(result);
+  };
+  if (step === "idle") {
+    return (
+      <View style={{ gap: 2 }}>
+        <View style={{ flexDirection: "row" }}>
+          <TextButton
+            theme={theme}
+            label={`Reset prices on ${machine.label}`}
+            disabled={disabled}
+            onPress={() => {
+              setFailure(null);
+              setStep("confirm");
+            }}
+          />
+        </View>
+        {failure ? (
+          <Text style={[text.label, { color: theme.colors.statusDanger }]}>
+            {resetResultText(failure)}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+  return (
+    <View accessibilityLiveRegion="polite" style={{ gap: 4 }}>
+      <Text style={text.label}>
+        {step === "pending"
+          ? resetResultText(null)
+          : `This deletes every custom price and mapping stored on ${machine.label}.`}
+      </Text>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <TextButton
+          theme={theme}
+          label="Cancel"
+          disabled={step === "pending"}
+          onPress={() => setStep("idle")}
+        />
+        <TextButton
+          theme={theme}
+          label="Reset"
+          primary
+          accessibilityLabel={`Confirm reset on ${machine.label}`}
+          disabled={step === "pending"}
+          onPress={() => void reset()}
+        />
+      </View>
+    </View>
+  );
 }
 
 export function PriceEditor({
@@ -478,6 +543,10 @@ export function PriceEditor({
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [pending, setPending] = useState(false);
 
+  const reload = (serverId: string) => {
+    void queryClient.invalidateQueries({ queryKey: ["price-settings", serverId] });
+    void queryClient.invalidateQueries({ queryKey: usageSummaryKey(serverId) });
+  };
   const edit = (next: EditorForm) => {
     setTyped(next);
     setErrors({});
@@ -495,11 +564,7 @@ export function PriceEditor({
         ),
     );
     setPending(false);
-    for (const target of to) {
-      void queryClient.invalidateQueries({ queryKey: ["price-settings", target.serverId] });
-      // Sync with the query key in useMachineUsage.ts: costs re-price on the next summary.
-      void queryClient.invalidateQueries({ queryKey: usageSummaryKey(target.serverId) });
-    }
+    for (const target of to) reload(target.serverId);
     const allSaved = [...results.values()].every((result) => result.status === "saved");
     if (allSaved && change.kind !== "remove") {
       edit(editorForm("", []));
@@ -540,6 +605,16 @@ export function PriceEditor({
             />
             <CurrentList
               theme={theme}
+              resets={settings.invalid.map((machine) => (
+                <ResetInvalid
+                  key={machine.serverId}
+                  theme={theme}
+                  machine={machine}
+                  api={apis.get(machine.serverId)!}
+                  disabled={pending}
+                  onReset={reload}
+                />
+              ))}
               rows={rows}
               machineCount={shown.length}
               problems={settings.problems}

@@ -15,6 +15,7 @@ import {
 import {
   type PriceSettingsApi,
   type PriceSettingsReadResult,
+  type PriceSettingsWriteResult,
   removeAlias,
   removeOverride,
   setAlias,
@@ -96,10 +97,27 @@ async function writeMachine(api: PriceSettingsApi, change: PriceChange): Promise
   }
   const next = applyChange(read.values, change);
   if (sameSettings(next, read.values)) return { status: "saved" };
-  const written = await api.write(read.revision, next);
+  return machineWrite(await api.write(read.revision, next));
+}
+
+function machineWrite(written: PriceSettingsWriteResult): MachineWrite {
   if (written.status === "saved") return { status: "saved" };
   if (written.status === "conflict") return { status: "conflict", error: written.error };
   return { status: "failed", error: written.error };
+}
+
+/** Puts back the defaults on a machine whose stored prices no longer parse. */
+export async function resetMachine(api: PriceSettingsApi, revision: string): Promise<MachineWrite> {
+  return machineWrite(await api.reset(revision));
+}
+
+export function resetResultText(result: MachineWrite | null): string {
+  if (result === null) return "Resetting…";
+  if (result.status === "saved") return "Reset.";
+  if (result.status === "conflict") {
+    return "Not reset · changed elsewhere at the same time, try again";
+  }
+  return `Not reset · ${result.error}`;
 }
 
 /** Machines settle on their own; one failure never hides another machine's result. */
@@ -287,4 +305,34 @@ export function retryTargets(
   results: ReadonlyMap<string, MachineWrite | null>,
 ): PriceTarget[] {
   return destinations.filter((target) => results.get(target.serverId)?.status !== "saved");
+}
+
+/** A machine whose stored prices no longer parse, and the revision a reset must name. */
+export interface InvalidMachine {
+  readonly serverId: string;
+  readonly label: string;
+  readonly revision: string;
+}
+
+export interface MachineRead {
+  readonly data: PriceSettingsReadResult | undefined;
+  readonly error: unknown;
+  readonly isLoading: boolean;
+}
+
+/** `reads` follow `targets` index for index. */
+export function machineReads(targets: readonly PriceTarget[], reads: readonly MachineRead[]) {
+  const machines: MachineSettings[] = [];
+  const problems: string[] = [];
+  const invalid: InvalidMachine[] = [];
+  reads.forEach((read, index) => {
+    const { serverId, label } = targets[index]!;
+    if (read.data?.status === "ready") machines.push({ serverId, label, settings: read.data.values });
+    if (read.data?.status === "invalid") {
+      invalid.push({ serverId, label, revision: read.data.revision });
+    }
+    const problem = readProblem(targets[index]!, read.data, read.error);
+    if (problem) problems.push(problem);
+  });
+  return { machines, problems, invalid, loading: reads.some((read) => read.isLoading) };
 }
