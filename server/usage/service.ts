@@ -28,7 +28,11 @@ import { providerRateModel, resolveModelAliases } from "./modelAliases.js";
 import { museUsageFormat } from "./muse.js";
 import { piUsageFormat } from "./pi.js";
 import { createOverrideRateTable, type RateTable } from "./pricing.js";
-import { createProjectResolver, forgetProjects } from "./projectResolver.js";
+import {
+  createProjectResolver,
+  forgetProjects,
+  type ProjectConventions,
+} from "./projectResolver.js";
 import { createProjectFinder } from "./projectRoots.js";
 import { retainSinceMs, type HistorySettingsRead } from "./retention.js";
 import {
@@ -121,6 +125,17 @@ function* cachedCwds(files: ScanCache): Generator<string> {
       if (record.cwd !== undefined) yield record.cwd;
     }
   }
+}
+
+function projectConventions(
+  environment: Readonly<Record<string, string | undefined>>,
+  home: string,
+): ProjectConventions {
+  const paseoHome = environment["PASEO_HOME"]?.trim() || NodePath.join(home, ".paseo");
+  return {
+    paseoWorktrees: NodePath.join(paseoHome, "worktrees"),
+    t3Home: NodePath.join(home, ".t3"),
+  };
 }
 
 function attributionSessions(dirs: readonly ScannedDir[]): AttributionSession[] {
@@ -262,13 +277,13 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       find: createProjectFinder(),
       fs: NodeFSSync,
       memory: projectMemory,
+      conventions: projectConventions(options.environment, options.home),
     });
-    const attributed = attribute(
-      attributionSessions(windowed),
-      await directoryReady,
-      projects.resolve,
-    );
-    for (const { cwd } of attributionSessions(scanned)) if (cwd !== undefined) projects.remember(cwd);
+    const directory = await directoryReady;
+    const seen = attributionSessions(scanned).flatMap(({ cwd }) => (cwd === undefined ? [] : [cwd]));
+    projects.prime([...seen, ...[...directory.values()].map((agent) => agent.projectRoot)]);
+    const attributed = attribute(attributionSessions(windowed), directory, projects.resolve);
+    for (const cwd of seen) projects.remember(cwd);
     const aggregator = new UsageAggregator(
       {
         timeZone: input.timeZone,
