@@ -45,9 +45,9 @@ const SCP_REMOTE =
 function scpRepository(normalized: string): { host: string; path: string } | null {
   // A userless one-letter prefix is a Windows drive, not an SCP host.
   const match = /^[a-z]:/i.test(normalized) ? null : SCP_REMOTE.exec(normalized);
-  const host = match?.[1];
-  const scpPath = match?.[2];
-  if (!host || !scpPath) return null;
+  if (match === null) return null;
+  const host = match[1]!;
+  const scpPath = match[2]!;
   const path = stripGitSuffix(canonicalRepositoryPath(scpPath.replace(/\/+/g, "/"))).replace(
     /\/+$/,
     "",
@@ -65,9 +65,7 @@ function parseGitRemoteRepository(value: string): { host: string; path: string }
   const normalized = value.trim().replace(/\/+$/g, "").toLowerCase();
   if (/^(?:ssh|https?|git):\/\//i.test(normalized)) {
     const repository = urlRepository(value);
-    if (repository !== null || /^(?:ssh|https?|git):\/\//i.test(normalized)) {
-      if (repository !== null) return repository;
-    }
+    if (repository !== null) return repository;
   }
   return scpRepository(normalized);
 }
@@ -84,8 +82,7 @@ export function normalizeGitRemoteUrl(value: string): string {
   const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
   if (url === null) return remote;
   const [, scheme = "", userinfo = "", rest = ""] = url;
-  const colonIndex = userinfo.indexOf(":");
-  const user = colonIndex === -1 ? userinfo : userinfo.slice(0, colonIndex);
+  const user = userinfo.split(":", 1)[0]!;
   return lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`);
 }
 
@@ -149,15 +146,16 @@ function remoteHeader(line: string): { section: string | null; rest: string } | 
   const header = /^\[\s*remote(?:\s+"((?:\\.|[^"\\])+)"|\.([^\]\s]+))\s*\](.*)$/is.exec(line);
   if (header === null) return null;
   return {
-    section: header[1]?.replace(/\\(.)/g, "$1") ?? header[2]?.toLowerCase() ?? null,
-    rest: header[3] ?? "",
+    section:
+      header[1] === undefined ? header[2]!.toLowerCase() : header[1].replace(/\\(.)/g, "$1"),
+    rest: header[3]!,
   };
 }
 
 function remoteUrlSetting(line: string): string | null {
   const match = /^url\s*=\s*(.*)$/is.exec(line);
   if (match === null) return null;
-  const url = parseGitConfigValue(match[1] ?? "");
+  const url = parseGitConfigValue(match[1]!);
   return url.length === 0 ? null : url;
 }
 
@@ -166,9 +164,7 @@ function remoteConfigLine(
   currentSection: string | null,
 ): { section: string | null; url: string | null } {
   let line = trimGitWhitespace(rawLine);
-  if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) {
-    return { section: currentSection, url: null };
-  }
+  if (line.length === 0) return { section: currentSection, url: null };
   const header = remoteHeader(line);
   let section = currentSection;
   if (header !== null) {
@@ -192,7 +188,7 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
     if (section === "origin") originUrl ??= parsed.url;
     else firstRemoteUrl ??= parsed.url;
   }
-  return originUrl ?? firstRemoteUrl;
+  return originUrl !== null ? originUrl : firstRemoteUrl;
 }
 
 /** The host an SSH config alias points at, or undefined when the alias names no `HostName`. */

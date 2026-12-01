@@ -35,8 +35,7 @@ export interface AttributionResult {
 function containsPath(root: string, cwd: string): boolean {
   const relative = NodePath.relative(root, cwd);
   return (
-    relative === "" ||
-    (relative !== ".." && !relative.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(relative))
+    relative !== ".." && !relative.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(relative)
   );
 }
 

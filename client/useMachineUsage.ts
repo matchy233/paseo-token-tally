@@ -75,15 +75,15 @@ function countedSummaries(
   return contributions;
 }
 
-function machineQuery(machine: PluginHostSummary, result: UseQueryResult<HostAnswer> | undefined) {
+function machineQuery(machine: PluginHostSummary, result: UseQueryResult<HostAnswer>) {
   return {
     serverId: machine.serverId,
     label: machine.label,
     online: machine.status === "online",
-    data: result?.data,
-    placeholder: result?.isPlaceholderData ?? false,
-    fetching: result?.isFetching ?? false,
-    error: result?.error ?? null,
+    data: result.data,
+    placeholder: result.isPlaceholderData,
+    fetching: result.isFetching,
+    error: result.error,
   };
 }
 
@@ -92,11 +92,11 @@ function mergedHostAnswer(
   results: readonly UseQueryResult<HostAnswer>[],
   view: MachineView<HostAnswer>,
 ): MergedHostAnswer | undefined {
-  if (view.usage === undefined || view.merged.summary === null) return undefined;
+  if (view.usage === undefined) return undefined;
   return {
     ...view.usage,
     summary: mergeMachineSummaries(
-      view.merged.summary,
+      view.usage.summary,
       countedSummaries(machines, results, view),
     ),
   };
@@ -109,7 +109,7 @@ function refreshMachines(
 ): void {
   machines.forEach((machine, index) => {
     if (live.includes(machine.serverId)) {
-      void results[index]?.refetch({ cancelRefetch: false });
+      void results[index]!.refetch({ cancelRefetch: false });
     }
   });
 }
@@ -121,7 +121,7 @@ function combineResults(
   results: readonly UseQueryResult<HostAnswer>[],
 ): MachineUsage {
   const view = combineMachines(
-    machines.map((machine, index) => machineQuery(machine, results[index])),
+    machines.map((machine, index) => machineQuery(machine, results[index]!)),
     localServerId,
     hidden,
   );

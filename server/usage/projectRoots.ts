@@ -49,7 +49,7 @@ function worktreeRepository(
   dotGit: string,
   fs: ProjectFileSystem,
 ): RepositoryRoot | null {
-  const pointer = /^gitdir:\s*(.+)$/im.exec(readText(fs, dotGit) ?? "")?.[1]?.trim();
+  const pointer = /^gitdir:\s*(.+)$/im.exec(readText(fs, dotGit) ?? "")?.[1].trim();
   if (!pointer) return null;
   const gitDir = NodePath.resolve(folder, pointer);
   const commonDir = readText(fs, NodePath.join(gitDir, "commondir"))?.trim();
