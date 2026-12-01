@@ -16,16 +16,11 @@ import {
   type UsageMetric,
   type UsageOverview as Overview,
 } from "./aggregate.js";
-import {
-  formatCount,
-  formatPercent,
-  formatTokenCount,
-  formatTokens,
-  formatUsd,
-} from "./format.js";
+import { formatCount, formatPercent, formatTokenCount, formatTokens, formatUsd } from "./format.js";
+import { type Comparison, modelChange, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { formatMetric, formatPeriod, UsageChart } from "./UsageChart.js";
-import { HoverRow, Section, Segmented, TABULAR, TextLink, textStyles } from "./ui.js";
+import { ChangeNote, HoverRow, Section, Segmented, TABULAR, TextLink, textStyles } from "./ui.js";
 
 interface OverviewProps {
   readonly theme: PluginTheme;
@@ -40,6 +35,8 @@ interface OverviewProps {
   readonly isKept?: (dimension: RowDimension, value: string) => boolean;
   /** A tapped provider or model row narrows the screen filter to it, or takes it out again. */
   readonly onToggle?: (dimension: RowDimension, value: string) => void;
+  /** The window before under the same filter; absent until every machine has answered for it. */
+  readonly comparison?: Comparison;
 }
 
 type RowDimension = "providers" | "models";
@@ -52,7 +49,8 @@ function Headline({
   overview,
   metric,
   onSetPrice,
-}: Pick<OverviewProps, "theme" | "overview" | "metric" | "onSetPrice">) {
+  comparison,
+}: Pick<OverviewProps, "theme" | "overview" | "metric" | "onSetPrice" | "comparison">) {
   const text = textStyles(theme);
   const [explained, setExplained] = useState(false);
   const unpricedShare = overview.records > 0 ? overview.unpricedRecords / overview.records : 0;
@@ -69,6 +67,11 @@ function Headline({
       >
         {metric === "cost" ? formatUsd(overview.costUsd) : formatTokens(overview.totalTokens)}
       </Text>
+      <ChangeNote
+        theme={theme}
+        long
+        change={overviewChange(comparison, overview, (figures) => metricValue(figures, metric))}
+      />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Text style={text.label}>
           {[sessionsLabel(overview.sessions), metric === "cost" ? "API estimate" : ""]
@@ -111,7 +114,8 @@ function ProviderRows({
   metric,
   isKept,
   onToggle,
-}: Pick<OverviewProps, "theme" | "overview" | "metric" | "isKept" | "onToggle">) {
+  comparison,
+}: Pick<OverviewProps, "theme" | "overview" | "metric" | "isKept" | "onToggle" | "comparison">) {
   const text = textStyles(theme);
   const colors = providerColors(theme);
   return (
@@ -166,11 +170,17 @@ function ProviderRows({
               {formatMetric(metric, metricValue(entry, metric))}
             </Text>
           </View>
-          <Text style={text.label}>
-            {metric === "cost"
-              ? `${formatPercent(entry.costShare)} of cost · ${formatTokenCount(entry.totalTokens)}`
-              : `${formatPercent(entry.tokenShare)} of tokens · ${formatUsd(entry.costUsd)}`}
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <Text style={text.label}>
+              {metric === "cost"
+                ? `${formatPercent(entry.costShare)} of cost · ${formatTokenCount(entry.totalTokens)}`
+                : `${formatPercent(entry.tokenShare)} of tokens · ${formatUsd(entry.costUsd)}`}
+            </Text>
+            <ChangeNote
+              theme={theme}
+              change={rowChange(comparison, "providers", entry.provider, entry, metric)}
+            />
+          </View>
         </HoverRow>
       ))}
     </>
@@ -181,22 +191,24 @@ function Totals({
   theme,
   compact,
   overview,
-}: Pick<OverviewProps, "theme" | "compact" | "overview">) {
+  comparison,
+}: Pick<OverviewProps, "theme" | "compact" | "overview" | "comparison">) {
   const text = textStyles(theme);
-  const metrics = [
-    ["Processed tokens", formatTokens(overview.totalTokens)],
-    ["Cached input", formatTokens(overview.cachedInputTokens)],
-    ["Uncached input", formatTokens(overview.uncachedInputTokens)],
-    ["Output", formatTokens(overview.outputTokens)],
-    ["Cache savings", formatUsd(overview.cacheSavingsUsd)],
-  ] as const;
+  const metrics: readonly [string, (figures: Overview) => number, (value: number) => string][] = [
+    ["Processed tokens", (figures) => figures.totalTokens, formatTokens],
+    ["Cached input", (figures) => figures.cachedInputTokens, formatTokens],
+    ["Uncached input", (figures) => figures.uncachedInputTokens, formatTokens],
+    ["Output", (figures) => figures.outputTokens, formatTokens],
+    ["Cache savings", (figures) => figures.cacheSavingsUsd, formatUsd],
+  ];
   return (
     <Section theme={theme} title="Totals">
       <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 16, paddingVertical: 4 }}>
-        {metrics.map(([label, value]) => (
+        {metrics.map(([label, figure, format]) => (
           <View key={label} style={{ width: compact ? "50%" : "20%", paddingRight: 24, gap: 2 }}>
             <Text style={text.label}>{label}</Text>
-            <Text style={text.figure}>{value}</Text>
+            <Text style={text.figure}>{format(figure(overview))}</Text>
+            <ChangeNote theme={theme} change={overviewChange(comparison, overview, figure)} />
           </View>
         ))}
       </View>
@@ -301,9 +313,10 @@ function ModelTable({
   onSetPrice,
   isKept,
   onToggle,
+  comparison,
 }: Pick<
   OverviewProps,
-  "theme" | "compact" | "overview" | "metric" | "onSetPrice" | "isKept" | "onToggle"
+  "theme" | "compact" | "overview" | "metric" | "onSetPrice" | "isKept" | "onToggle" | "comparison"
 >) {
   const text = textStyles(theme);
   const colors = providerColors(theme);
@@ -377,6 +390,7 @@ function ModelTable({
                   ) : null}
                 </View>
                 <UnpricedTokens theme={theme} tokens={model.unpricedTokens} />
+                <ChangeNote theme={theme} change={modelChange(comparison, model, metric)} />
                 {value > 0 && peak > 0 ? (
                   <View
                     aria-hidden

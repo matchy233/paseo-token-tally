@@ -17,6 +17,7 @@ import {
 } from "./aggregate.js";
 import { BreakdownCards } from "./BreakdownCards.js";
 import { FilterBar } from "./FilterBar.js";
+import { comparison, earlierSpan } from "./comparison.js";
 import { screenFigures } from "./figures.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
@@ -251,6 +252,22 @@ interface ContentProps {
   readonly onOpenAgent?: (target: { serverId: string; agentId: string }) => void;
 }
 
+function useComparison(
+  usage: NonNullable<UsageData["usage"]>,
+  earlier: UsageData["machines"]["earlier"],
+  visible: ReadonlySet<UsageProvider>,
+  filter: ScreenFilter,
+) {
+  return useMemo(() => {
+    if (!earlier) return undefined;
+    const span = earlierSpan({
+      resolution: usage.request.input.resolution,
+      periods: usage.request.periods.length,
+    });
+    return comparison(screenFigures(earlier, [], visible, filter), span);
+  }, [usage, earlier, visible, filter]);
+}
+
 function UsageFigures({
   usage,
   metric,
@@ -265,6 +282,7 @@ function UsageFigures({
     () => screenFigures(usage.summary, usage.request.periods, visible, filter),
     [usage, visible, filter],
   );
+  const compared = useComparison(usage, data.machines.earlier, visible, filter);
   const notices = useMemo(
     () => [...usageNotices(usage.summary, visible), ...overrideNotices(shown)],
     [usage, visible, shown],
@@ -284,6 +302,7 @@ function UsageFigures({
         onSetPrice={props.onSetPrice}
         isKept={isKept}
         onToggle={onToggle}
+        comparison={compared}
       />
       <BreakdownCards
         theme={theme}
@@ -296,6 +315,7 @@ function UsageFigures({
         onToggle={onToggle}
         onOpenAgent={props.onOpenAgent}
         onlineMachines={onlineMachines}
+        comparison={compared}
       />
     </View>
   );

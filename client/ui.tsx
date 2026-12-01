@@ -1,6 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
+import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
 import { searchOptions } from "./screenFilter.js";
 import {
   Pressable,
@@ -335,6 +336,40 @@ export function FilterMenu({
           </ScrollView>
         </View>
       ) : null}
+    </View>
+  );
+}
+
+/** How a figure moved since the earlier window, drawn as T3 draws limit pace: a muted trend icon. */
+export function ChangeNote({
+  theme,
+  change,
+  long = false,
+}: {
+  readonly theme: PluginTheme;
+  readonly change: ComparedChange | null;
+  /** Names the earlier window after the figure, for a figure that stands alone. */
+  readonly long?: boolean;
+}) {
+  if (!change) return null;
+  const direction = change.kind === "ratio" ? Math.sign(change.ratio) : 0;
+  const text = formatChange(change);
+  return (
+    <View
+      role="img"
+      aria-label={changeLabel(change)}
+      style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+    >
+      {direction === 0 ? null : (
+        <Icon
+          name={direction > 0 ? "TrendingUp" : "TrendingDown"}
+          size={12}
+          color={theme.colors.foregroundMuted}
+        />
+      )}
+      <Text style={[textStyles(theme).label, { fontVariant: TABULAR }]}>
+        {long ? `${text} vs ${change.span}` : text}
+      </Text>
     </View>
   );
 }

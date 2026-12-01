@@ -10,9 +10,10 @@ import {
   type ProjectRow,
   rankRows,
 } from "./breakdown.js";
+import { type ComparedChange, type Comparison, rowChange } from "./comparison.js";
 import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js";
 import { ProviderMark, providerColors } from "./providers.js";
-import { HoverRow, Section, TABULAR, TextLink, textStyles } from "./ui.js";
+import { ChangeNote, HoverRow, Section, TABULAR, TextLink, textStyles } from "./ui.js";
 
 type AgentTarget = NonNullable<AgentRow["target"]>;
 type CardDimension = "projects" | "agents";
@@ -31,6 +32,8 @@ export interface BreakdownCardsProps {
   readonly onOpenAgent?: (target: AgentTarget) => void;
   /** Machines that can open an agent now; an agent on any other machine gets no Open link. */
   readonly onlineMachines: ReadonlySet<string>;
+  /** The window before under the same filter; absent until every machine has answered for it. */
+  readonly comparison?: Comparison;
 }
 
 const COLUMN = { index: 32, cost: 104, share: 80, tokens: 80 } as const;
@@ -162,11 +165,34 @@ interface RowFrame {
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly detail: string;
+  readonly change: ComparedChange | null;
   readonly amount: BreakdownAmount;
   readonly barColor: string;
   readonly peak: number;
   readonly selected: boolean;
   readonly onPress: () => void;
+}
+
+function DetailLine({
+  theme,
+  detail,
+  change,
+}: {
+  readonly theme: PluginTheme;
+  readonly detail: string;
+  readonly change: ComparedChange | null;
+}) {
+  if (!detail && !change) return null;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      {detail ? (
+        <Text numberOfLines={1} style={[textStyles(theme).label, { flexShrink: 1 }]}>
+          {detail}
+        </Text>
+      ) : null}
+      <ChangeNote theme={theme} change={change} />
+    </View>
+  );
 }
 
 function BreakdownRow({
@@ -200,11 +226,7 @@ function BreakdownRow({
           </Text>
           {row.trailing}
         </View>
-        {row.detail ? (
-          <Text numberOfLines={1} style={text.label}>
-            {row.detail}
-          </Text>
-        ) : null}
+        <DetailLine theme={theme} detail={row.detail} change={row.change} />
         <ShareLine value={metricValue(row.amount, metric)} peak={row.peak} color={row.barColor} />
       </View>
       <Figures theme={theme} compact={compact} metric={metric} amount={row.amount} />
@@ -358,6 +380,7 @@ function ProjectsCard(props: BreakdownCardsProps) {
                     />
                   ) : null,
                   detail: projectDetail(project),
+                  change: rowChange(props.comparison, "projects", project.key, project, metric),
                   amount: project,
                   barColor: theme.colors.foregroundMuted,
                   peak,
@@ -417,6 +440,7 @@ function AgentsCard(props: BreakdownCardsProps) {
                   />
                 ) : null,
                 detail: agentDetail(agent),
+                change: rowChange(props.comparison, "agents", agent.key, agent, metric),
                 amount: agent,
                 barColor: colors[agent.provider],
                 peak,
