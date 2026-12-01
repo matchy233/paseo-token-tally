@@ -6,19 +6,24 @@ import { getPluginRpc } from "./forkSdk.js";
 import { priceSettingsApi, transportFor, type PriceSettingsApi } from "./priceSettings.js";
 
 /**
- * The price settings of one machine: the app's own host (`localServerId`) goes through the
- * plugin's RPC channel, any other host through the fork's `getPluginRpc`. Null when the
- * official app cannot reach another host.
+ * The price settings of each machine: the app's own host (`localServerId`) goes through the
+ * plugin's RPC channel, any other host through the fork's `getPluginRpc`. A machine the official
+ * app cannot reach is missing from the map.
  */
-export function usePriceSettingsApi(
-  serverId: string,
+export function usePriceSettingsApis(
+  serverIds: readonly string[],
   localServerId: string,
-): PriceSettingsApi | null {
+): ReadonlyMap<string, PriceSettingsApi> {
   const read = useRpc(priceSettingsRpc.read);
   const write = useRpc(priceSettingsRpc.write);
+  const key = serverIds.join("\n");
   return useMemo(() => {
     const local = { read: () => read({}), write };
-    const transport = transportFor(serverId, localServerId, local, getPluginRpc);
-    return transport === null ? null : priceSettingsApi(transport);
-  }, [serverId, localServerId, read, write]);
+    return new Map(
+      (key === "" ? [] : key.split("\n")).flatMap((serverId) => {
+        const transport = transportFor(serverId, localServerId, local, getPluginRpc);
+        return transport === null ? [] : [[serverId, priceSettingsApi(transport)] as const];
+      }),
+    );
+  }, [key, localServerId, read, write]);
 }
