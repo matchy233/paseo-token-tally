@@ -242,7 +242,7 @@ function blob(value: unknown): Uint8Array {
   return value;
 }
 
-interface UsageCandidate {
+export interface UsageCandidate {
   record: UsageRecord;
   modelId: number;
   modelQuality: number;
@@ -327,7 +327,7 @@ function usageCandidates(
   return candidates;
 }
 
-interface DatabaseUsage {
+export interface DatabaseUsage {
   readonly candidates: readonly UsageCandidate[];
   readonly models: ReadonlyMap<number, string | null>;
 }
@@ -532,9 +532,19 @@ async function listDatabases(root: string, errors: string[]): Promise<string[]> 
   return walk(root);
 }
 
+/** A database's decoded usage, good for as long as its DB and WAL still have this fingerprint. */
+export interface DatabaseEntry {
+  readonly fingerprint: string;
+  readonly data: DatabaseUsage | null;
+}
+
 /** Keeps each database's decoded usage until its DB or WAL fingerprint changes. */
 class DatabaseCache {
-  readonly #entries = new Map<string, { fingerprint: string; data: DatabaseUsage | null }>();
+  readonly #entries: Map<string, DatabaseEntry>;
+
+  constructor(entries: Map<string, DatabaseEntry>) {
+    this.#entries = entries;
+  }
 
   async read(sqlite: Sqlite, path: string, canonical: string): Promise<DatabaseUsage | null> {
     const print = await fingerprint(path);
@@ -564,14 +574,14 @@ function resolveRecords(pending: ReadonlyArray<{ data: DatabaseUsage; fileIndex:
 }
 
 /**
- * Returns a reader that caches each database's decoded usage. Records are deduplicated across
- * every database one call reads.
+ * Returns a reader that caches each database's decoded usage in `entries`, which it updates in
+ * place, so what an earlier run saved is not decoded again. Records are deduplicated across every
+ * database one call reads.
  */
-export function createAntigravityReader(): (
-  roots: readonly string[],
-  sinceMs: number,
-) => Promise<AntigravityScan> {
-  const cache = new DatabaseCache();
+export function createAntigravityReader(
+  entries: Map<string, DatabaseEntry> = new Map(),
+): (roots: readonly string[], sinceMs: number) => Promise<AntigravityScan> {
+  const cache = new DatabaseCache(entries);
   return async (roots, sinceMs) => {
     const files: AntigravityScan["files"] = [];
     const errors: string[] = [];
