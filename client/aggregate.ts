@@ -78,9 +78,22 @@ export interface MergedUsageProject {
   roots: Record<string, string | null>;
 }
 
-export interface MergedUsageSummary extends Omit<UsageSummary, "projects" | "agents"> {
+/** A bucket after the merge, still tied to the machine that read it. */
+export interface MergedUsageBucket extends UsageBucket {
+  readonly serverId: string;
+}
+
+export type MergedUsageAgent = NonNullable<UsageSummary["agents"]>[string] & {
+  /** The machine the agent runs on, and its id there; the merged key joins the two. */
+  readonly serverId: string;
+  readonly id: string;
+};
+
+export interface MergedUsageSummary
+  extends Omit<UsageSummary, "buckets" | "projects" | "agents"> {
+  buckets: MergedUsageBucket[];
   projects: Record<string, MergedUsageProject>;
-  agents: NonNullable<UsageSummary["agents"]>;
+  agents: Record<string, MergedUsageAgent>;
 }
 
 export interface MachineSummaryContribution {
@@ -102,16 +115,23 @@ function sumFields<T extends object>(left: T, right: T): T {
 
 function mergeAttributedBuckets(
   contributions: readonly MachineSummaryContribution[],
-): UsageBucket[] {
-  const buckets = new Map<string, UsageBucket>();
+): MergedUsageBucket[] {
+  const buckets = new Map<string, MergedUsageBucket>();
   for (const { serverId, summary } of contributions) {
     for (const entry of summary.buckets) {
       const project = entry.project ?? null;
       const agent = qualifiedAgentId(serverId, entry.agent);
-      const key = JSON.stringify([entry.bucket, entry.provider, entry.model, project, agent]);
+      const key = JSON.stringify([
+        serverId,
+        entry.bucket,
+        entry.provider,
+        entry.model,
+        project,
+        agent,
+      ]);
       const prior = buckets.get(key);
       if (prior === undefined) {
-        buckets.set(key, { ...entry, project, agent });
+        buckets.set(key, { ...entry, project, agent, serverId });
         continue;
       }
       buckets.set(key, {
@@ -153,11 +173,13 @@ function mergeProjects(contributions: readonly MachineSummaryContribution[]) {
 }
 
 function mergeAgents(contributions: readonly MachineSummaryContribution[]) {
-  const agents = new Map<string, NonNullable<UsageSummary["agents"]>[string]>();
+  const agents = new Map<string, MergedUsageAgent>();
   for (const { serverId, summary } of contributions) {
     for (const [id, agent] of Object.entries(summary.agents ?? {})) {
       agents.set(`${serverId}:${id}`, {
         ...agent,
+        serverId,
+        id,
         parentId: qualifiedAgentId(serverId, agent.parentId),
       });
     }

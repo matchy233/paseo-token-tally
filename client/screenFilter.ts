@@ -28,10 +28,10 @@ const BUCKET_VALUE: Record<BucketDimension, (bucket: UsageBucket) => string> = {
 const BUCKET_DIMENSIONS = Object.keys(BUCKET_VALUE) as BucketDimension[];
 
 /** Machines are left out: the merge drops hidden machines before any bucket is seen. */
-export function filterBuckets(
-  buckets: readonly UsageBucket[],
+export function filterBuckets<Bucket extends UsageBucket>(
+  buckets: readonly Bucket[],
   filter: ScreenFilter,
-): UsageBucket[] {
+): Bucket[] {
   const narrowed = BUCKET_DIMENSIONS.filter((dimension) => filter[dimension].length > 0);
   return buckets.filter((bucket) =>
     narrowed.every((dimension) => filter[dimension].includes(BUCKET_VALUE[dimension](bucket))),
@@ -54,7 +54,9 @@ export interface FilterChoice {
   readonly label: string;
 }
 
-type Labelled = Pick<MergedUsageSummary, "buckets" | "projects" | "agents">;
+type Labelled = Pick<MergedUsageSummary, "projects" | "agents"> & {
+  readonly buckets: readonly UsageBucket[];
+};
 
 export function optionLabel(
   summary: Pick<MergedUsageSummary, "projects" | "agents">,
