@@ -394,7 +394,10 @@ function ModelTable({
               <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                   <ProviderMark provider={model.provider} size={14} theme={theme} />
-                  <Text numberOfLines={1} style={[text.body, { flexShrink: 1 }]}>
+                  <Text
+                    numberOfLines={1}
+                    style={[text.body, { flexShrink: 1, fontVariant: TABULAR }]}
+                  >
                     {model.model}
                   </Text>
                   {model.unpriced && onSetPrice ? (
