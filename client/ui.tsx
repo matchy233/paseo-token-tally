@@ -1,8 +1,10 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
+import { searchOptions } from "./screenFilter.js";
 import {
   Pressable,
+  ScrollView,
   Text,
   View,
   type StyleProp,
@@ -184,21 +186,28 @@ export interface FilterOption {
   readonly detail?: string | null;
 }
 
-/** The breadcrumb dropdown with an "All" row on top and a checkbox row per option. */
+/**
+ * The breadcrumb dropdown with an "All" row on top and a checkbox row per option; `searchable`
+ * adds a field that narrows the rows by label.
+ */
 export function FilterMenu({
   theme,
   label,
   accessibilityLabel,
   all,
   options,
+  searchable = false,
 }: {
   readonly theme: PluginTheme;
   readonly label: string;
   readonly accessibilityLabel: string;
   readonly all: Omit<FilterOption, "key" | "leading" | "detail">;
   readonly options: readonly FilterOption[];
+  readonly searchable?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const shown = searchOptions(options, query);
   const row = (option: FilterOption) => (
     <Pressable
       key={option.key}
@@ -232,7 +241,10 @@ export function FilterMenu({
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
         accessibilityState={{ expanded: open }}
-        onPress={() => setOpen((value) => !value)}
+        onPress={() => {
+          setOpen((value) => !value);
+          setQuery("");
+        }}
         style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
       >
         <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "500" }}>
@@ -259,6 +271,27 @@ export function FilterMenu({
             elevation: 6,
           }}
         >
+          {searchable ? (
+            <TextInput
+              accessibilityLabel={`Search ${label}`}
+              value={query}
+              placeholder="Search"
+              placeholderTextColor={theme.colors.foregroundMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              onChangeText={setQuery}
+              style={{
+                margin: 4,
+                paddingHorizontal: 8,
+                paddingVertical: 5,
+                borderRadius: 6,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                color: theme.colors.foreground,
+                fontSize: 13,
+              }}
+            />
+          ) : null}
           {row({
             ...all,
             key: "all",
@@ -267,7 +300,14 @@ export function FilterMenu({
               setOpen(false);
             },
           })}
-          {options.map(row)}
+          <ScrollView style={{ maxHeight: 320 }}>
+            {shown.map(row)}
+            {shown.length === 0 ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, padding: 10 }}>
+                No matches.
+              </Text>
+            ) : null}
+          </ScrollView>
         </View>
       ) : null}
     </View>
