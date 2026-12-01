@@ -73,6 +73,8 @@ export interface MergedUsageProject {
   name: string;
   root: string | null;
   remote: string | null;
+  /** Summed across machines; a session counts on the machine that read it. */
+  sessions?: number;
   roots: Record<string, string | null>;
 }
 
@@ -127,6 +129,10 @@ function mergeAttributedBuckets(
   return [...buckets.values()];
 }
 
+function sumOptional(left: number | undefined, right: number | undefined): number | undefined {
+  return left === undefined && right === undefined ? undefined : (left ?? 0) + (right ?? 0);
+}
+
 function mergeProjects(contributions: readonly MachineSummaryContribution[]) {
   const projects = new Map<string, MergedUsageProject>();
   for (const { serverId, summary } of contributions) {
@@ -136,6 +142,8 @@ function mergeProjects(contributions: readonly MachineSummaryContribution[]) {
         projects.set(key, { ...project, roots: { [serverId]: project.root } });
       } else {
         held.roots[serverId] = project.root;
+        const sessions = sumOptional(held.sessions, project.sessions);
+        if (sessions !== undefined) held.sessions = sessions;
         held.root ??= project.root;
         held.remote ??= project.remote;
       }
@@ -162,8 +170,14 @@ export function mergeMachineSummaries(
   base: UsageSummary,
   contributions: readonly MachineSummaryContribution[],
 ): MergedUsageSummary {
+  const outsideSessions = contributions.reduce<number | undefined>(
+    (sum, { summary }) => sumOptional(sum, summary.outsideSessions),
+    undefined,
+  );
+  const { outsideSessions: _base, ...rest } = base;
   return {
-    ...base,
+    ...rest,
+    ...(outsideSessions === undefined ? {} : { outsideSessions }),
     buckets: mergeAttributedBuckets(contributions),
     projects: mergeProjects(contributions),
     agents: mergeAgents(contributions),
