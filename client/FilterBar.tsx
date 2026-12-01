@@ -1,9 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon } from "@getpaseo/plugin/client/ui";
-import { Pressable, Text, View } from "react-native";
+import { View } from "react-native";
 import type { MergedUsageSummary } from "./aggregate.js";
 import {
-  activeChips,
   clearDimension,
   type FilterDimension,
   filterLabel,
@@ -64,46 +62,7 @@ function DimensionMenu({
   );
 }
 
-function Chip({
-  theme,
-  text,
-  onRemove,
-}: {
-  readonly theme: PluginTheme;
-  readonly text: string;
-  readonly onRemove: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Remove filter ${text}`}
-      onPress={onRemove}
-      hitSlop={4}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 4,
-        paddingLeft: 8,
-        paddingRight: 6,
-        paddingVertical: 2,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-      }}
-    >
-      <Text
-        numberOfLines={1}
-        style={{ color: theme.colors.foreground, fontSize: 12, maxWidth: 200 }}
-      >
-        {text}
-      </Text>
-      <Icon name="X" size={12} color={theme.colors.foregroundMuted} />
-    </Pressable>
-  );
-}
-
-/** Model, project and agent menus, then one removable chip per narrowed dimension. */
+/** Model, project and agent menus. */
 export function FilterBar({
   theme,
   summary,
@@ -118,7 +77,6 @@ export function FilterBar({
   readonly labelOf: (dimension: FilterDimension, value: string) => string;
   readonly onChange: (next: ScreenFilter) => void;
 }) {
-  const chips = activeChips(filter, labelOf);
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
       {summary
@@ -135,21 +93,6 @@ export function FilterBar({
             />
           ))
         : null}
-      {chips.length > 0 ? (
-        <View
-          accessibilityLabel="Active filters"
-          style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}
-        >
-          {chips.map((chip) => (
-            <Chip
-              key={chip.dimension}
-              theme={theme}
-              text={chip.text}
-              onRemove={() => onChange(clearDimension(filter, chip.dimension))}
-            />
-          ))}
-        </View>
-      ) : null}
     </View>
   );
 }

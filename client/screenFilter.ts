@@ -73,7 +73,7 @@ export function optionLabel(
   return value;
 }
 
-/** How a chip or menu names one kept value of any dimension. */
+/** How a menu names one value of any dimension. */
 export function valueLabel(
   dimension: FilterDimension,
   value: string,
@@ -165,21 +165,6 @@ export function filterLabel(
   const [only] = kept;
   if (only === undefined) return `All ${NOUNS[dimension]}`;
   return kept.length === 1 ? labelOf(dimension, only) : `${kept.length} ${NOUNS[dimension]}`;
-}
-
-export interface FilterChip {
-  readonly dimension: FilterDimension;
-  readonly text: string;
-}
-
-export function activeChips(
-  filter: ScreenFilter,
-  labelOf: (dimension: FilterDimension, value: string) => string,
-): FilterChip[] {
-  return FILTER_DIMENSIONS.filter((dimension) => filter[dimension].length > 0).map((dimension) => ({
-    dimension,
-    text: filterLabel(dimension, filter[dimension], labelOf),
-  }));
 }
 
 /** A kept list that names no listed machine shows them all rather than none. */
