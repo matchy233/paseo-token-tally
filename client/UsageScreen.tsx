@@ -110,7 +110,7 @@ function RefreshButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel="Refresh usage"
-      accessibilityState={{ busy, disabled: busy }}
+      aria-busy={busy}
       disabled={busy}
       onPress={onPress}
       hitSlop={6}

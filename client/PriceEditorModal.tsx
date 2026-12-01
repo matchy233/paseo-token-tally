@@ -66,7 +66,6 @@ function TextButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
       hitSlop={4}
@@ -174,7 +173,7 @@ function MachinePicker({
           <Pressable
             key={target.serverId}
             accessibilityRole="checkbox"
-            accessibilityState={{ checked, disabled: disabled || target.unavailable !== null }}
+            aria-checked={checked}
             disabled={disabled || target.unavailable !== null}
             onPress={toggle}
             style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 }}

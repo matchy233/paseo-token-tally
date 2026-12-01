@@ -232,7 +232,7 @@ export function SegmentTrigger({
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ expanded: isOpen }}
+      aria-expanded={isOpen}
       onHoverIn={() => controls?.open(key, payload, ref.current)}
       onHoverOut={() => controls?.closeSoon()}
       onPress={() => controls?.open(key, payload, ref.current)}

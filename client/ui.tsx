@@ -68,7 +68,7 @@ export function Segmented<Value extends string>({
           <Pressable
             key={option.value}
             accessibilityRole="tab"
-            accessibilityState={{ selected }}
+            aria-selected={selected}
             onPress={() => onChange(option.value)}
             style={{
               paddingHorizontal: 10,
@@ -237,7 +237,7 @@ export function FilterMenu({
     <Pressable
       key={option.key}
       accessibilityRole="checkbox"
-      accessibilityState={{ checked: option.checked }}
+      aria-checked={option.checked}
       onPress={option.onPress}
       style={{
         flexDirection: "row",
@@ -265,7 +265,7 @@ export function FilterMenu({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
-        accessibilityState={{ expanded: open }}
+        aria-expanded={open}
         onPress={() => {
           setOpen((value) => !value);
           setQuery("");
