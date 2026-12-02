@@ -52,6 +52,13 @@ import { drawsSvgImages } from "./platform.js";
 import { ShareBar } from "./ShareBar.js";
 import { ChangeNote, HoverRow, Section, Segmented, textStyles } from "./ui.js";
 import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
+import {
+  aggregateWeekdays,
+  weekdayIdForKey,
+  weekdayItemKeys,
+  type WeekdaySummary,
+} from "./weekday.js";
+import { WeekdayChart } from "./WeekdayChart.js";
 import type { UsageRange } from "./window.js";
 
 interface OverviewProps {
@@ -468,13 +475,20 @@ function BreakdownTableView({ view, ...props }: ContentProps) {
   );
 }
 
-function breakdownDonut(
-  view: BreakdownView,
-  props: OverviewProps,
-): { readonly noun: DonutNoun; readonly geometry: DonutGeometry } | null {
+type BreakdownVisual =
+  | { readonly kind: "donut"; readonly noun: DonutNoun; readonly geometry: DonutGeometry }
+  | { readonly kind: "weekday"; readonly summary: WeekdaySummary };
+
+function breakdownVisual(view: BreakdownView, props: OverviewProps): BreakdownVisual {
   if (view === "time") {
-    if (props.resolution !== "hour") return null;
+    if (props.resolution === "day") {
+      return {
+        kind: "weekday",
+        summary: aggregateWeekdays(props.overview.periods, props.metric),
+      };
+    }
     return {
+      kind: "donut",
       noun: "time",
       geometry: daypartDonutGeometry({
         periods: props.overview.periods,
@@ -487,6 +501,7 @@ function breakdownDonut(
     props.theme.colors;
   if (view === "model") {
     return {
+      kind: "donut",
       noun: "model",
       geometry: modelDonutGeometry({
         models: props.overview.models,
@@ -498,6 +513,7 @@ function breakdownDonut(
     };
   }
   return {
+    kind: "donut",
     noun: "project",
     geometry: projectDonutGeometry({
       projects: props.projects,
@@ -507,6 +523,82 @@ function breakdownDonut(
       mutedColor,
     }),
   };
+}
+
+function visualHasData(visual: BreakdownVisual): boolean {
+  return visual.kind === "weekday"
+    ? visual.summary.rows.length > 0
+    : visual.geometry.slices.length > 0;
+}
+
+function visualHighlightedKeys(
+  visual: BreakdownVisual,
+  activeId: string | null,
+): ReadonlySet<string> {
+  return visual.kind === "weekday"
+    ? weekdayItemKeys(visual.summary, activeId)
+    : activeItemKeys(visual.geometry, activeId);
+}
+
+function renderBreakdownChart({
+  visual,
+  props,
+  activeId,
+  onActiveChange,
+  onClearActive,
+  onSelectModel,
+  onSelectProject,
+}: {
+  readonly visual: BreakdownVisual;
+  readonly props: OverviewProps;
+  readonly activeId: string | null;
+  readonly onActiveChange: (id: string | null) => void;
+  readonly onClearActive: (id: string) => void;
+  readonly onSelectModel: (key: string) => void;
+  readonly onSelectProject: (key: string) => void;
+}): ReactNode {
+  if (!visualHasData(visual)) return null;
+  if (visual.kind === "weekday") {
+    return (
+      <WeekdayChart
+        theme={props.theme}
+        metric={props.metric}
+        summary={visual.summary}
+        compact={props.compact}
+        activeId={weekdayIdForKey(visual.summary, activeId)}
+        onActiveChange={onActiveChange}
+        onClearActive={onClearActive}
+      />
+    );
+  }
+  const onSelectItem =
+    visual.noun === "model"
+      ? onSelectModel
+      : visual.noun === "project"
+        ? onSelectProject
+        : undefined;
+  const footer =
+    visual.noun === "time" && props.onDaypartsChange ? (
+      <DaypartEditor
+        theme={props.theme}
+        boundaries={props.dayparts ?? DEFAULT_DAYPARTS}
+        onChange={props.onDaypartsChange}
+      />
+    ) : null;
+  return (
+    <BreakdownDonut
+      theme={props.theme}
+      metric={props.metric}
+      geometry={visual.geometry}
+      noun={visual.noun}
+      compact={props.compact}
+      activeId={sliceIdForKey(visual.geometry, activeId)}
+      onActiveChange={onActiveChange}
+      onClearActive={onClearActive}
+      onSelectItem={onSelectItem}
+      footer={footer}
+    />
+  );
 }
 
 /** T3's `UsageModelDialogHost`: the dialog closes when its model leaves the window. */
@@ -678,16 +770,17 @@ function Breakdown(props: OverviewProps) {
       props.onPageSizeChange(next);
     },
   };
-  const donut = breakdownDonut(view, props);
-  const hasDonut = donut !== null && donut.geometry.slices.length > 0;
+  const visual = breakdownVisual(view, props);
+  const hasChart = visualHasData(visual);
   const sideBySide =
     !props.compact && (containerWidth === 0 || containerWidth >= SIDE_BY_SIDE_MIN_WIDTH);
+  const clearActive = (id: string) => setActiveId((current) => (current === id ? null : current));
   const table = (
     <BreakdownTableView
       {...props}
       view={view}
       paging={paging}
-      highlightedKeys={activeItemKeys(donut?.geometry ?? null, activeId)}
+      highlightedKeys={visualHighlightedKeys(visual, activeId)}
       onHoverKeyChange={handleHoverKeyChange}
       expandedProjects={expandedProjects}
       onToggleProject={toggleProject}
@@ -695,30 +788,15 @@ function Breakdown(props: OverviewProps) {
       onOpenProject={setProjectKey}
     />
   );
-  const onSelectDonutItem =
-    view === "model" ? setModelKey : view === "project" ? setProjectKey : undefined;
-  const donutFooter =
-    view === "time" && props.resolution === "hour" && props.onDaypartsChange ? (
-      <DaypartEditor
-        theme={props.theme}
-        boundaries={props.dayparts ?? DEFAULT_DAYPARTS}
-        onChange={props.onDaypartsChange}
-      />
-    ) : null;
-  const chart = hasDonut ? (
-    <BreakdownDonut
-      theme={props.theme}
-      metric={props.metric}
-      geometry={donut.geometry}
-      noun={donut.noun}
-      compact={props.compact}
-      activeId={sliceIdForKey(donut.geometry, activeId)}
-      onActiveChange={setActiveId}
-      onClearActive={(id) => setActiveId((current) => (current === id ? null : current))}
-      onSelectItem={onSelectDonutItem}
-      footer={donutFooter}
-    />
-  ) : null;
+  const chart = renderBreakdownChart({
+    visual,
+    props,
+    activeId,
+    onActiveChange: setActiveId,
+    onClearActive: clearActive,
+    onSelectModel: setModelKey,
+    onSelectProject: setProjectKey,
+  });
 
   return (
     <Section
@@ -729,7 +807,7 @@ function Breakdown(props: OverviewProps) {
         <BreakdownAside
           theme={props.theme}
           compact={props.compact}
-          hasDonut={hasDonut}
+          hasDonut={hasChart}
           resolution={props.resolution}
           view={view}
           compactDisplay={compactDisplay}
