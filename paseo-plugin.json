@@ -1,13 +1,18 @@
 {
   "id": "token-tally",
   "name": "Token Tally",
-  "description": "Token usage, cost and plan limits for every agent provider (Claude, Codex, Grok, Cursor, OpenCode, Antigravity, Pi, Muse), read from local transcripts.",
+  "description": "Token usage, cost, and plan limits across 8 coding agents (Claude, Codex, Grok, Cursor, OpenCode, Antigravity, Pi, Muse) from local transcripts.",
   "translations": {
     "zh-CN": {
-      "description": "按 provider 统计各个 agent（Claude、Codex、Grok、Cursor、OpenCode、Antigravity、Pi、Muse）的 token 用量、费用和套餐额度，数据来自本机会话记录。"
+      "description": "统计 8 个 coding agent（Claude、Codex、Grok、Cursor、OpenCode、Antigravity、Pi、Muse）的 token usage 用量、cost 费用与套餐额度，读取本机会话记录。"
     }
   },
   "icon": "assets/icon.png",
+  "media": [
+    "assets/overview-dark.png",
+    "assets/overview-light.png",
+    "assets/project-dialog-dark.png"
+  ],
   "requirements": {
     "paseo": ">=0.17.0"
   }

@@ -1,8 +1,12 @@
 {
   "name": "paseo-token-tally",
   "version": "0.1.0",
-  "description": "Paseo plugin: token usage, cost and plan limits for every agent provider, read from local transcripts.",
+  "description": "Token usage, cost, and plan limits across 8 coding agents (Claude, Codex, Grok, Cursor, OpenCode, Antigravity, Pi, Muse) from local transcripts.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/matchy233/paseo-token-tally.git"
+  },
   "type": "module",
   "keywords": [
     "paseo",
