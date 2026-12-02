@@ -21,7 +21,7 @@ import { ModelDialog } from "./ModelDialog.js";
 import { type Comparison, modelChange, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { formatMetric, formatPeriod, UsageChart } from "./UsageChart.js";
-import { ICON, RADIUS, space, TABULAR, TEXT } from "./scale.js";
+import { ICON, RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { glassStyle } from "./glass.js";
 import { ShareBar } from "./ShareBar.js";
 import { ChangeNote, HoverRow, Section, Segmented, textStyles } from "./ui.js";
@@ -98,9 +98,8 @@ function Headline({
       <Text
         style={{
           color: theme.colors.foreground,
-          fontSize: 36,
-          lineHeight: 40,
-          fontWeight: "600",
+          ...TEXT["4xl"],
+          fontWeight: WEIGHT.semibold,
           fontVariant: TABULAR,
         }}
       >
@@ -211,7 +210,7 @@ function ProviderRows({
                 <Text
                   style={{
                     color: theme.colors.foregroundMuted,
-                    fontSize: 11,
+                    ...TEXT["2xs"],
                     fontVariant: TABULAR,
                   }}
                 >

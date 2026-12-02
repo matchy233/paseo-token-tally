@@ -36,7 +36,7 @@ import { SensitiveText } from "./RedactedText.js";
 import { SegmentPopoverRoot, SegmentTrigger, type SegmentPayload } from "./SegmentPopover.js";
 import { formatDuration, formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
-import { TABULAR } from "./scale.js";
+import { TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { textStyles } from "./ui.js";
 
 const PACE: Record<LimitPace, { readonly icon: string; readonly label: string }> = {
@@ -192,9 +192,7 @@ function Tickets({
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
       <Icon name="Ticket" size={12} color={color} />
-      <Text
-        style={{ color, fontSize: 11, lineHeight: 16, fontWeight: "600", fontVariant: TABULAR }}
-      >
+      <Text style={{ color, ...TEXT["2xs"], fontWeight: WEIGHT.semibold, fontVariant: TABULAR }}>
         {count}
       </Text>
     </View>
@@ -210,7 +208,7 @@ function RefillAndTickets(props: {
   readonly dotColor: string;
 }) {
   const { theme, refillIn, credits, color, dotColor } = props;
-  const text = { fontSize: 11, lineHeight: 16, fontVariant: TABULAR } as const;
+  const text = { ...TEXT["2xs"], fontVariant: TABULAR } as const;
   return (
     <>
       {refillIn ? (
@@ -268,13 +266,13 @@ function AccountShare({
   readonly theme: PluginTheme;
   readonly member: LimitPoolMember;
 }) {
-  const strong = { color: theme.colors.foreground, fontSize: 12, lineHeight: 16 } as const;
+  const strong = { color: theme.colors.foreground, ...TEXT.xs } as const;
   return (
     <>
-      <Text numberOfLines={1} style={[strong, { fontWeight: "500", flexShrink: 1 }]}>
+      <Text numberOfLines={1} style={[strong, { fontWeight: WEIGHT.medium, flexShrink: 1 }]}>
         <SensitiveText text={member.account.displayName} />
       </Text>
-      <Text style={[strong, { fontWeight: "600", fontVariant: TABULAR }]}>
+      <Text style={[strong, { fontWeight: WEIGHT.semibold, fontVariant: TABULAR }]}>
         {remainingPercent(member.window)}%
       </Text>
     </>
@@ -287,9 +285,8 @@ function SegmentNumber({ theme, index }: { readonly theme: PluginTheme; readonly
       style={{
         color: theme.colors.foreground,
         opacity: 0.8,
-        fontSize: 10,
-        lineHeight: 14,
-        fontWeight: "600",
+        ...TEXT["3xs"],
+        fontWeight: WEIGHT.semibold,
         fontVariant: TABULAR,
       }}
     >
@@ -558,8 +555,7 @@ function RefillLine({
     <Text
       style={{
         color: theme.colors.foregroundMuted,
-        fontSize: 12,
-        lineHeight: 16,
+        ...TEXT.xs,
         fontVariant: TABULAR,
       }}
     >
@@ -596,9 +592,8 @@ function PoolWindowCard(props: {
         <Text
           style={{
             color: theme.colors.foreground,
-            fontSize: 14,
-            lineHeight: 20,
-            fontWeight: "500",
+            ...TEXT.sm,
+            fontWeight: WEIGHT.medium,
           }}
         >
           {pool.label}
@@ -607,15 +602,14 @@ function PoolWindowCard(props: {
           <Text
             style={{
               color: theme.colors.foreground,
-              fontSize: 30,
-              lineHeight: 36,
-              fontWeight: "600",
+              ...TEXT["3xl"],
+              fontWeight: WEIGHT.semibold,
               fontVariant: TABULAR,
             }}
           >
             {pool.remainingPercent}%
           </Text>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14, lineHeight: 20 }}>
+          <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>
             left
           </Text>
           {pool.pace ? <PaceIcon theme={theme} pace={pool.pace} /> : null}
@@ -678,7 +672,7 @@ function ReadStatus(props: {
   return (
     <View style={{ marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 6 }}>
       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>
+      <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.xs }}>
         {label}
       </Text>
     </View>
@@ -720,9 +714,8 @@ function CardHeader(props: {
         style={{
           flexShrink: 1,
           color: theme.colors.foreground,
-          fontSize: 14,
-          lineHeight: 20,
-          fontWeight: "500",
+          ...TEXT.sm,
+          fontWeight: WEIGHT.medium,
         }}
       >
         {children}
@@ -756,7 +749,7 @@ function WarningBox({
       <Icon name="TriangleAlert" size={16} color={amber} />
       <View style={{ flex: 1, gap: 2 }}>
         {messages.map((message) => (
-          <Text key={message} style={{ color: amber, fontSize: 14, lineHeight: 20 }}>
+          <Text key={message} style={{ color: amber, ...TEXT.sm }}>
             <SensitiveText text={message} />
           </Text>
         ))}
@@ -821,16 +814,15 @@ function BalanceCard({
       >
         {balance.details.map((detail) => (
           <View key={detail.id} style={{ gap: 4 }}>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14, lineHeight: 20 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>
               {detail.label}
             </Text>
             <Text
               style={{
                 color:
                   detail.tone === "danger" ? theme.colors.statusDanger : theme.colors.foreground,
-                fontSize: 30,
-                lineHeight: 36,
-                fontWeight: "600",
+                ...TEXT["3xl"],
+                fontWeight: WEIGHT.semibold,
                 fontVariant: TABULAR,
               }}
             >

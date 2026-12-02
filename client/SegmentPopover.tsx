@@ -35,7 +35,7 @@ import {
   type RedeemAttempt,
   type SegmentDetailModel,
 } from "./segmentDetails.js";
-import { TABULAR } from "./scale.js";
+import { TABULAR, TEXT, WEIGHT } from "./scale.js";
 
 const POPOVER_WIDTH = 288;
 /** Long enough to cross the 6px gap from a segment into its popover. */
@@ -255,7 +255,7 @@ function Row({
   return (
     <View style={{ flexDirection: "row", columnGap: 12 }}>
       <Text
-        style={{ width: 72, color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}
+        style={{ width: 72, color: theme.colors.foregroundMuted, ...TEXT.xs, lineHeight: 18 }}
       >
         {label}
       </Text>
@@ -264,7 +264,7 @@ function Row({
           flex: 1,
           minWidth: 0,
           color: theme.colors.foreground,
-          fontSize: 12,
+          ...TEXT.xs,
           lineHeight: 18,
           fontVariant: TABULAR,
         }}
@@ -340,9 +340,8 @@ function SmallButton({
       <Text
         style={{
           color: primary ? theme.colors.surface0 : theme.colors.foreground,
-          fontSize: 12,
-          lineHeight: 16,
-          fontWeight: "500",
+          ...TEXT.xs,
+          fontWeight: WEIGHT.medium,
         }}
       >
         {label}
@@ -363,7 +362,7 @@ function SegmentDetails({
   readonly driver: string;
   readonly onRedeem: (choice: ResetCreditChoice) => void;
 }) {
-  const muted = { color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 16 } as const;
+  const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
   return (
     <View style={{ gap: 10 }}>
       <Section theme={theme} first>
@@ -374,9 +373,8 @@ function SegmentDetails({
             style={{
               flexShrink: 1,
               color: theme.colors.foreground,
-              fontSize: 14,
-              lineHeight: 20,
-              fontWeight: "500",
+              ...TEXT.sm,
+              fontWeight: WEIGHT.medium,
             }}
           >
             {details.title}
@@ -453,7 +451,7 @@ function ResetCreditConfirm({
       onOpenChange={(open) => !open && !mutation.isPending && onClose()}
     >
       <Modal.Content>
-        <Text style={{ color: theme.colors.foreground, fontSize: 14, lineHeight: 20 }}>
+        <Text style={{ color: theme.colors.foreground, ...TEXT.sm }}>
           {choice?.confirmDescription}
         </Text>
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>

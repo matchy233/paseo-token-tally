@@ -19,7 +19,7 @@ import { breakdownHourLabel, formatDayShort, formatTokens, formatUsd } from "./f
 import { glassStyle, withAlpha } from "./glass.js";
 import { drawsSvgImages } from "./platform.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
-import { TABULAR } from "./scale.js";
+import { TABULAR, TEXT } from "./scale.js";
 import { textStyles } from "./ui.js";
 
 const PLOT_HEIGHT = 224;
@@ -103,11 +103,10 @@ function Tooltip({
 }) {
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const place = tooltipPlacement(pointer, size ?? { width: 0, height: 0 }, plot);
-  const muted = { color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 16 } as const;
+  const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
   const figure = {
     color: theme.colors.foreground,
-    fontSize: 12,
-    lineHeight: 16,
+    ...TEXT.xs,
     fontVariant: TABULAR,
   } as const;
   const row = {

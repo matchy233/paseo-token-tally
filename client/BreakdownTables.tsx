@@ -13,7 +13,7 @@ import {
 import { type ComparedChange, type Comparison, rowChange } from "./comparison.js";
 import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js";
 import { ProviderMark, providerColors } from "./providers.js";
-import { TABULAR } from "./scale.js";
+import { TABULAR, TEXT } from "./scale.js";
 import { ChangeNote, HoverRow, TextLink, textStyles } from "./ui.js";
 
 type AgentTarget = NonNullable<AgentRow["target"]>;
@@ -150,7 +150,7 @@ function MachineChip({ theme, label }: { readonly theme: PluginTheme; readonly l
         backgroundColor: theme.colors.surface1,
       }}
     >
-      <Text numberOfLines={1} style={[textStyles(theme).label, { fontSize: 11, maxWidth: 160 }]}>
+      <Text numberOfLines={1} style={[textStyles(theme).label, { ...TEXT["2xs"], maxWidth: 160 }]}>
         {label}
       </Text>
     </View>
