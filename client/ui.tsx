@@ -66,6 +66,8 @@ export function Segmented<Value extends string>({
             aria-selected={selected}
             onPress={() => onChange(option.value)}
             style={{
+              minHeight: 24,
+              justifyContent: "center",
               paddingHorizontal: 10,
               paddingVertical: 3,
               borderRadius: 6,
@@ -108,6 +110,7 @@ export function Section({
       <View
         style={{
           flexDirection: "row",
+          flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
           gap: 12,
@@ -132,6 +135,8 @@ export function HoverRow({
   style,
   children,
   onPress,
+  highlighted = false,
+  onHoverChange,
   accessibilityLabel,
   accessibilityHint,
 }: {
@@ -139,12 +144,19 @@ export function HoverRow({
   readonly style: StyleProp<ViewStyle>;
   readonly children: ReactNode | ((hovered: boolean) => ReactNode);
   readonly onPress?: () => void;
+  readonly highlighted?: boolean;
+  readonly onHoverChange?: (hovered: boolean) => void;
   readonly accessibilityLabel?: string;
   readonly accessibilityHint?: string;
 }) {
   const [hovered, setHovered] = useState(false);
-  const content = typeof children === "function" ? children(hovered) : children;
-  const shaded = [style, hovered ? { backgroundColor: theme.colors.surface1 } : null];
+  const active = hovered || highlighted;
+  const setHover = (next: boolean) => {
+    setHovered(next);
+    onHoverChange?.(next);
+  };
+  const content = typeof children === "function" ? children(active) : children;
+  const shaded = [style, active ? { backgroundColor: theme.colors.surface1 } : null];
   if (onPress) {
     return (
       <Pressable
@@ -152,8 +164,8 @@ export function HoverRow({
         accessibilityLabel={accessibilityLabel}
         accessibilityHint={accessibilityHint ?? "Open details"}
         onPress={onPress}
-        onHoverIn={() => setHovered(true)}
-        onHoverOut={() => setHovered(false)}
+        onHoverIn={() => setHover(true)}
+        onHoverOut={() => setHover(false)}
         style={[...shaded, Platform.OS === "web" ? { cursor: "pointer" } : null]}
       >
         {content}
@@ -164,8 +176,8 @@ export function HoverRow({
     <View
       role="row"
       aria-label={accessibilityLabel}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
+      onPointerEnter={() => setHover(true)}
+      onPointerLeave={() => setHover(false)}
       style={shaded}
     >
       {content}

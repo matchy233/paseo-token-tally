@@ -27,6 +27,8 @@ export interface BreakdownTableProps {
   /** The window before under the same filter; absent until every machine has answered for it. */
   readonly comparison?: Comparison;
   readonly paging?: BreakdownPaging;
+  readonly activeKey?: string | null;
+  readonly onActiveKeyChange?: (key: string | null) => void;
   readonly onOpenProject?: (key: string) => void;
 }
 
@@ -177,6 +179,8 @@ interface RowFrame {
   readonly unpriced?: boolean;
   readonly barColor: string;
   readonly peak: number;
+  readonly highlighted?: boolean;
+  readonly onHoverChange?: (hovered: boolean) => void;
   readonly onPress?: () => void;
 }
 
@@ -234,6 +238,8 @@ function BreakdownRow({
     <HoverRow
       theme={theme}
       accessibilityLabel={row.title}
+      highlighted={row.highlighted}
+      onHoverChange={row.onHoverChange}
       onPress={row.onPress}
       style={{
         flexDirection: "row",
@@ -404,6 +410,8 @@ export function ModelBreakdownTable({
   models,
   comparison,
   paging,
+  activeKey,
+  onActiveKeyChange,
   onOpenModel,
 }: {
   readonly theme: PluginTheme;
@@ -412,6 +420,8 @@ export function ModelBreakdownTable({
   readonly models: readonly ModelTotals[];
   readonly comparison?: Comparison;
   readonly paging?: BreakdownPaging;
+  readonly activeKey?: string | null;
+  readonly onActiveKeyChange?: (key: string | null) => void;
   readonly onOpenModel?: (key: string) => void;
 }) {
   const colors = providerColors(theme);
@@ -443,6 +453,8 @@ export function ModelBreakdownTable({
               unpriced: model.unpriced,
               barColor: colors[model.provider],
               peak,
+              highlighted: activeKey === key,
+              onHoverChange: onActiveKeyChange && ((hovered) => onActiveKeyChange(hovered ? key : null)),
               onPress: onOpenModel && (() => onOpenModel(key)),
             }}
           />
@@ -471,9 +483,11 @@ function ProjectItem({
   peak,
   showMachines,
   open,
+  highlighted,
   comparison,
   machineLabel,
   onToggle,
+  onHoverChange,
   onOpenProject,
 }: Pick<BreakdownTableProps, "theme" | "compact" | "metric" | "comparison" | "onOpenProject"> & {
   readonly project: ProjectRow;
@@ -481,8 +495,10 @@ function ProjectItem({
   readonly peak: number;
   readonly showMachines: boolean;
   readonly open: boolean;
+  readonly highlighted: boolean;
   readonly machineLabel: (serverId: string) => string;
   readonly onToggle: () => void;
+  readonly onHoverChange?: (hovered: boolean) => void;
 }) {
   const split = showMachines && project.machines.length > 1;
   return (
@@ -506,8 +522,10 @@ function ProjectItem({
           detail: projectDetail(project),
           change: rowChange(comparison, "projects", project.key, project, metric),
           amount: project,
-          barColor: theme.colors.foregroundMuted,
+          barColor: theme.colors.accent,
           peak,
+          highlighted,
+          onHoverChange,
           onPress: onOpenProject && (() => onOpenProject(project.key)),
         }}
       />
@@ -526,7 +544,17 @@ function ProjectItem({
 }
 
 export function ProjectTable(props: BreakdownTableProps) {
-  const { theme, compact, metric, projects, machines, paging, onOpenProject } = props;
+  const {
+    theme,
+    compact,
+    metric,
+    projects,
+    machines,
+    paging,
+    activeKey,
+    onActiveKeyChange,
+    onOpenProject,
+  } = props;
   const showMachines = machines.length > 1;
   const machineLabel = (serverId: string) => labelOf(machines, serverId);
   const [expanded, toggleExpanded] = useToggleSet();
@@ -555,9 +583,13 @@ export function ProjectTable(props: BreakdownTableProps) {
           peak={peak}
           showMachines={showMachines}
           open={expanded.has(project.key)}
+          highlighted={activeKey === project.key}
           comparison={props.comparison}
           machineLabel={machineLabel}
           onToggle={() => toggleExpanded(project.key)}
+          onHoverChange={
+            onActiveKeyChange && ((hovered) => onActiveKeyChange(hovered ? project.key : null))
+          }
           onOpenProject={onOpenProject}
         />
       ))}

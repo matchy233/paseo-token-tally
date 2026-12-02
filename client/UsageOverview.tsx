@@ -2,7 +2,7 @@
 // apps/web/src/components/usage/UsagePage.tsx (UsageOverview).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View, type TextStyle } from "react-native";
 import type { UsageResolution } from "../shared/usage.js";
 import {
@@ -16,7 +16,14 @@ import {
   type UsageOverview as Overview,
 } from "./aggregate.js";
 import type { ProjectRow } from "./breakdown.js";
+import { BreakdownDonut } from "./BreakdownDonut.js";
 import { ModelBreakdownTable, ProjectTable } from "./BreakdownTables.js";
+import {
+  type DonutGeometry,
+  modelDonutGeometry,
+  projectDonutGeometry,
+  sliceIdForKey,
+} from "./donut.js";
 import { formatCount, formatPercent, formatTokenCount, formatTokens, formatUsd } from "./format.js";
 import { ModelDialog } from "./ModelDialog.js";
 import { Pager } from "./Pager.js";
@@ -387,14 +394,20 @@ function PeriodTable({
   );
 }
 
+type CompactDisplay = "table" | "chart";
+
+const SIDE_BY_SIDE_MIN_WIDTH = 720;
+const DONUT_COLUMN_WIDTH = 248;
 type ContentProps = OverviewProps & {
   readonly view: BreakdownView;
   readonly paging: BreakdownPaging;
+  readonly activeKey: string | null;
+  readonly onActiveKeyChange: (key: string | null) => void;
   readonly onOpenModel: (key: string) => void;
   readonly onOpenProject: (key: string) => void;
 };
 
-function BreakdownContent({ view, ...props }: ContentProps) {
+function BreakdownTableView({ view, ...props }: ContentProps) {
   if (view === "model") {
     return (
       <ModelBreakdownTable
@@ -404,6 +417,8 @@ function BreakdownContent({ view, ...props }: ContentProps) {
         models={props.overview.models}
         comparison={props.comparison}
         paging={props.paging}
+        activeKey={props.activeKey}
+        onActiveKeyChange={props.onActiveKeyChange}
         onOpenModel={props.onOpenModel}
       />
     );
@@ -418,9 +433,36 @@ function BreakdownContent({ view, ...props }: ContentProps) {
       machines={props.machines}
       comparison={props.comparison}
       paging={props.paging}
+      activeKey={props.activeKey}
+      onActiveKeyChange={props.onActiveKeyChange}
       onOpenProject={props.onOpenProject}
     />
   );
+}
+
+function breakdownDonut(
+  view: BreakdownView,
+  props: OverviewProps,
+): { readonly noun: "model" | "project"; readonly geometry: DonutGeometry } | null {
+  if (view === "time") return null;
+  if (view === "model") {
+    return {
+      noun: "model",
+      geometry: modelDonutGeometry({
+        models: props.overview.models,
+        metric: props.metric,
+        theme: props.theme,
+      }),
+    };
+  }
+  return {
+    noun: "project",
+    geometry: projectDonutGeometry({
+      projects: props.projects,
+      metric: props.metric,
+      theme: props.theme,
+    }),
+  };
 }
 
 /** T3's `UsageModelDialogHost`: the dialog closes when its model leaves the window. */
@@ -470,14 +512,103 @@ function OpenProject({
   );
 }
 
+function BreakdownAside({
+  theme,
+  compact,
+  hasDonut,
+  resolution,
+  view,
+  compactDisplay,
+  onViewChange,
+  onCompactDisplayChange,
+}: {
+  readonly theme: PluginTheme;
+  readonly compact: boolean;
+  readonly hasDonut: boolean;
+  readonly resolution: UsageResolution;
+  readonly view: BreakdownView;
+  readonly compactDisplay: CompactDisplay;
+  readonly onViewChange: (view: BreakdownView) => void;
+  readonly onCompactDisplayChange: (display: CompactDisplay) => void;
+}) {
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+      {compact && hasDonut ? (
+        <Segmented
+          theme={theme}
+          label="Breakdown display"
+          value={compactDisplay}
+          onChange={onCompactDisplayChange}
+          options={[
+            { value: "table", label: "Table" },
+            { value: "chart", label: "Chart" },
+          ]}
+        />
+      ) : null}
+      <Segmented
+        theme={theme}
+        label="Usage breakdown"
+        value={view}
+        onChange={onViewChange}
+        options={[
+          { value: "model", label: "Model" },
+          { value: "project", label: "Project" },
+          { value: "time", label: resolution === "hour" ? "Hour" : "Day" },
+        ]}
+      />
+    </View>
+  );
+}
+
+function BreakdownBody({
+  compact,
+  sideBySide,
+  compactDisplay,
+  chart,
+  table,
+}: {
+  readonly compact: boolean;
+  readonly sideBySide: boolean;
+  readonly compactDisplay: CompactDisplay;
+  readonly chart: ReactNode;
+  readonly table: ReactNode;
+}) {
+  if (compact) return chart && compactDisplay === "chart" ? chart : table;
+  if (!chart) return table;
+  return (
+    <View
+      style={{
+        flexDirection: sideBySide ? "row" : "column",
+        alignItems: sideBySide ? "flex-start" : "stretch",
+        gap: 24,
+      }}
+    >
+      <View
+        style={
+          sideBySide
+            ? { width: DONUT_COLUMN_WIDTH, flexShrink: 0, paddingTop: 4 }
+            : { width: "100%" }
+        }
+      >
+        {chart}
+      </View>
+      <View style={{ flex: sideBySide ? 1 : undefined, minWidth: 0 }}>{table}</View>
+    </View>
+  );
+}
+
 function Breakdown(props: OverviewProps) {
   const view = props.breakdown;
+  const [compactDisplay, setCompactDisplay] = useState<CompactDisplay>("table");
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [modelKey, setModelKey] = useState<string | null>(null);
   const [projectKey, setProjectKey] = useState<string | null>(null);
   const filterKey = JSON.stringify(props.filter);
   useEffect(() => {
     setPage(1);
+    setActiveId(null);
   }, [view, props.pageSize, props.range, filterKey]);
   const paging: BreakdownPaging = {
     page,
@@ -488,35 +619,65 @@ function Breakdown(props: OverviewProps) {
       props.onPageSizeChange(next);
     },
   };
+  const donut = breakdownDonut(view, props);
+  const hasDonut = donut !== null && donut.geometry.slices.length > 0;
+  const sideBySide =
+    !props.compact && (containerWidth === 0 || containerWidth >= SIDE_BY_SIDE_MIN_WIDTH);
+  const table = (
+    <BreakdownTableView
+      {...props}
+      view={view}
+      paging={paging}
+      activeKey={activeId}
+      onActiveKeyChange={setActiveId}
+      onOpenModel={setModelKey}
+      onOpenProject={setProjectKey}
+    />
+  );
+  const chart =
+    hasDonut && donut ? (
+      <BreakdownDonut
+        theme={props.theme}
+        metric={props.metric}
+        geometry={donut.geometry}
+        noun={donut.noun}
+        compact={props.compact}
+        activeId={sliceIdForKey(donut.geometry, activeId)}
+        onActiveChange={setActiveId}
+        onSelectItem={view === "model" ? setModelKey : setProjectKey}
+      />
+    ) : null;
+
   return (
     <Section
       theme={props.theme}
       title="Breakdown"
       gap={12}
       aside={
-        <Segmented
+        <BreakdownAside
           theme={props.theme}
-          label="Usage breakdown"
-          value={view}
-          onChange={(next) => {
+          compact={props.compact}
+          hasDonut={hasDonut}
+          resolution={props.resolution}
+          view={view}
+          compactDisplay={compactDisplay}
+          onViewChange={(next) => {
             props.onBreakdownChange(next);
             setPage(1);
           }}
-          options={[
-            { value: "model", label: "Model" },
-            { value: "project", label: "Project" },
-            { value: "time", label: props.resolution === "hour" ? "Hour" : "Day" },
-          ]}
+          onCompactDisplayChange={setCompactDisplay}
         />
       }
     >
-      <BreakdownContent
-        {...props}
-        view={view}
-        paging={paging}
-        onOpenModel={setModelKey}
-        onOpenProject={setProjectKey}
-      />
+      <View onLayout={(event) => setContainerWidth(Math.floor(event.nativeEvent.layout.width))}>
+        <BreakdownBody
+          compact={props.compact}
+          sideBySide={sideBySide}
+          compactDisplay={compactDisplay}
+          chart={chart}
+          table={table}
+        />
+      </View>
       <OpenModel {...props} modelKey={modelKey} onClose={() => setModelKey(null)} />
       <OpenProject {...props} projectKey={projectKey} onClose={() => setProjectKey(null)} />
     </Section>
