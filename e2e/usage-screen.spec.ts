@@ -34,16 +34,42 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
   await expect(unpricedRow).toBeVisible();
   await expect(unpricedRow.getByText("Unpriced", { exact: true })).toBeVisible();
 
-  // Breakdown switches: Project -> Agent -> Hour -> Model.
+  // Breakdown switches: Project -> Hour (with pagination) -> Model, and Agent tab is absent.
+  await expect(page.getByRole("tab", { name: "Agent" })).toHaveCount(0);
+
   await page.getByRole("tab", { name: "Project" }).click();
   await expect(page.getByText(E2E_PROJECTS.alpha, { exact: true }).first()).toBeVisible();
   await expect(page.getByText(E2E_PROJECTS.beta, { exact: true }).first()).toBeVisible();
 
-  await page.getByRole("tab", { name: "Agent" }).click();
-  await expect(page.getByText("Outside Paseo", { exact: true }).first()).toBeVisible();
-
   await page.getByRole("tab", { name: "Hour" }).click();
   await expect(page.getByText("Total", { exact: true }).first()).toBeVisible();
+
+  // Pagination defaults to 10 rows per page, advances on Next, and persists page size across reload.
+  await expect(page.getByText(/^Showing 1\u201310 of 1[12]$/)).toBeVisible();
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(page.getByText(/^Showing 11\u20131[12] of 1[12]$/)).toBeVisible();
+
+  const rowsPerPage = page.getByRole("tablist", { name: "Rows per page" });
+  await rowsPerPage.getByRole("tab", { name: "20" }).click();
+  await expect(page.getByText(/^Showing 1\u20131[12] of 1[12]$/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next page" })).toBeDisabled();
+  await expect(rowsPerPage.getByRole("tab", { name: "20" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+
+  // Give device preference write a moment to settle, then verify pageSize=20 persists across reload.
+  await page.waitForTimeout(400);
+  const reloadSession = await openUsageScreen(page, daemon.baseUrl);
+  await page.getByRole("tab", { name: "Hour" }).click();
+  await expect(
+    page.getByRole("tablist", { name: "Rows per page" }).getByRole("tab", { name: "20" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText(/^Showing 1\u20131[12] of 1[12]$/)).toBeVisible();
+
+  // Restore default page size 10 so later checks stay clean.
+  await page.getByRole("tablist", { name: "Rows per page" }).getByRole("tab", { name: "10" }).click();
+  await expect(page.getByText(/^Showing 1\u201310 of 1[12]$/)).toBeVisible();
 
   await page.getByRole("tab", { name: "Model" }).click();
   await expect(pricedClaudeRow).toBeVisible();
@@ -82,7 +108,7 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
   await waitForUsageLoaded(page);
   await expect(page.getByRole("heading", { name: "Usage" })).toBeVisible();
 
-  expect(pageErrors).toEqual([]);
+  expect([...pageErrors, ...reloadSession.pageErrors]).toEqual([]);
 });
 
 test("filters by provider, project, and model via breadcrumb and filter bar menus", async ({

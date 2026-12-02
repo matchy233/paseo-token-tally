@@ -149,6 +149,22 @@ export async function seedSyntheticFixtures(options: {
   const claudeAlphaDir = NodePath.join(options.home, ".claude", "projects", "alpha-app");
   const claudeBetaDir = NodePath.join(options.home, ".claude", "projects", "beta-lib");
 
+  const hourlyTurns = Array.from({ length: 10 }, (_, index) => {
+    const hoursAgo = index + 4;
+    return claudeTurnLine({
+      timestampMs: nowMs - hoursAgo * HOUR_MS,
+      sessionId: "claude-alpha-recent",
+      requestId: `req-alpha-hourly-${hoursAgo}`,
+      messageId: `msg-alpha-hourly-${hoursAgo}`,
+      model: E2E_MODELS.claudePriced,
+      cwd: alphaDir,
+      inputTokens: 1_000,
+      cacheReadTokens: 1_000,
+      cacheCreationTokens: 200,
+      outputTokens: 200,
+    });
+  });
+
   await writeJsonLines(NodePath.join(claudeAlphaDir, "session-recent.jsonl"), [
     claudeTurnLine({
       timestampMs: nowMs - 2 * HOUR_MS,
@@ -162,6 +178,7 @@ export async function seedSyntheticFixtures(options: {
       cacheCreationTokens: 5_000,
       outputTokens: 3_000,
     }),
+    ...hourlyTurns,
   ]);
 
   await writeJsonLines(NodePath.join(claudeAlphaDir, "session-earlier.jsonl"), [

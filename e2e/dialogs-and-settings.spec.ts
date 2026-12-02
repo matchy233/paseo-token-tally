@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { openUsageScreen } from "./support/app.js";
 import { startIsolatedDaemon, type IsolatedDaemon } from "./support/daemon.js";
-import { E2E_MODELS } from "./support/fixtures.js";
+import { E2E_MODELS, E2E_PROJECTS } from "./support/fixtures.js";
 
 let daemon: IsolatedDaemon;
 
@@ -133,4 +133,27 @@ test("persists Usage history retention days across reload in Plugin settings", a
   await expect(page.getByLabel(/Days of history on/)).toHaveValue("120");
 
   expect([...pageErrors, ...reloadSession.pageErrors]).toEqual([]);
+});
+
+test("project dialog shows headline stats and Models breakdown and closes on Escape", async ({
+  page,
+}) => {
+  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+
+  await page.getByRole("tab", { name: "Project" }).click();
+  await page.getByRole("button", { name: E2E_PROJECTS.alpha, exact: true }).last().click();
+
+  const projectDialog = page.getByRole("dialog", { name: E2E_PROJECTS.alpha });
+  await expect(projectDialog).toBeVisible();
+
+  for (const statLabel of ["Cost", "Tokens", "Per 1M tokens", "Cache hit"]) {
+    await expect(projectDialog.getByText(statLabel, { exact: true }).first()).toBeVisible();
+  }
+  await expect(projectDialog.getByText("Models", { exact: true })).toBeVisible();
+  await expect(projectDialog.getByText(E2E_MODELS.claudePriced, { exact: true })).toBeVisible();
+  await expect(projectDialog.getByText(E2E_MODELS.codexPriced, { exact: true })).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(projectDialog).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
 });
