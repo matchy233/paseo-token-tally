@@ -4,13 +4,13 @@ import { usageReportsApi } from "./forkSdk.js";
 
 export const USAGE_SCREEN_ID = "usage";
 
-/** On the fork the host's own sidebar Usage icon opens this screen, so the row would be a second one. */
+/** Until the fork routes its Usage icon to `token-tally` instead of built-in `cost-usage`, show a distinct sidebar row on fork hosts. */
 export function UsageSidebarItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
-  if (usageReportsApi(usePaseo())) return null;
+  const label = usageReportsApi(usePaseo()) ? "Token Tally" : "Usage";
   return (
     <SidebarRow
       icon="ChartArea"
-      label="Usage"
+      label={label}
       active={currentScreen?.screenId === USAGE_SCREEN_ID}
       onPress={() => openScreen({ screenId: USAGE_SCREEN_ID })}
     />
