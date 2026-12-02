@@ -173,3 +173,130 @@ test("filters by provider, project, and model via breadcrumb and filter bar menu
 
   expect(pageErrors).toEqual([]);
 });
+
+test("renders Breakdown Donut side-by-side on wide screens, syncs hover and clicks, and hides on Hour", async ({
+  page,
+}) => {
+  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  await page.getByRole("tab", { name: "Model", exact: true }).click();
+  await page.getByRole("tab", { name: "Cost", exact: true }).click();
+
+  const ring = page.getByRole("img", { name: /Model share donut chart/ });
+  const legend = page.getByRole("list", { name: "Model share breakdown" });
+  const topModelRow = page.getByRole("button", { name: E2E_MODELS.claudePriced });
+  await expect(ring).toBeVisible();
+  await expect(ring).toHaveAttribute("tabindex", "-1");
+  await expect(page.getByRole("tablist", { name: "Breakdown display" })).toHaveCount(0);
+
+  const ringBox = await ring.boundingBox();
+  const rowBox = await topModelRow.boundingBox();
+  expect(ringBox).not.toBeNull();
+  expect(rowBox).not.toBeNull();
+  expect(ringBox!.x + ringBox!.width).toBeLessThanOrEqual(rowBox!.x + 4);
+
+  // Unpriced model is absent from the Cost donut and hovering its row keeps Total cost in the center.
+  await expect(legend.getByRole("listitem", { name: new RegExp(E2E_MODELS.claudeUnpriced) })).toHaveCount(0);
+  await page.getByRole("button", { name: E2E_MODELS.claudeUnpriced }).hover();
+  await expect(ring).toContainText("Total cost");
+
+  // Switching to Tokens includes the unpriced model in the donut.
+  await page.getByRole("tab", { name: "Tokens", exact: true }).click();
+  await expect(legend.getByRole("listitem", { name: new RegExp(E2E_MODELS.claudeUnpriced) })).toBeVisible();
+  await page.getByRole("tab", { name: "Cost", exact: true }).click();
+
+  // Hovering and clicking the top slice (10 deg clockwise from 12 o'clock) opens that exact model.
+  await ring.scrollIntoViewIfNeeded();
+  const activeBox = await ring.boundingBox();
+  expect(activeBox).not.toBeNull();
+  const cx = activeBox!.x + activeBox!.width / 2;
+  const cy = activeBox!.y + activeBox!.height / 2;
+  const radius = (activeBox!.width / 2 - 4) * 0.83;
+  const angle = (10 * Math.PI) / 180;
+  const sliceX = cx + radius * Math.sin(angle);
+  const sliceY = cy - radius * Math.cos(angle);
+  await page.mouse.move(sliceX, sliceY);
+  await expect(ring).toContainText(E2E_MODELS.claudePriced);
+  await page.mouse.click(sliceX, sliceY);
+  const modelDialog = page.getByRole("dialog", { name: E2E_MODELS.claudePriced });
+  await expect(modelDialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(modelDialog).toHaveCount(0);
+
+  // Clicking the center hole does not open any dialog.
+  await page.mouse.move(cx, cy);
+  await page.mouse.click(cx, cy);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // Project tab shows Project donut and opens Project dialog from legend.
+  await page.getByRole("tab", { name: "Project", exact: true }).click();
+  const projectRing = page.getByRole("img", { name: /Project share donut chart/ });
+  await expect(projectRing).toBeVisible();
+  await page
+    .getByRole("list", { name: "Project share breakdown" })
+    .getByRole("listitem", { name: new RegExp(E2E_PROJECTS.alpha) })
+    .click();
+  const projectDialog = page.getByRole("dialog", { name: E2E_PROJECTS.alpha });
+  await expect(projectDialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(projectDialog).toHaveCount(0);
+
+  // Hour hides the donut; restore Model tab for cleanliness.
+  await page.getByRole("tab", { name: "Hour", exact: true }).click();
+  await expect(page.getByRole("img", { name: /share donut chart/ })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Model", exact: true }).click();
+
+  expect(pageErrors).toEqual([]);
+});
+
+test("toggles Table and Chart on compact mobile viewports and opens details on two-tap touch", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    colorScheme: "dark",
+    viewport: { width: 375, height: 812 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await context.newPage();
+  try {
+    const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+    await page.mouse.move(0, 0);
+
+    await page.getByRole("tab", { name: "Model", exact: true }).tap();
+    const displayToggle = page.getByRole("tablist", { name: "Breakdown display" });
+    await expect(displayToggle).toBeVisible();
+
+    await page.getByRole("tab", { name: "Hour", exact: true }).tap();
+    await expect(displayToggle).toHaveCount(0);
+
+    await page.getByRole("tab", { name: "Model", exact: true }).tap();
+    await displayToggle.getByRole("tab", { name: "Chart", exact: true }).tap();
+
+    const ring = page.getByRole("img", { name: /Model share donut chart/ });
+    await expect(ring).toBeVisible();
+    await ring.scrollIntoViewIfNeeded();
+    const ringBox = await ring.boundingBox();
+    expect(ringBox).not.toBeNull();
+
+    // Tap the smaller codex slice (340 deg): first tap highlights only, second tap opens its dialog.
+    const cx = ringBox!.x + ringBox!.width / 2;
+    const cy = ringBox!.y + ringBox!.height / 2;
+    const radius = (ringBox!.width / 2 - 4) * 0.83;
+    const angle = (340 * Math.PI) / 180;
+    const tapX = cx + radius * Math.sin(angle);
+    const tapY = cy - radius * Math.cos(angle);
+
+    await page.touchscreen.tap(tapX, tapY);
+    await expect(ring).toContainText(E2E_MODELS.codexPriced);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await page.touchscreen.tap(tapX, tapY);
+    await expect(page.getByRole("button", { name: "Close" }).first()).toBeVisible();
+    await expect(page.getByText(/Codex · /).first()).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

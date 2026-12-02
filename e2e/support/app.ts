@@ -17,7 +17,11 @@ export async function openUsageScreen(page: Page, baseUrl: string): Promise<AppS
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await dismissOnboardingIfShown(page);
   await dismissLeftoverOverlay(page);
-  await page.getByText("Usage", { exact: true }).first().click();
+  const usage = page.getByText("Usage", { exact: true }).first();
+  if (!(await usage.isVisible().catch(() => false))) {
+    await page.getByRole("button", { name: /menu|sidebar/i }).first().click();
+  }
+  await usage.click();
   await waitForUsageLoaded(page);
   return { pageErrors };
 }
