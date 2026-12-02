@@ -15,7 +15,7 @@ import {
   stackedColumns,
   tooltipPlacement,
 } from "./chart.js";
-import { breakdownHourLabel, formatDayShort, formatTokens, formatUsd } from "./format.js";
+import { formatMetric, formatPeriod } from "./format.js";
 import { glassStyle, withAlpha } from "./glass.js";
 import { drawsSvgImages } from "./platform.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
@@ -32,21 +32,6 @@ interface ChartProps {
   readonly providers: readonly UsageProvider[];
   readonly metric: UsageMetric;
   readonly resolution: UsageResolution;
-}
-
-export function formatMetric(metric: UsageMetric, value: number): string {
-  return metric === "cost" ? formatUsd(value) : formatTokens(value);
-}
-
-/** `windowPeriods` is every bucket of the window, so the two ends of a repeated hour get dates. */
-export function formatPeriod(
-  resolution: UsageResolution,
-  period: string,
-  windowPeriods: readonly string[] = [],
-): string {
-  return resolution === "hour"
-    ? breakdownHourLabel(period, windowPeriods)
-    : formatDayShort(period);
 }
 
 interface Scale {

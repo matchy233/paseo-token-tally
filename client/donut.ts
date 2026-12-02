@@ -1,8 +1,7 @@
-import type { PluginTheme } from "@getpaseo/plugin";
 import type { UsageProvider } from "../shared/usage.js";
-import { metricValue, type ModelTotals, type UsageMetric } from "./aggregate.js";
+import { metricValue, modelKey, type ModelTotals, type UsageMetric } from "./aggregate.js";
 import { type ProjectRow, rankRows } from "./breakdown.js";
-import { providerColors } from "./providers.js";
+import { parseRgb, type Rgb } from "./glass.js";
 
 export const DEFAULT_MAX_SLICES = 6;
 export const DONUT_PADDING = 4;
@@ -22,7 +21,6 @@ const PROJECT_PALETTE = [
   "#65a34e",
 ] as const;
 
-type Rgb = readonly [number, number, number];
 type Oklab = readonly [number, number, number];
 
 interface RawSlice {
@@ -70,24 +68,6 @@ export type DonutSlice =
 export interface DonutGeometry {
   readonly total: number;
   readonly slices: readonly DonutSlice[];
-}
-
-const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
-const RGB = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*[\d.]+\s*)?\)$/i;
-
-function parseRgb(color: string): Rgb | null {
-  const hex = HEX.exec(color)?.[1];
-  if (hex) {
-    const full = hex.length === 3 ? [...hex].map((d) => d + d).join("") : hex;
-    return [
-      Number.parseInt(full.slice(0, 2), 16),
-      Number.parseInt(full.slice(2, 4), 16),
-      Number.parseInt(full.slice(4, 6), 16),
-    ];
-  }
-  const rgb = RGB.exec(color);
-  if (!rgb) return null;
-  return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
 }
 
 function srgbToLinear(channel: number): number {
@@ -146,23 +126,23 @@ export function mixOklab(base: string, target: string, weight: number): string {
   ]);
 }
 
-function otherColor(theme: PluginTheme): string {
-  return mixOklab(theme.colors.foregroundMuted, theme.colors.surface0, 0.48);
+function otherColor(mutedColor: string, surfaceColor: string): string {
+  return mixOklab(mutedColor, surfaceColor, 0.48);
 }
 
 function stepWeight(weights: readonly number[], index: number): number {
   return weights[Math.min(index, weights.length - 1)] ?? 0.25;
 }
 
-function projectPaletteColors(theme: PluginTheme): readonly string[] {
-  const accentRgb = parseRgb(theme.colors.accent);
+function projectPaletteColors(accentColor: string): readonly string[] {
+  const accentRgb = parseRgb(accentColor);
   const accentLab = accentRgb ? rgbToOklab(accentRgb) : null;
   const others = PROJECT_PALETTE.filter((swatch) => {
     if (!accentLab) return true;
     const rgb = parseRgb(swatch);
     return !rgb || oklabDistance(accentLab, rgbToOklab(rgb)) >= ACCENT_COLLISION_DISTANCE;
   });
-  return [theme.colors.accent, ...others];
+  return [accentColor, ...others];
 }
 
 function assignAngles(raw: readonly RawSlice[]): DonutGeometry {
@@ -242,15 +222,18 @@ function tailTotals<Item extends { readonly costUsd: number; readonly totalToken
 export function modelDonutGeometry({
   models,
   metric,
-  theme,
+  providerColors,
+  surfaceColor,
+  mutedColor,
   maxSlices = DEFAULT_MAX_SLICES,
 }: {
   readonly models: readonly ModelTotals[];
   readonly metric: UsageMetric;
-  readonly theme: PluginTheme;
+  readonly providerColors: Readonly<Record<UsageProvider, string>>;
+  readonly surfaceColor: string;
+  readonly mutedColor: string;
   readonly maxSlices?: number;
 }): DonutGeometry {
-  const colors = providerColors(theme);
   const ranked = rankRows(models, metric).filter((entry) => metricValue(entry, metric) > 0);
   const seenByProvider = new Map<UsageProvider, number>();
   const raw = collapseTail(
@@ -259,7 +242,7 @@ export function modelDonutGeometry({
     (entry) => {
       const rankWithinProvider = seenByProvider.get(entry.provider) ?? 0;
       seenByProvider.set(entry.provider, rankWithinProvider + 1);
-      const key = `${entry.provider}:${entry.model}`;
+      const key = modelKey(entry);
       return {
         kind: "item",
         id: key,
@@ -271,13 +254,13 @@ export function modelDonutGeometry({
         costUsd: entry.costUsd,
         totalTokens: entry.totalTokens,
         color: mixOklab(
-          colors[entry.provider],
-          theme.colors.surface0,
+          providerColors[entry.provider],
+          surfaceColor,
           stepWeight(PROVIDER_STEP_WEIGHTS, rankWithinProvider),
         ),
       };
     },
-    (tail) => tailTotals(tail, metric, otherColor(theme)),
+    (tail) => tailTotals(tail, metric, otherColor(mutedColor, surfaceColor)),
   );
   return assignAngles(raw);
 }
@@ -285,16 +268,20 @@ export function modelDonutGeometry({
 export function projectDonutGeometry({
   projects,
   metric,
-  theme,
+  accentColor,
+  surfaceColor,
+  mutedColor,
   maxSlices = DEFAULT_MAX_SLICES,
 }: {
   readonly projects: readonly ProjectRow[];
   readonly metric: UsageMetric;
-  readonly theme: PluginTheme;
+  readonly accentColor: string;
+  readonly surfaceColor: string;
+  readonly mutedColor: string;
   readonly maxSlices?: number;
 }): DonutGeometry {
   const ranked = rankRows(projects, metric).filter((entry) => metricValue(entry, metric) > 0);
-  const palette = projectPaletteColors(theme);
+  const palette = projectPaletteColors(accentColor);
   const raw = collapseTail(
     ranked,
     maxSlices,
@@ -307,9 +294,9 @@ export function projectDonutGeometry({
       value: metricValue(entry, metric),
       costUsd: entry.costUsd,
       totalTokens: entry.totalTokens,
-      color: palette[index % palette.length] ?? theme.colors.accent,
+      color: palette[index % palette.length] ?? accentColor,
     }),
-    (tail) => tailTotals(tail, metric, otherColor(theme)),
+    (tail) => tailTotals(tail, metric, otherColor(mutedColor, surfaceColor)),
   );
   return assignAngles(raw);
 }

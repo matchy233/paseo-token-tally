@@ -80,3 +80,18 @@ export function breakdownHourLabel(bucket: string, hours: readonly string[]): st
     ? `${formatDayShort(bucket.slice(0, 10))}, ${formatHourShort(bucket)}`
     : formatHourShort(bucket);
 }
+
+export function formatMetric(metric: "cost" | "tokens", value: number): string {
+  return metric === "cost" ? formatUsd(value) : formatTokens(value);
+}
+
+/** `windowPeriods` is every bucket of the window, so the two ends of a repeated hour get dates. */
+export function formatPeriod(
+  resolution: "hour" | "day",
+  period: string,
+  windowPeriods: readonly string[] = [],
+): string {
+  return resolution === "hour"
+    ? breakdownHourLabel(period, windowPeriods)
+    : formatDayShort(period);
+}

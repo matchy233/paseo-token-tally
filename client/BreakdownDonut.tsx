@@ -18,11 +18,10 @@ import {
   type DonutGeometry,
   type DonutSlice,
 } from "./donut.js";
-import { formatPercent } from "./format.js";
+import { formatMetric, formatPercent } from "./format.js";
 import { drawsSvgImages } from "./platform.js";
 import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { textStyles } from "./ui.js";
-import { formatMetric } from "./UsageChart.js";
 
 const DONUT_SIZE = 184;
 const INNER_RATIO = 0.66;

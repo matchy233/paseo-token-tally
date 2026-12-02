@@ -16,11 +16,17 @@ const DARK_FILTER = "blur(16px) saturate(1.08)";
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 const RGB = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*[\d.]+\s*)?\)$/i;
 
-function channels(color: string): [number, number, number] | null {
+export type Rgb = readonly [number, number, number];
+
+export function parseRgb(color: string): Rgb | null {
   const hex = HEX.exec(color)?.[1];
   if (hex) {
     const full = hex.length === 3 ? [...hex].map((digit) => digit + digit).join("") : hex;
-    return [0, 2, 4].map((at) => parseInt(full.slice(at, at + 2), 16)) as [number, number, number];
+    return [
+      Number.parseInt(full.slice(0, 2), 16),
+      Number.parseInt(full.slice(2, 4), 16),
+      Number.parseInt(full.slice(4, 6), 16),
+    ];
   }
   const rgb = RGB.exec(color);
   return rgb ? [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])] : null;
@@ -28,13 +34,13 @@ function channels(color: string): [number, number, number] | null {
 
 /** `color` at `alpha`; a format it cannot read comes back unchanged, so it stays solid. */
 export function withAlpha(color: string, alpha: number): string {
-  const rgb = channels(color);
+  const rgb = parseRgb(color);
   return rgb ? `rgba(${rgb.join(", ")}, ${alpha})` : color;
 }
 
 /** A see-through blurred surface where the platform can blur what is behind it, else a solid one. */
 export function glassStyle(surface: string, web: boolean): ViewStyle {
-  const rgb = channels(surface);
+  const rgb = parseRgb(surface);
   if (!web || !rgb) return { backgroundColor: surface };
   const [r, g, b] = rgb;
   const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 127.5;

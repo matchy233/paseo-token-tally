@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useState } from "react";
 import { Pressable, Text, type TextStyle, View } from "react-native";
-import { metricValue, type ModelTotals, sortModels, type UsageMetric } from "./aggregate.js";
+import { metricValue, modelKey, type ModelTotals, sortModels, type UsageMetric } from "./aggregate.js";
 import {
   type BreakdownAmount,
   type MachineAmount,
@@ -17,7 +17,7 @@ import { ProviderMark, providerColors } from "./providers.js";
 import { ICON, roles, space, TABULAR, TEXT } from "./scale.js";
 import { ChangeNote, HoverRow, textStyles } from "./ui.js";
 
-export interface BreakdownTableProps {
+export interface ProjectTableProps {
   readonly theme: PluginTheme;
   readonly compact: boolean;
   readonly metric: UsageMetric;
@@ -30,6 +30,18 @@ export interface BreakdownTableProps {
   readonly activeKey?: string | null;
   readonly onActiveKeyChange?: (key: string | null) => void;
   readonly onOpenProject?: (key: string) => void;
+}
+
+export interface ModelBreakdownTableProps {
+  readonly theme: PluginTheme;
+  readonly compact: boolean;
+  readonly metric: UsageMetric;
+  readonly models: readonly ModelTotals[];
+  readonly comparison?: Comparison;
+  readonly paging?: BreakdownPaging;
+  readonly activeKey?: string | null;
+  readonly onActiveKeyChange?: (key: string | null) => void;
+  readonly onOpenModel?: (key: string) => void;
 }
 
 const COLUMN = { index: 32, cost: 104, share: 80, tokens: 80, cue: space(6) } as const;
@@ -232,7 +244,7 @@ function BreakdownRow({
   compact,
   metric,
   row,
-}: Pick<BreakdownTableProps, "theme" | "compact" | "metric"> & { readonly row: RowFrame }) {
+}: Pick<ProjectTableProps, "theme" | "compact" | "metric"> & { readonly row: RowFrame }) {
   const text = textStyles(theme);
   return (
     <HoverRow
@@ -287,7 +299,7 @@ function MachineRows({
   machines,
   machineLabel,
   interactive,
-}: Pick<BreakdownTableProps, "theme" | "compact" | "metric"> & {
+}: Pick<ProjectTableProps, "theme" | "compact" | "metric"> & {
   readonly machineLabel: (serverId: string) => string;
   readonly machines: readonly MachineAmount[];
   readonly interactive: boolean;
@@ -343,7 +355,7 @@ function Machines({
   machineLabel,
   open,
   onExpand,
-}: Pick<BreakdownTableProps, "theme"> & {
+}: Pick<ProjectTableProps, "theme"> & {
   readonly machineLabel: (serverId: string) => string;
   readonly project: ProjectRow;
   readonly open: boolean | null;
@@ -380,7 +392,7 @@ function peakOf(rows: readonly BreakdownAmount[], metric: UsageMetric): number {
   return rows.reduce((max, row) => Math.max(max, metricValue(row, metric)), 0);
 }
 
-function labelOf(machines: BreakdownTableProps["machines"], serverId: string): string {
+function labelOf(machines: ProjectTableProps["machines"], serverId: string): string {
   return machines.find((machine) => machine.serverId === serverId)?.label ?? serverId;
 }
 
@@ -395,7 +407,7 @@ function useToggleSet(): [ReadonlySet<string>, (key: string) => void] {
   return [members, toggle];
 }
 
-function NoRows({ theme }: Pick<BreakdownTableProps, "theme">) {
+function NoRows({ theme }: Pick<ProjectTableProps, "theme">) {
   return (
     <Text style={[textStyles(theme).muted, { textAlign: "center", paddingVertical: 24 }]}>
       No activity in this window.
@@ -413,17 +425,7 @@ export function ModelBreakdownTable({
   activeKey,
   onActiveKeyChange,
   onOpenModel,
-}: {
-  readonly theme: PluginTheme;
-  readonly compact: boolean;
-  readonly metric: UsageMetric;
-  readonly models: readonly ModelTotals[];
-  readonly comparison?: Comparison;
-  readonly paging?: BreakdownPaging;
-  readonly activeKey?: string | null;
-  readonly onActiveKeyChange?: (key: string | null) => void;
-  readonly onOpenModel?: (key: string) => void;
-}) {
+}: ModelBreakdownTableProps) {
   const colors = providerColors(theme);
   const sorted = sortModels(models, metric);
   const peak = peakOf(sorted, metric);
@@ -436,7 +438,7 @@ export function ModelBreakdownTable({
       <TableHeader theme={theme} compact={compact} name="Model" interactive={interactive} />
       {sorted.length === 0 ? <NoRows theme={theme} /> : null}
       {slice.rows.map((model, index) => {
-        const key = `${model.provider}:${model.model}`;
+        const key = modelKey(model);
         return (
           <BreakdownRow
             key={key}
@@ -489,7 +491,7 @@ function ProjectItem({
   onToggle,
   onHoverChange,
   onOpenProject,
-}: Pick<BreakdownTableProps, "theme" | "compact" | "metric" | "comparison" | "onOpenProject"> & {
+}: Pick<ProjectTableProps, "theme" | "compact" | "metric" | "comparison" | "onOpenProject"> & {
   readonly project: ProjectRow;
   readonly index: number;
   readonly peak: number;
@@ -543,7 +545,7 @@ function ProjectItem({
   );
 }
 
-export function ProjectTable(props: BreakdownTableProps) {
+export function ProjectTable(props: ProjectTableProps) {
   const {
     theme,
     compact,

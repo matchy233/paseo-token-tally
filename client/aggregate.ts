@@ -437,6 +437,10 @@ export function metricValue(amount: Amount, metric: UsageMetric): number {
   return metric === "cost" ? amount.costUsd : amount.totalTokens;
 }
 
+export function modelKey(entry: Pick<ModelTotals, "provider" | "model">): string {
+  return `${entry.provider}:${entry.model}`;
+}
+
 export function rankProviders(
   providers: readonly ProviderTotals[],
   metric: UsageMetric,

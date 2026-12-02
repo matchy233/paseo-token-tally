@@ -9,6 +9,7 @@ import {
   breakdownPeriods,
   costTypeSegments,
   metricValue,
+  modelKey,
   rankProviders,
   tokenTypeSegments,
   type ModelTotals,
@@ -24,14 +25,22 @@ import {
   projectDonutGeometry,
   sliceIdForKey,
 } from "./donut.js";
-import { formatCount, formatPercent, formatTokenCount, formatTokens, formatUsd } from "./format.js";
+import {
+  formatCount,
+  formatMetric,
+  formatPercent,
+  formatPeriod,
+  formatTokenCount,
+  formatTokens,
+  formatUsd,
+} from "./format.js";
 import { ModelDialog } from "./ModelDialog.js";
 import { Pager } from "./Pager.js";
 import { type BreakdownPaging, type PageSize, paginate } from "./pagination.js";
 import { ProjectDialog } from "./ProjectDialog.js";
 import { type Comparison, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
-import { formatMetric, formatPeriod, UsageChart } from "./UsageChart.js";
+import { UsageChart } from "./UsageChart.js";
 import { ICON, RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import type { ScreenFilter } from "./screenFilter.js";
 import { glassStyle } from "./glass.js";
@@ -445,13 +454,17 @@ function breakdownDonut(
   props: OverviewProps,
 ): { readonly noun: "model" | "project"; readonly geometry: DonutGeometry } | null {
   if (view === "time") return null;
+  const { surface0: surfaceColor, foregroundMuted: mutedColor, accent: accentColor } =
+    props.theme.colors;
   if (view === "model") {
     return {
       noun: "model",
       geometry: modelDonutGeometry({
         models: props.overview.models,
         metric: props.metric,
-        theme: props.theme,
+        providerColors: providerColors(props.theme),
+        surfaceColor,
+        mutedColor,
       }),
     };
   }
@@ -460,19 +473,21 @@ function breakdownDonut(
     geometry: projectDonutGeometry({
       projects: props.projects,
       metric: props.metric,
-      theme: props.theme,
+      accentColor,
+      surfaceColor,
+      mutedColor,
     }),
   };
 }
 
 /** T3's `UsageModelDialogHost`: the dialog closes when its model leaves the window. */
 function OpenModel({
-  modelKey,
+  modelKey: openKey,
   onClose,
   ...props
 }: OverviewProps & { readonly modelKey: string | null; readonly onClose: () => void }) {
   const { overview, onSetPrice } = props;
-  const model = overview.models.find((entry) => `${entry.provider}:${entry.model}` === modelKey);
+  const model = overview.models.find((entry) => modelKey(entry) === openKey);
   if (!model) return null;
   return (
     <ModelDialog
