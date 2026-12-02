@@ -180,8 +180,8 @@ function DialogLayer({
 }
 
 /**
- * T3's dialog focus on web: focus moves into the dialog unless a field there took it, Esc closes,
- * and focus returns to where it was on close.
+ * T3's dialog focus on web: focus moves into the dialog unless a field there took it, Tab stays
+ * inside it, Esc closes, and focus returns to where it was on close.
  */
 function useWebFocus(close: { readonly current: () => void }) {
   const card = useRef<View>(null);
@@ -190,11 +190,7 @@ function useWebFocus(close: { readonly current: () => void }) {
     const node = card.current as unknown as HTMLElement | null;
     const previous = document.activeElement as HTMLElement | null;
     if (node && !node.contains(document.activeElement)) node.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      event.preventDefault();
-      close.current();
-    };
+    const onKey = (event: KeyboardEvent) => handleDialogKey(node, event, close);
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
@@ -202,6 +198,35 @@ function useWebFocus(close: { readonly current: () => void }) {
     };
   }, [close]);
   return card;
+}
+
+function handleDialogKey(
+  node: HTMLElement | null,
+  event: KeyboardEvent,
+  close: { readonly current: () => void },
+) {
+  if (event.key === "Tab" && node) trapTab(node, event);
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  event.preventDefault();
+  close.current();
+}
+
+const TABBABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), ' +
+  'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Wraps Tab from the last control to the first and Shift+Tab from the first to the last. */
+function trapTab(card: HTMLElement, event: KeyboardEvent) {
+  const stops = Array.from(card.querySelectorAll<HTMLElement>(TABBABLE));
+  const first = stops[0];
+  if (!first) return;
+  const last = stops[stops.length - 1] ?? first;
+  const active = document.activeElement;
+  const inside = active !== card && card.contains(active);
+  const edge = event.shiftKey ? first : last;
+  if (inside && active !== edge) return;
+  event.preventDefault();
+  (event.shiftKey ? last : first).focus();
 }
 
 /** T3's close: `Button size="icon" variant="ghost"`, top right. */
