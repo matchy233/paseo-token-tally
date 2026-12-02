@@ -40,8 +40,8 @@ interface OverviewProps {
   /** Why there is no comparison: a machine keeps too little history. Shown where the change goes. */
   readonly historyNote?: string;
   readonly onOpenHistory?: () => void;
-  /** The Breakdown's Project and Agent views, which T3's Model / Hour switch lacks. */
-  readonly tables: { readonly project: ReactNode; readonly agent: ReactNode };
+  /** The Breakdown's Project view, which T3's Model / Hour switch lacks. */
+  readonly tables: { readonly project: ReactNode };
   /** A model's own figures, for its dialog. */
   readonly modelUsage: (model: ModelTotals) => Overview;
 }
@@ -474,7 +474,7 @@ function PeriodTable({
   );
 }
 
-type BreakdownView = "model" | "project" | "agent" | "time";
+type BreakdownView = "model" | "project" | "time";
 
 type ContentProps = OverviewProps & {
   readonly view: BreakdownView;
@@ -484,7 +484,7 @@ type ContentProps = OverviewProps & {
 function BreakdownContent({ view, ...props }: ContentProps) {
   if (view === "model") return <ModelTable {...props} />;
   if (view === "time") return <PeriodTable {...props} />;
-  return props.tables[view];
+  return props.tables.project;
 }
 
 /** T3's `UsageModelDialogHost`: the dialog closes when its model leaves the window. */
@@ -530,7 +530,6 @@ function Breakdown(props: OverviewProps) {
           options={[
             { value: "model", label: "Model" },
             { value: "project", label: "Project" },
-            { value: "agent", label: "Agent" },
             { value: "time", label: props.resolution === "hour" ? "Hour" : "Day" },
           ]}
         />

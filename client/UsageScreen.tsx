@@ -15,7 +15,7 @@ import {
   type UsageMetric,
   usageNotices,
 } from "./aggregate.js";
-import { AgentTable, ProjectTable } from "./BreakdownTables.js";
+import { ProjectTable } from "./BreakdownTables.js";
 import { DimensionMenu, FilterBar } from "./FilterBar.js";
 import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
@@ -257,8 +257,6 @@ interface ContentProps {
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
   readonly onSetPrice: (model?: string) => void;
-  /** Opens an agent in the app; absent on apps that cannot. */
-  readonly onOpenAgent?: (target: { serverId: string; agentId: string }) => void;
   /** See `useRetentionShortfall`: a number hides every change and says what to keep instead. */
   readonly historyShortfall: number | null | undefined;
   readonly onOpenHistory: () => void;
@@ -285,8 +283,7 @@ function UsageFigures({
   readonly usage: NonNullable<UsageData["usage"]>;
   readonly metric: UsageMetric;
 }) {
-  const { theme, compact, visible, filter, onFilterChange, data, shown } = props;
-  const onlineMachines = useMemo(() => new Set(data.machines.live), [data.machines.live]);
+  const { theme, compact, visible, filter, data, shown } = props;
   const figures = useMemo(
     () => screenFigures(usage.summary, usage.request.periods, visible, filter),
     [usage, visible, filter],
@@ -306,10 +303,7 @@ function UsageFigures({
     compact,
     metric,
     projects: figures.projects,
-    agents: figures.agents,
     machines: shown,
-    onOpenAgent: props.onOpenAgent,
-    onlineMachines,
     comparison: compared,
   };
   return (
@@ -327,7 +321,7 @@ function UsageFigures({
           typeof historyShortfall === "number" ? retentionNote(historyShortfall, span) : undefined
         }
         onOpenHistory={props.onOpenHistory}
-        tables={{ project: <ProjectTable {...table} />, agent: <AgentTable {...table} /> }}
+        tables={{ project: <ProjectTable {...table} /> }}
         modelUsage={(model) => modelUsage(usage.summary, usage.request.periods, filter, model)}
       />
     </View>
@@ -400,7 +394,7 @@ function ScreenHeader({
   /** The current breadcrumb item, after providers; null when there is no project to choose. */
   readonly project: ReactNode;
   readonly controls: ReactNode;
-  /** A second row under the breadcrumb: the machine, model and agent menus. */
+  /** A second row under the breadcrumb: the machine and model menus. */
   readonly filters: ReactNode;
   /** Sits at the right end of the breadcrumb row on a compact screen. */
   readonly trailing: ReactNode;
@@ -629,7 +623,7 @@ function screenMenus(
   };
 }
 
-export function UsageScreen({ theme, layout, host, navigation }: PluginScreenProps) {
+export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const compact = layout.compact;
   const { preferences, update } = useUsagePreferences();
   const { metric: tab, range, filter } = preferences;
@@ -712,7 +706,6 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
               caption={caption}
               shown={shown}
               onSetPrice={(model) => setDialog({ kind: "prices", model })}
-              onOpenAgent={navigation && ((target) => navigation.openAgent(target))}
               historyShortfall={historyShortfall}
               onOpenHistory={() => setDialog({ kind: "history" })}
             />

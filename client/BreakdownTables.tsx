@@ -4,7 +4,6 @@ import { type ReactNode, useState } from "react";
 import { Pressable, Text, type TextStyle, View } from "react-native";
 import { metricValue, type UsageMetric } from "./aggregate.js";
 import {
-  type AgentRow,
   type BreakdownAmount,
   type MachineAmount,
   type ProjectRow,
@@ -12,24 +11,16 @@ import {
 } from "./breakdown.js";
 import { type ComparedChange, type Comparison, rowChange } from "./comparison.js";
 import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js";
-import { ProviderMark, providerColors } from "./providers.js";
 import { TABULAR, TEXT } from "./scale.js";
-import { ChangeNote, HoverRow, TextLink, textStyles } from "./ui.js";
-
-type AgentTarget = NonNullable<AgentRow["target"]>;
+import { ChangeNote, HoverRow, textStyles } from "./ui.js";
 
 export interface BreakdownTableProps {
   readonly theme: PluginTheme;
   readonly compact: boolean;
   readonly metric: UsageMetric;
   readonly projects: readonly ProjectRow[];
-  readonly agents: readonly AgentRow[];
   /** The machines the screen reads; rows name machines only when there is more than one. */
   readonly machines: readonly { readonly serverId: string; readonly label: string }[];
-  /** Present only when this Paseo app can open an agent. */
-  readonly onOpenAgent?: (target: AgentTarget) => void;
-  /** Machines that can open an agent now; an agent on any other machine gets no Open link. */
-  readonly onlineMachines: ReadonlySet<string>;
   /** The window before under the same filter; absent until every machine has answered for it. */
   readonly comparison?: Comparison;
 }
@@ -160,7 +151,6 @@ function MachineChip({ theme, label }: { readonly theme: PluginTheme; readonly l
 interface RowFrame {
   readonly index: number;
   readonly title: string;
-  readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly detail: string;
   readonly change: ComparedChange | null;
@@ -214,7 +204,6 @@ function BreakdownRow({
       <Text style={[text.label, { width: COLUMN.index, fontVariant: TABULAR }]}>{row.index}</Text>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-          {row.leading}
           <Text numberOfLines={1} style={[text.body, { flexShrink: 1 }]}>
             {row.title}
           </Text>
@@ -280,9 +269,6 @@ const projectDetail = (project: ProjectRow) =>
     project.agents > 0 ? countLabel(project.agents, "agent", "agents") : null,
     sessionsPart(project.sessions),
   ]);
-
-const agentDetail = (agent: AgentRow) =>
-  detailLine([agent.workspace, agent.model, sessionsPart(agent.sessions)]);
 
 /** A chip per machine; `open` is null when the project has no per-machine split to show. */
 function Machines({
@@ -399,58 +385,6 @@ export function ProjectTable(props: BreakdownTableProps) {
           </View>
         );
       })}
-    </View>
-  );
-}
-
-function OpenLink({
-  agent,
-  theme,
-  onOpenAgent,
-  onlineMachines,
-}: Pick<BreakdownTableProps, "theme" | "onOpenAgent" | "onlineMachines"> & {
-  readonly agent: AgentRow;
-}) {
-  const target = agent.target;
-  if (!onOpenAgent || !target || !onlineMachines.has(target.serverId)) return null;
-  return (
-    <TextLink
-      theme={theme}
-      label="Open"
-      accessibilityLabel={`Open ${agent.title}`}
-      onPress={() => onOpenAgent(target)}
-    />
-  );
-}
-
-export function AgentTable(props: BreakdownTableProps) {
-  const { theme, compact, metric, agents } = props;
-  const colors = providerColors(theme);
-  const rows = rankRows(agents, metric);
-  const peak = peakOf(rows, metric);
-  return (
-    <View>
-      <TableHeader theme={theme} compact={compact} name="Agent" />
-      {rows.length === 0 ? <NoRows theme={theme} /> : null}
-      {rows.map((agent, index) => (
-        <BreakdownRow
-          key={agent.key}
-          theme={theme}
-          compact={compact}
-          metric={metric}
-          row={{
-            index: index + 1,
-            title: agent.title,
-            leading: <ProviderMark provider={agent.provider} size={14} theme={theme} />,
-            trailing: <OpenLink {...props} agent={agent} />,
-            detail: agentDetail(agent),
-            change: rowChange(props.comparison, "agents", agent.key, agent, metric),
-            amount: agent,
-            barColor: colors[agent.provider],
-            peak,
-          }}
-        />
-      ))}
     </View>
   );
 }

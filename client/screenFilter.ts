@@ -1,9 +1,9 @@
 import type { UsageBucket, UsageProvider } from "../shared/usage.js";
 import { ALL_PROVIDERS, type MergedUsageSummary, PROVIDER_LABELS } from "./aggregate.js";
 
-export const FILTER_DIMENSIONS = ["providers", "machines", "models", "projects", "agents"] as const;
+export const FILTER_DIMENSIONS = ["providers", "machines", "models", "projects"] as const;
 export type FilterDimension = (typeof FILTER_DIMENSIONS)[number];
-type BucketDimension = "providers" | "models" | "projects" | "agents";
+type BucketDimension = "providers" | "models" | "projects";
 
 /** Per dimension, the values the screen hides, as T3's provider menu; an empty list shows all. */
 export type ScreenFilter = { readonly [Dimension in FilterDimension]: readonly string[] };
@@ -13,17 +13,15 @@ export const NO_FILTER: ScreenFilter = {
   machines: [],
   models: [],
   projects: [],
-  agents: [],
 };
 
-/** The value of a bucket with no project or no agent. Real keys never are empty. */
+/** The value of a bucket with no project. Real keys never are empty. */
 export const NONE_KEY = "";
 
 const BUCKET_VALUE: Record<BucketDimension, (bucket: UsageBucket) => string> = {
   providers: (bucket) => bucket.provider,
   models: (bucket) => bucket.model,
   projects: (bucket) => bucket.project ?? NONE_KEY,
-  agents: (bucket) => bucket.agent ?? NONE_KEY,
 };
 const BUCKET_DIMENSIONS = Object.keys(BUCKET_VALUE) as BucketDimension[];
 
@@ -41,7 +39,7 @@ export function filterBuckets<Bucket extends UsageBucket>(
 
 /** Session counts come per provider, so a narrower filter leaves them without a true figure. */
 export function narrowsSessions(filter: ScreenFilter): boolean {
-  return filter.models.length > 0 || filter.projects.length > 0 || filter.agents.length > 0;
+  return filter.models.length > 0 || filter.projects.length > 0;
 }
 
 export function visibleProviders(filter: ScreenFilter): ReadonlySet<UsageProvider> {
@@ -53,21 +51,17 @@ export interface FilterChoice {
   readonly label: string;
 }
 
-type Labelled = Pick<MergedUsageSummary, "projects" | "agents"> & {
+type Labelled = Pick<MergedUsageSummary, "projects"> & {
   readonly buckets: readonly UsageBucket[];
 };
 
 export function optionLabel(
-  summary: Pick<MergedUsageSummary, "projects" | "agents">,
-  dimension: "models" | "projects" | "agents",
+  summary: Pick<MergedUsageSummary, "projects">,
+  dimension: "models" | "projects",
   value: string,
 ): string {
   if (dimension === "projects") {
     return value === NONE_KEY ? "No project" : (summary.projects[value]?.name ?? value);
-  }
-  if (dimension === "agents") {
-    if (value === NONE_KEY) return "Outside Paseo";
-    return summary.agents[value]?.title || "Untitled agent";
   }
   return value;
 }
@@ -77,7 +71,7 @@ export function valueLabel(
   dimension: FilterDimension,
   value: string,
   machines: readonly { readonly serverId: string; readonly label: string }[],
-  summary: Pick<MergedUsageSummary, "projects" | "agents"> | undefined,
+  summary: Pick<MergedUsageSummary, "projects"> | undefined,
 ): string {
   if (dimension === "providers") return PROVIDER_LABELS[value as UsageProvider] ?? value;
   if (dimension === "machines") {
@@ -90,7 +84,7 @@ export function valueLabel(
 /** Built from the unfiltered data plus the hidden values, so no filter hides its own options. */
 export function filterOptions(
   summary: Labelled,
-  dimension: "models" | "projects" | "agents",
+  dimension: "models" | "projects",
   filter: ScreenFilter,
 ): FilterChoice[] {
   const values = new Set([...summary.buckets.map(BUCKET_VALUE[dimension]), ...filter[dimension]]);
@@ -148,7 +142,6 @@ const NOUNS: Record<FilterDimension, string> = {
   machines: "machines",
   models: "models",
   projects: "projects",
-  agents: "agents",
 };
 
 export function filterLabel(

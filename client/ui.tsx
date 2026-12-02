@@ -168,31 +168,6 @@ export function HoverRow({
   );
 }
 
-export function TextLink({
-  theme,
-  label,
-  accessibilityLabel,
-  onPress,
-}: {
-  readonly theme: PluginTheme;
-  readonly label: string;
-  readonly accessibilityLabel: string;
-  readonly onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      hitSlop={6}
-      onPress={onPress}
-    >
-      <Text style={{ color: theme.colors.accent, ...TEXT.xs, fontWeight: WEIGHT.medium }}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
 export interface FilterOption {
   readonly key: string;
   readonly label: string;

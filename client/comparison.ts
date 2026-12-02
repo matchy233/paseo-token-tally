@@ -22,7 +22,6 @@ export interface Comparison {
   readonly providers: ReadonlyMap<string, Amount>;
   readonly models: ReadonlyMap<string, Amount>;
   readonly projects: ReadonlyMap<string, Amount>;
-  readonly agents: ReadonlyMap<string, Amount>;
 }
 
 export const modelKey = (model: { readonly provider: string; readonly model: string }) =>
@@ -40,13 +39,12 @@ export function comparison(earlier: ScreenFigures, span: string): Comparison {
     providers: new Map(earlier.overview.providers.map((entry) => [entry.provider, entry])),
     models: new Map(earlier.overview.models.map((entry) => [modelKey(entry), entry])),
     projects: new Map(earlier.projects.map((row) => [row.key, row])),
-    agents: new Map(earlier.agents.map((row) => [row.key, row])),
   };
 }
 
 const NOTHING: Amount = { costUsd: 0, totalTokens: 0 };
 
-export type ComparedRows = "providers" | "models" | "projects" | "agents";
+export type ComparedRows = "providers" | "models" | "projects";
 
 /** Null when there is no earlier window to compare with, or nothing in either. */
 export function rowChange(

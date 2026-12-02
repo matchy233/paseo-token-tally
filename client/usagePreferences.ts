@@ -9,7 +9,7 @@ import type { UsageRange } from "./window.js";
 
 const Kept = z.array(z.string()).catch([]);
 
-const noFilter = () => ({ providers: [], machines: [], models: [], projects: [], agents: [] });
+const noFilter = () => ({ providers: [], machines: [], models: [], projects: [] });
 
 /** Each field falls back on its own, so one bad value never drops the rest. */
 export const UsagePreferencesSchema = z
@@ -22,7 +22,6 @@ export const UsagePreferencesSchema = z
         machines: Kept,
         models: Kept,
         projects: Kept,
-        agents: Kept,
       })
       .catch(noFilter),
   })
