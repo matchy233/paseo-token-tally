@@ -1,5 +1,5 @@
 // T3 Code's `surface-glass` (MIT, Copyright (c) 2026 T3 Tools Inc., apps/web/src/index.css):
-// the background at 80% over a 12px blur, saturated 1.14.
+// the background at 80% over a 12px blur saturated 1.14, or 16px and 1.08 in the dark theme.
 import type { ViewStyle } from "react-native";
 
 declare module "react-native" {
@@ -10,7 +10,8 @@ declare module "react-native" {
 }
 
 const GLASS_OPACITY = 0.8;
-const GLASS_FILTER = "blur(12px) saturate(1.14)";
+const LIGHT_FILTER = "blur(12px) saturate(1.14)";
+const DARK_FILTER = "blur(16px) saturate(1.08)";
 
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 const RGB = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*[\d.]+\s*)?\)$/i;
@@ -33,7 +34,12 @@ export function withAlpha(color: string, alpha: number): string {
 
 /** A see-through blurred surface where the platform can blur what is behind it, else a solid one. */
 export function glassStyle(surface: string, web: boolean): ViewStyle {
-  const glass = withAlpha(surface, GLASS_OPACITY);
-  if (!web || glass === surface) return { backgroundColor: surface };
-  return { backgroundColor: glass, backdropFilter: GLASS_FILTER };
+  const rgb = channels(surface);
+  if (!web || !rgb) return { backgroundColor: surface };
+  const [r, g, b] = rgb;
+  const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 127.5;
+  return {
+    backgroundColor: withAlpha(surface, GLASS_OPACITY),
+    backdropFilter: dark ? DARK_FILTER : LIGHT_FILTER,
+  };
 }

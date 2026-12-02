@@ -26,6 +26,15 @@ describe("glassStyle", () => {
     });
   });
 
+  it("blurs more and saturates less on a dark surface, as T3's dark theme does", () => {
+    expect(glassStyle("#101010", true)).toEqual({
+      backgroundColor: "rgba(16, 16, 16, 0.8)",
+      backdropFilter: "blur(16px) saturate(1.08)",
+    });
+    expect(glassStyle("#808080", true).backdropFilter).toBe("blur(12px) saturate(1.14)");
+    expect(glassStyle("#7f7f7f", true).backdropFilter).toBe("blur(16px) saturate(1.08)");
+  });
+
   it("stays solid where nothing behind it can be blurred", () => {
     expect(glassStyle("#ffffff", false)).toEqual({ backgroundColor: "#ffffff" });
     expect(glassStyle("white", true)).toEqual({ backgroundColor: "white" });
