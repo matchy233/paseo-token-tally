@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import {
   Platform,
   Pressable,
@@ -34,6 +34,7 @@ export interface BreakdownDonutProps {
   readonly compact?: boolean;
   readonly activeId: string | null;
   readonly onActiveChange: (id: string | null) => void;
+  readonly onClearActive?: (id: string) => void;
   readonly onSelectItem?: (key: string) => void;
 }
 
@@ -114,6 +115,61 @@ function centerReadout({
   );
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function hasBoundingRect(
+  value: unknown,
+): value is { readonly getBoundingClientRect: () => unknown } {
+  return isRecord(value) && typeof value["getBoundingClientRect"] === "function";
+}
+
+function boundingRectOf(node: unknown): { readonly left: number; readonly top: number } | null {
+  if (!hasBoundingRect(node)) return null;
+  const rect = node.getBoundingClientRect();
+  if (!isRecord(rect)) return null;
+  const left = finiteNumber(rect["left"]);
+  const top = finiteNumber(rect["top"]);
+  return left !== null && top !== null ? { left, top } : null;
+}
+
+function pressCoordinates(
+  event: unknown,
+  ring: unknown,
+): { readonly x: number; readonly y: number } | null {
+  if (!isRecord(event) || !isRecord(event["nativeEvent"])) return null;
+  const native = event["nativeEvent"];
+  const locationX = finiteNumber(native["locationX"]);
+  const locationY = finiteNumber(native["locationY"]);
+  if (locationX !== null && locationY !== null) return { x: locationX, y: locationY };
+  const clientX = finiteNumber(native["clientX"]);
+  const clientY = finiteNumber(native["clientY"]);
+  if (clientX === null || clientY === null) return null;
+  const rect = boundingRectOf(ring);
+  return rect ? { x: clientX - rect.left, y: clientY - rect.top } : null;
+}
+
+function isTouchEvent(event: unknown): boolean {
+  if (!isRecord(event) || !isRecord(event["nativeEvent"])) return false;
+  const native = event["nativeEvent"];
+  return native["pointerType"] === "touch" || "touches" in native;
+}
+
+function dispatchDonutAction(
+  action: ReturnType<typeof resolveDonutPress>,
+  onActiveChange: (id: string | null) => void,
+  onSelectItem?: (key: string) => void,
+) {
+  if (action.kind === "clear") onActiveChange(null);
+  else if (action.kind === "open") onSelectItem?.(action.itemKey);
+  else onActiveChange(action.id);
+}
+
 function useDonutPointer({
   slices,
   activeId,
@@ -126,33 +182,41 @@ function useDonutPointer({
   readonly onSelectItem?: (key: string) => void;
 }) {
   const ringRef = useRef<View>(null);
-  const [hoveringRing, setHoveringRing] = useState(false);
+  const hoveringRef = useRef(false);
+  const measureSeqRef = useRef(0);
 
   const hitAt = (x: number, y: number) =>
     donutSliceAt({ x, y, size: DONUT_SIZE, innerRatio: INNER_RATIO, slices });
 
   const handlePress = (event: GestureResponderEvent) => {
-    const action = resolveDonutPress({
-      hit: hitAt(event.nativeEvent.locationX, event.nativeEvent.locationY),
-      hoveringRing,
-      activeId,
-    });
-    if (action.kind === "clear") onActiveChange(null);
-    else if (action.kind === "open") onSelectItem?.(action.itemKey);
-    else onActiveChange(action.id);
+    const coords = pressCoordinates(event, ringRef.current);
+    const hit = coords ? hitAt(coords.x, coords.y) : null;
+    dispatchDonutAction(
+      resolveDonutPress({
+        hit,
+        hoveringRing: hoveringRef.current && !isTouchEvent(event),
+        activeId,
+      }),
+      onActiveChange,
+      onSelectItem,
+    );
   };
 
   const handlePointerMove = (event: PointerEvent) => {
     const { pointerType, clientX, clientY } = event.nativeEvent;
-    if (pointerType === "touch") return;
-    setHoveringRing(true);
+    if (pointerType !== "mouse") return;
+    hoveringRef.current = true;
+    const seq = (measureSeqRef.current += 1);
     ringRef.current?.measureInWindow((left, top) => {
+      if (!hoveringRef.current || seq !== measureSeqRef.current) return;
       onActiveChange(hitAt(clientX - left, clientY - top)?.id ?? null);
     });
   };
 
-  const handlePointerLeave = () => {
-    setHoveringRing(false);
+  const handlePointerLeave = (event: PointerEvent) => {
+    if (event.nativeEvent.pointerType === "touch") return;
+    hoveringRef.current = false;
+    measureSeqRef.current += 1;
     onActiveChange(null);
   };
 
@@ -190,6 +254,7 @@ function DonutRing({
   return (
     <Pressable
       ref={pointer.ringRef}
+      tabIndex={-1}
       accessibilityRole="image"
       accessibilityLabel={`${noun === "model" ? "Model" : "Project"} share donut chart totaling ${formatMetric(metric, geometry.total)}.`}
       onPress={pointer.handlePress}
@@ -206,7 +271,7 @@ function DonutRing({
   );
 }
 
-export function DonutFallbackBar({ slices }: { readonly slices: readonly DonutSlice[] }) {
+function DonutFallbackBar({ slices }: { readonly slices: readonly DonutSlice[] }) {
   return (
     <View
       aria-hidden
@@ -255,6 +320,7 @@ function LegendRow({
   highlighted,
   dimmed,
   onActiveChange,
+  onClearActive,
   onSelectItem,
 }: {
   readonly theme: PluginTheme;
@@ -264,6 +330,7 @@ function LegendRow({
   readonly highlighted: boolean;
   readonly dimmed: boolean;
   readonly onActiveChange: (id: string | null) => void;
+  readonly onClearActive: (id: string) => void;
   readonly onSelectItem?: (key: string) => void;
 }) {
   const text = textStyles(theme);
@@ -279,9 +346,9 @@ function LegendRow({
       accessibilityHint={clickable ? "Open details" : undefined}
       onPress={handlePress}
       onHoverIn={() => onActiveChange(slice.id)}
-      onHoverOut={() => onActiveChange(null)}
+      onHoverOut={() => onClearActive(slice.id)}
       onFocus={() => onActiveChange(slice.id)}
-      onBlur={() => onActiveChange(null)}
+      onBlur={() => onClearActive(slice.id)}
       style={[legendRowStyle(theme, compact, highlighted, dimmed), webCursor(clickable)]}
     >
       <View
@@ -331,8 +398,16 @@ function LegendRow({
 }
 
 export function BreakdownDonut(props: BreakdownDonutProps) {
-  const { theme, metric, geometry, compact = false, activeId, onActiveChange, onSelectItem } =
-    props;
+  const {
+    theme,
+    metric,
+    geometry,
+    compact = false,
+    activeId,
+    onActiveChange,
+    onClearActive = () => onActiveChange(null),
+    onSelectItem,
+  } = props;
   if (geometry.slices.length === 0 || geometry.total <= 0) return null;
   const activeSlice =
     activeId === null ? null : (geometry.slices.find((slice) => slice.id === activeId) ?? null);
@@ -360,6 +435,7 @@ export function BreakdownDonut(props: BreakdownDonutProps) {
               highlighted={highlighted}
               dimmed={activeId !== null && !highlighted}
               onActiveChange={onActiveChange}
+              onClearActive={onClearActive}
               onSelectItem={onSelectItem}
             />
           );

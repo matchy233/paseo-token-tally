@@ -20,6 +20,7 @@ import type { ProjectRow } from "./breakdown.js";
 import { BreakdownDonut } from "./BreakdownDonut.js";
 import { ModelBreakdownTable, ProjectTable } from "./BreakdownTables.js";
 import {
+  activeItemKeys,
   type DonutGeometry,
   modelDonutGeometry,
   projectDonutGeometry,
@@ -410,8 +411,10 @@ const DONUT_COLUMN_WIDTH = 248;
 type ContentProps = OverviewProps & {
   readonly view: BreakdownView;
   readonly paging: BreakdownPaging;
-  readonly activeKey: string | null;
-  readonly onActiveKeyChange: (key: string | null) => void;
+  readonly highlightedKeys: ReadonlySet<string>;
+  readonly onHoverKeyChange: (key: string, hovered: boolean) => void;
+  readonly expandedProjects: ReadonlySet<string>;
+  readonly onToggleProject: (key: string) => void;
   readonly onOpenModel: (key: string) => void;
   readonly onOpenProject: (key: string) => void;
 };
@@ -426,8 +429,8 @@ function BreakdownTableView({ view, ...props }: ContentProps) {
         models={props.overview.models}
         comparison={props.comparison}
         paging={props.paging}
-        activeKey={props.activeKey}
-        onActiveKeyChange={props.onActiveKeyChange}
+        highlightedKeys={props.highlightedKeys}
+        onHoverKeyChange={props.onHoverKeyChange}
         onOpenModel={props.onOpenModel}
       />
     );
@@ -442,8 +445,10 @@ function BreakdownTableView({ view, ...props }: ContentProps) {
       machines={props.machines}
       comparison={props.comparison}
       paging={props.paging}
-      activeKey={props.activeKey}
-      onActiveKeyChange={props.onActiveKeyChange}
+      highlightedKeys={props.highlightedKeys}
+      onHoverKeyChange={props.onHoverKeyChange}
+      expandedProjects={props.expandedProjects}
+      onToggleProject={props.onToggleProject}
       onOpenProject={props.onOpenProject}
     />
   );
@@ -575,6 +580,12 @@ function BreakdownAside({
   );
 }
 
+function toggleKey(current: ReadonlySet<string>, key: string): ReadonlySet<string> {
+  const next = new Set(current);
+  if (!next.delete(key)) next.add(key);
+  return next;
+}
+
 function BreakdownBody({
   compact,
   sideBySide,
@@ -589,25 +600,26 @@ function BreakdownBody({
   readonly table: ReactNode;
 }) {
   if (compact) return chart && compactDisplay === "chart" ? chart : table;
-  if (!chart) return table;
+  const rowLayout = chart !== null && sideBySide;
+  const chartStyle = rowLayout
+    ? ({ width: DONUT_COLUMN_WIDTH, flexShrink: 0, paddingTop: 4 } as const)
+    : ({ width: "100%" } as const);
   return (
     <View
       style={{
-        flexDirection: sideBySide ? "row" : "column",
-        alignItems: sideBySide ? "flex-start" : "stretch",
-        gap: 24,
+        flexDirection: rowLayout ? "row" : "column",
+        alignItems: rowLayout ? "flex-start" : "stretch",
+        gap: chart ? 24 : 0,
       }}
     >
-      <View
-        style={
-          sideBySide
-            ? { width: DONUT_COLUMN_WIDTH, flexShrink: 0, paddingTop: 4 }
-            : { width: "100%" }
-        }
-      >
-        {chart}
+      {chart ? (
+        <View key="breakdown-chart" style={chartStyle}>
+          {chart}
+        </View>
+      ) : null}
+      <View key="breakdown-table" style={{ flex: rowLayout ? 1 : undefined, minWidth: 0 }}>
+        {table}
       </View>
-      <View style={{ flex: sideBySide ? 1 : undefined, minWidth: 0 }}>{table}</View>
     </View>
   );
 }
@@ -618,13 +630,19 @@ function Breakdown(props: OverviewProps) {
   const [containerWidth, setContainerWidth] = useState(0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  const [expandedProjects, setExpandedProjects] = useState<ReadonlySet<string>>(() => new Set());
   const [modelKey, setModelKey] = useState<string | null>(null);
   const [projectKey, setProjectKey] = useState<string | null>(null);
   const filterKey = JSON.stringify(props.filter);
   useEffect(() => {
     setPage(1);
-    setActiveId(null);
   }, [view, props.pageSize, props.range, filterKey]);
+  useEffect(() => {
+    setActiveId(null);
+  }, [view, compactDisplay, props.metric, props.pageSize, props.range, filterKey]);
+  const toggleProject = (key: string) => setExpandedProjects((current) => toggleKey(current, key));
+  const handleHoverKeyChange = (key: string, hovered: boolean) =>
+    setActiveId((current) => (hovered ? key : current === key ? null : current));
   const paging: BreakdownPaging = {
     page,
     pageSize: props.pageSize,
@@ -643,25 +661,27 @@ function Breakdown(props: OverviewProps) {
       {...props}
       view={view}
       paging={paging}
-      activeKey={activeId}
-      onActiveKeyChange={setActiveId}
+      highlightedKeys={activeItemKeys(donut?.geometry ?? null, activeId)}
+      onHoverKeyChange={handleHoverKeyChange}
+      expandedProjects={expandedProjects}
+      onToggleProject={toggleProject}
       onOpenModel={setModelKey}
       onOpenProject={setProjectKey}
     />
   );
-  const chart =
-    hasDonut && donut ? (
-      <BreakdownDonut
-        theme={props.theme}
-        metric={props.metric}
-        geometry={donut.geometry}
-        noun={donut.noun}
-        compact={props.compact}
-        activeId={sliceIdForKey(donut.geometry, activeId)}
-        onActiveChange={setActiveId}
-        onSelectItem={view === "model" ? setModelKey : setProjectKey}
-      />
-    ) : null;
+  const chart = hasDonut ? (
+    <BreakdownDonut
+      theme={props.theme}
+      metric={props.metric}
+      geometry={donut.geometry}
+      noun={donut.noun}
+      compact={props.compact}
+      activeId={sliceIdForKey(donut.geometry, activeId)}
+      onActiveChange={setActiveId}
+      onClearActive={(id) => setActiveId((current) => (current === id ? null : current))}
+      onSelectItem={view === "model" ? setModelKey : setProjectKey}
+    />
+  ) : null;
 
   return (
     <Section

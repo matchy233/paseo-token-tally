@@ -27,8 +27,10 @@ export interface ProjectTableProps {
   /** The window before under the same filter; absent until every machine has answered for it. */
   readonly comparison?: Comparison;
   readonly paging?: BreakdownPaging;
-  readonly activeKey?: string | null;
-  readonly onActiveKeyChange?: (key: string | null) => void;
+  readonly highlightedKeys?: ReadonlySet<string>;
+  readonly onHoverKeyChange?: (key: string, hovered: boolean) => void;
+  readonly expandedProjects?: ReadonlySet<string>;
+  readonly onToggleProject?: (key: string) => void;
   readonly onOpenProject?: (key: string) => void;
 }
 
@@ -39,8 +41,8 @@ export interface ModelBreakdownTableProps {
   readonly models: readonly ModelTotals[];
   readonly comparison?: Comparison;
   readonly paging?: BreakdownPaging;
-  readonly activeKey?: string | null;
-  readonly onActiveKeyChange?: (key: string | null) => void;
+  readonly highlightedKeys?: ReadonlySet<string>;
+  readonly onHoverKeyChange?: (key: string, hovered: boolean) => void;
   readonly onOpenModel?: (key: string) => void;
 }
 
@@ -422,8 +424,8 @@ export function ModelBreakdownTable({
   models,
   comparison,
   paging,
-  activeKey,
-  onActiveKeyChange,
+  highlightedKeys,
+  onHoverKeyChange,
   onOpenModel,
 }: ModelBreakdownTableProps) {
   const colors = providerColors(theme);
@@ -455,8 +457,8 @@ export function ModelBreakdownTable({
               unpriced: model.unpriced,
               barColor: colors[model.provider],
               peak,
-              highlighted: activeKey === key,
-              onHoverChange: onActiveKeyChange && ((hovered) => onActiveKeyChange(hovered ? key : null)),
+              highlighted: highlightedKeys?.has(key) ?? false,
+              onHoverChange: onHoverKeyChange && ((hovered) => onHoverKeyChange(key, hovered)),
               onPress: onOpenModel && (() => onOpenModel(key)),
             }}
           />
@@ -553,13 +555,17 @@ export function ProjectTable(props: ProjectTableProps) {
     projects,
     machines,
     paging,
-    activeKey,
-    onActiveKeyChange,
+    highlightedKeys,
+    onHoverKeyChange,
+    expandedProjects,
+    onToggleProject,
     onOpenProject,
   } = props;
   const showMachines = machines.length > 1;
   const machineLabel = (serverId: string) => labelOf(machines, serverId);
-  const [expanded, toggleExpanded] = useToggleSet();
+  const [localExpanded, toggleLocal] = useToggleSet();
+  const expanded = expandedProjects ?? localExpanded;
+  const toggleExpanded = onToggleProject ?? toggleLocal;
   const rows = rankRows(projects, metric);
   const peak = peakOf(rows, metric);
   const slice = paging
@@ -585,12 +591,12 @@ export function ProjectTable(props: ProjectTableProps) {
           peak={peak}
           showMachines={showMachines}
           open={expanded.has(project.key)}
-          highlighted={activeKey === project.key}
+          highlighted={highlightedKeys?.has(project.key) ?? false}
           comparison={props.comparison}
           machineLabel={machineLabel}
           onToggle={() => toggleExpanded(project.key)}
           onHoverChange={
-            onActiveKeyChange && ((hovered) => onActiveKeyChange(hovered ? project.key : null))
+            onHoverKeyChange && ((hovered) => onHoverKeyChange(project.key, hovered))
           }
           onOpenProject={onOpenProject}
         />
