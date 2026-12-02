@@ -16,6 +16,62 @@ export interface WeekdayChartProps {
   readonly onClearActive?: (id: WeekdayId) => void;
 }
 
+function WeekdayTrack({
+  theme,
+  ratio,
+  positive,
+}: {
+  readonly theme: PluginTheme;
+  readonly ratio: number;
+  readonly positive: boolean;
+}) {
+  return (
+    <View
+      aria-hidden
+      style={{
+        flex: 1,
+        minWidth: 0,
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: theme.colors.surface2,
+        overflow: "hidden",
+      }}
+    >
+      {positive ? (
+        <View
+          style={{
+            height: "100%",
+            width: `${ratio * 100}%`,
+            minWidth: 4,
+            borderRadius: 4,
+            backgroundColor: theme.colors.accent,
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function weekdayRowStyle(
+  theme: PluginTheme,
+  compact: boolean,
+  highlighted: boolean,
+  dimmed: boolean,
+  interactive: boolean,
+) {
+  return {
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    gap: space(2),
+    minHeight: compact ? 36 : 28,
+    paddingHorizontal: space(1.5),
+    paddingVertical: space(1),
+    borderRadius: RADIUS.sm,
+    backgroundColor: highlighted ? theme.colors.surface1 : "transparent",
+    opacity: dimmed || !interactive ? 0.45 : 1,
+  };
+}
+
 function WeekdayBarRow({
   theme,
   metric,
@@ -37,31 +93,19 @@ function WeekdayBarRow({
 }) {
   const text = textStyles(theme);
   const interactive = row.value > 0;
+  const activate = () => onActiveChange(row.id);
+  const clear = () => onClearActive(row.id);
   return (
     <Pressable
       role="listitem"
       aria-label={`${row.fullLabel}, ${formatPercent(row.share)}, ${formatMetric(metric, row.value)}`}
       disabled={!interactive}
       onPress={() => onActiveChange(highlighted ? null : row.id)}
-      onHoverIn={() => {
-        if (interactive) onActiveChange(row.id);
-      }}
-      onHoverOut={() => onClearActive(row.id)}
-      onFocus={() => {
-        if (interactive) onActiveChange(row.id);
-      }}
-      onBlur={() => onClearActive(row.id)}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space(2),
-        minHeight: compact ? 36 : 28,
-        paddingHorizontal: space(1.5),
-        paddingVertical: space(1),
-        borderRadius: RADIUS.sm,
-        backgroundColor: highlighted ? theme.colors.surface1 : "transparent",
-        opacity: dimmed || !interactive ? 0.45 : 1,
-      }}
+      onHoverIn={interactive ? activate : undefined}
+      onHoverOut={clear}
+      onFocus={interactive ? activate : undefined}
+      onBlur={clear}
+      style={weekdayRowStyle(theme, compact, highlighted, dimmed, interactive)}
     >
       <Text
         style={[
@@ -75,29 +119,7 @@ function WeekdayBarRow({
       >
         {row.label}
       </Text>
-      <View
-        aria-hidden
-        style={{
-          flex: 1,
-          minWidth: 0,
-          height: 8,
-          borderRadius: 4,
-          backgroundColor: theme.colors.surface2,
-          overflow: "hidden",
-        }}
-      >
-        {row.value > 0 ? (
-          <View
-            style={{
-              height: "100%",
-              width: `${row.ratio * 100}%`,
-              minWidth: 4,
-              borderRadius: 4,
-              backgroundColor: theme.colors.accent,
-            }}
-          />
-        ) : null}
-      </View>
+      <WeekdayTrack theme={theme} ratio={row.ratio} positive={interactive} />
       <Text
         style={[
           text.label,

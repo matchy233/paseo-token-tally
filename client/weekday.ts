@@ -52,50 +52,65 @@ export function periodWeekday(period: string): WeekdayId | null {
   return WEEKDAY_ORDER[(date.getUTCDay() + 6) % 7] ?? null;
 }
 
-export function aggregateWeekdays(
+interface MutableWeekdayBucket {
+  costUsd: number;
+  totalTokens: number;
+  value: number;
+  readonly periodKeys: string[];
+}
+
+function emptyWeekdayBuckets(): Record<WeekdayId, MutableWeekdayBucket> {
+  return {
+    mon: { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] },
+    tue: { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] },
+    wed: { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] },
+    thu: { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] },
+    fri: { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] },
+    sat: { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] },
+    sun: { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] },
+  };
+}
+
+function collectWeekdayBuckets(
   periods: readonly PeriodTotals[],
   metric: UsageMetric,
-): WeekdaySummary {
-  const buckets = new Map<
-    WeekdayId,
-    { costUsd: number; totalTokens: number; value: number; periodKeys: string[] }
-  >();
-  for (const id of WEEKDAY_ORDER) {
-    buckets.set(id, { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] });
-  }
+): Record<WeekdayId, MutableWeekdayBucket> {
+  const buckets = emptyWeekdayBuckets();
   for (const period of periods) {
     const weekday = periodWeekday(period.period);
-    if (weekday === null) continue;
     const value = metricValue(period, metric);
-    if (value <= 0) continue;
-    const bucket = buckets.get(weekday);
-    if (!bucket) continue;
+    if (weekday === null || value <= 0) continue;
+    const bucket = buckets[weekday];
     bucket.costUsd += period.costUsd;
     bucket.totalTokens += period.totalTokens;
     bucket.value += value;
     bucket.periodKeys.push(period.period);
   }
-  let total = 0;
-  let peak = 0;
-  for (const bucket of buckets.values()) {
-    total += bucket.value;
-    if (bucket.value > peak) peak = bucket.value;
-  }
+  return buckets;
+}
+
+export function aggregateWeekdays(
+  periods: readonly PeriodTotals[],
+  metric: UsageMetric,
+): WeekdaySummary {
+  const buckets = collectWeekdayBuckets(periods, metric);
+  const values = WEEKDAY_ORDER.map((id) => buckets[id].value);
+  const total = values.reduce((sum, value) => sum + value, 0);
+  const peak = Math.max(0, ...values);
   if (total <= 0) return { total: 0, peak: 0, rows: [] };
   const rows = WEEKDAY_ORDER.map((id): WeekdayRow => {
-    const bucket = buckets.get(id);
-    const value = bucket?.value ?? 0;
+    const bucket = buckets[id];
     const meta = WEEKDAY_META[id];
     return {
       id,
       label: meta.label,
       fullLabel: meta.fullLabel,
-      value,
-      share: value / total,
-      ratio: peak > 0 ? value / peak : 0,
-      costUsd: bucket?.costUsd ?? 0,
-      totalTokens: bucket?.totalTokens ?? 0,
-      periodKeys: bucket?.periodKeys ?? [],
+      value: bucket.value,
+      share: bucket.value / total,
+      ratio: bucket.value / peak,
+      costUsd: bucket.costUsd,
+      totalTokens: bucket.totalTokens,
+      periodKeys: bucket.periodKeys,
     };
   });
   return { total, peak, rows };

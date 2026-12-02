@@ -162,42 +162,50 @@ export function daypartForHour(hour: number, boundaries: DaypartBoundaries): Day
   return "night";
 }
 
+interface MutableBucket {
+  costUsd: number;
+  totalTokens: number;
+  value: number;
+  readonly periodKeys: string[];
+}
+
+function emptyDaypartBuckets(): Record<DaypartId, MutableBucket> {
+  return {
+    morning: { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] },
+    afternoon: { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] },
+    evening: { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] },
+    night: { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] },
+  };
+}
+
 export function aggregateDayparts(
   periods: readonly PeriodTotals[],
   boundaries: DaypartBoundaries,
   metric: UsageMetric,
 ): readonly DaypartTotals[] {
   const ranges = daypartRanges(boundaries);
-  const buckets = new Map<
-    DaypartId,
-    { costUsd: number; totalTokens: number; value: number; periodKeys: string[] }
-  >();
-  for (const range of ranges) {
-    buckets.set(range.id, { costUsd: 0, totalTokens: 0, value: 0, periodKeys: [] });
-  }
+  const buckets = emptyDaypartBuckets();
   for (const period of periods) {
     const hour = periodHour(period.period);
-    if (hour === null) continue;
     const value = metricValue(period, metric);
-    if (value <= 0) continue;
-    const bucket = buckets.get(daypartForHour(hour, boundaries));
-    if (!bucket) continue;
+    if (hour === null || value <= 0) continue;
+    const bucket = buckets[daypartForHour(hour, boundaries)];
     bucket.costUsd += period.costUsd;
     bucket.totalTokens += period.totalTokens;
     bucket.value += value;
     bucket.periodKeys.push(period.period);
   }
   return ranges.map((range): DaypartTotals => {
-    const bucket = buckets.get(range.id);
+    const bucket = buckets[range.id];
     return {
       id: range.id,
       label: range.label,
       shortRange: range.shortRange,
       color: range.color,
-      value: bucket?.value ?? 0,
-      costUsd: bucket?.costUsd ?? 0,
-      totalTokens: bucket?.totalTokens ?? 0,
-      periodKeys: bucket?.periodKeys ?? [],
+      value: bucket.value,
+      costUsd: bucket.costUsd,
+      totalTokens: bucket.totalTokens,
+      periodKeys: bucket.periodKeys,
     };
   });
 }
