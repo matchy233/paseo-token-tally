@@ -30,6 +30,7 @@ import type { ScreenFilter } from "./screenFilter.js";
 import { glassStyle } from "./glass.js";
 import { ShareBar } from "./ShareBar.js";
 import { ChangeNote, HoverRow, Section, Segmented, textStyles } from "./ui.js";
+import type { BreakdownView } from "./usagePreferences.js";
 import type { UsageRange } from "./window.js";
 
 interface OverviewProps {
@@ -44,6 +45,8 @@ interface OverviewProps {
   readonly filter: ScreenFilter;
   readonly pageSize: PageSize;
   readonly onPageSizeChange: (pageSize: PageSize) => void;
+  readonly breakdown: BreakdownView;
+  readonly onBreakdownChange: (breakdown: BreakdownView) => void;
   readonly notices: readonly string[];
   /** Opens the custom price editor, with `model` filled in when given. */
   readonly onSetPrice?: (model?: string) => void;
@@ -384,8 +387,6 @@ function PeriodTable({
   );
 }
 
-type BreakdownView = "model" | "project" | "time";
-
 type ContentProps = OverviewProps & {
   readonly view: BreakdownView;
   readonly paging: BreakdownPaging;
@@ -470,7 +471,7 @@ function OpenProject({
 }
 
 function Breakdown(props: OverviewProps) {
-  const [view, setView] = useState<BreakdownView>("model");
+  const view = props.breakdown;
   const [page, setPage] = useState(1);
   const [modelKey, setModelKey] = useState<string | null>(null);
   const [projectKey, setProjectKey] = useState<string | null>(null);
@@ -498,7 +499,7 @@ function Breakdown(props: OverviewProps) {
           label="Usage breakdown"
           value={view}
           onChange={(next) => {
-            setView(next);
+            props.onBreakdownChange(next);
             setPage(1);
           }}
           options={[

@@ -171,3 +171,17 @@ it("reads Limits through the providers usage list when the app has no usage repo
     expect(listCredits).toHaveBeenCalledTimes(2);
   });
 });
+
+it("keeps the chosen Breakdown tab when the period or the metric changes", async () => {
+  renderUsage();
+  fireEvent.click(await screen.findByRole("tab", { name: "Project" }));
+  const selected = async (name: string) =>
+    (await screen.findByRole("tab", { name })).getAttribute("aria-selected");
+
+  fireEvent.click(screen.getByRole("tab", { name: "7 days" }));
+  expect(await selected("Project")).toBe("true");
+
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Tokens" }));
+  expect(await selected("Project")).toBe("true");
+});

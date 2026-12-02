@@ -21,6 +21,7 @@ export const UsagePreferencesSchema = z
     metric: z.enum(["cost", "tokens", "limits"]).catch("cost"),
     range: z.enum(["24h", "7d", "30d", "90d"]).catch("24h"),
     pageSize: PageSizeSchema,
+    breakdown: z.enum(["model", "project", "time"]).catch("model"),
     filter: z
       .object({
         providers: z.array(UsageProvider).catch([]),
@@ -34,13 +35,17 @@ export const UsagePreferencesSchema = z
     metric: "cost" as const,
     range: "24h" as const,
     pageSize: DEFAULT_PAGE_SIZE,
+    breakdown: "model" as const,
     filter: noFilter(),
   } satisfies UsagePreferences));
+
+export type BreakdownView = "model" | "project" | "time";
 
 export interface UsagePreferences {
   readonly metric: "cost" | "tokens" | "limits";
   readonly range: UsageRange;
   readonly pageSize: PageSize;
+  readonly breakdown: BreakdownView;
   readonly filter: ScreenFilter;
 }
 
