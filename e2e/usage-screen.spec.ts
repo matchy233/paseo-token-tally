@@ -61,7 +61,7 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
   // Give device preference write a moment to settle, then verify pageSize=20 persists across reload.
   await page.waitForTimeout(400);
   const reloadSession = await openUsageScreen(page, daemon.baseUrl);
-  await page.getByRole("tab", { name: "Hour" }).click();
+  await expect(page.getByRole("tab", { name: "Hour" })).toHaveAttribute("aria-selected", "true");
   await expect(
     page.getByRole("tablist", { name: "Rows per page" }).getByRole("tab", { name: "20" }),
   ).toHaveAttribute("aria-selected", "true");
