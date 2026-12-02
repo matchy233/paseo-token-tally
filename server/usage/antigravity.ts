@@ -5,7 +5,7 @@ import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { TokenTotals } from "../../shared/usage.js";
-import type { UsageRecord } from "./records.js";
+import { nonEmptyString, originFields, type UsageRecord } from "./records.js";
 
 type FieldValue = number | bigint | Uint8Array;
 type Fields = Map<number, FieldValue[]>;
@@ -266,15 +266,57 @@ function usageTotals(usage: Fields): TokenTotals {
   };
 }
 
+interface TrajectoryMeta {
+  readonly timestampMs: number | null;
+  readonly cwd?: string;
+  readonly parentSessionId?: string;
+}
+
+function fileUriToPath(uri: string): string | undefined {
+  let pathname: string;
+  try {
+    const url = new URL(uri);
+    if (url.protocol !== "file:") return undefined;
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    return undefined;
+  }
+  const win = /^\/([a-zA-Z]):(?:\/(.*))?$/.exec(pathname);
+  if (win !== null) return `${win[1]!.toUpperCase()}:\\${(win[2] ?? "").replaceAll("/", "\\")}`;
+  return pathname || undefined;
+}
+
+function readTrajectoryMeta(
+  db: InstanceType<Sqlite["DatabaseSync"]>,
+  tables: ReadonlySet<unknown>,
+): TrajectoryMeta {
+  if (!tables.has("trajectory_metadata_blob")) return { timestampMs: null };
+  let timestampMs: number | null = null;
+  let cwd: string | undefined;
+  let parentSessionId: string | undefined;
+  for (const row of db.prepare("SELECT data FROM trajectory_metadata_blob").all() as Row[]) {
+    const meta = fields(blob(row["data"]));
+    timestampMs ??= timestamp(nested(meta, 2));
+    if (cwd === undefined) {
+      const workspace = nested(meta, 1);
+      const uri = textAt(workspace, 1) || textAt(workspace, 2) || textAt(meta, 7);
+      cwd = uri ? fileUriToPath(uri) : undefined;
+    }
+    parentSessionId ??= nonEmptyString(textAt(meta, 5));
+  }
+  return { timestampMs, ...originFields(cwd, parentSessionId) };
+}
+
 function usageCandidates(
   sessionId: string,
   generations: readonly IndexedMetadata[],
   steps: readonly IndexedMetadata[],
-  trajectoryTimestamp: number | null,
+  trajectory: TrajectoryMeta,
   fallbackTimestamp: number,
 ): UsageCandidate[] {
   const candidates: UsageCandidate[] = [];
   const generationModels = new Map(generations.map(({ idx, entry }) => [idx, entry]));
+  const origin = originFields(trajectory.cwd, trajectory.parentSessionId);
   for (const [source, entries] of [
     ["step", steps],
     ["generation", generations],
@@ -309,7 +351,8 @@ function usageCandidates(
           record: {
             provider: "antigravity",
             sessionId,
-            timestampMs: entry.timestampMs ?? trajectoryTimestamp ?? fallbackTimestamp,
+            ...origin,
+            timestampMs: entry.timestampMs ?? trajectory.timestampMs ?? fallbackTimestamp,
             model,
             totals,
             reportedCostUsd: null,
@@ -319,7 +362,8 @@ function usageCandidates(
           modelId,
           modelQuality: isConcreteModel(model) ? 4 : model ? 1 : 0,
           keys,
-          timestampQuality: entry.timestampMs !== null ? 2 : trajectoryTimestamp !== null ? 1 : 0,
+          timestampQuality:
+            entry.timestampMs !== null ? 2 : trajectory.timestampMs !== null ? 1 : 0,
         });
       }
     }
@@ -366,12 +410,7 @@ function readDatabase(
     const generations = tables.has("gen_metadata")
       ? readMetadata("SELECT idx, data FROM gen_metadata ORDER BY rowid", false)
       : [];
-    let trajectoryTimestamp: number | null = null;
-    if (tables.has("trajectory_metadata_blob")) {
-      for (const row of db.prepare("SELECT data FROM trajectory_metadata_blob").all() as Row[]) {
-        trajectoryTimestamp ??= timestamp(nested(fields(blob(row["data"])), 2));
-      }
-    }
+    const trajectory = readTrajectoryMeta(db, tables);
     const steps = tables.has("steps")
       ? readMetadata("SELECT idx, metadata AS data FROM steps ORDER BY rowid", true)
       : [];
@@ -381,13 +420,7 @@ function readDatabase(
         rememberModel(models, entry.modelId, entry.model);
     }
     return {
-      candidates: usageCandidates(
-        sessionId,
-        generations,
-        steps,
-        trajectoryTimestamp,
-        fallbackTimestamp,
-      ),
+      candidates: usageCandidates(sessionId, generations, steps, trajectory, fallbackTimestamp),
       models,
     };
   } finally {
@@ -421,6 +454,7 @@ class CandidateGroups {
     const target = this.#groups[a]!;
     const source = this.#groups[b]!;
     const first = target.owner < source.owner ? target : source;
+    const other = first === target ? source : target;
     const bestModel =
       source.modelQuality === target.modelQuality
         ? first
@@ -437,6 +471,10 @@ class CandidateGroups {
     const y = source.record.totals;
     target.record = {
       ...first.record,
+      ...originFields(
+        first.record.cwd ?? other.record.cwd,
+        first.record.parentSessionId ?? other.record.parentSessionId,
+      ),
       model: bestModel.record.model,
       timestampMs: bestTime.record.timestampMs,
       totals: {

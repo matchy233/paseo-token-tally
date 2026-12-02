@@ -13,7 +13,7 @@ import {
 } from "../agentDirectory.js";
 import { UsageAggregator } from "./aggregate.js";
 import { attribute, countSessions, type AttributionSession } from "./attribution.js";
-import { createAntigravityReader } from "./antigravity.js";
+import { createAntigravityReader, type DatabaseEntry } from "./antigravity.js";
 import { ANTIGRAVITY_CACHE_FILE_NAME, ANTIGRAVITY_CODEC } from "./antigravityCache.js";
 import { CacheFile, sameEntries, type CacheCodec } from "./cacheFile.js";
 import { claudeUsageFormat } from "./claude.js";
@@ -121,15 +121,28 @@ const SCAN_CODEC: CacheCodec<ScanState> = {
 };
 
 /** Drops what is older than the retained history, and the projects no saved record names. */
-function retainScanState({ files, projects }: ScanState, retainSinceMs: number): void {
+function retainScanState(
+  { files, projects }: ScanState,
+  retainSinceMs: number,
+  extraCwds: readonly string[],
+): void {
   for (const [path, entry] of files) if (entry.mtimeMs < retainSinceMs) files.delete(path);
-  forgetProjects(projects, cachedCwds(files));
+  forgetProjects(projects, [...cachedCwds(files), ...extraCwds]);
 }
 
 function* cachedCwds(files: ScanCache): Generator<string> {
   for (const entry of files.values()) {
     for (const record of [...entry.records, ...entry.tailRecords]) {
       const cwd = hostPath(record.cwd);
+      if (cwd !== undefined) yield cwd;
+    }
+  }
+}
+
+function* antigravityCwds(databases: ReadonlyMap<string, DatabaseEntry>): Generator<string> {
+  for (const entry of databases.values()) {
+    for (const candidate of entry.data?.candidates ?? []) {
+      const cwd = hostPath(candidate.record.cwd);
       if (cwd !== undefined) yield cwd;
     }
   }
@@ -353,7 +366,8 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       scanDurationMs: Math.max(0, Math.round(performance.now() - startedAt)),
     };
     const retainSince = await retainSinceMs(options.now(), options.readHistorySettings);
-    cacheFile.saveLater(state, (saved) => retainScanState(saved, retainSince));
+    const keptAntigravityCwds = [...antigravityCwds(databases)];
+    cacheFile.saveLater(state, (saved) => retainScanState(saved, retainSince, keptAntigravityCwds));
     antigravityFile.saveLater(databases);
     return summary;
   }

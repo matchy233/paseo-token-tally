@@ -406,6 +406,107 @@ describe("usage service", () => {
     });
   });
 
+  it("attributes Antigravity conversations via plugin-wrapped Paseo agents, trajectory cwd, and parent chains across restarts", async () => {
+    const conversations = NodePath.join(home, ".gemini", "antigravity", "conversations");
+    await NodeFS.mkdir(conversations, { recursive: true });
+    const repoA = NodePath.join(home, "repo-a");
+    const repoB = NodePath.join(home, "repo-b");
+    const worktreeB = NodePath.join(home, "wt-b");
+    await NodeFS.mkdir(NodePath.join(repoA, ".git"), { recursive: true });
+    await NodeFS.writeFile(
+      NodePath.join(repoA, ".git", "config"),
+      '[remote "origin"]\n\turl = https://github.com/org/repo-a.git\n',
+    );
+    await NodeFS.mkdir(NodePath.join(repoB, ".git", "worktrees", "wt-b"), { recursive: true });
+    await NodeFS.writeFile(
+      NodePath.join(repoB, ".git", "config"),
+      '[remote "origin"]\n\turl = https://github.com/org/repo-b.git\n',
+    );
+    await NodeFS.writeFile(
+      NodePath.join(repoB, ".git", "worktrees", "wt-b", "commondir"),
+      "../..\n",
+    );
+    await NodeFS.mkdir(worktreeB, { recursive: true });
+    await NodeFS.writeFile(
+      NodePath.join(worktreeB, ".git"),
+      `gitdir: ${NodePath.join(repoB, ".git", "worktrees", "wt-b")}\n`,
+    );
+
+    const fileUri = (folder: string) => {
+      const normalized = folder.replaceAll("\\", "/");
+      return normalized.startsWith("/") ? `file://${normalized}` : `file:///${normalized}`;
+    };
+    const at = protoBytes(8, protoNumber(1, Date.parse("2026-11-20T01:00:00Z") / 1000));
+    const neonStep = (id: string) => [
+      ...protoBytes(9, [...protoNumber(2, 1_000_000), ...protoText(11, id)]),
+      ...at,
+      ...protoBytes(24, protoText(12, "Gemini 4 Neon (High)")),
+    ];
+
+    seedAntigravityDatabase(NodePath.join(conversations, "conv-paseo.db"), {
+      steps: [[0, neonStep("r-paseo")]],
+    });
+    seedAntigravityDatabase(NodePath.join(conversations, "conv-child.db"), {
+      steps: [[0, neonStep("r-child")]],
+      trajectory: [[...protoText(5, "conv-paseo")]],
+    });
+    seedAntigravityDatabase(NodePath.join(conversations, "conv-standalone.db"), {
+      steps: [[0, neonStep("r-standalone")]],
+      trajectory: [[...protoBytes(1, protoText(1, fileUri(worktreeB)))]],
+    });
+
+    const paseo = {
+      agents: {
+        list: async () => ({
+          entries: [
+            {
+              agent: {
+                id: "ag-1",
+                title: "Neon Agent",
+                provider: "antigravity",
+                cwd: repoA,
+                labels: {},
+                archivedAt: null,
+                persistence: {
+                  sessionId: `plugin:${JSON.stringify({ version: 1, data: { sessionId: "conv-paseo" } })}`,
+                },
+              },
+              project: {
+                checkout: { mainRepoRoot: repoA },
+                workspaceName: "main",
+              },
+            },
+          ],
+          pageInfo: { nextCursor: null, hasMore: false },
+        }),
+      },
+    };
+
+    const firstService = service();
+    const first = await firstService.readSummary(input, paseo);
+    await firstService.flush();
+
+    expect(first.buckets.every((bucket) => bucket.project !== null)).toBe(true);
+    expect(Object.keys(first.projects ?? {}).sort()).toEqual([
+      "git:github.com/org/repo-a",
+      "git:github.com/org/repo-b",
+    ]);
+    expect(first.agents?.["ag-1"]).toMatchObject({
+      project: "git:github.com/org/repo-a",
+      sessions: 2,
+      childSessions: 1,
+    });
+
+    // Delete the worktree and restart the service: cached cwd + project memory must survive.
+    await NodeFS.rm(worktreeB, { recursive: true, force: true });
+    const second = await service().readSummary(input, paseo);
+    expect(second.buckets.every((bucket) => bucket.project !== null)).toBe(true);
+    expect(Object.keys(second.projects ?? {}).sort()).toEqual([
+      "git:github.com/org/repo-a",
+      "git:github.com/org/repo-b",
+    ]);
+  });
+
   it("counts a Codex rollout found in both sessions and the archive once", async () => {
     const rollout = codexRollout("c1", "2026-11-20T03:00:00Z");
     await write(

@@ -1,8 +1,9 @@
 import type { TokenTotals } from "../../shared/usage.js";
 import type { DatabaseEntry, DatabaseUsage, UsageCandidate } from "./antigravity.js";
 import { sameEntries, type CacheCodec } from "./cacheFile.js";
+import { nonEmptyString, optional, originFields } from "./records.js";
 
-const ANTIGRAVITY_CACHE_VERSION = 1;
+const ANTIGRAVITY_CACHE_VERSION = 2;
 export const ANTIGRAVITY_CACHE_FILE_NAME = `antigravity-cache-v${ANTIGRAVITY_CACHE_VERSION}.json`;
 
 const TOTALS_FIELDS = [
@@ -15,6 +16,8 @@ const TOTALS_FIELDS = [
 
 interface SavedCandidate {
   readonly sessionId: string;
+  readonly cwd?: string;
+  readonly parentSessionId?: string;
   readonly timestampMs: number;
   readonly model: string;
   readonly totals: TokenTotals;
@@ -36,6 +39,7 @@ interface SavedEntry {
 function savedCandidate({ record, modelId, modelQuality, keys, timestampQuality }: UsageCandidate) {
   return {
     sessionId: record.sessionId,
+    ...originFields(record.cwd, record.parentSessionId),
     timestampMs: record.timestampMs,
     model: record.model,
     totals: record.totals,
@@ -77,17 +81,20 @@ function decodeTotals(raw: unknown): TokenTotals | null {
 
 function decodeCandidate(raw: unknown): UsageCandidate | null {
   if (!isRecord(raw)) return null;
-  const { sessionId, timestampMs, model, dedupeKey, modelId, modelQuality, keys } = raw;
-  const { timestampQuality } = raw;
+  const { sessionId, cwd, parentSessionId, timestampMs, model, dedupeKey, modelId, modelQuality } =
+    raw;
+  const { keys, timestampQuality } = raw;
   const totals = decodeTotals(raw["totals"]);
   if (totals === null) return null;
   if (![sessionId, model, dedupeKey].every(isString)) return null;
+  if (!optional(cwd, isString) || !optional(parentSessionId, isString)) return null;
   if (![timestampMs, modelId, modelQuality, timestampQuality].every(isNumber)) return null;
   if (!Array.isArray(keys) || !keys.every(isString)) return null;
   return {
     record: {
       provider: "antigravity",
       sessionId: sessionId as string,
+      ...originFields(nonEmptyString(cwd), nonEmptyString(parentSessionId)),
       timestampMs: timestampMs as number,
       model: model as string,
       totals,

@@ -23,7 +23,11 @@ export const protoText = (field: number, value: string) =>
 
 export function seedAntigravityDatabase(
   file: string,
-  rows: { gen?: [number, number[]][]; steps?: [number, number[]][] },
+  rows: {
+    gen?: [number, number[]][];
+    steps?: [number, number[]][];
+    trajectory?: number[][];
+  },
 ) {
   const db = new DatabaseSync(file);
   db.exec(
@@ -34,6 +38,15 @@ export function seedAntigravityDatabase(
   }
   for (const [idx, bytes] of rows.steps ?? []) {
     db.prepare("INSERT INTO steps VALUES (?, ?)").run(idx, new Uint8Array(bytes));
+  }
+  if (rows.trajectory !== undefined) {
+    db.exec("CREATE TABLE trajectory_metadata_blob (id TEXT, data BLOB)");
+    for (const [index, bytes] of rows.trajectory.entries()) {
+      db.prepare("INSERT INTO trajectory_metadata_blob VALUES (?, ?)").run(
+        index === 0 ? "main" : `extra-${index}`,
+        new Uint8Array(bytes),
+      );
+    }
   }
   db.close();
 }

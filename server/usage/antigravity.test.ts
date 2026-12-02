@@ -239,6 +239,73 @@ describe("Antigravity reader", () => {
     expect(result.errors).toEqual([]);
     expect(records(result)).toEqual([]);
   });
+
+  it("extracts cwd and parentSessionId from trajectory_metadata_blob", async () => {
+    const step = protoBytes(9, protoNumber(2, 10));
+    seed(NodePath.join(dir, "win.db"), {
+      steps: [[0, step]],
+      trajectory: [
+        [
+          ...protoBytes(1, [
+            ...protoText(1, "file:///c%3A/Users/dev/my%20repo"),
+            ...protoText(2, "file:///C:/Users/dev/git-root"),
+          ]),
+          ...protoText(5, "parent-conv-1"),
+        ],
+      ],
+    });
+    seed(NodePath.join(dir, "posix.db"), {
+      steps: [[0, step]],
+      trajectory: [[...protoText(7, "file:///home/dev/project%20one")]],
+    });
+    seed(NodePath.join(dir, "git-root-only.db"), {
+      steps: [[0, step]],
+      trajectory: [[...protoBytes(1, protoText(2, "file:///C:/Users/dev/fallback-root"))]],
+    });
+    seed(NodePath.join(dir, "non-file.db"), {
+      steps: [[0, step]],
+      trajectory: [[...protoText(7, "https://example.com/workspace")]],
+    });
+
+    const result = await createAntigravityReader()([dir], 0);
+    const bySession = new Map(records(result).map((record) => [record.sessionId, record]));
+
+    expect(bySession.get("win")).toMatchObject({
+      cwd: "C:\\Users\\dev\\my repo",
+      parentSessionId: "parent-conv-1",
+    });
+    expect(bySession.get("posix")).toMatchObject({
+      cwd: "/home/dev/project one",
+    });
+    expect(bySession.get("posix")?.parentSessionId).toBeUndefined();
+    expect(bySession.get("git-root-only")).toMatchObject({
+      cwd: "C:\\Users\\dev\\fallback-root",
+    });
+    expect(bySession.get("non-file")?.cwd).toBeUndefined();
+  });
+
+  it("preserves cwd and parentSessionId when merging duplicate records across databases", async () => {
+    const step = protoBytes(9, [...protoNumber(2, 10), ...protoText(11, "shared-resp")]);
+    seed(NodePath.join(dir, "a-no-origin.db"), {
+      steps: [[0, step]],
+    });
+    seed(NodePath.join(dir, "b-with-origin.db"), {
+      steps: [[0, step]],
+      trajectory: [
+        [
+          ...protoBytes(1, protoText(1, "file:///Users/dev/repo")),
+          ...protoText(5, "parent-1"),
+        ],
+      ],
+    });
+
+    const read = records(await createAntigravityReader()([dir], 0));
+    expect(read).toHaveLength(1);
+    expect(read[0]).toMatchObject({
+      cwd: "/Users/dev/repo",
+      parentSessionId: "parent-1",
+    });
+  });
 });
 
 describe("antigravityRoots", () => {
