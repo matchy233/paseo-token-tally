@@ -75,10 +75,9 @@ export function Segmented<Value extends string>({
           >
             <Text
               style={{
-                fontSize: 13,
-                lineHeight: 20,
+                ...TEXT.xs,
                 color: selected ? theme.colors.foreground : theme.colors.foregroundMuted,
-                fontWeight: selected ? "500" : "400",
+                fontWeight: selected ? WEIGHT.medium : WEIGHT.normal,
               }}
             >
               {option.label}
@@ -187,7 +186,7 @@ export function TextLink({
       hitSlop={6}
       onPress={onPress}
     >
-      <Text style={{ color: theme.colors.accent, fontSize: 12, lineHeight: 16, fontWeight: "500" }}>
+      <Text style={{ color: theme.colors.accent, ...TEXT.xs, fontWeight: WEIGHT.medium }}>
         {label}
       </Text>
     </Pressable>
@@ -202,6 +201,12 @@ export interface FilterOption {
   readonly leading?: ReactNode;
   /** Muted line under the label, such as a machine's state. */
   readonly detail?: string | null;
+}
+
+export interface MenuAction {
+  readonly label: string;
+  readonly icon: string;
+  readonly onPress: () => void;
 }
 
 function MenuTrigger({
@@ -268,6 +273,7 @@ export function FilterMenu({
   all,
   options,
   searchable,
+  footer,
   outline = false,
   disabled = false,
 }: {
@@ -277,6 +283,7 @@ export function FilterMenu({
   readonly all: Omit<FilterOption, "key" | "leading" | "detail">;
   readonly options: readonly FilterOption[];
   readonly searchable?: string;
+  readonly footer?: MenuAction;
   /** Draws the trigger as T3's `Button variant="outline" size="sm"` instead of a text link. */
   readonly outline?: boolean;
   readonly disabled?: boolean;
@@ -323,15 +330,7 @@ export function FilterMenu({
             <MenuSearch theme={theme} label={searchable} value={query} onChange={setQuery} />
           ) : null}
           <MenuCheckboxItem theme={theme} option={{ ...all, key: "all" }} />
-          <View
-            role="separator"
-            style={{
-              marginHorizontal: space(2),
-              marginVertical: space(1),
-              height: 1,
-              backgroundColor: role.border,
-            }}
-          />
+          <MenuSeparator color={role.border} />
           <ScrollView style={{ maxHeight: 320 }}>
             {shown.map((option) => (
               <MenuCheckboxItem key={option.key} theme={theme} option={option} />
@@ -340,9 +339,76 @@ export function FilterMenu({
               <Text style={{ color: role.muted, ...TEXT.xs, padding: space(2) }}>No matches.</Text>
             ) : null}
           </ScrollView>
+          {footer ? (
+            <>
+              <MenuSeparator color={role.border} />
+              <MenuActionItem
+                theme={theme}
+                action={footer}
+                onSelect={() => {
+                  setOpen(false);
+                  footer.onPress();
+                }}
+              />
+            </>
+          ) : null}
         </View>
       ) : null}
     </View>
+  );
+}
+
+function MenuSeparator({ color }: { readonly color: string }) {
+  return (
+    <View
+      role="separator"
+      style={{
+        marginHorizontal: space(2),
+        marginVertical: space(1),
+        height: 1,
+        backgroundColor: color,
+      }}
+    />
+  );
+}
+
+/** T3's `MenuItem`: icon + label, closing the menu when chosen. */
+function MenuActionItem({
+  theme,
+  action,
+  onSelect,
+}: {
+  readonly theme: PluginTheme;
+  readonly action: MenuAction;
+  readonly onSelect: () => void;
+}) {
+  const [highlighted, setHighlighted] = useState(false);
+  const role = roles(theme);
+  return (
+    <Pressable
+      accessibilityRole="menuitem"
+      accessibilityLabel={action.label}
+      onPress={onSelect}
+      onHoverIn={() => setHighlighted(true)}
+      onHoverOut={() => setHighlighted(false)}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: space(2),
+        minHeight: space(7),
+        paddingVertical: space(1),
+        paddingHorizontal: space(2),
+        borderRadius: RADIUS.sm,
+        backgroundColor: highlighted ? role.highlight : "transparent",
+      }}
+    >
+      <View style={{ opacity: 0.8 }}>
+        <Icon name={action.icon} size={ICON["4"]} color={role.muted} />
+      </View>
+      <Text numberOfLines={1} style={{ flexShrink: 1, color: role.foreground, ...TEXT.sm }}>
+        {action.label}
+      </Text>
+    </Pressable>
   );
 }
 

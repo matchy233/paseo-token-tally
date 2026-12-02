@@ -574,17 +574,19 @@ function HeaderActions({
   theme,
   data,
   onLimits,
+  showPrices,
   onOpenPrices,
 }: {
   readonly theme: PluginTheme;
   readonly data: Pick<ContentProps["data"], "limitsUnavailable" | "refreshing" | "refresh">;
   readonly onLimits: boolean;
+  readonly showPrices: boolean;
   readonly onOpenPrices: () => void;
 }) {
   const refresh = data.limitsUnavailable ? null : (
     <RefreshButton theme={theme} busy={data.refreshing} onPress={data.refresh} />
   );
-  if (onLimits) return refresh;
+  if (onLimits || !showPrices) return refresh;
   return (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       <PricesButton theme={theme} onPress={onOpenPrices} />
@@ -603,22 +605,25 @@ function screenMenus(
     readonly timeZone: string;
   },
   onChange: FilterChange,
+  onOpenPrices: () => void,
 ) {
   const { theme, hosts, summary, filter, timeZone } = view;
   const labelOf = (dimension: FilterDimension, value: string) =>
     valueLabel(dimension, value, hosts, summary);
   const menu = { theme, filter, labelOf, onChange };
-  const filterable = hosts.filter((entry) => entry.state !== "not-installed").length > 1;
-  const machines = filterable ? (
+  const hasMachines = hosts.filter((entry) => entry.state !== "not-installed").length > 1;
+  const machines = hasMachines ? (
     <MachineFilter
       theme={theme}
       hosts={hosts}
       filter={filter}
       timeZone={timeZone}
       onChange={onChange}
+      onOpenModelPrices={onOpenPrices}
     />
   ) : null;
   return {
+    hasMachines,
     project: <DimensionMenu {...menu} dimension="projects" summary={summary} />,
     filters: <FilterBar {...menu} machines={machines} summary={summary} />,
   };
@@ -647,16 +652,19 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const caption = onLimits
     ? limitsCaption(hosts, host.label)
     : machineNotice(shown, merged, timeZone);
+  const openPrices = () => setDialog({ kind: "prices" });
   const menus = screenMenus(
     { theme, hosts, summary: data.usage?.summary, filter, timeZone },
     setFilter,
+    openPrices,
   );
   const refresh = (
     <HeaderActions
       theme={theme}
       data={data}
       onLimits={onLimits}
-      onOpenPrices={() => setDialog({ kind: "prices" })}
+      showPrices={!menus.hasMachines}
+      onOpenPrices={openPrices}
     />
   );
   const controls = (

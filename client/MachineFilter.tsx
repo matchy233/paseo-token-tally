@@ -18,12 +18,14 @@ export function MachineFilter({
   filter,
   timeZone,
   onChange,
+  onOpenModelPrices,
 }: {
   readonly theme: PluginTheme;
   readonly hosts: readonly HostUsage[];
   readonly filter: ScreenFilter;
   readonly timeZone: string;
   readonly onChange: (next: ScreenFilter) => void;
+  readonly onOpenModelPrices: () => void;
 }) {
   const serverIds = hosts.map((host) => host.serverId);
   const all = allShown(filter, "machines", serverIds);
@@ -48,6 +50,7 @@ export function MachineFilter({
           detail: hostStatusText(host, timeZone),
         };
       })}
+      footer={{ label: "Model prices", icon: "SlidersHorizontal", onPress: onOpenModelPrices }}
     />
   );
 }
