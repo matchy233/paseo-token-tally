@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useRef } from "react";
+import { type ReactNode, useRef } from "react";
 import {
   Platform,
   Pressable,
@@ -26,17 +26,26 @@ import { textStyles } from "./ui.js";
 const DONUT_SIZE = 184;
 const INNER_RATIO = 0.66;
 
+export type DonutNoun = "model" | "project" | "time";
+
 export interface BreakdownDonutProps {
   readonly theme: PluginTheme;
   readonly metric: UsageMetric;
   readonly geometry: DonutGeometry;
-  readonly noun: "model" | "project";
+  readonly noun: DonutNoun;
   readonly compact?: boolean;
   readonly activeId: string | null;
   readonly onActiveChange: (id: string | null) => void;
   readonly onClearActive?: (id: string) => void;
   readonly onSelectItem?: (key: string) => void;
+  readonly footer?: ReactNode;
 }
+
+const NOUN_LABELS: Readonly<Record<DonutNoun, string>> = {
+  model: "Model",
+  project: "Project",
+  time: "Time of day",
+};
 
 function centerReadout({
   theme,
@@ -256,7 +265,7 @@ function DonutRing({
       ref={pointer.ringRef}
       tabIndex={-1}
       accessibilityRole="image"
-      accessibilityLabel={`${noun === "model" ? "Model" : "Project"} share donut chart totaling ${formatMetric(metric, geometry.total)}.`}
+      accessibilityLabel={`${NOUN_LABELS[noun]} share donut chart totaling ${formatMetric(metric, geometry.total)}.`}
       onPress={pointer.handlePress}
       onPointerMove={pointer.handlePointerMove}
       onPointerLeave={pointer.handlePointerLeave}
@@ -374,6 +383,18 @@ function LegendRow({
         ]}
       >
         {slice.label}
+        {slice.sublabel ? (
+          <Text
+            style={{
+              color: theme.colors.foregroundMuted,
+              ...TEXT["2xs"],
+              fontWeight: WEIGHT.normal,
+              fontVariant: TABULAR,
+            }}
+          >
+            {` ${slice.sublabel}`}
+          </Text>
+        ) : null}
       </Text>
       <Text style={[text.label, { fontVariant: TABULAR, flexShrink: 0 }]}>
         {formatPercent(slice.share)}
@@ -420,7 +441,7 @@ export function BreakdownDonut(props: BreakdownDonutProps) {
       )}
       <View
         role="list"
-        aria-label={`${props.noun === "model" ? "Model" : "Project"} share breakdown`}
+        aria-label={`${NOUN_LABELS[props.noun]} share breakdown`}
         style={{ gap: space(0.5) }}
       >
         {geometry.slices.map((slice) => {
@@ -441,6 +462,7 @@ export function BreakdownDonut(props: BreakdownDonutProps) {
           );
         })}
       </View>
+      {props.footer ?? null}
     </View>
   );
 }

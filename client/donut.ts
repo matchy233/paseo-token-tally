@@ -1,6 +1,13 @@
 import type { UsageProvider } from "../shared/usage.js";
-import { metricValue, modelKey, type ModelTotals, type UsageMetric } from "./aggregate.js";
+import {
+  metricValue,
+  modelKey,
+  type ModelTotals,
+  type PeriodTotals,
+  type UsageMetric,
+} from "./aggregate.js";
 import { type ProjectRow, rankRows } from "./breakdown.js";
+import { aggregateDayparts, type DaypartBoundaries } from "./dayparts.js";
 import { parseRgb, type Rgb } from "./glass.js";
 
 export const DEFAULT_MAX_SLICES = 6;
@@ -28,11 +35,12 @@ type Oklab = readonly [number, number, number];
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
 
 interface RawSlice {
-  readonly kind: "item" | "other";
+  readonly kind: "item" | "group" | "other";
   readonly id: string;
   readonly itemKey: string | null;
   readonly memberKeys: readonly string[];
   readonly label: string;
+  readonly sublabel?: string;
   readonly provider?: UsageProvider;
   readonly count: number;
   readonly value: number;
@@ -47,7 +55,22 @@ export type DonutSlice =
       readonly id: string;
       readonly itemKey: string;
       readonly label: string;
+      readonly sublabel?: string;
       readonly provider?: UsageProvider;
+      readonly value: number;
+      readonly share: number;
+      readonly costUsd: number;
+      readonly totalTokens: number;
+      readonly color: string;
+      readonly startAngle: number;
+      readonly endAngle: number;
+    }
+  | {
+      readonly kind: "group";
+      readonly id: string;
+      readonly label: string;
+      readonly sublabel?: string;
+      readonly memberKeys: readonly string[];
       readonly value: number;
       readonly share: number;
       readonly costUsd: number;
@@ -60,6 +83,7 @@ export type DonutSlice =
       readonly kind: "other";
       readonly id: "__other__";
       readonly label: string;
+      readonly sublabel?: string;
       readonly count: number;
       readonly memberKeys: readonly string[];
       readonly value: number;
@@ -175,6 +199,38 @@ function projectPaletteColors(accentColor: string, needed: number): readonly str
   return [...colors, ...skipped.map((entry) => entry.swatch)];
 }
 
+function toDonutSlice(
+  entry: RawSlice,
+  share: number,
+  startAngle: number,
+  endAngle: number,
+): DonutSlice {
+  const base = {
+    label: entry.label,
+    ...(entry.sublabel ? { sublabel: entry.sublabel } : {}),
+    value: entry.value,
+    share,
+    costUsd: entry.costUsd,
+    totalTokens: entry.totalTokens,
+    color: entry.color,
+    startAngle,
+    endAngle,
+  };
+  if (entry.kind === "other") {
+    return { kind: "other", id: "__other__", count: entry.count, memberKeys: entry.memberKeys, ...base };
+  }
+  if (entry.kind === "group") {
+    return { kind: "group", id: entry.id, memberKeys: entry.memberKeys, ...base };
+  }
+  return {
+    kind: "item",
+    id: entry.id,
+    itemKey: entry.itemKey ?? entry.id,
+    ...(entry.provider ? { provider: entry.provider } : {}),
+    ...base,
+  };
+}
+
 function assignAngles(raw: readonly RawSlice[]): DonutGeometry {
   const total = raw.reduce((sum, slice) => sum + slice.value, 0);
   if (total <= 0) return { total: 0, slices: [] };
@@ -184,36 +240,7 @@ function assignAngles(raw: readonly RawSlice[]): DonutGeometry {
     const startAngle = cursor;
     const endAngle = index === raw.length - 1 ? FULL_CIRCLE : cursor + share * FULL_CIRCLE;
     cursor = endAngle;
-    if (entry.kind === "other") {
-      return {
-        kind: "other",
-        id: "__other__",
-        label: entry.label,
-        count: entry.count,
-        memberKeys: entry.memberKeys,
-        value: entry.value,
-        share,
-        costUsd: entry.costUsd,
-        totalTokens: entry.totalTokens,
-        color: entry.color,
-        startAngle,
-        endAngle,
-      };
-    }
-    return {
-      kind: "item",
-      id: entry.id,
-      itemKey: entry.itemKey ?? entry.id,
-      label: entry.label,
-      ...(entry.provider ? { provider: entry.provider } : {}),
-      value: entry.value,
-      share,
-      costUsd: entry.costUsd,
-      totalTokens: entry.totalTokens,
-      color: entry.color,
-      startAngle,
-      endAngle,
-    };
+    return toDonutSlice(entry, share, startAngle, endAngle);
   });
   return { total, slices };
 }
@@ -338,6 +365,33 @@ export function projectDonutGeometry({
   return assignAngles(raw);
 }
 
+export function daypartDonutGeometry({
+  periods,
+  boundaries,
+  metric,
+}: {
+  readonly periods: readonly PeriodTotals[];
+  readonly boundaries: DaypartBoundaries;
+  readonly metric: UsageMetric;
+}): DonutGeometry {
+  const raw: RawSlice[] = aggregateDayparts(periods, boundaries, metric)
+    .filter((entry) => entry.value > 0)
+    .map((entry) => ({
+      kind: "group",
+      id: entry.id,
+      itemKey: null,
+      memberKeys: entry.periodKeys,
+      label: entry.label,
+      sublabel: entry.shortRange,
+      count: entry.periodKeys.length,
+      value: entry.value,
+      costUsd: entry.costUsd,
+      totalTokens: entry.totalTokens,
+      color: entry.color,
+    }));
+  return assignAngles(raw);
+}
+
 function polarPoint(cx: number, cy: number, radius: number, angle: number): string {
   const rad = angle - Math.PI / 2;
   return `${(cx + radius * Math.cos(rad)).toFixed(2)},${(cy + radius * Math.sin(rad)).toFixed(2)}`;
@@ -422,12 +476,14 @@ export function donutSliceAt({
   );
 }
 
-/** Maps a hovered breakdown row key to its donut slice ID, only matching Other when folded into it. */
+/** Maps a hovered breakdown row key to its donut slice ID, matching group/Other slices only when included. */
 export function sliceIdForKey(geometry: DonutGeometry, key: string | null): string | null {
   if (key === null) return null;
   if (geometry.slices.some((slice) => slice.id === key)) return key;
-  const other = geometry.slices.find((slice) => slice.kind === "other");
-  return other && other.memberKeys.includes(key) ? other.id : null;
+  const member = geometry.slices.find(
+    (slice) => "memberKeys" in slice && slice.memberKeys.includes(key),
+  );
+  return member ? member.id : null;
 }
 
 /** Maps an active donut/table selection to the breakdown row keys that should highlight. */
@@ -436,10 +492,8 @@ export function activeItemKeys(
   activeId: string | null,
 ): ReadonlySet<string> {
   if (activeId === null) return EMPTY_KEYS;
-  if (activeId === "__other__") {
-    const other = geometry?.slices.find((slice) => slice.kind === "other");
-    return other ? new Set(other.memberKeys) : EMPTY_KEYS;
-  }
+  const slice = geometry?.slices.find((entry) => entry.id === activeId);
+  if (slice && "memberKeys" in slice) return new Set(slice.memberKeys);
   return new Set([activeId]);
 }
 

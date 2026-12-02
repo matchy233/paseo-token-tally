@@ -18,6 +18,7 @@ import {
 import { DimensionMenu, FilterBar } from "./FilterBar.js";
 import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
+import type { DaypartBoundaries } from "./dayparts.js";
 import { modelUsage, projectUsage, screenFigures } from "./figures.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
@@ -261,6 +262,8 @@ interface ContentProps {
   readonly onBreakdownChange: (breakdown: BreakdownView) => void;
   readonly chartStyle: ChartStyle;
   readonly onChartStyleChange: (chartStyle: ChartStyle) => void;
+  readonly dayparts: DaypartBoundaries;
+  readonly onDaypartsChange: (dayparts: DaypartBoundaries) => void;
   readonly data: UsageData;
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
@@ -324,6 +327,8 @@ function UsageFigures({
         onBreakdownChange={props.onBreakdownChange}
         chartStyle={props.chartStyle}
         onChartStyleChange={props.onChartStyleChange}
+        dayparts={props.dayparts}
+        onDaypartsChange={props.onDaypartsChange}
         notices={notices}
         onSetPrice={props.onSetPrice}
         comparison={compared}
@@ -638,12 +643,13 @@ function screenMenus(
 export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const compact = layout.compact;
   const { preferences, update } = useUsagePreferences();
-  const { metric: tab, range, pageSize, breakdown, chartStyle, filter } = preferences;
+  const { metric: tab, range, pageSize, breakdown, chartStyle, dayparts, filter } = preferences;
   const setTab = (metric: UsageTab) => update({ metric });
   const setRange = (next: UsageRange) => update({ range: next });
   const setPageSize = (next: PageSize) => update({ pageSize: next });
   const setBreakdown = (next: BreakdownView) => update({ breakdown: next });
   const setChartStyle = (next: ChartStyle) => update({ chartStyle: next });
+  const setDayparts = (next: DaypartBoundaries) => update({ dayparts: next });
   const setFilter = (next: ScreenFilter) => update({ filter: next });
   const visible = useMemo(() => visibleProviders(filter), [filter]);
   const [dialog, setDialog] = useState<ScreenDialogKind | null>(null);
@@ -724,6 +730,8 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
               onBreakdownChange={setBreakdown}
               chartStyle={chartStyle}
               onChartStyleChange={setChartStyle}
+              dayparts={dayparts}
+              onDaypartsChange={setDayparts}
               data={data}
               caption={caption}
               shown={shown}

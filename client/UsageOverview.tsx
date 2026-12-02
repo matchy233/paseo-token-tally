@@ -17,10 +17,13 @@ import {
   type UsageOverview as Overview,
 } from "./aggregate.js";
 import type { ProjectRow } from "./breakdown.js";
-import { BreakdownDonut } from "./BreakdownDonut.js";
+import { BreakdownDonut, type DonutNoun } from "./BreakdownDonut.js";
 import { ModelBreakdownTable, ProjectTable } from "./BreakdownTables.js";
+import { DaypartEditor } from "./DaypartEditor.js";
+import { type DaypartBoundaries, DEFAULT_DAYPARTS } from "./dayparts.js";
 import {
   activeItemKeys,
+  daypartDonutGeometry,
   type DonutGeometry,
   modelDonutGeometry,
   projectDonutGeometry,
@@ -67,6 +70,8 @@ interface OverviewProps {
   readonly onBreakdownChange: (breakdown: BreakdownView) => void;
   readonly chartStyle?: ChartStyle;
   readonly onChartStyleChange?: (style: ChartStyle) => void;
+  readonly dayparts?: DaypartBoundaries;
+  readonly onDaypartsChange?: (dayparts: DaypartBoundaries) => void;
   readonly notices: readonly string[];
   /** Opens the custom price editor, with `model` filled in when given. */
   readonly onSetPrice?: (model?: string) => void;
@@ -318,8 +323,12 @@ function PeriodTable({
   overview,
   resolution,
   paging,
+  highlightedKeys,
+  onHoverKeyChange,
 }: Pick<OverviewProps, "theme" | "overview" | "resolution"> & {
   readonly paging: BreakdownPaging;
+  readonly highlightedKeys: ReadonlySet<string>;
+  readonly onHoverKeyChange: (key: string, hovered: boolean) => void;
 }) {
   const text = textStyles(theme);
   const rows = breakdownPeriods(overview.periods);
@@ -370,6 +379,8 @@ function PeriodTable({
               <HoverRow
                 key={row.period}
                 theme={theme}
+                highlighted={highlightedKeys.has(row.period)}
+                onHoverChange={(hovered) => onHoverKeyChange(row.period, hovered)}
                 style={{
                   flexDirection: "row",
                   paddingHorizontal: 8,
@@ -460,8 +471,18 @@ function BreakdownTableView({ view, ...props }: ContentProps) {
 function breakdownDonut(
   view: BreakdownView,
   props: OverviewProps,
-): { readonly noun: "model" | "project"; readonly geometry: DonutGeometry } | null {
-  if (view === "time") return null;
+): { readonly noun: DonutNoun; readonly geometry: DonutGeometry } | null {
+  if (view === "time") {
+    if (props.resolution !== "hour") return null;
+    return {
+      noun: "time",
+      geometry: daypartDonutGeometry({
+        periods: props.overview.periods,
+        boundaries: props.dayparts ?? DEFAULT_DAYPARTS,
+        metric: props.metric,
+      }),
+    };
+  }
   const { surface0: surfaceColor, foregroundMuted: mutedColor, accent: accentColor } =
     props.theme.colors;
   if (view === "model") {
@@ -638,12 +659,13 @@ function Breakdown(props: OverviewProps) {
   const [modelKey, setModelKey] = useState<string | null>(null);
   const [projectKey, setProjectKey] = useState<string | null>(null);
   const filterKey = JSON.stringify(props.filter);
+  const daypartKey = JSON.stringify(props.dayparts ?? DEFAULT_DAYPARTS);
   useEffect(() => {
     setPage(1);
   }, [view, props.pageSize, props.range, filterKey]);
   useEffect(() => {
     setActiveId(null);
-  }, [view, compactDisplay, props.metric, props.pageSize, props.range, filterKey]);
+  }, [view, compactDisplay, props.metric, props.pageSize, props.range, filterKey, daypartKey]);
   const toggleProject = (key: string) => setExpandedProjects((current) => toggleKey(current, key));
   const handleHoverKeyChange = (key: string, hovered: boolean) =>
     setActiveId((current) => (hovered ? key : current === key ? null : current));
@@ -673,6 +695,16 @@ function Breakdown(props: OverviewProps) {
       onOpenProject={setProjectKey}
     />
   );
+  const onSelectDonutItem =
+    view === "model" ? setModelKey : view === "project" ? setProjectKey : undefined;
+  const donutFooter =
+    view === "time" && props.resolution === "hour" && props.onDaypartsChange ? (
+      <DaypartEditor
+        theme={props.theme}
+        boundaries={props.dayparts ?? DEFAULT_DAYPARTS}
+        onChange={props.onDaypartsChange}
+      />
+    ) : null;
   const chart = hasDonut ? (
     <BreakdownDonut
       theme={props.theme}
@@ -683,7 +715,8 @@ function Breakdown(props: OverviewProps) {
       activeId={sliceIdForKey(donut.geometry, activeId)}
       onActiveChange={setActiveId}
       onClearActive={(id) => setActiveId((current) => (current === id ? null : current))}
-      onSelectItem={view === "model" ? setModelKey : setProjectKey}
+      onSelectItem={onSelectDonutItem}
+      footer={donutFooter}
     />
   ) : null;
 

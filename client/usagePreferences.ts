@@ -4,6 +4,11 @@ import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import { UsageProvider } from "../shared/usage.js";
 import { PROVIDER_ORDER } from "./aggregate.js";
+import {
+  type DaypartBoundaries,
+  DEFAULT_DAYPARTS,
+  isValidDaypartBoundaries,
+} from "./dayparts.js";
 import { DEFAULT_PAGE_SIZE, type PageSize } from "./pagination.js";
 import type { ScreenFilter } from "./screenFilter.js";
 import type { UsageRange } from "./window.js";
@@ -12,6 +17,16 @@ const Kept = z.array(z.string()).catch([]);
 const PageSizeSchema = z
   .union([z.literal(10), z.literal(20), z.literal(50), z.literal("all")])
   .catch(DEFAULT_PAGE_SIZE);
+const HourField = z.number().int().min(0).max(23);
+const DaypartsSchema = z
+  .object({
+    morning: HourField,
+    afternoon: HourField,
+    evening: HourField,
+    night: HourField,
+  })
+  .refine(isValidDaypartBoundaries)
+  .catch(() => DEFAULT_DAYPARTS);
 
 const noFilter = () => ({ providers: [], machines: [], models: [], projects: [] });
 
@@ -23,6 +38,7 @@ export const UsagePreferencesSchema = z
     pageSize: PageSizeSchema,
     breakdown: z.enum(["model", "project", "time"]).catch("model"),
     chartStyle: z.enum(["line", "bar"]).catch("line"),
+    dayparts: DaypartsSchema,
     filter: z
       .object({
         providers: z.array(UsageProvider).catch([]),
@@ -38,6 +54,7 @@ export const UsagePreferencesSchema = z
     pageSize: DEFAULT_PAGE_SIZE,
     breakdown: "model" as const,
     chartStyle: "line" as const,
+    dayparts: DEFAULT_DAYPARTS,
     filter: noFilter(),
   } satisfies UsagePreferences));
 
@@ -50,6 +67,7 @@ export interface UsagePreferences {
   readonly pageSize: PageSize;
   readonly breakdown: BreakdownView;
   readonly chartStyle: ChartStyle;
+  readonly dayparts: DaypartBoundaries;
   readonly filter: ScreenFilter;
 }
 
