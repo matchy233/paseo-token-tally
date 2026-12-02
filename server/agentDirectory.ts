@@ -1,3 +1,5 @@
+import { asObject, nonEmptyString } from "./usage/records.js";
+
 export interface AgentInfo {
   readonly id: string;
   readonly title: string | null;
@@ -57,6 +59,20 @@ function agentInfo({ agent, project }: AgentListEntry): AgentInfo {
   };
 }
 
+const PLUGIN_PERSISTENCE_PREFIX = "plugin:";
+
+function unwrapSessionId(raw: string): string {
+  if (!raw.startsWith(PLUGIN_PERSISTENCE_PREFIX)) return raw;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.slice(PLUGIN_PERSISTENCE_PREFIX.length));
+  } catch {
+    return raw;
+  }
+  const data = asObject(asObject(parsed)?.["data"]);
+  return nonEmptyString(data?.["sessionId"]) ?? raw;
+}
+
 /** A failed or unavailable agent listing must never prevent local usage from loading. */
 export async function loadAgentDirectory(
   paseo: AgentDirectoryClient | undefined,
@@ -72,7 +88,7 @@ export async function loadAgentDirectory(
       });
       for (const entry of result.entries) {
         const sessionId = entry.agent.persistence?.sessionId;
-        if (sessionId !== undefined) directory.set(sessionId, agentInfo(entry));
+        if (sessionId !== undefined) directory.set(unwrapSessionId(sessionId), agentInfo(entry));
       }
       if (!result.pageInfo.hasMore || result.pageInfo.nextCursor === null) return directory;
       cursor = result.pageInfo.nextCursor;
