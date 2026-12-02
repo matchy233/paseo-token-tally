@@ -15,11 +15,10 @@ import {
   type UsageMetric,
   usageNotices,
 } from "./aggregate.js";
-import { ProjectTable } from "./BreakdownTables.js";
 import { DimensionMenu, FilterBar } from "./FilterBar.js";
 import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
-import { modelUsage, screenFigures } from "./figures.js";
+import { modelUsage, projectUsage, screenFigures } from "./figures.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
 import type { HostUsage } from "./hosts.js";
@@ -302,20 +301,14 @@ function UsageFigures({
     () => [...usageNotices(usage.summary, visible), ...overrideNotices(shown)],
     [usage, visible, shown],
   );
-  const table = {
-    theme,
-    compact,
-    metric,
-    projects: figures.projects,
-    machines: shown,
-    comparison: compared,
-  };
   return (
     <View style={{ opacity: data.stale ? 0.5 : 1, gap: 24 }}>
       <UsageOverview
         theme={theme}
         compact={compact}
         overview={figures.overview}
+        projects={figures.projects}
+        machines={shown}
         metric={metric}
         resolution={usage.request.input.resolution}
         range={props.range}
@@ -329,8 +322,10 @@ function UsageFigures({
           typeof historyShortfall === "number" ? retentionNote(historyShortfall, span) : undefined
         }
         onOpenHistory={props.onOpenHistory}
-        tables={{ project: (paging) => <ProjectTable {...table} paging={paging} /> }}
         modelUsage={(model) => modelUsage(usage.summary, usage.request.periods, filter, model)}
+        projectUsage={(projectKey) =>
+          projectUsage(usage.summary, usage.request.periods, visible, filter, projectKey)
+        }
       />
     </View>
   );

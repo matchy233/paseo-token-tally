@@ -6,7 +6,7 @@ import {
   type UsageOverview,
 } from "./aggregate.js";
 import { type ProjectRow, projectBreakdown, sessionsKnown } from "./breakdown.js";
-import { filterBuckets, narrowsSessions, type ScreenFilter } from "./screenFilter.js";
+import { filterBuckets, narrowsSessions, NONE_KEY, type ScreenFilter } from "./screenFilter.js";
 
 export interface ScreenFigures {
   readonly overview: UsageOverview;
@@ -38,4 +38,18 @@ export function modelUsage(
     (bucket) => bucket.provider === model.provider && bucket.model === model.model,
   );
   return summarizeUsage({ ...summary, buckets }, periods, new Set([model.provider]), false);
+}
+
+/** One project's share of what `screenFigures` shows, for its detail dialog. */
+export function projectUsage(
+  summary: MergedUsageSummary,
+  periods: readonly string[],
+  visible: ReadonlySet<UsageProvider>,
+  filter: ScreenFilter,
+  projectKey: string,
+): UsageOverview {
+  const buckets = filterBuckets(summary.buckets, filter).filter(
+    (bucket) => (bucket.project ?? NONE_KEY) === projectKey,
+  );
+  return summarizeUsage({ ...summary, buckets }, periods, visible, false);
 }

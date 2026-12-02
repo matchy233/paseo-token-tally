@@ -4,20 +4,14 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Text, View } from "react-native";
 import type { UsageResolution } from "../shared/usage.js";
 import { Dialog, DialogFooter, DialogPanel } from "./Dialog.js";
-import {
-  costTypeSegments,
-  type ModelTotals,
-  tokenTypeSegments,
-  type UsageMetric,
-  type UsageOverview,
-} from "./aggregate.js";
-import { formatPercent, formatTokenCount, formatTokens, formatUsd } from "./format.js";
+import { type ModelTotals, type UsageMetric, type UsageOverview } from "./aggregate.js";
+import { formatPercent, formatTokenCount } from "./format.js";
 import { modelStats } from "./modelDetails.js";
 import { PROVIDER_LABELS, ProviderMark } from "./providers.js";
-import { space, TEXT, WEIGHT } from "./scale.js";
+import { space } from "./scale.js";
 import { Button } from "./SettingsControls.js";
-import { ShareBar } from "./ShareBar.js";
 import { UsageChart } from "./UsageChart.js";
+import { UsageStats, UsageTypeBars } from "./UsageDialogSections.js";
 import { textStyles } from "./ui.js";
 
 type DialogProps = {
@@ -37,7 +31,7 @@ export function ModelDialog({
   readonly onSetPrice?: () => void;
   readonly onClose: () => void;
 }) {
-  const { theme, model, usage } = props;
+  const { theme, compact, model, usage } = props;
   const label = PROVIDER_LABELS[model.provider];
   const footer = model.unpricedTokens > 0;
   return (
@@ -52,7 +46,7 @@ export function ModelDialog({
     >
       <DialogPanel beforeFooter={footer}>
         <View style={{ gap: space(8) }}>
-          <Stats {...props} />
+          <UsageStats theme={theme} compact={compact} stats={modelStats(model, usage)} />
           {/* Unpriced cost is unknown, not zero, so its trend shows tokens. */}
           <UsageChart
             theme={theme}
@@ -61,55 +55,16 @@ export function ModelDialog({
             metric={model.unpriced ? "tokens" : props.metric}
             resolution={props.resolution}
           />
-          <TypeBars {...props} />
+          <UsageTypeBars
+            theme={theme}
+            compact={compact}
+            usage={usage}
+            unpriced={model.unpriced}
+          />
         </View>
       </DialogPanel>
       {footer ? <UnpricedFooter {...props} /> : null}
     </Dialog>
-  );
-}
-
-function Stats({ theme, compact, model, usage }: DialogProps) {
-  const text = textStyles(theme);
-  const figure = { color: theme.colors.foreground, ...TEXT["2xl"], fontWeight: WEIGHT.semibold };
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space(4) }}>
-      {modelStats(model, usage).map((stat) => (
-        <View
-          key={stat.label}
-          style={{ minWidth: compact ? "50%" : "25%", paddingRight: space(6), gap: space(0.5) }}
-        >
-          <Text style={text.label}>{stat.label}</Text>
-          <Text style={figure}>{stat.value}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
-
-function TypeBars({ theme, compact, model, usage }: DialogProps) {
-  const half = { width: compact ? "100%" : "50%", paddingRight: compact ? 0 : space(5) } as const;
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space(8) }}>
-      {model.unpriced ? null : (
-        <View style={half}>
-          <ShareBar
-            theme={theme}
-            title="Cost by type"
-            segments={costTypeSegments(usage.categoryCost)}
-            format={formatUsd}
-          />
-        </View>
-      )}
-      <View style={half}>
-        <ShareBar
-          theme={theme}
-          title="Tokens by type"
-          segments={tokenTypeSegments(usage)}
-          format={formatTokens}
-        />
-      </View>
-    </View>
   );
 }
 

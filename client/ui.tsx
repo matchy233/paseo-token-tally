@@ -5,6 +5,7 @@ import { changeLabel, type ComparedChange, formatChange } from "./comparison.js"
 import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
 import {
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -132,26 +133,30 @@ export function HoverRow({
   children,
   onPress,
   accessibilityLabel,
+  accessibilityHint,
 }: {
   readonly theme: PluginTheme;
   readonly style: StyleProp<ViewStyle>;
-  readonly children: ReactNode;
+  readonly children: ReactNode | ((hovered: boolean) => ReactNode);
   readonly onPress?: () => void;
   readonly accessibilityLabel?: string;
+  readonly accessibilityHint?: string;
 }) {
   const [hovered, setHovered] = useState(false);
+  const content = typeof children === "function" ? children(hovered) : children;
   const shaded = [style, hovered ? { backgroundColor: theme.colors.surface1 } : null];
   if (onPress) {
     return (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
+        accessibilityHint={accessibilityHint ?? "Open details"}
         onPress={onPress}
         onHoverIn={() => setHovered(true)}
         onHoverOut={() => setHovered(false)}
-        style={shaded}
+        style={[...shaded, Platform.OS === "web" ? { cursor: "pointer" } : null]}
       >
-        {children}
+        {content}
       </Pressable>
     );
   }
@@ -163,7 +168,7 @@ export function HoverRow({
       onPointerLeave={() => setHovered(false)}
       style={shaded}
     >
-      {children}
+      {content}
     </View>
   );
 }

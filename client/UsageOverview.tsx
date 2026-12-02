@@ -2,7 +2,7 @@
 // apps/web/src/components/usage/UsagePage.tsx (UsageOverview).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View, type TextStyle } from "react-native";
 import type { UsageResolution } from "../shared/usage.js";
 import {
@@ -10,17 +10,19 @@ import {
   costTypeSegments,
   metricValue,
   rankProviders,
-  sortModels,
   tokenTypeSegments,
   type ModelTotals,
   type UsageMetric,
   type UsageOverview as Overview,
 } from "./aggregate.js";
+import type { ProjectRow } from "./breakdown.js";
+import { ModelBreakdownTable, ProjectTable } from "./BreakdownTables.js";
 import { formatCount, formatPercent, formatTokenCount, formatTokens, formatUsd } from "./format.js";
 import { ModelDialog } from "./ModelDialog.js";
 import { Pager } from "./Pager.js";
 import { type BreakdownPaging, type PageSize, paginate } from "./pagination.js";
-import { type Comparison, modelChange, overviewChange, rowChange } from "./comparison.js";
+import { ProjectDialog } from "./ProjectDialog.js";
+import { type Comparison, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { formatMetric, formatPeriod, UsageChart } from "./UsageChart.js";
 import { ICON, RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
@@ -34,6 +36,8 @@ interface OverviewProps {
   readonly theme: PluginTheme;
   readonly compact: boolean;
   readonly overview: Overview;
+  readonly projects: readonly ProjectRow[];
+  readonly machines: readonly { readonly serverId: string; readonly label: string }[];
   readonly metric: UsageMetric;
   readonly resolution: UsageResolution;
   readonly range: UsageRange;
@@ -48,10 +52,10 @@ interface OverviewProps {
   /** Why there is no comparison: a machine keeps too little history. Shown where the change goes. */
   readonly historyNote?: string;
   readonly onOpenHistory?: () => void;
-  /** The Breakdown's Project view, which T3's Model / Hour switch lacks. */
-  readonly tables: { readonly project: (paging: BreakdownPaging) => ReactNode };
   /** A model's own figures, for its dialog. */
   readonly modelUsage: (model: ModelTotals) => Overview;
+  /** A project's own figures, for its dialog. */
+  readonly projectUsage: (projectKey: string) => Overview;
 }
 
 
@@ -276,7 +280,7 @@ function Totals({
   );
 }
 
-const COLUMN = { index: 32, cost: 104, share: 80, tokens: 80, provider: 104 } as const;
+const COLUMN = { cost: 104, tokens: 80, provider: 104 } as const;
 
 function headerCell(
   theme: PluginTheme,
@@ -284,133 +288,6 @@ function headerCell(
   align: "left" | "right",
 ): TextStyle {
   return { ...textStyles(theme).label, width, textAlign: align, paddingVertical: 8 };
-}
-
-function ModelTable({
-  theme,
-  compact,
-  overview,
-  metric,
-  comparison,
-  paging,
-  onOpenModel,
-}: Pick<OverviewProps, "theme" | "compact" | "overview" | "metric" | "comparison"> & {
-  readonly paging: BreakdownPaging;
-  readonly onOpenModel: (key: string) => void;
-}) {
-  const text = textStyles(theme);
-  const colors = providerColors(theme);
-  const models = sortModels(overview.models, metric);
-  const peak = models.reduce((max, model) => Math.max(max, metricValue(model, metric)), 0);
-  const slice = paginate(models, paging.page, paging.pageSize);
-  const figure = (width: number, color = theme.colors.foregroundMuted): TextStyle => ({
-    ...text.body,
-    width,
-    textAlign: "right",
-    color,
-    fontVariant: TABULAR,
-  });
-  return (
-    <View>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          borderBottomWidth: 1,
-          borderBottomColor: theme.colors.border,
-          paddingHorizontal: 8,
-        }}
-      >
-        <Text style={headerCell(theme, COLUMN.index, "left")}>#</Text>
-        <Text style={{ ...headerCell(theme, undefined, "left"), flex: 1 }}>Model</Text>
-        <Text style={headerCell(theme, COLUMN.cost, "right")}>Cost</Text>
-        {compact ? null : <Text style={headerCell(theme, COLUMN.share, "right")}>Share</Text>}
-        <Text style={headerCell(theme, COLUMN.tokens, "right")}>Tokens</Text>
-      </View>
-      {models.length === 0 ? (
-        <Text style={[text.muted, { textAlign: "center", paddingVertical: 24 }]}>
-          No activity in this window.
-        </Text>
-      ) : (
-        slice.rows.map((model, index) => {
-          const value = metricValue(model, metric);
-          const share =
-            metric === "tokens" ? model.tokenShare : model.unpriced ? null : model.costShare;
-          const key = `${model.provider}:${model.model}`;
-          return (
-            <HoverRow
-              key={key}
-              theme={theme}
-              accessibilityLabel={model.model}
-              onPress={() => onOpenModel(key)}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                paddingHorizontal: 8,
-                paddingVertical: 10,
-                borderBottomWidth: 1,
-                borderBottomColor: theme.colors.border,
-              }}
-            >
-              <Text style={[text.label, { width: COLUMN.index, fontVariant: TABULAR }]}>
-                {slice.start + index}
-              </Text>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <ProviderMark provider={model.provider} size={14} theme={theme} />
-                  <Text
-                    numberOfLines={1}
-                    style={[text.body, { flexShrink: 1, fontVariant: TABULAR }]}
-                  >
-                    {model.model}
-                  </Text>
-                </View>
-                <ChangeNote theme={theme} change={modelChange(comparison, model, metric)} />
-                {value > 0 && peak > 0 ? (
-                  <View
-                    aria-hidden
-                    style={{ marginTop: 6, height: 2, maxWidth: 192, width: "100%" }}
-                  >
-                    <View
-                      style={{
-                        height: 2,
-                        borderRadius: 1,
-                        minWidth: 8,
-                        width: `${(value / peak) * 100}%`,
-                        backgroundColor: colors[model.provider],
-                      }}
-                    />
-                  </View>
-                ) : null}
-              </View>
-              <Text
-                style={figure(
-                  COLUMN.cost,
-                  model.unpriced ? theme.colors.foregroundMuted : theme.colors.foreground,
-                )}
-              >
-                {model.unpriced ? "Unpriced" : formatUsd(model.costUsd)}
-              </Text>
-              {compact ? null : (
-                <Text style={figure(COLUMN.share)}>
-                  {share === null ? "" : formatPercent(share)}
-                </Text>
-              )}
-              <Text style={figure(COLUMN.tokens)}>{formatTokens(model.totalTokens)}</Text>
-            </HoverRow>
-          );
-        })
-      )}
-      <Pager
-        theme={theme}
-        page={paging.page}
-        slice={slice}
-        pageSize={paging.pageSize}
-        onPageChange={paging.onPageChange}
-        onPageSizeChange={paging.onPageSizeChange}
-      />
-    </View>
-  );
 }
 
 function PeriodTable({
@@ -513,12 +390,36 @@ type ContentProps = OverviewProps & {
   readonly view: BreakdownView;
   readonly paging: BreakdownPaging;
   readonly onOpenModel: (key: string) => void;
+  readonly onOpenProject: (key: string) => void;
 };
 
 function BreakdownContent({ view, ...props }: ContentProps) {
-  if (view === "model") return <ModelTable {...props} />;
+  if (view === "model") {
+    return (
+      <ModelBreakdownTable
+        theme={props.theme}
+        compact={props.compact}
+        metric={props.metric}
+        models={props.overview.models}
+        comparison={props.comparison}
+        paging={props.paging}
+        onOpenModel={props.onOpenModel}
+      />
+    );
+  }
   if (view === "time") return <PeriodTable {...props} />;
-  return props.tables.project(props.paging);
+  return (
+    <ProjectTable
+      theme={props.theme}
+      compact={props.compact}
+      metric={props.metric}
+      projects={props.projects}
+      machines={props.machines}
+      comparison={props.comparison}
+      paging={props.paging}
+      onOpenProject={props.onOpenProject}
+    />
+  );
 }
 
 /** T3's `UsageModelDialogHost`: the dialog closes when its model leaves the window. */
@@ -547,10 +448,32 @@ function OpenModel({
   );
 }
 
+function OpenProject({
+  projectKey,
+  onClose,
+  ...props
+}: OverviewProps & { readonly projectKey: string | null; readonly onClose: () => void }) {
+  const project = props.projects.find((entry) => entry.key === projectKey);
+  if (!project) return null;
+  return (
+    <ProjectDialog
+      theme={props.theme}
+      compact={props.compact}
+      project={project}
+      usage={props.projectUsage(project.key)}
+      metric={props.metric}
+      resolution={props.resolution}
+      multiHost={props.machines.length > 1}
+      onClose={onClose}
+    />
+  );
+}
+
 function Breakdown(props: OverviewProps) {
   const [view, setView] = useState<BreakdownView>("model");
   const [page, setPage] = useState(1);
   const [modelKey, setModelKey] = useState<string | null>(null);
+  const [projectKey, setProjectKey] = useState<string | null>(null);
   const filterKey = JSON.stringify(props.filter);
   useEffect(() => {
     setPage(1);
@@ -586,8 +509,15 @@ function Breakdown(props: OverviewProps) {
         />
       }
     >
-      <BreakdownContent {...props} view={view} paging={paging} onOpenModel={setModelKey} />
+      <BreakdownContent
+        {...props}
+        view={view}
+        paging={paging}
+        onOpenModel={setModelKey}
+        onOpenProject={setProjectKey}
+      />
       <OpenModel {...props} modelKey={modelKey} onClose={() => setModelKey(null)} />
+      <OpenProject {...props} projectKey={projectKey} onClose={() => setProjectKey(null)} />
     </Section>
   );
 }
