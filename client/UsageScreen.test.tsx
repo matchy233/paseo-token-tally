@@ -185,3 +185,20 @@ it("keeps the chosen Breakdown tab when the period or the metric changes", async
   fireEvent.click(screen.getByRole("tab", { name: "Tokens" }));
   expect(await selected("Project")).toBe("true");
 });
+
+it("keeps the figures on screen while another period loads", async () => {
+  renderUsage();
+  await screen.findAllByText("No activity in this window.");
+  const answered = await summarizeHere.mock.results[0]!.value;
+  let answer = (_: unknown) => {};
+  summarizeHere.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+
+  fireEvent.click(screen.getByRole("tab", { name: "7 days" }));
+  expect(screen.getByText("Hourly cost")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: "30 days" }));
+  expect(screen.getByText("Hourly cost")).toBeTruthy();
+
+  answer({ ...answered, resolution: "day" });
+  await screen.findByText("Daily cost");
+});

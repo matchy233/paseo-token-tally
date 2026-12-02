@@ -1,6 +1,6 @@
 import { type PluginHostSummary, useHosts, useRpc } from "@getpaseo/plugin/client";
-import { keepPreviousData, type UseQueryResult, useQueries } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
+import { type UseQueryResult, useQueries, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { getUsageSummary, type UsageSummary } from "../shared/usage.js";
 import {
   mergeMachineSummaries,
@@ -185,6 +185,13 @@ export function useMachineUsage(
 ): MachineUsage {
   const summarizeHere = useRpc(getUsageSummary);
   const machines = useMachineList(host);
+  const client = useQueryClient();
+  // `keepPreviousData` cannot do this: `useQueries` gives each new key a new observer with no past.
+  const answeredRanges = useRef(new Map<string, UsageRange>());
+  const lastAnswer = (serverId: string) => {
+    const answered = answeredRanges.current.get(serverId);
+    return client.getQueryData<HostAnswer>([...usageSummaryKey(serverId), answered, timeZone]);
+  };
   const ask = (serverId: string, input: UsageWindow["input"]) =>
     serverId === host.id ? summarizeHere(input) : askOtherHost(serverId, input);
   const combine = useCallback(
@@ -198,12 +205,15 @@ export function useMachineUsage(
         const request = usageWindow(range, new Date(), timeZone);
         return { request, summary: await ask(machine.serverId, request.input) };
       },
-      placeholderData: keepPreviousData,
+      placeholderData: () => lastAnswer(machine.serverId),
       enabled: enabled && machine.status === "online",
       ...SUMMARY_QUERY,
     })),
     combine,
   });
+  useEffect(() => {
+    for (const serverId of current.fresh) answeredRanges.current.set(serverId, range);
+  }, [current.fresh, range]);
   const combineEarlierResults = useCallback(
     (results: UseQueryResult<{ readonly summary: UsageSummary }>[]) =>
       combineEarlier(machines, current, results),
