@@ -1,46 +1,107 @@
-# Token Tally (`paseo-token-tally`)
+<h3 align="center">
+  <img src="assets/icon.png" width="80" alt="Logo"><br><br>
+  Token Tally
+</h3>
 
-A [Paseo](https://paseo.sh) plugin for tracking token usage, estimated API-equivalent cost, and plan limits across 8 coding agents from local transcripts.
+<p align="center">
+  Token usage, cost, and plan limits for <a href="https://paseo.sh">Paseo</a> coding agents
+</p>
 
-![Token Tally overview (dark)](assets/overview-dark.png)
+<p align="center">
+  <a href="#providers">Providers</a>
+  ·
+  <a href="#screenshots">Screenshots</a>
+  ·
+  <a href="#install">Install</a>
+  ·
+  <a href="#settings">Settings</a>
+  ·
+  <a href="#data-access--limits">Data access</a>
+  ·
+  <a href="#development">Development</a>
+  ·
+  <a href="#license">License</a>
+</p>
 
-## Features
+<p align="center">
+  <img src="https://img.shields.io/badge/Paseo-%E2%89%A5%200.17.0-7253b9?style=flat-square" alt="Paseo 0.17.0 or later">
+  <img src="https://img.shields.io/badge/providers-8-d94b2b?style=flat-square" alt="8 coding agent providers">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1b7d50?style=flat-square" alt="MIT license"></a>
+</p>
 
-- **8 agent providers in one view**: Claude Code, Codex, Antigravity, OpenCode, Pi, Grok, Muse (from local transcripts), plus Cursor (from Cursor's dashboard API via your local Cursor login).
-- **Cost, Tokens, and Limits views**: Multi-provider trend charts, cache hit rate and cache savings, cost/token breakdown by type (input, cache read, cache write, output), and provider/project/model filters.
-- **Paginated Breakdown & drill-down dialogs**: Browse by **Model**, **Project**, or **Hour / Day** (`10 / 20 / 50 / All` rows per page). Click any model or project row to inspect its trend chart, token/cost split, and per-model breakdown.
-- **Worktree-aware project attribution**: Resolves Git remotes and merges worktrees (including WSL `/mnt/<drive>` paths on Windows) under a single project.
-- **Custom model pricing & aliases**: Priced against the public LiteLLM rate table by default, with per-model overrides and model aliases applied retroactively.
-- **Incremental cache & configurable retention**: Byte-offset scan cache under `$PASEO_HOME/plugin-data/token-tally` with configurable history retention (default 90 days, or unlimited).
-- **Plan limits & reset credits**: Shows quota windows from Paseo usage sources alongside Claude and Codex reset-credit redemption.
-- **Zero runtime dependencies**: Runs natively on the Paseo daemon (`requirements.paseo >= 0.17.0`) with no external CLI or build step required.
+<p align="center">
+  Reads local transcripts from <b>8 coding agents</b> on the daemon host,<br>
+  so sessions run inside or outside Paseo are counted together.<br>
+  Cost, tokens, project &amp; model drill-downs, custom pricing, and plan limits in one screen.
+</p>
 
-<details>
-<summary>More screenshots</summary>
+<p align="center">
+  <img src="assets/preview.png" alt="Token Tally Usage overview and Plan limits cards in dark theme">
+</p>
 
-![Token Tally overview (light)](assets/overview-light.png)
+## Providers
 
-![Project breakdown dialog](assets/project-dialog-dark.png)
+| Provider | Source | Notes |
+| --- | --- | --- |
+| **Claude Code** | Local JSONL transcripts (`~/.claude`, `~/.claude.*`, `$CLAUDE_CONFIG_DIR`) | Includes reset-credit lookup & redemption on the **Limits** tab |
+| **Codex** | Local rollouts (`~/.codex/sessions`, `archived_sessions`, `$CODEX_HOME`) | Includes reset-credit lookup & redemption via local `codex app-server` |
+| **Antigravity** | Local SQLite conversations (`~/.gemini/*/conversations`, `~/.config/antigravity`) | Also reads T3 Code Antigravity profiles when present |
+| **OpenCode** | Local SQLite DB & legacy JSON storage (`~/.local/share/opencode`) | Deduplicates across 1.x / 2.x schemas |
+| **Pi** | Local JSONL sessions (`~/.pi/agent/sessions`, `$PI_CODING_AGENT_DIR`) | Handles forks and nested session folders |
+| **Grok** | Local sessions (`~/.grok/sessions`, `$GROK_HOME`) | Native parser, zero external dependencies |
+| **Muse** | Local sessions (`~/.local/share/muse/sessions`, `$XDG_DATA_HOME`) | Native parser, zero external dependencies |
+| **Cursor** | Cursor Dashboard API (`api2.cursor.sh`) | Uses existing local Cursor login; Cursor stores no local token logs |
 
-</details>
+Worktree-aware project attribution inspects workspace `.git/config` and `~/.ssh/config` so multiple Git worktrees (and WSL `/mnt/<drive>` paths on Windows) roll up under one project.
 
-## Installation
+## Screenshots
 
-Enable plugins in Paseo (`Settings > Plugins`), then install from the Paseo plugin registry or directly from GitHub:
+**Usage overview** across Cost, Tokens, and Limits, with multi-provider trend charts, cache savings, type breakdown, and paginated **Model / Project / Hour (Day)** tables:
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark.png">
+    <img src="assets/overview-light.png" alt="Token Tally Usage overview showing 30-day cost trend chart, provider totals, cache savings, and breakdown table">
+  </picture>
+</p>
+
+**Project drill-down dialog** (click any Model or Project row in Breakdown to open its trend chart, token/cost split by type, and per-model breakdown):
+
+<p>
+  <img src="assets/project-dialog-dark.png" alt="Project breakdown dialog showing headline metrics, trend chart, Cost and Tokens by type, and per-model table">
+</p>
+
+## Install
+
+Requires Paseo **0.17.0** or later on the daemon and app, with plugins enabled on the daemon (**Settings → Plugins**). No external CLI or build step is required.
 
 ```bash
-# From the Paseo plugin registry (once listed)
-paseo plugin add matchy233/token-tally
-
-# Or directly from GitHub
-paseo plugin add github:matchy233/paseo-token-tally
+paseo plugin install github:matchy233/paseo-token-tally --ref main
 ```
 
-Open **Usage** from the sidebar footer or press `Cmd/Ctrl+K` and run **Open usage**.
+(`paseo plugin add` is an alias for `paseo plugin install`. Once listed in the Paseo Plugin Registry, you can also install with `paseo plugin add matchy233/token-tally`.)
 
-## Privacy & data access
+Update or remove the plugin with:
 
-See [OVERVIEW.md](OVERVIEW.md) ([中文说明](OVERVIEW.zh-CN.md)) for the full list of local transcript paths read, cache storage locations, and optional network requests (LiteLLM pricing table, Cursor dashboard API, and Claude/Codex reset credits). No prompt contents or telemetry are uploaded.
+```bash
+paseo plugin update token-tally
+paseo plugin remove token-tally
+```
+
+Open **Usage** from the sidebar footer, or press `Cmd/Ctrl+K` and run **Open usage**.
+
+## Settings
+
+- **Model prices** (opened from the Usage screen): Set per-model custom USD per-1M-token rates (input, output, cache read, cache write) or map model aliases. Overrides apply retroactively to historical usage.
+- **Usage history** (**Settings → Plugins → Token Tally → Usage history**): Choose how many days of cached transcript parses to retain under `$PASEO_HOME/plugin-data/token-tally` (default `90` days, or unlimited).
+
+## Data access & limits
+
+- **Local only by default**: Reads local transcript directories and Git remote configs (read-only), and writes incremental scan & rate caches under `$PASEO_HOME/plugin-data/token-tally`. Prompt text and session contents are never uploaded.
+- **Optional network requests**: Fetches the public LiteLLM pricing table (`raw.githubusercontent.com/BerriAI/litellm`, no credentials); queries `api2.cursor.sh` only when Cursor is signed in locally (redirects disabled); queries `api.anthropic.com` / local `codex app-server` on the **Limits** tab for reset credits.
+- **Estimates, not invoices**: Dollar amounts are API-equivalent estimates computed from logged tokens and pricing tables.
+
+See [OVERVIEW.md](OVERVIEW.md) ([中文说明](OVERVIEW.zh-CN.md)) for the full data-access and capability disclosure.
 
 ## Development
 
@@ -57,13 +118,13 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-To test locally on a Paseo daemon:
+To develop against a local daemon:
 
 ```bash
 paseo plugin install /absolute/path/to/paseo-token-tally
 paseo plugin reload token-tally
 ```
 
-## License & notices
+## License
 
-MIT — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT, see [LICENSE](LICENSE). Parts of `client/`, `server/usage/`, and `server/resetCredits/` are ported from [T3 Code](https://github.com/pingdotgg/t3code) (MIT License, copyright T3 Tools Inc.), and provider marks in `client/glyphs.ts` are copied from [Paseo](https://github.com/getpaseo/paseo) (Apache-2.0); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

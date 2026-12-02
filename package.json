@@ -38,7 +38,8 @@
     "!**/*.test.ts",
     "!**/*.test.tsx",
     "!**/*.fixtures.ts",
-    "!client/fixture.ts"
+    "!client/fixture.ts",
+    "!assets/preview.png"
   ],
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.server.json && tsc -p tsconfig.e2e.json",
