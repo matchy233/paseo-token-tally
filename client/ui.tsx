@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
 import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
@@ -285,6 +285,7 @@ export function FilterMenu({
   const [query, setQuery] = useState("");
   const role = roles(theme);
   const shown = searchOptions(options, query);
+  useEscape(open, () => setOpen(false));
   return (
     <View style={{ zIndex: 20, minWidth: 0 }}>
       <MenuTrigger
@@ -343,6 +344,23 @@ export function FilterMenu({
       ) : null}
     </View>
   );
+}
+
+/**
+ * T3's menus close on Esc. The capture phase runs before a dialog's own Esc listener, which skips
+ * an Esc already handled, so the first Esc closes only the menu.
+ */
+function useEscape(open: boolean, close: () => void) {
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      close();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  });
 }
 
 const ROW: ViewStyle = { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" };
