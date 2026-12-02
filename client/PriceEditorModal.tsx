@@ -29,7 +29,7 @@ import {
 } from "./priceTable.js";
 import { RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
 import { writeResultText } from "./settingsApi.js";
-import { ResetInvalid, TextButton } from "./SettingsControls.js";
+import { Button, ResetInvalid } from "./SettingsControls.js";
 import { FilterMenu } from "./ui.js";
 import { usageSummaryKey } from "./useMachineUsage.js";
 import { useSettingsApis } from "./useSettingsApis.js";
@@ -490,20 +490,20 @@ function Footer({
       <Text style={{ color: roles(theme).muted, ...TEXT.xs, flex: 1 }}>
         {hasChanges ? `Changes apply to ${destination}` : ""}
       </Text>
-      <View style={{ flexDirection: "row", gap: space(2) }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
         {hasChanges ? (
-          <TextButton
+          <Button
             theme={theme}
             label={failed ? "Discard pending changes" : "Discard changes"}
+            variant="ghost"
             disabled={pending}
             onPress={onDiscard}
           />
         ) : null}
-        <TextButton
+        <Button
           theme={theme}
           label={saveLabel}
           accessibilityLabel={saveLabel}
-          primary
           disabled={pending || !canSave}
           onPress={onSave}
         />

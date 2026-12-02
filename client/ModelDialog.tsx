@@ -15,7 +15,7 @@ import { formatPercent, formatTokenCount, formatTokens, formatUsd } from "./form
 import { modelStats } from "./modelDetails.js";
 import { PROVIDER_LABELS, ProviderMark } from "./providers.js";
 import { space, TEXT, WEIGHT } from "./scale.js";
-import { TextButton } from "./SettingsControls.js";
+import { Button } from "./SettingsControls.js";
 import { ShareBar } from "./ShareBar.js";
 import { UsageChart } from "./UsageChart.js";
 import { textStyles } from "./ui.js";
@@ -125,7 +125,7 @@ function UnpricedFooter({
         {`${formatTokenCount(model.unpricedTokens)} ${verb} no known price`}
       </Text>
       {onSetPrice ? (
-        <TextButton theme={theme} label="Set price" primary onPress={onSetPrice} />
+        <Button theme={theme} label="Set price" onPress={onSetPrice} />
       ) : null}
     </DialogFooter>
   );
