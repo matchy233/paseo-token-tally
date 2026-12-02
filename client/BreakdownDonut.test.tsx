@@ -3,10 +3,16 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { type ReactNode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ModelTotals, UsageMetric, UsageOverview as Overview } from "./aggregate.js";
+import type { ModelTotals, PeriodTotals, UsageMetric, UsageOverview as Overview } from "./aggregate.js";
 import type { ProjectRow } from "./breakdown.js";
+import { type DaypartBoundaries, DEFAULT_DAYPARTS } from "./dayparts.js";
 import { UsageOverview } from "./UsageOverview.js";
-import type { BreakdownView } from "./usagePreferences.js";
+import {
+  type BreakdownView,
+  type ChartStyle,
+  readPreferences,
+} from "./usagePreferences.js";
+import type { UsageResolution } from "../shared/usage.js";
 
 const platformState = vi.hoisted(() => ({ drawsSvgImages: true }));
 
@@ -97,7 +103,10 @@ function makeProjects(count: number, zeroCost = false): ProjectRow[] {
   });
 }
 
-function makeOverview(models: readonly ModelTotals[]): Overview {
+function makeOverview(
+  models: readonly ModelTotals[],
+  periods?: readonly PeriodTotals[],
+): Overview {
   const costUsd = models.reduce((sum, entry) => sum + entry.costUsd, 0);
   const totalTokens = models.reduce((sum, entry) => sum + entry.totalTokens, 0);
   return {
@@ -123,7 +132,7 @@ function makeOverview(models: readonly ModelTotals[]): Overview {
       },
     ],
     models,
-    periods: [
+    periods: periods ?? [
       {
         period: "2026-12-01",
         costUsd,
@@ -138,17 +147,23 @@ function Harness({
   compact = false,
   initialView = "model",
   metric = "cost",
+  resolution = "day",
   models = makeModels(2),
   projects = makeProjects(2),
+  periods,
 }: {
   readonly compact?: boolean;
   readonly initialView?: BreakdownView;
   readonly metric?: UsageMetric;
+  readonly resolution?: UsageResolution;
   readonly models?: readonly ModelTotals[];
   readonly projects?: readonly ProjectRow[];
+  readonly periods?: readonly PeriodTotals[];
 }) {
   const [breakdown, setBreakdown] = useState<BreakdownView>(initialView);
-  const overview = makeOverview(models);
+  const [chartStyle, setChartStyle] = useState<ChartStyle>("line");
+  const [dayparts, setDayparts] = useState<DaypartBoundaries>(DEFAULT_DAYPARTS);
+  const overview = makeOverview(models, periods);
   return (
     <UsageOverview
       theme={THEME}
@@ -160,13 +175,17 @@ function Harness({
         { serverId: "remote", label: "Remote" },
       ]}
       metric={metric}
-      resolution="day"
-      range="7d"
+      resolution={resolution}
+      range={resolution === "hour" ? "24h" : "7d"}
       filter={{ machines: [], providers: [], models: [], projects: [] }}
       pageSize={20}
       onPageSizeChange={vi.fn()}
       breakdown={breakdown}
       onBreakdownChange={setBreakdown}
+      chartStyle={chartStyle}
+      onChartStyleChange={setChartStyle}
+      dayparts={dayparts}
+      onDaypartsChange={setDayparts}
       notices={[]}
       modelUsage={() => overview}
       projectUsage={() => overview}
@@ -325,5 +344,69 @@ describe("Breakdown Donut interactions and Other highlight", () => {
 
     fireEvent.click(ring, { clientX: 162, clientY: 92, pointerType: "touch" });
     expect(screen.getByRole("dialog", { name: "model-1" })).toBeTruthy();
+  });
+});
+
+describe("UsageChart Line/Bar toggle, Hour daypart donut, and Day weekday chart", () => {
+  it("toggles the top UsageChart between Line and Bar modes", () => {
+    render(<Harness compact={false} />);
+    const toggle = screen.getByRole("tablist", { name: "Chart style" });
+    const lineTab = within(toggle).getByRole("tab", { name: "Line" });
+    const barTab = within(toggle).getByRole("tab", { name: "Bar" });
+    expect(lineTab.getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(barTab);
+    expect(barTab.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("renders Hour daypart donut, syncs hover with PeriodTable, and updates live when editing time ranges", () => {
+    const periods: PeriodTotals[] = [
+      { period: "2026-12-02T09", costUsd: 30, totalTokens: 300, byProvider: { claude: { costUsd: 30, totalTokens: 300 } } },
+      { period: "2026-12-02T23", costUsd: 70, totalTokens: 700, byProvider: { claude: { costUsd: 70, totalTokens: 700 } } },
+    ];
+    render(<Harness compact={false} initialView="time" resolution="hour" periods={periods} />);
+    const ring = screen.getByRole("img", { name: /Time of day share donut chart/i });
+    const legend = screen.getByRole("list", { name: "Time of day share breakdown" });
+    expect(ring.textContent).toContain("$100.00");
+    expect(within(legend).getByRole("listitem", { name: /Morning, 30.0%, \$30.00/ })).toBeTruthy();
+    expect(within(legend).getByRole("listitem", { name: /Evening, 70.0%, \$70.00/ })).toBeTruthy();
+
+    // Open time-range editor and shift Night start from 00:00 -> 23:00, moving 23:00 into Night.
+    fireEvent.click(screen.getByRole("button", { name: "Edit time ranges" }));
+    fireEvent.click(screen.getByRole("button", { name: "Earlier Night start" }));
+    expect(within(legend).queryByRole("listitem", { name: /Evening/ })).toBeNull();
+    expect(within(legend).getByRole("listitem", { name: /Night, 70.0%, \$70.00/ })).toBeTruthy();
+
+    // Reset restores default boundaries.
+    fireEvent.click(screen.getByRole("button", { name: "Reset time ranges" }));
+    expect(within(legend).getByRole("listitem", { name: /Evening, 70.0%, \$70.00/ })).toBeTruthy();
+  });
+
+  it("renders Day weekday bar chart and validates persisted chartStyle and dayparts preferences", () => {
+    const periods: PeriodTotals[] = [
+      { period: "2026-12-07", costUsd: 40, totalTokens: 400, byProvider: { claude: { costUsd: 40, totalTokens: 400 } } },
+      { period: "2026-12-09", costUsd: 20, totalTokens: 200, byProvider: { claude: { costUsd: 20, totalTokens: 200 } } },
+    ];
+    render(<Harness compact={false} initialView="time" resolution="day" periods={periods} />);
+    const list = screen.getByRole("list", { name: "Day of week share breakdown" });
+    const monday = within(list).getByRole("listitem", { name: /Monday, 66.7%, \$40.00/ });
+    expect(monday).toBeTruthy();
+    expect(within(list).getByRole("listitem", { name: /Wednesday, 33.3%, \$20.00/ })).toBeTruthy();
+
+    fireEvent.pointerEnter(monday, { pointerType: "mouse" });
+    expect(getComputedStyle(monday).backgroundColor).toBe("rgb(28, 28, 28)");
+    fireEvent.pointerLeave(monday, { pointerType: "mouse" });
+    expect(getComputedStyle(monday).backgroundColor).not.toBe("rgb(28, 28, 28)");
+    fireEvent.click(monday);
+    expect(getComputedStyle(monday).backgroundColor).toBe("rgb(28, 28, 28)");
+    fireEvent.click(monday);
+    expect(getComputedStyle(monday).backgroundColor).not.toBe("rgb(28, 28, 28)");
+
+    // Preference boundary validation falls back on invalid values without dropping valid peers.
+    const parsed = readPreferences({
+      chartStyle: "bar",
+      dayparts: { morning: 12, afternoon: 12, evening: 18, night: 0 },
+    });
+    expect(parsed.chartStyle).toBe("bar");
+    expect(parsed.dayparts).toEqual(DEFAULT_DAYPARTS);
   });
 });

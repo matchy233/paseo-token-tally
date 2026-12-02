@@ -174,12 +174,22 @@ test("filters by provider, project, and model via breadcrumb and filter bar menu
   expect(pageErrors).toEqual([]);
 });
 
-test("renders Breakdown Donut side-by-side on wide screens, syncs hover and clicks, and hides on Hour", async ({
+test("renders Breakdown charts side-by-side on wide screens, supports Line/Bar toggle, Hour daypart editor, and Day weekday bars", async ({
   page,
 }) => {
   const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
   await page.getByRole("tab", { name: "Model", exact: true }).click();
   await page.getByRole("tab", { name: "Cost", exact: true }).click();
+
+  // Top UsageChart toggles between Line and Bar cleanly.
+  const chartStyleToggle = page.getByRole("tablist", { name: "Chart style" });
+  await expect(chartStyleToggle).toBeVisible();
+  await chartStyleToggle.getByRole("tab", { name: "Bar", exact: true }).click();
+  await expect(chartStyleToggle.getByRole("tab", { name: "Bar", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await chartStyleToggle.getByRole("tab", { name: "Line", exact: true }).click();
 
   const ring = page.getByRole("img", { name: /Model share donut chart/ });
   const legend = page.getByRole("list", { name: "Model share breakdown" });
@@ -240,9 +250,21 @@ test("renders Breakdown Donut side-by-side on wide screens, syncs hover and clic
   await page.keyboard.press("Escape");
   await expect(projectDialog).toHaveCount(0);
 
-  // Hour hides the donut; restore Model tab for cleanliness.
+  // Hour tab shows the Time of day donut and editable time ranges.
   await page.getByRole("tab", { name: "Hour", exact: true }).click();
-  await expect(page.getByRole("img", { name: /share donut chart/ })).toHaveCount(0);
+  await expect(page.getByRole("img", { name: /Time of day share donut chart/ })).toBeVisible();
+  await page.getByRole("button", { name: "Edit time ranges" }).click();
+  await page.getByRole("button", { name: "Earlier Night start" }).click();
+  await expect(page.getByRole("button", { name: "Reset time ranges" })).toBeVisible();
+  await page.getByRole("button", { name: "Reset time ranges" }).click();
+  await page.getByRole("button", { name: "Close time ranges" }).click();
+
+  // 7 days Day tab shows the weekday horizontal bar chart; restore Past 24h + Model tab.
+  await page.getByRole("tab", { name: "7 days" }).click();
+  await waitForUsageLoaded(page);
+  await expect(page.getByRole("list", { name: "Day of week share breakdown" })).toBeVisible();
+  await page.getByRole("tab", { name: "Past 24h" }).click();
+  await waitForUsageLoaded(page);
   await page.getByRole("tab", { name: "Model", exact: true }).click();
 
   expect(pageErrors).toEqual([]);
@@ -267,7 +289,9 @@ test("toggles Table and Chart on compact mobile viewports and opens details on t
     await expect(displayToggle).toBeVisible();
 
     await page.getByRole("tab", { name: "Hour", exact: true }).tap();
-    await expect(displayToggle).toHaveCount(0);
+    await expect(displayToggle).toBeVisible();
+    await displayToggle.getByRole("tab", { name: "Chart", exact: true }).tap();
+    await expect(page.getByRole("img", { name: /Time of day share donut chart/ })).toBeVisible();
 
     await page.getByRole("tab", { name: "Model", exact: true }).tap();
     await displayToggle.getByRole("tab", { name: "Chart", exact: true }).tap();
