@@ -462,6 +462,69 @@ export function ModelBreakdownTable({
   );
 }
 
+function ProjectItem({
+  theme,
+  compact,
+  metric,
+  project,
+  index,
+  peak,
+  showMachines,
+  open,
+  comparison,
+  machineLabel,
+  onToggle,
+  onOpenProject,
+}: Pick<BreakdownTableProps, "theme" | "compact" | "metric" | "comparison" | "onOpenProject"> & {
+  readonly project: ProjectRow;
+  readonly index: number;
+  readonly peak: number;
+  readonly showMachines: boolean;
+  readonly open: boolean;
+  readonly machineLabel: (serverId: string) => string;
+  readonly onToggle: () => void;
+}) {
+  const split = showMachines && project.machines.length > 1;
+  return (
+    <View>
+      <BreakdownRow
+        theme={theme}
+        compact={compact}
+        metric={metric}
+        row={{
+          index,
+          title: project.name,
+          trailing: showMachines ? (
+            <Machines
+              theme={theme}
+              project={project}
+              machineLabel={machineLabel}
+              open={split ? open : null}
+              onExpand={onToggle}
+            />
+          ) : null,
+          detail: projectDetail(project),
+          change: rowChange(comparison, "projects", project.key, project, metric),
+          amount: project,
+          barColor: theme.colors.foregroundMuted,
+          peak,
+          onPress: onOpenProject && (() => onOpenProject(project.key)),
+        }}
+      />
+      {split && open ? (
+        <MachineRows
+          theme={theme}
+          compact={compact}
+          metric={metric}
+          machines={project.machines}
+          machineLabel={machineLabel}
+          interactive={Boolean(onOpenProject)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 export function ProjectTable(props: BreakdownTableProps) {
   const { theme, compact, metric, projects, machines, paging, onOpenProject } = props;
   const showMachines = machines.length > 1;
@@ -469,56 +532,35 @@ export function ProjectTable(props: BreakdownTableProps) {
   const [expanded, toggleExpanded] = useToggleSet();
   const rows = rankRows(projects, metric);
   const peak = peakOf(rows, metric);
-  const page = paging?.page ?? 1;
-  const pageSize = paging?.pageSize ?? DEFAULT_PAGE_SIZE;
-  const slice = paginate(rows, page, pageSize);
-  const interactive = Boolean(onOpenProject);
+  const slice = paging
+    ? paginate(rows, paging.page, paging.pageSize)
+    : paginate(rows, 1, DEFAULT_PAGE_SIZE);
   return (
     <View>
-      <TableHeader theme={theme} compact={compact} name="Project" interactive={interactive} />
+      <TableHeader
+        theme={theme}
+        compact={compact}
+        name="Project"
+        interactive={Boolean(onOpenProject)}
+      />
       {rows.length === 0 ? <NoRows theme={theme} /> : null}
-      {slice.rows.map((project, index) => {
-        const open = expanded.has(project.key);
-        const split = showMachines && project.machines.length > 1;
-        return (
-          <View key={project.key}>
-            <BreakdownRow
-              theme={theme}
-              compact={compact}
-              metric={metric}
-              row={{
-                index: slice.start + index,
-                title: project.name,
-                trailing: showMachines ? (
-                  <Machines
-                    theme={theme}
-                    project={project}
-                    machineLabel={machineLabel}
-                    open={split ? open : null}
-                    onExpand={() => toggleExpanded(project.key)}
-                  />
-                ) : null,
-                detail: projectDetail(project),
-                change: rowChange(props.comparison, "projects", project.key, project, metric),
-                amount: project,
-                barColor: theme.colors.foregroundMuted,
-                peak,
-                onPress: onOpenProject && (() => onOpenProject(project.key)),
-              }}
-            />
-            {split && open ? (
-              <MachineRows
-                theme={theme}
-                compact={compact}
-                metric={metric}
-                machines={project.machines}
-                machineLabel={machineLabel}
-                interactive={interactive}
-              />
-            ) : null}
-          </View>
-        );
-      })}
+      {slice.rows.map((project, index) => (
+        <ProjectItem
+          key={project.key}
+          theme={theme}
+          compact={compact}
+          metric={metric}
+          project={project}
+          index={slice.start + index}
+          peak={peak}
+          showMachines={showMachines}
+          open={expanded.has(project.key)}
+          comparison={props.comparison}
+          machineLabel={machineLabel}
+          onToggle={() => toggleExpanded(project.key)}
+          onOpenProject={onOpenProject}
+        />
+      ))}
       {paging ? (
         <Pager
           theme={theme}

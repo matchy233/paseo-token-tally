@@ -46,6 +46,6 @@ export function paginate<Row>(
     pageCount,
     total,
     start: total === 0 ? 0 : offset + 1,
-    end: total === 0 ? 0 : offset + sliced.length,
+    end: offset + sliced.length,
   };
 }
