@@ -21,6 +21,7 @@ import { drawsSvgImages } from "./platform.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { TABULAR, TEXT } from "./scale.js";
 import { textStyles } from "./ui.js";
+import type { ChartStyle } from "./usagePreferences.js";
 
 const PLOT_HEIGHT = 224;
 const AXIS_WIDTH = 56;
@@ -32,6 +33,7 @@ interface ChartProps {
   readonly providers: readonly UsageProvider[];
   readonly metric: UsageMetric;
   readonly resolution: UsageResolution;
+  readonly chartStyle?: ChartStyle;
 }
 
 interface Scale {
@@ -202,7 +204,8 @@ function barPlot({
   providers,
   metric,
   width,
-}: ChartProps & { readonly width: number }) {
+  activeIndex,
+}: ChartProps & { readonly width: number; readonly activeIndex: number | null }) {
   const stacked = stackedColumns(periods, providers, metric);
   const colors = providerColors(theme);
   const toY = (value: number) =>
@@ -211,6 +214,7 @@ function barPlot({
       : PLOT_HEIGHT - (value / stacked.max) * (PLOT_HEIGHT - PLOT_TOP);
   const ticks = stacked.ticks.map((value) => ({ value, y: toY(value) }));
   const slot = periods.length > 0 ? width / periods.length : 0;
+  const activeBackdrop = withAlpha(theme.colors.foreground, 0.06);
   return {
     ticks,
     xs: periods.map((_, index) => slot * index + slot / 2),
@@ -240,7 +244,7 @@ function barPlot({
             alignItems: "flex-end",
           }}
         >
-          {stacked.columns.map((column) => (
+          {stacked.columns.map((column, index) => (
             <View
               key={column.period}
               style={{
@@ -248,6 +252,8 @@ function barPlot({
                 height: "100%",
                 justifyContent: "flex-end",
                 paddingHorizontal: Math.min(2, slot / 6),
+                backgroundColor: activeIndex === index ? activeBackdrop : "transparent",
+                borderRadius: 3,
               }}
             >
               <View
@@ -304,21 +310,24 @@ function Selection(
     readonly x: number;
     readonly pointer: Pointer;
     readonly width: number;
+    readonly showGuide: boolean;
   },
 ) {
   return (
     <>
-      <View
-        pointerEvents="none"
-        style={{
-          position: "absolute",
-          left: props.x,
-          top: PLOT_TOP,
-          bottom: 0,
-          width: 1,
-          backgroundColor: props.theme.colors.foregroundMuted,
-        }}
-      />
+      {props.showGuide ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: props.x,
+            top: PLOT_TOP,
+            bottom: 0,
+            width: 1,
+            backgroundColor: props.theme.colors.foregroundMuted,
+          }}
+        />
+      ) : null}
       <Tooltip {...props} plot={{ width: props.width, height: PLOT_HEIGHT }} />
     </>
   );
@@ -328,12 +337,14 @@ function Selection(
  * Which period the chart shows values for, and where its tooltip sits: the one under a hovering
  * mouse, else the one a tap pinned. A mouse click never pins, so values leave with the mouse, as in T3.
  */
-function useChartPointer(width: number, count: number) {
+function useChartPointer(width: number, count: number, layout: "points" | "slots") {
   const [selected, setSelected] = useState<Pointer | null>(null);
   const [hovered, setHovered] = useState<Pointer | null>(null);
   const plotRef = useRef<View>(null);
+  const hoveringRef = useRef(false);
+  const measureSeqRef = useRef(0);
   const pointerAt = (x: number, y: number): Pointer | null => {
-    const index = periodIndexAt(x, width, count, drawsSvgImages ? "points" : "slots");
+    const index = periodIndexAt(x, width, count, layout);
     return index === null ? null : { index, x, y };
   };
   return {
@@ -348,12 +359,19 @@ function useChartPointer(width: number, count: number) {
       onPointerMove: (event: PointerEvent) => {
         const { pointerType, clientX, clientY } = event.nativeEvent;
         if (pointerType === "touch") return;
+        hoveringRef.current = true;
+        const seq = ++measureSeqRef.current;
         // Measured on each move: the page may have scrolled since the pointer came in.
-        plotRef.current?.measureInWindow((left, top) =>
-          setHovered(pointerAt(clientX - left, clientY - top)),
-        );
+        plotRef.current?.measureInWindow((left, top) => {
+          if (!hoveringRef.current || seq !== measureSeqRef.current) return;
+          setHovered(pointerAt(clientX - left, clientY - top));
+        });
       },
-      onPointerLeave: () => setHovered(null),
+      onPointerLeave: () => {
+        hoveringRef.current = false;
+        measureSeqRef.current += 1;
+        setHovered(null);
+      },
     },
   };
 }
@@ -361,9 +379,15 @@ function useChartPointer(width: number, count: number) {
 export function UsageChart(props: ChartProps) {
   const { theme, periods } = props;
   const [width, setWidth] = useState(0);
-  const pointer = useChartPointer(width, periods.length);
-  const drawn = width > 0 ? (drawsSvgImages ? svgPlot : barPlot)({ ...props, width }) : null;
+  const mode: ChartStyle = !drawsSvgImages || props.chartStyle === "bar" ? "bar" : "line";
+  const pointer = useChartPointer(width, periods.length, mode === "bar" ? "slots" : "points");
   const shown = pointer.shown;
+  const drawn =
+    width > 0
+      ? mode === "line"
+        ? svgPlot({ ...props, width })
+        : barPlot({ ...props, width, activeIndex: shown?.index ?? null })
+      : null;
   const shownPeriod = shown === null ? undefined : periods[shown.index];
   return (
     <View style={{ gap: 4 }}>
@@ -385,6 +409,7 @@ export function UsageChart(props: ChartProps) {
               x={drawn.xs[shown.index] ?? 0}
               pointer={shown}
               width={width}
+              showGuide={mode === "line"}
             />
           ) : null}
         </Pressable>

@@ -11,6 +11,7 @@ import { space } from "./scale.js";
 import { Section } from "./ui.js";
 import { UsageChart } from "./UsageChart.js";
 import { UsageStats, UsageTypeBars } from "./UsageDialogSections.js";
+import type { ChartStyle } from "./usagePreferences.js";
 
 export interface ProjectDialogProps {
   readonly theme: PluginTheme;
@@ -19,6 +20,7 @@ export interface ProjectDialogProps {
   readonly usage: UsageOverview;
   readonly metric: UsageMetric;
   readonly resolution: UsageResolution;
+  readonly chartStyle?: ChartStyle;
   readonly multiHost: boolean;
   readonly onClose: () => void;
 }
@@ -50,6 +52,7 @@ export function ProjectDialog({
   usage,
   metric,
   resolution,
+  chartStyle,
   multiHost,
   onClose,
 }: ProjectDialogProps) {
@@ -72,6 +75,7 @@ export function ProjectDialog({
             providers={usage.providers.map((entry) => entry.provider)}
             metric={allUnpriced ? "tokens" : metric}
             resolution={resolution}
+            chartStyle={chartStyle}
           />
           <UsageTypeBars
             theme={theme}

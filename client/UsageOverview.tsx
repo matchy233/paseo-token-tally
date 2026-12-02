@@ -45,9 +45,10 @@ import { UsageChart } from "./UsageChart.js";
 import { ICON, RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import type { ScreenFilter } from "./screenFilter.js";
 import { glassStyle } from "./glass.js";
+import { drawsSvgImages } from "./platform.js";
 import { ShareBar } from "./ShareBar.js";
 import { ChangeNote, HoverRow, Section, Segmented, textStyles } from "./ui.js";
-import type { BreakdownView } from "./usagePreferences.js";
+import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
 import type { UsageRange } from "./window.js";
 
 interface OverviewProps {
@@ -64,6 +65,8 @@ interface OverviewProps {
   readonly onPageSizeChange: (pageSize: PageSize) => void;
   readonly breakdown: BreakdownView;
   readonly onBreakdownChange: (breakdown: BreakdownView) => void;
+  readonly chartStyle?: ChartStyle;
+  readonly onChartStyleChange?: (style: ChartStyle) => void;
   readonly notices: readonly string[];
   /** Opens the custom price editor, with `model` filled in when given. */
   readonly onSetPrice?: (model?: string) => void;
@@ -526,6 +529,7 @@ function OpenProject({
       usage={props.projectUsage(project.key)}
       metric={props.metric}
       resolution={props.resolution}
+      chartStyle={props.chartStyle}
       multiHost={props.machines.length > 1}
       onClose={onClose}
     />
@@ -736,15 +740,37 @@ export function UsageOverview(props: OverviewProps) {
           <ProviderRows {...props} />
         </View>
         <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 12 }}>
-          <Text accessibilityRole="header" style={text.sectionTitle}>
-            {chartTitle}
-          </Text>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <Text accessibilityRole="header" style={text.sectionTitle}>
+              {chartTitle}
+            </Text>
+            {drawsSvgImages && props.onChartStyleChange ? (
+              <Segmented
+                theme={theme}
+                label="Chart style"
+                value={props.chartStyle ?? "line"}
+                onChange={props.onChartStyleChange}
+                options={[
+                  { value: "line", label: "Line" },
+                  { value: "bar", label: "Bar" },
+                ]}
+              />
+            ) : null}
+          </View>
           <UsageChart
             theme={theme}
             periods={overview.periods}
             providers={overview.providers.map((entry) => entry.provider)}
             metric={metric}
             resolution={resolution}
+            chartStyle={props.chartStyle}
           />
         </View>
       </View>

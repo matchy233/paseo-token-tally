@@ -45,7 +45,7 @@ import type { UsageTab } from "./shortcuts.js";
 import { FilterMenu, Segmented, textStyles } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
-import type { BreakdownView } from "./usagePreferences.js";
+import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
 import { useUsagePreferences } from "./useUsagePreferences.js";
 import { useRetentionShortfall } from "./useRetentionShortfall.js";
 import { useUsageShortcuts } from "./useUsageShortcuts.js";
@@ -259,6 +259,8 @@ interface ContentProps {
   readonly onPageSizeChange: (pageSize: PageSize) => void;
   readonly breakdown: BreakdownView;
   readonly onBreakdownChange: (breakdown: BreakdownView) => void;
+  readonly chartStyle: ChartStyle;
+  readonly onChartStyleChange: (chartStyle: ChartStyle) => void;
   readonly data: UsageData;
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
@@ -320,6 +322,8 @@ function UsageFigures({
         onPageSizeChange={props.onPageSizeChange}
         breakdown={props.breakdown}
         onBreakdownChange={props.onBreakdownChange}
+        chartStyle={props.chartStyle}
+        onChartStyleChange={props.onChartStyleChange}
         notices={notices}
         onSetPrice={props.onSetPrice}
         comparison={compared}
@@ -634,11 +638,12 @@ function screenMenus(
 export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const compact = layout.compact;
   const { preferences, update } = useUsagePreferences();
-  const { metric: tab, range, pageSize, breakdown, filter } = preferences;
+  const { metric: tab, range, pageSize, breakdown, chartStyle, filter } = preferences;
   const setTab = (metric: UsageTab) => update({ metric });
   const setRange = (next: UsageRange) => update({ range: next });
   const setPageSize = (next: PageSize) => update({ pageSize: next });
   const setBreakdown = (next: BreakdownView) => update({ breakdown: next });
+  const setChartStyle = (next: ChartStyle) => update({ chartStyle: next });
   const setFilter = (next: ScreenFilter) => update({ filter: next });
   const visible = useMemo(() => visibleProviders(filter), [filter]);
   const [dialog, setDialog] = useState<ScreenDialogKind | null>(null);
@@ -717,6 +722,8 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
               onPageSizeChange={setPageSize}
               breakdown={breakdown}
               onBreakdownChange={setBreakdown}
+              chartStyle={chartStyle}
+              onChartStyleChange={setChartStyle}
               data={data}
               caption={caption}
               shown={shown}

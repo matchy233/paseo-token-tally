@@ -13,6 +13,7 @@ import { Button } from "./SettingsControls.js";
 import { UsageChart } from "./UsageChart.js";
 import { UsageStats, UsageTypeBars } from "./UsageDialogSections.js";
 import { textStyles } from "./ui.js";
+import type { ChartStyle } from "./usagePreferences.js";
 
 type DialogProps = {
   readonly theme: PluginTheme;
@@ -28,6 +29,7 @@ export function ModelDialog({
 }: DialogProps & {
   readonly metric: UsageMetric;
   readonly resolution: UsageResolution;
+  readonly chartStyle?: ChartStyle;
   readonly onSetPrice?: () => void;
   readonly onClose: () => void;
 }) {
@@ -54,6 +56,7 @@ export function ModelDialog({
             providers={[model.provider]}
             metric={model.unpriced ? "tokens" : props.metric}
             resolution={props.resolution}
+            chartStyle={props.chartStyle}
           />
           <UsageTypeBars
             theme={theme}
