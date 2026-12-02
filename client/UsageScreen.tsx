@@ -27,6 +27,7 @@ import { OverlayHost } from "./Dialog.js";
 import { MachineFilter } from "./MachineFilter.js";
 import { machineNotice } from "./machines.js";
 import { overrideNotices, priceTargets } from "./priceEditor.js";
+import type { PageSize } from "./pagination.js";
 import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
 import { roles, space, TEXT, WEIGHT } from "./scale.js";
@@ -253,6 +254,9 @@ interface ContentProps {
   readonly visible: ReadonlySet<UsageProvider>;
   readonly filter: ScreenFilter;
   readonly onFilterChange: FilterChange;
+  readonly range: UsageRange;
+  readonly pageSize: PageSize;
+  readonly onPageSizeChange: (pageSize: PageSize) => void;
   readonly data: UsageData;
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
@@ -314,6 +318,10 @@ function UsageFigures({
         overview={figures.overview}
         metric={metric}
         resolution={usage.request.input.resolution}
+        range={props.range}
+        filter={filter}
+        pageSize={props.pageSize}
+        onPageSizeChange={props.onPageSizeChange}
         notices={notices}
         onSetPrice={props.onSetPrice}
         comparison={compared}
@@ -321,7 +329,7 @@ function UsageFigures({
           typeof historyShortfall === "number" ? retentionNote(historyShortfall, span) : undefined
         }
         onOpenHistory={props.onOpenHistory}
-        tables={{ project: <ProjectTable {...table} /> }}
+        tables={{ project: (paging) => <ProjectTable {...table} paging={paging} /> }}
         modelUsage={(model) => modelUsage(usage.summary, usage.request.periods, filter, model)}
       />
     </View>
@@ -626,9 +634,10 @@ function screenMenus(
 export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const compact = layout.compact;
   const { preferences, update } = useUsagePreferences();
-  const { metric: tab, range, filter } = preferences;
+  const { metric: tab, range, pageSize, filter } = preferences;
   const setTab = (metric: UsageTab) => update({ metric });
   const setRange = (next: UsageRange) => update({ range: next });
+  const setPageSize = (next: PageSize) => update({ pageSize: next });
   const setFilter = (next: ScreenFilter) => update({ filter: next });
   const visible = useMemo(() => visibleProviders(filter), [filter]);
   const [dialog, setDialog] = useState<ScreenDialogKind | null>(null);
@@ -702,6 +711,9 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
               visible={visible}
               filter={filter}
               onFilterChange={setFilter}
+              range={range}
+              pageSize={pageSize}
+              onPageSizeChange={setPageSize}
               data={data}
               caption={caption}
               shown={shown}

@@ -4,10 +4,14 @@ import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import { UsageProvider } from "../shared/usage.js";
 import { PROVIDER_ORDER } from "./aggregate.js";
+import { DEFAULT_PAGE_SIZE, type PageSize } from "./pagination.js";
 import type { ScreenFilter } from "./screenFilter.js";
 import type { UsageRange } from "./window.js";
 
 const Kept = z.array(z.string()).catch([]);
+const PageSizeSchema = z
+  .union([z.literal(10), z.literal(20), z.literal(50), z.literal("all")])
+  .catch(DEFAULT_PAGE_SIZE);
 
 const noFilter = () => ({ providers: [], machines: [], models: [], projects: [] });
 
@@ -16,6 +20,7 @@ export const UsagePreferencesSchema = z
   .object({
     metric: z.enum(["cost", "tokens", "limits"]).catch("cost"),
     range: z.enum(["24h", "7d", "30d", "90d"]).catch("24h"),
+    pageSize: PageSizeSchema,
     filter: z
       .object({
         providers: z.array(UsageProvider).catch([]),
@@ -25,11 +30,17 @@ export const UsagePreferencesSchema = z
       })
       .catch(noFilter),
   })
-  .catch(() => ({ metric: "cost" as const, range: "24h" as const, filter: noFilter() }));
+  .catch(() => ({
+    metric: "cost" as const,
+    range: "24h" as const,
+    pageSize: DEFAULT_PAGE_SIZE,
+    filter: noFilter(),
+  } satisfies UsagePreferences));
 
 export interface UsagePreferences {
   readonly metric: "cost" | "tokens" | "limits";
   readonly range: UsageRange;
+  readonly pageSize: PageSize;
   readonly filter: ScreenFilter;
 }
 

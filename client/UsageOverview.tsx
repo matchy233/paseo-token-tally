@@ -2,7 +2,7 @@
 // apps/web/src/components/usage/UsagePage.tsx (UsageOverview).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View, type TextStyle } from "react-native";
 import type { UsageResolution } from "../shared/usage.js";
 import {
@@ -18,13 +18,17 @@ import {
 } from "./aggregate.js";
 import { formatCount, formatPercent, formatTokenCount, formatTokens, formatUsd } from "./format.js";
 import { ModelDialog } from "./ModelDialog.js";
+import { Pager } from "./Pager.js";
+import { type BreakdownPaging, type PageSize, paginate } from "./pagination.js";
 import { type Comparison, modelChange, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { formatMetric, formatPeriod, UsageChart } from "./UsageChart.js";
 import { ICON, RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import type { ScreenFilter } from "./screenFilter.js";
 import { glassStyle } from "./glass.js";
 import { ShareBar } from "./ShareBar.js";
 import { ChangeNote, HoverRow, Section, Segmented, textStyles } from "./ui.js";
+import type { UsageRange } from "./window.js";
 
 interface OverviewProps {
   readonly theme: PluginTheme;
@@ -32,6 +36,10 @@ interface OverviewProps {
   readonly overview: Overview;
   readonly metric: UsageMetric;
   readonly resolution: UsageResolution;
+  readonly range: UsageRange;
+  readonly filter: ScreenFilter;
+  readonly pageSize: PageSize;
+  readonly onPageSizeChange: (pageSize: PageSize) => void;
   readonly notices: readonly string[];
   /** Opens the custom price editor, with `model` filled in when given. */
   readonly onSetPrice?: (model?: string) => void;
@@ -41,7 +49,7 @@ interface OverviewProps {
   readonly historyNote?: string;
   readonly onOpenHistory?: () => void;
   /** The Breakdown's Project view, which T3's Model / Hour switch lacks. */
-  readonly tables: { readonly project: ReactNode };
+  readonly tables: { readonly project: (paging: BreakdownPaging) => ReactNode };
   /** A model's own figures, for its dialog. */
   readonly modelUsage: (model: ModelTotals) => Overview;
 }
@@ -284,14 +292,17 @@ function ModelTable({
   overview,
   metric,
   comparison,
+  paging,
   onOpenModel,
 }: Pick<OverviewProps, "theme" | "compact" | "overview" | "metric" | "comparison"> & {
+  readonly paging: BreakdownPaging;
   readonly onOpenModel: (key: string) => void;
 }) {
   const text = textStyles(theme);
   const colors = providerColors(theme);
   const models = sortModels(overview.models, metric);
   const peak = models.reduce((max, model) => Math.max(max, metricValue(model, metric)), 0);
+  const slice = paginate(models, paging.page, paging.pageSize);
   const figure = (width: number, color = theme.colors.foregroundMuted): TextStyle => ({
     ...text.body,
     width,
@@ -321,7 +332,7 @@ function ModelTable({
           No activity in this window.
         </Text>
       ) : (
-        models.map((model, index) => {
+        slice.rows.map((model, index) => {
           const value = metricValue(model, metric);
           const share =
             metric === "tokens" ? model.tokenShare : model.unpriced ? null : model.costShare;
@@ -342,7 +353,7 @@ function ModelTable({
               }}
             >
               <Text style={[text.label, { width: COLUMN.index, fontVariant: TABULAR }]}>
-                {index + 1}
+                {slice.start + index}
               </Text>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -390,6 +401,14 @@ function ModelTable({
           );
         })
       )}
+      <Pager
+        theme={theme}
+        page={paging.page}
+        slice={slice}
+        pageSize={paging.pageSize}
+        onPageChange={paging.onPageChange}
+        onPageSizeChange={paging.onPageSizeChange}
+      />
     </View>
   );
 }
@@ -398,9 +417,13 @@ function PeriodTable({
   theme,
   overview,
   resolution,
-}: Pick<OverviewProps, "theme" | "overview" | "resolution">) {
+  paging,
+}: Pick<OverviewProps, "theme" | "overview" | "resolution"> & {
+  readonly paging: BreakdownPaging;
+}) {
   const text = textStyles(theme);
   const rows = breakdownPeriods(overview.periods);
+  const slice = paginate(rows, paging.page, paging.pageSize);
   const windowPeriods = overview.periods.map((entry) => entry.period);
   const providers = overview.providers.map((entry) => entry.provider);
   const cell = (width: number, color = theme.colors.foregroundMuted): TextStyle => ({
@@ -412,65 +435,75 @@ function PeriodTable({
   });
   const firstColumn = { minWidth: 120, flexGrow: 1 } as const;
   return (
-    <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }} style={{ flexGrow: 0 }}>
-      <View style={{ flexGrow: 1 }}>
-        <View
-          style={{
-            flexDirection: "row",
-            borderBottomWidth: 1,
-            borderBottomColor: theme.colors.border,
-            paddingHorizontal: 8,
-          }}
-        >
-          <Text style={{ ...headerCell(theme, undefined, "left"), ...firstColumn }}>
-            {resolution === "hour" ? "Hour" : "Day"}
-          </Text>
-          {providers.map((provider) => (
-            <Text
-              key={provider}
-              numberOfLines={1}
-              style={headerCell(theme, COLUMN.provider, "right")}
-            >
-              {PROVIDER_LABELS[provider]}
+    <View>
+      <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }} style={{ flexGrow: 0 }}>
+        <View style={{ flexGrow: 1 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              borderBottomWidth: 1,
+              borderBottomColor: theme.colors.border,
+              paddingHorizontal: 8,
+            }}
+          >
+            <Text style={{ ...headerCell(theme, undefined, "left"), ...firstColumn }}>
+              {resolution === "hour" ? "Hour" : "Day"}
             </Text>
-          ))}
-          <Text style={headerCell(theme, COLUMN.cost, "right")}>Total</Text>
-          <Text style={headerCell(theme, COLUMN.tokens, "right")}>Tokens</Text>
-        </View>
-        {rows.length === 0 ? (
-          <Text style={[text.muted, { textAlign: "center", paddingVertical: 24 }]}>
-            No activity in this window.
-          </Text>
-        ) : (
-          rows.map((row) => (
-            <HoverRow
-              key={row.period}
-              theme={theme}
-              style={{
-                flexDirection: "row",
-                paddingHorizontal: 8,
-                paddingVertical: 8,
-                borderBottomWidth: 1,
-                borderBottomColor: theme.colors.border,
-              }}
-            >
-              <Text style={[text.body, firstColumn]}>
-                {formatPeriod(resolution, row.period, windowPeriods)}
+            {providers.map((provider) => (
+              <Text
+                key={provider}
+                numberOfLines={1}
+                style={headerCell(theme, COLUMN.provider, "right")}
+              >
+                {PROVIDER_LABELS[provider]}
               </Text>
-              {providers.map((provider) => (
-                <Text key={provider} style={cell(COLUMN.provider)}>
-                  {formatUsd(row.byProvider[provider]?.costUsd ?? 0)}
+            ))}
+            <Text style={headerCell(theme, COLUMN.cost, "right")}>Total</Text>
+            <Text style={headerCell(theme, COLUMN.tokens, "right")}>Tokens</Text>
+          </View>
+          {rows.length === 0 ? (
+            <Text style={[text.muted, { textAlign: "center", paddingVertical: 24 }]}>
+              No activity in this window.
+            </Text>
+          ) : (
+            slice.rows.map((row) => (
+              <HoverRow
+                key={row.period}
+                theme={theme}
+                style={{
+                  flexDirection: "row",
+                  paddingHorizontal: 8,
+                  paddingVertical: 8,
+                  borderBottomWidth: 1,
+                  borderBottomColor: theme.colors.border,
+                }}
+              >
+                <Text style={[text.body, firstColumn]}>
+                  {formatPeriod(resolution, row.period, windowPeriods)}
                 </Text>
-              ))}
-              <Text style={cell(COLUMN.cost, theme.colors.foreground)}>
-                {formatUsd(row.costUsd)}
-              </Text>
-              <Text style={cell(COLUMN.tokens)}>{formatTokens(row.totalTokens)}</Text>
-            </HoverRow>
-          ))
-        )}
-      </View>
-    </ScrollView>
+                {providers.map((provider) => (
+                  <Text key={provider} style={cell(COLUMN.provider)}>
+                    {formatUsd(row.byProvider[provider]?.costUsd ?? 0)}
+                  </Text>
+                ))}
+                <Text style={cell(COLUMN.cost, theme.colors.foreground)}>
+                  {formatUsd(row.costUsd)}
+                </Text>
+                <Text style={cell(COLUMN.tokens)}>{formatTokens(row.totalTokens)}</Text>
+              </HoverRow>
+            ))
+          )}
+        </View>
+      </ScrollView>
+      <Pager
+        theme={theme}
+        page={paging.page}
+        slice={slice}
+        pageSize={paging.pageSize}
+        onPageChange={paging.onPageChange}
+        onPageSizeChange={paging.onPageSizeChange}
+      />
+    </View>
   );
 }
 
@@ -478,13 +511,14 @@ type BreakdownView = "model" | "project" | "time";
 
 type ContentProps = OverviewProps & {
   readonly view: BreakdownView;
+  readonly paging: BreakdownPaging;
   readonly onOpenModel: (key: string) => void;
 };
 
 function BreakdownContent({ view, ...props }: ContentProps) {
   if (view === "model") return <ModelTable {...props} />;
   if (view === "time") return <PeriodTable {...props} />;
-  return props.tables.project;
+  return props.tables.project(props.paging);
 }
 
 /** T3's `UsageModelDialogHost`: the dialog closes when its model leaves the window. */
@@ -515,7 +549,21 @@ function OpenModel({
 
 function Breakdown(props: OverviewProps) {
   const [view, setView] = useState<BreakdownView>("model");
+  const [page, setPage] = useState(1);
   const [modelKey, setModelKey] = useState<string | null>(null);
+  const filterKey = JSON.stringify(props.filter);
+  useEffect(() => {
+    setPage(1);
+  }, [view, props.pageSize, props.range, filterKey]);
+  const paging: BreakdownPaging = {
+    page,
+    pageSize: props.pageSize,
+    onPageChange: setPage,
+    onPageSizeChange: (next) => {
+      setPage(1);
+      props.onPageSizeChange(next);
+    },
+  };
   return (
     <Section
       theme={props.theme}
@@ -526,7 +574,10 @@ function Breakdown(props: OverviewProps) {
           theme={props.theme}
           label="Usage breakdown"
           value={view}
-          onChange={setView}
+          onChange={(next) => {
+            setView(next);
+            setPage(1);
+          }}
           options={[
             { value: "model", label: "Model" },
             { value: "project", label: "Project" },
@@ -535,7 +586,7 @@ function Breakdown(props: OverviewProps) {
         />
       }
     >
-      <BreakdownContent {...props} view={view} onOpenModel={setModelKey} />
+      <BreakdownContent {...props} view={view} paging={paging} onOpenModel={setModelKey} />
       <OpenModel {...props} modelKey={modelKey} onClose={() => setModelKey(null)} />
     </Section>
   );

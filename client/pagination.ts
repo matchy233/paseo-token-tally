@@ -1,0 +1,51 @@
+export const PAGE_SIZES = [10, 20, 50, "all"] as const;
+export type PageSize = (typeof PAGE_SIZES)[number];
+
+export const DEFAULT_PAGE_SIZE = 10;
+
+export interface PageSlice<Row> {
+  readonly rows: readonly Row[];
+  readonly page: number;
+  readonly pageCount: number;
+  readonly total: number;
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface BreakdownPaging {
+  readonly page: number;
+  readonly pageSize: PageSize;
+  readonly onPageChange: (page: number) => void;
+  readonly onPageSizeChange: (pageSize: PageSize) => void;
+}
+
+export function paginate<Row>(
+  rows: readonly Row[],
+  page: number,
+  pageSize: PageSize,
+): PageSlice<Row> {
+  const total = rows.length;
+  if (pageSize === "all") {
+    return {
+      rows,
+      page: 1,
+      pageCount: 1,
+      total,
+      start: total === 0 ? 0 : 1,
+      end: total,
+    };
+  }
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const normalized = Number.isFinite(page) ? Math.floor(page) : 1;
+  const clamped = Math.max(1, Math.min(normalized, pageCount));
+  const offset = (clamped - 1) * pageSize;
+  const sliced = rows.slice(offset, offset + pageSize);
+  return {
+    rows: sliced,
+    page: clamped,
+    pageCount,
+    total,
+    start: total === 0 ? 0 : offset + 1,
+    end: total === 0 ? 0 : offset + sliced.length,
+  };
+}

@@ -11,6 +11,8 @@ import {
 } from "./breakdown.js";
 import { type ComparedChange, type Comparison, rowChange } from "./comparison.js";
 import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js";
+import { Pager } from "./Pager.js";
+import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.js";
 import { TABULAR, TEXT } from "./scale.js";
 import { ChangeNote, HoverRow, textStyles } from "./ui.js";
 
@@ -23,6 +25,7 @@ export interface BreakdownTableProps {
   readonly machines: readonly { readonly serverId: string; readonly label: string }[];
   /** The window before under the same filter; absent until every machine has answered for it. */
   readonly comparison?: Comparison;
+  readonly paging?: BreakdownPaging;
 }
 
 const COLUMN = { index: 32, cost: 104, share: 80, tokens: 80 } as const;
@@ -335,17 +338,20 @@ function NoRows({ theme }: Pick<BreakdownTableProps, "theme">) {
 }
 
 export function ProjectTable(props: BreakdownTableProps) {
-  const { theme, compact, metric, projects, machines } = props;
+  const { theme, compact, metric, projects, machines, paging } = props;
   const showMachines = machines.length > 1;
   const machineLabel = (serverId: string) => labelOf(machines, serverId);
   const [expanded, toggleExpanded] = useToggleSet();
   const rows = rankRows(projects, metric);
   const peak = peakOf(rows, metric);
+  const page = paging?.page ?? 1;
+  const pageSize = paging?.pageSize ?? DEFAULT_PAGE_SIZE;
+  const slice = paginate(rows, page, pageSize);
   return (
     <View>
       <TableHeader theme={theme} compact={compact} name="Project" />
       {rows.length === 0 ? <NoRows theme={theme} /> : null}
-      {rows.map((project, index) => {
+      {slice.rows.map((project, index) => {
         const open = expanded.has(project.key);
         const split = showMachines && project.machines.length > 1;
         return (
@@ -355,7 +361,7 @@ export function ProjectTable(props: BreakdownTableProps) {
               compact={compact}
               metric={metric}
               row={{
-                index: index + 1,
+                index: slice.start + index,
                 title: project.name,
                 trailing: showMachines ? (
                   <Machines
@@ -385,6 +391,16 @@ export function ProjectTable(props: BreakdownTableProps) {
           </View>
         );
       })}
+      {paging ? (
+        <Pager
+          theme={theme}
+          page={paging.page}
+          slice={slice}
+          pageSize={paging.pageSize}
+          onPageChange={paging.onPageChange}
+          onPageSizeChange={paging.onPageSizeChange}
+        />
+      ) : null}
     </View>
   );
 }
