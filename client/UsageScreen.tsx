@@ -428,7 +428,7 @@ function ScreenHeader({
 }) {
   const role = roles(theme);
   const compact = mode === "compact";
-  const crumbSlot = compact ? ({ flexShrink: 1, minWidth: 36 } as const) : ({ flexShrink: 1, minWidth: 0 } as const);
+  const crumbSlot = { flexShrink: 1, minWidth: 0 } as const;
   return (
     <View
       style={{
@@ -445,8 +445,10 @@ function ScreenHeader({
         style={{
           zIndex: 30,
           minHeight: 32,
-          gap: compact ? space(2) : space(3),
+          columnGap: compact ? space(2) : space(3),
+          rowGap: space(1.5),
           flexDirection: "row",
+          flexWrap: compact ? "wrap" : "nowrap",
           alignItems: "center",
           justifyContent: "space-between",
         }}
@@ -455,7 +457,9 @@ function ScreenHeader({
           role="navigation"
           aria-label="Usage breadcrumb"
           style={{
-            flex: 1,
+            flexGrow: 1,
+            flexShrink: 1,
+            flexBasis: compact ? 200 : 0,
             minWidth: 0,
             flexDirection: "row",
             alignItems: "center",
@@ -518,7 +522,16 @@ function ScreenControls({
 }) {
   if (mode === "compact") {
     return (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0, zIndex: 30 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 4,
+          marginLeft: "auto",
+          flexShrink: 0,
+          zIndex: 30,
+        }}
+      >
         {tab === "limits" ? null : (
           <SelectMenu
             theme={theme}

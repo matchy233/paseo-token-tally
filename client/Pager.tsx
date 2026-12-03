@@ -132,6 +132,8 @@ export function Pager({
           flexWrap: "wrap",
           alignItems: "center",
           gap: space(2),
+          maxWidth: "100%",
+          minWidth: 0,
         }}
       >
         <Segmented

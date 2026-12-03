@@ -203,6 +203,7 @@ export interface MenuAction {
 
 function MenuTrigger({
   theme,
+  triggerRef,
   label,
   accessibilityLabel,
   open,
@@ -211,6 +212,7 @@ function MenuTrigger({
   onPress,
 }: {
   readonly theme: PluginTheme;
+  readonly triggerRef: RefObject<View | null>;
   readonly label: string;
   readonly accessibilityLabel: string;
   readonly open: boolean;
@@ -223,6 +225,7 @@ function MenuTrigger({
   const lit = hovered || open;
   return (
     <Pressable
+      ref={triggerRef}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       aria-expanded={open}
@@ -273,6 +276,46 @@ function popupSurfaceStyle(role: ReturnType<typeof roles>): ViewStyle {
 
 function isDomContainer(value: unknown): value is { contains: (node: Node | null) => boolean } {
   return typeof value === "object" && value !== null && "contains" in value && typeof value.contains === "function";
+}
+
+function isDomFocusable(value: unknown): value is { focus: () => void } {
+  return typeof value === "object" && value !== null && "focus" in value && typeof value.focus === "function";
+}
+
+function isDomElement(value: unknown): value is HTMLElement {
+  return typeof HTMLElement !== "undefined" && value instanceof HTMLElement;
+}
+
+const openMenuClosers = new Set<() => void>();
+
+function registerOpenMenu(close: () => void): () => void {
+  for (const other of openMenuClosers) {
+    if (other !== close) other();
+  }
+  openMenuClosers.add(close);
+  return () => {
+    openMenuClosers.delete(close);
+  };
+}
+
+function useExclusiveMenu(open: boolean, close: () => void) {
+  useEffect(() => {
+    if (!open) return;
+    return registerOpenMenu(close);
+  }, [open, close]);
+}
+
+function focusMenuItem(menu: unknown, index: number | "first" | "last") {
+  if (!isDomElement(menu)) return;
+  const items = Array.from(menu.querySelectorAll('[role="menuitem"]')).filter(isDomElement);
+  if (items.length === 0) return;
+  const target =
+    index === "first"
+      ? items[0]
+      : index === "last"
+        ? items[items.length - 1]
+        : items[(index + items.length) % items.length];
+  target?.focus();
 }
 
 function useOutsidePress(open: boolean, containerRef: RefObject<View | null>, close: () => void) {
@@ -355,15 +398,73 @@ export function SelectMenu<Value extends string>({
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const containerRef = useRef<View>(null);
+  const triggerRef = useRef<View>(null);
+  const menuRef = useRef<View>(null);
+  const pendingFocusRef = useRef<"first" | "last" | null>(null);
   const role = roles(theme);
   const close = useCallback(() => setOpen(false), []);
-  useEscape(open, close);
+  const closeAndRestoreFocus = useCallback(() => {
+    setOpen(false);
+    if (isDomFocusable(triggerRef.current)) triggerRef.current.focus();
+  }, []);
+  useExclusiveMenu(open, close);
+  useEscape(open, closeAndRestoreFocus);
   useOutsidePress(open, containerRef, close);
+
+  useEffect(() => {
+    const trigger = triggerRef.current;
+    if (!isDomElement(trigger)) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      const target = event.key === "ArrowDown" ? "first" : "last";
+      if (open) {
+        focusMenuItem(menuRef.current, target);
+      } else {
+        pendingFocusRef.current = target;
+        setOpen(true);
+      }
+    };
+    trigger.addEventListener("keydown", onKeyDown);
+    return () => trigger.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const menu = menuRef.current;
+    const pending = pendingFocusRef.current;
+    if (pending) {
+      pendingFocusRef.current = null;
+      focusMenuItem(menu, pending);
+    }
+    if (!isDomElement(menu)) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const items = Array.from(menu.querySelectorAll('[role="menuitem"]')).filter(isDomElement);
+      const current = items.findIndex((item) => item === document.activeElement);
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        focusMenuItem(menu, current < 0 ? 0 : current + 1);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        focusMenuItem(menu, current < 0 ? items.length - 1 : current - 1);
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        focusMenuItem(menu, "first");
+      } else if (event.key === "End") {
+        event.preventDefault();
+        focusMenuItem(menu, "last");
+      }
+    };
+    menu.addEventListener("keydown", onKeyDown);
+    return () => menu.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
   const current = options.find((option) => option.value === value)?.label ?? value;
   const lit = hovered || open;
   return (
     <View ref={containerRef} style={{ zIndex: 30, flexShrink: 0 }}>
       <Pressable
+        ref={triggerRef}
         accessibilityRole="button"
         accessibilityLabel={label}
         aria-expanded={open}
@@ -393,6 +494,7 @@ export function SelectMenu<Value extends string>({
       </Pressable>
       {open ? (
         <View
+          ref={menuRef}
           role="menu"
           aria-label={label}
           style={[
@@ -413,6 +515,7 @@ export function SelectMenu<Value extends string>({
               onSelect={() => {
                 setOpen(false);
                 onChange(option.value);
+                if (isDomFocusable(triggerRef.current)) triggerRef.current.focus();
               }}
             />
           ))}
@@ -452,16 +555,23 @@ export function FilterMenu({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const containerRef = useRef<View>(null);
+  const triggerRef = useRef<View>(null);
   const role = roles(theme);
   const shown = searchOptions(options, query);
   const close = useCallback(() => setOpen(false), []);
-  useEscape(open, close);
+  const closeAndRestoreFocus = useCallback(() => {
+    setOpen(false);
+    if (isDomFocusable(triggerRef.current)) triggerRef.current.focus();
+  }, []);
+  useExclusiveMenu(open, close);
+  useEscape(open, closeAndRestoreFocus);
   useOutsidePress(open, containerRef, close);
   const hasDetail = options.some((option) => Boolean(option.detail));
   return (
     <View ref={containerRef} style={{ zIndex: 20, minWidth: 0, flexShrink: 1 }}>
       <MenuTrigger
         theme={theme}
+        triggerRef={triggerRef}
         label={label}
         accessibilityLabel={accessibilityLabel}
         open={open}

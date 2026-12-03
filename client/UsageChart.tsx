@@ -18,6 +18,7 @@ import {
 import { formatMetric, formatPeriod } from "./format.js";
 import { glassStyle, withAlpha } from "./glass.js";
 import { drawsSvgImages } from "./platform.js";
+import { pressOffset } from "./pointer.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { TABULAR, TEXT } from "./scale.js";
 import { textStyles } from "./ui.js";
@@ -353,7 +354,9 @@ function useChartPointer(width: number, count: number, layout: "points" | "slots
     handlers: {
       onPress: (event: GestureResponderEvent) => {
         if (hovered !== null) return;
-        const tapped = pointerAt(event.nativeEvent.locationX, event.nativeEvent.locationY);
+        const point = pressOffset(event, plotRef.current);
+        if (!point) return;
+        const tapped = pointerAt(point.x, point.y);
         setSelected((current) => (current?.index === tapped?.index ? null : tapped));
       },
       onPointerMove: (event: PointerEvent) => {

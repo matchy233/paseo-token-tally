@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import {
   Platform,
   Pressable,
@@ -20,6 +20,7 @@ import {
 } from "./donut.js";
 import { formatMetric, formatPercent } from "./format.js";
 import { drawsSvgImages } from "./platform.js";
+import { pressOffset } from "./pointer.js";
 import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { textStyles } from "./ui.js";
 
@@ -47,6 +48,12 @@ const NOUN_LABELS: Readonly<Record<DonutNoun, string>> = {
   time: "Time of day",
 };
 
+function totalFontStyle(text: string): { readonly fontSize: number; readonly lineHeight: number } {
+  if (text.length >= 12) return { fontSize: 13, lineHeight: 18 };
+  if (text.length >= 10) return { fontSize: 15, lineHeight: 20 };
+  return TEXT.lg;
+}
+
 function centerReadout({
   theme,
   metric,
@@ -58,7 +65,8 @@ function centerReadout({
   readonly total: number;
   readonly activeSlice: DonutSlice | null;
 }) {
-  const innerWidth = Math.floor(DONUT_SIZE * INNER_RATIO) - 18;
+  const innerWidth = Math.floor(DONUT_SIZE * INNER_RATIO) - 10;
+  const totalText = formatMetric(metric, total);
   return (
     <View
       pointerEvents="none"
@@ -107,12 +115,12 @@ function centerReadout({
               numberOfLines={1}
               style={{
                 color: theme.colors.foreground,
-                ...TEXT.lg,
+                ...totalFontStyle(totalText),
                 fontWeight: WEIGHT.semibold,
                 fontVariant: TABULAR,
               }}
             >
-              {formatMetric(metric, total)}
+              {totalText}
             </Text>
             <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>
               {metric === "cost" ? "Total cost" : "Total tokens"}
@@ -124,49 +132,11 @@ function centerReadout({
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function finiteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function hasBoundingRect(
-  value: unknown,
-): value is { readonly getBoundingClientRect: () => unknown } {
-  return isRecord(value) && typeof value["getBoundingClientRect"] === "function";
-}
-
-function boundingRectOf(node: unknown): { readonly left: number; readonly top: number } | null {
-  if (!hasBoundingRect(node)) return null;
-  const rect = node.getBoundingClientRect();
-  if (!isRecord(rect)) return null;
-  const left = finiteNumber(rect["left"]);
-  const top = finiteNumber(rect["top"]);
-  return left !== null && top !== null ? { left, top } : null;
-}
-
-function pressCoordinates(
-  event: unknown,
-  ring: unknown,
-): { readonly x: number; readonly y: number } | null {
-  if (!isRecord(event) || !isRecord(event["nativeEvent"])) return null;
-  const native = event["nativeEvent"];
-  const locationX = finiteNumber(native["locationX"]);
-  const locationY = finiteNumber(native["locationY"]);
-  if (locationX !== null && locationY !== null) return { x: locationX, y: locationY };
-  const clientX = finiteNumber(native["clientX"]);
-  const clientY = finiteNumber(native["clientY"]);
-  if (clientX === null || clientY === null) return null;
-  const rect = boundingRectOf(ring);
-  return rect ? { x: clientX - rect.left, y: clientY - rect.top } : null;
-}
-
 function isTouchEvent(event: unknown): boolean {
-  if (!isRecord(event) || !isRecord(event["nativeEvent"])) return false;
-  const native = event["nativeEvent"];
-  return native["pointerType"] === "touch" || "touches" in native;
+  if (typeof event !== "object" || event === null || !("nativeEvent" in event)) return false;
+  const native = event.nativeEvent;
+  if (typeof native !== "object" || native === null) return false;
+  return ("pointerType" in native && native.pointerType === "touch") || "touches" in native;
 }
 
 function dispatchDonutAction(
@@ -198,7 +168,7 @@ function useDonutPointer({
     donutSliceAt({ x, y, size: DONUT_SIZE, innerRatio: INNER_RATIO, slices });
 
   const handlePress = (event: GestureResponderEvent) => {
-    const coords = pressCoordinates(event, ringRef.current);
+    const coords = pressOffset(event, ringRef.current);
     const hit = coords ? hitAt(coords.x, coords.y) : null;
     dispatchDonutAction(
       resolveDonutPress({
@@ -321,6 +291,22 @@ function legendRowStyle(
   };
 }
 
+function isKeyTarget(
+  value: unknown,
+): value is {
+  addEventListener: (type: "keydown", listener: (event: KeyboardEvent) => void) => void;
+  removeEventListener: (type: "keydown", listener: (event: KeyboardEvent) => void) => void;
+} {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "addEventListener" in value &&
+    typeof value.addEventListener === "function" &&
+    "removeEventListener" in value &&
+    typeof value.removeEventListener === "function"
+  );
+}
+
 function LegendRow({
   theme,
   metric,
@@ -343,16 +329,43 @@ function LegendRow({
   readonly onSelectItem?: (key: string) => void;
 }) {
   const text = textStyles(theme);
+  const rowRef = useRef<View>(null);
+  // On touch, focus fires before click; snapshot highlighted on pressIn so tap #1 selects instead of toggling off.
+  const highlightedAtPressIn = useRef<boolean | null>(null);
   const clickable = slice.kind === "item" && Boolean(onSelectItem);
-  const handlePress = () => {
+  const activate = (wasHighlighted: boolean) => {
     if (slice.kind === "item") onSelectItem?.(slice.itemKey);
-    else onActiveChange(highlighted ? null : slice.id);
+    else onActiveChange(wasHighlighted ? null : slice.id);
+  };
+  const activateRef = useRef(activate);
+  activateRef.current = activate;
+  const highlightedRef = useRef(highlighted);
+  highlightedRef.current = highlighted;
+  useEffect(() => {
+    const node = rowRef.current;
+    if (!isKeyTarget(node)) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== " ") return;
+      event.preventDefault();
+      activateRef.current(highlightedRef.current);
+    };
+    node.addEventListener("keydown", onKeyDown);
+    return () => node.removeEventListener("keydown", onKeyDown);
+  }, []);
+  const handlePress = () => {
+    const wasHighlighted = highlightedAtPressIn.current ?? highlighted;
+    highlightedAtPressIn.current = null;
+    activate(wasHighlighted);
   };
   return (
     <Pressable
+      ref={rowRef}
       role="listitem"
       aria-label={`${slice.label}, ${formatPercent(slice.share)}, ${formatMetric(metric, slice.value)}`}
       accessibilityHint={clickable ? "Open details" : undefined}
+      onPressIn={() => {
+        highlightedAtPressIn.current = highlighted;
+      }}
       onPress={handlePress}
       onHoverIn={() => onActiveChange(slice.id)}
       onHoverOut={() => onClearActive(slice.id)}

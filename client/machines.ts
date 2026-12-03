@@ -128,14 +128,28 @@ function pageError(shown: readonly HostUsage[], merged: MergedUsage): Error | nu
   return new Error(shown.find((host) => host.message)?.message ?? "No machine could be read.");
 }
 
+function dropStalePlaceholders<Answer extends { readonly summary: UsageSummary }>(
+  queries: readonly MachineQuery<Answer>[],
+  hidden: ReadonlySet<string>,
+): readonly MachineQuery<Answer>[] {
+  const hasFreshShown = queries.some(
+    (query) => !hidden.has(query.serverId) && query.data !== undefined && !query.placeholder,
+  );
+  return hasFreshShown
+    ? queries.map((query) => (query.placeholder ? { ...query, data: undefined } : query))
+    : queries;
+}
+
 export function combineMachines<Answer extends { readonly summary: UsageSummary }>(
   queries: readonly MachineQuery<Answer>[],
   localServerId: string,
   hidden: ReadonlySet<string>,
 ): MachineView<Answer> {
-  const byId = new Map(queries.map((query) => [query.serverId, query]));
+  // Never mix another range's placeholder buckets with fresh answers from the active range.
+  const effective = dropStalePlaceholders(queries, hidden);
+  const byId = new Map(effective.map((query) => [query.serverId, query]));
   const hosts = orderHosts(
-    queries.map((query) => hostUsage({ ...query, summary: query.data?.summary })),
+    effective.map((query) => hostUsage({ ...query, summary: query.data?.summary })),
     localServerId,
   );
   const shown = hosts.filter((host) => !hidden.has(host.serverId));

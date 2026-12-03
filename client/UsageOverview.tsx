@@ -328,7 +328,9 @@ function Totals({
   );
 }
 
-const COLUMN = { cost: 104, tokens: 80, provider: 104 } as const;
+const PERIOD_COLUMNS_WIDE = { firstMin: 120, cost: 104, tokens: 80, provider: 104 } as const;
+const PERIOD_COLUMNS_TIGHT = { firstMin: 88, cost: 76, tokens: 64, provider: 76 } as const;
+const PERIOD_TABLE_WIDE_MIN_WIDTH = 560;
 
 function headerCell(
   theme: PluginTheme,
@@ -350,6 +352,11 @@ function PeriodTable({
   readonly highlightedKeys: ReadonlySet<string>;
   readonly onHoverKeyChange: (key: string, hovered: boolean) => void;
 }) {
+  const [tableWidth, setTableWidth] = useState(0);
+  const cols =
+    tableWidth > 0 && tableWidth < PERIOD_TABLE_WIDE_MIN_WIDTH
+      ? PERIOD_COLUMNS_TIGHT
+      : PERIOD_COLUMNS_WIDE;
   const text = textStyles(theme);
   const rows = breakdownPeriods(overview.periods);
   const slice = paginate(rows, paging.page, paging.pageSize);
@@ -362,9 +369,9 @@ function PeriodTable({
     color,
     fontVariant: TABULAR,
   });
-  const firstColumn = { minWidth: 120, flexGrow: 1 } as const;
+  const firstColumn = { minWidth: cols.firstMin, flexGrow: 1 } as const;
   return (
-    <View>
+    <View onLayout={(event) => setTableWidth(Math.floor(event.nativeEvent.layout.width))}>
       <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }} style={{ flexGrow: 0 }}>
         <View style={{ flexGrow: 1 }}>
           <View
@@ -382,13 +389,13 @@ function PeriodTable({
               <Text
                 key={provider}
                 numberOfLines={1}
-                style={headerCell(theme, COLUMN.provider, "right")}
+                style={headerCell(theme, cols.provider, "right")}
               >
                 {PROVIDER_LABELS[provider]}
               </Text>
             ))}
-            <Text style={headerCell(theme, COLUMN.cost, "right")}>Total</Text>
-            <Text style={headerCell(theme, COLUMN.tokens, "right")}>Tokens</Text>
+            <Text style={headerCell(theme, cols.cost, "right")}>Total</Text>
+            <Text style={headerCell(theme, cols.tokens, "right")}>Tokens</Text>
           </View>
           {rows.length === 0 ? (
             <Text style={[text.muted, { textAlign: "center", paddingVertical: 24 }]}>
@@ -413,14 +420,14 @@ function PeriodTable({
                   {formatPeriod(resolution, row.period, windowPeriods)}
                 </Text>
                 {providers.map((provider) => (
-                  <Text key={provider} style={cell(COLUMN.provider)}>
+                  <Text key={provider} style={cell(cols.provider)}>
                     {formatUsd(row.byProvider[provider]?.costUsd ?? 0)}
                   </Text>
                 ))}
-                <Text style={cell(COLUMN.cost, theme.colors.foreground)}>
+                <Text style={cell(cols.cost, theme.colors.foreground)}>
                   {formatUsd(row.costUsd)}
                 </Text>
-                <Text style={cell(COLUMN.tokens)}>{formatTokens(row.totalTokens)}</Text>
+                <Text style={cell(cols.tokens)}>{formatTokens(row.totalTokens)}</Text>
               </HoverRow>
             ))
           )}
