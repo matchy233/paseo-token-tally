@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  DONUT_HORIZONTAL_MIN_WIDTH,
+  donutLegendBeside,
   HEADER_WIDE_MIN_WIDTH,
   HERO_SIDE_BY_SIDE_MIN_WIDTH,
   MODEL_BREADCRUMB_MIN_WIDTH,
@@ -145,5 +147,15 @@ describe("tableMode and tableColumns", () => {
       expect(medium.cost).toBeLessThan(wide.cost);
       expect(wide.share).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("donutLegendBeside", () => {
+  it("places the legend beside the donut once the chart container reaches 400px", () => {
+    expect(donutLegendBeside(0)).toBe(false);
+    expect(donutLegendBeside(276)).toBe(false);
+    expect(donutLegendBeside(DONUT_HORIZONTAL_MIN_WIDTH - 1)).toBe(false);
+    expect(donutLegendBeside(DONUT_HORIZONTAL_MIN_WIDTH)).toBe(true);
+    expect(donutLegendBeside(640)).toBe(true);
   });
 });

@@ -10,6 +10,7 @@ export const OVERVIEW_SPACIOUS_MIN_WIDTH = 1120;
 export const PAGE_MAX_WIDTH = 1360;
 export const TABLE_WIDE_MIN_WIDTH = 600;
 export const TABLE_MEDIUM_MIN_WIDTH = 440;
+export const DONUT_HORIZONTAL_MIN_WIDTH = 400;
 
 export type HeaderMode = "compact" | "wide";
 export type PageDensity = "compact" | "wide" | "spacious";
@@ -110,4 +111,8 @@ export function tableColumns(mode: TableMode): TableColumns {
     return { mode: "medium", index: 28, cost: 84, tokens: 68, cue: 20 };
   }
   return { mode: "wide", index: 32, cost: 104, share: 80, tokens: 80, cue: space(6) };
+}
+
+export function donutLegendBeside(width: number): boolean {
+  return width >= DONUT_HORIZONTAL_MIN_WIDTH;
 }

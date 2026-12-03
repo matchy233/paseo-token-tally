@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Platform,
   Pressable,
@@ -21,6 +21,7 @@ import {
 import { formatMetric, formatPercent } from "./format.js";
 import { drawsSvgImages } from "./platform.js";
 import { pressOffset } from "./pointer.js";
+import { donutLegendBeside } from "./responsive.js";
 import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { textStyles } from "./ui.js";
 
@@ -238,7 +239,7 @@ function DonutRing({
       onPointerMove={pointer.handlePointerMove}
       onPointerLeave={pointer.handlePointerLeave}
       style={[
-        { width: DONUT_SIZE, height: DONUT_SIZE, alignSelf: "center" },
+        { width: DONUT_SIZE, height: DONUT_SIZE, alignSelf: "center", flexShrink: 0 },
         webCursor(canClickActive),
       ]}
     >
@@ -417,6 +418,17 @@ function LegendRow({
   );
 }
 
+const DONUT_LAYOUT = {
+  stacked: {
+    container: { gap: space(3) },
+    legend: { gap: space(0.5) },
+  },
+  beside: {
+    container: { flexDirection: "row" as const, alignItems: "center" as const, gap: space(5) },
+    legend: { flex: 1, minWidth: 0, gap: space(0.5) },
+  },
+} as const;
+
 export function BreakdownDonut(props: BreakdownDonutProps) {
   const {
     theme,
@@ -428,11 +440,16 @@ export function BreakdownDonut(props: BreakdownDonutProps) {
     onClearActive = () => onActiveChange(null),
     onSelectItem,
   } = props;
+  const [width, setWidth] = useState(0);
   if (geometry.slices.length === 0 || geometry.total <= 0) return null;
   const activeSlice =
     activeId === null ? null : (geometry.slices.find((slice) => slice.id === activeId) ?? null);
+  const layout = DONUT_LAYOUT[drawsSvgImages && donutLegendBeside(width) ? "beside" : "stacked"];
   return (
-    <View style={{ gap: space(3) }}>
+    <View
+      onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}
+      style={layout.container}
+    >
       {drawsSvgImages ? (
         <DonutRing {...props} activeSlice={activeSlice} />
       ) : (
@@ -441,7 +458,7 @@ export function BreakdownDonut(props: BreakdownDonutProps) {
       <View
         role="list"
         aria-label={`${NOUN_LABELS[props.noun]} share breakdown`}
-        style={{ gap: space(0.5) }}
+        style={layout.legend}
       >
         {geometry.slices.map((slice) => {
           const highlighted = activeId === slice.id;

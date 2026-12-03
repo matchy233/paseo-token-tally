@@ -478,6 +478,17 @@ test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes wi
     expect(costByTypeHeaderBox).not.toBeNull();
     expect(costByTypeHeaderBox!.width).toBeGreaterThan(totalsHeaderBox!.width * 0.85);
 
+    // When the donut sits stacked above the table in a 440..719px pane, its legend renders beside it on the right.
+    const modelRingBox = await page
+      .getByRole("img", { name: /Model share donut chart/ })
+      .boundingBox();
+    const modelLegendBox = await page
+      .getByRole("list", { name: "Model share breakdown" })
+      .boundingBox();
+    expect(modelRingBox).not.toBeNull();
+    expect(modelLegendBox).not.toBeNull();
+    expect(modelLegendBox!.x).toBeGreaterThanOrEqual(modelRingBox!.x + modelRingBox!.width);
+
     expect(pageErrors).toEqual([]);
   } finally {
     await context.close();
