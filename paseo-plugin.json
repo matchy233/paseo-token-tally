@@ -11,6 +11,9 @@
   "media": [
     "assets/overview-dark.png",
     "assets/overview-light.png",
+    "assets/breakdown-project-dark.png",
+    "assets/breakdown-hour-dark.png",
+    "assets/breakdown-day-light.png",
     "assets/project-dialog-dark.png"
   ],
   "requirements": {

@@ -15,7 +15,7 @@ Project attribution inspects each session's working directory and its Git remote
 
 The **Usage** screen has three views:
 
-- **Cost** and **Tokens**: Headline totals, cache hit rate and estimated cache savings, multi-provider trend chart, cost/token split by type (input, cache read, cache write, output), provider/project/model filters, and paginated **Breakdown** tables (**Model**, **Project**, and **Hour / Day**). Clicking a model or project row opens a detail dialog with its own trend chart, type breakdown, and (for projects) per-model table.
+- **Cost** and **Tokens**: Headline totals, cache hit rate and estimated cache savings, a switchable **Line / Bar** multi-provider trend chart, cost/token split by type (input, cache read, cache write, output), provider/project/model filters, and container-responsive **Breakdown** views: interactive **Model** and **Project** donut charts beside paginated tables, a dawn-to-midnight **Hour** daypart bar chart with editable time ranges, and a **Day** weekday bar chart highlighting highest and lowest days. Clicking a model or project row or slice opens a detail dialog with its own trend chart, type breakdown, and (for projects) per-model table.
 - **Limits**: Displays plan quota windows reported by connected Paseo usage sources, and shows available reset credits for Claude and Codex with an explicit **Redeem** action when eligible.
 
 ## Setup and requirements

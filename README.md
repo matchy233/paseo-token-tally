@@ -56,16 +56,31 @@ Worktree-aware project attribution inspects workspace `.git/config` and `~/.ssh/
 
 ## Screenshots
 
-**Usage overview** across Cost, Tokens, and Limits, with multi-provider trend charts, cache savings, type breakdown, and paginated **Model / Project / Hour (Day)** tables:
+**Usage overview** across Cost, Tokens, and Limits, with a switchable **Line / Bar** multi-provider trend chart, cache savings, type breakdown, inline breadcrumb filters, and container-responsive **Model / Project / Hour (Day)** breakdowns:
 
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark.png">
-    <img src="assets/overview-light.png" alt="Token Tally Usage overview showing 30-day cost trend chart, provider totals, cache savings, and breakdown table">
+    <img src="assets/overview-light.png" alt="Token Tally Usage overview showing 30-day cost trend chart with Line/Bar toggle, provider totals, cache savings, and breakdown donut">
   </picture>
 </p>
 
-**Project drill-down dialog** (click any Model or Project row in Breakdown to open its trend chart, token/cost split by type, and per-model breakdown):
+**Project & Model donut breakdown** with bidirectional row highlighting and pagination (`5 / 10 / 20 / 50 / All`):
+
+<p>
+  <img src="assets/breakdown-project-dark.png" alt="Project breakdown showing interactive donut chart, legend, and paginated project table">
+</p>
+
+**Time-of-day & Day-of-week breakdowns** featuring a dawn-to-midnight **Hour** daypart bar chart with editable time ranges, and a **Day** weekday bar chart highlighting highest and lowest days:
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/breakdown-hour-dark.png">
+    <img src="assets/breakdown-day-light.png" alt="Time breakdown showing sky-toned Hour daypart bars with editable time ranges and Day weekday bars with highest and lowest markers">
+  </picture>
+</p>
+
+**Project drill-down dialog** (click any Model or Project row or donut slice to open its trend chart, token/cost split by type, and per-model breakdown):
 
 <p>
   <img src="assets/project-dialog-dark.png" alt="Project breakdown dialog showing headline metrics, trend chart, Cost and Tokens by type, and per-model table">
@@ -76,10 +91,14 @@ Worktree-aware project attribution inspects workspace `.git/config` and `~/.ssh/
 Requires Paseo **0.17.0** or later on the daemon and app, with plugins enabled on the daemon (**Settings → Plugins**). No external CLI or build step is required.
 
 ```bash
-paseo plugin install github:matchy233/paseo-token-tally --ref main
+paseo plugin add matchy233/token-tally
 ```
 
-(`paseo plugin add` is an alias for `paseo plugin install`. Once listed in the Paseo Plugin Registry, you can also install with `paseo plugin add matchy233/token-tally`.)
+Or install directly from GitHub:
+
+```bash
+paseo plugin install github:matchy233/paseo-token-tally --ref main
+```
 
 Update or remove the plugin with:
 

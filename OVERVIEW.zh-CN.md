@@ -15,7 +15,7 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 
 **Usage** 页面包含三个视图：
 
-- **Cost** 与 **Tokens**：顶部总览指标、缓存命中率与缓存节省估算、多 provider 趋势图、按类型（input、cache read、cache write、output）拆分的费用与 token 分布、按 provider / project / model 筛选，以及带分页的 **Breakdown** 表格（**Model**、**Project**、**Hour / Day**）。点击任意模型或项目行可打开详情弹窗，查看单独的趋势图、类型分布以及项目内的模型拆解。
+- **Cost** 与 **Tokens**：顶部总览指标、缓存命中率与缓存节省估算、支持 **Line / Bar** 切换的多 provider 趋势图、按类型（input、cache read、cache write、output）拆分的费用与 token 分布、按 provider / project / model 筛选，以及按容器宽度自适应的 **Breakdown** 视图：交互式 **Model / Project** 环形图与分页表格、支持自定义时间段的 **Hour** 时段柱状图（清晨/白天/晚上/深夜配色），以及标注最高与最低用量的 **Day** 星期柱状图。点击任意模型或项目行（或对应扇区）可打开详情弹窗，查看单独的趋势图、类型分布以及项目内的模型拆解。
 - **Limits**：展示当前宿主上已配置的 Paseo usage source 上报的套餐额度窗口，并在检测到 Claude 或 Codex 有可用 reset credit 时提供手动兑换入口。
 
 ## 配置与环境要求
