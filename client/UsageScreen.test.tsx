@@ -50,10 +50,15 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
 
 type Paseo = Partial<PluginPaseoApi> & { usage?: UsageReportsApi };
 
-function renderUsage(paseo: Paseo = {}) {
+function chooseHeaderOption(control: "Usage period" | "Usage metric", option: string) {
+  fireEvent.click(screen.getByRole("button", { name: control }));
+  fireEvent.click(screen.getByRole("menuitem", { name: option }));
+}
+
+function renderUsage(paseo: Paseo = {}, compact = true) {
   const props: PluginScreenProps = {
     host: { id: "selected", label: "Selected host" },
-    layout: { compact: true, platform: "ios" },
+    layout: { compact, platform: compact ? "ios" : "web" },
     params: {},
     theme: {
       colors: {
@@ -111,10 +116,11 @@ it("reads Cost from the screen's host when the app has no cross-host plugin RPC"
 it("shows an unavailable message on Limits when the app has no usage API", () => {
   renderUsage();
 
-  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  chooseHeaderOption("Usage metric", "Limits");
 
   expect(screen.getByText("Usage limits are unavailable in this version of Paseo.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Refresh usage" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Usage period" })).toBeNull();
   expect(listCredits).not.toHaveBeenCalled();
 });
 
@@ -123,7 +129,7 @@ it("loads and refreshes Limits when the app supplies the usage API", async () =>
   listReports.mockResolvedValue({ requestId: "limits", reports: [] });
   renderUsage({ usage: { listReports } });
 
-  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  chooseHeaderOption("Usage metric", "Limits");
 
   await screen.findByText("No provider reports subscription limits.");
   expect(listReports).toHaveBeenCalledExactlyOnceWith(
@@ -158,7 +164,7 @@ it("reads Limits through the providers usage list when the app has no usage repo
   });
   renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] });
 
-  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  chooseHeaderOption("Usage metric", "Limits");
 
   await screen.findByText("Codex exited before it answered.");
   expect(listUsage).toHaveBeenCalledOnce();
@@ -178,11 +184,11 @@ it("keeps the chosen Breakdown tab when the period or the metric changes", async
   const selected = async (name: string) =>
     (await screen.findByRole("tab", { name })).getAttribute("aria-selected");
 
-  fireEvent.click(screen.getByRole("tab", { name: "7 days" }));
+  chooseHeaderOption("Usage period", "7 days");
   expect(await selected("Project")).toBe("true");
 
-  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
-  fireEvent.click(screen.getByRole("tab", { name: "Tokens" }));
+  chooseHeaderOption("Usage metric", "Limits");
+  chooseHeaderOption("Usage metric", "Tokens");
   expect(await selected("Project")).toBe("true");
 });
 
@@ -193,12 +199,20 @@ it("keeps the figures on screen while another period loads", async () => {
   let answer = (_: unknown) => {};
   summarizeHere.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 
-  fireEvent.click(screen.getByRole("tab", { name: "7 days" }));
+  chooseHeaderOption("Usage period", "7 days");
   expect(screen.getByText("Hourly cost")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("tab", { name: "30 days" }));
+  chooseHeaderOption("Usage period", "30 days");
   expect(screen.getByText("Hourly cost")).toBeTruthy();
 
   answer({ ...answered, resolution: "day" });
   await screen.findByText("Daily cost");
+});
+
+it("renders inline segmented period and metric controls on wide layouts", async () => {
+  renderUsage({}, false);
+  await screen.findAllByText("No activity in this window.");
+
+  expect(screen.getByRole("tablist", { name: "Usage period" })).toBeTruthy();
+  expect(screen.getByRole("tablist", { name: "Usage metric" })).toBeTruthy();
 });

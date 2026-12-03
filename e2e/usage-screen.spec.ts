@@ -319,6 +319,87 @@ test("toggles Table and Chart on compact mobile viewports and opens details on t
     await expect(page.getByText(/Codex · /).first()).toBeVisible();
     await page.keyboard.press("Escape");
 
+    // Compact header uses T3-style dropdown menus without overflowing the 375px viewport.
+    for (const label of ["Usage period", "Usage metric", "Refresh usage"]) {
+      const box = await page.getByRole("button", { name: label }).boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x + box!.width).toBeLessThanOrEqual(376);
+    }
+    await page.getByRole("button", { name: "Usage metric" }).tap();
+    await page.getByRole("menuitem", { name: "Tokens" }).tap();
+    await expect(page.getByText("Tokens by type", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Usage metric" }).tap();
+    await page.getByRole("menuitem", { name: "Cost" }).tap();
+
+    // Project table stacks figures in a single narrow right column with readable project names.
+    await page.getByRole("tab", { name: "Project", exact: true }).tap();
+    await displayToggle.getByRole("tab", { name: "Table", exact: true }).tap();
+    const projectRow = page.getByRole("button", { name: E2E_PROJECTS.alpha });
+    await expect(projectRow).toBeVisible();
+    const projectNameBox = await projectRow
+      .getByText(E2E_PROJECTS.alpha, { exact: true })
+      .boundingBox();
+    const projectCostBox = await projectRow.getByText(/^\$/).first().boundingBox();
+    expect(projectNameBox).not.toBeNull();
+    expect(projectCostBox).not.toBeNull();
+    expect(projectNameBox!.width).toBeGreaterThan(50);
+    expect(projectNameBox!.x + projectNameBox!.width).toBeLessThanOrEqual(projectCostBox!.x + 1);
+
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes with sidebar open", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    colorScheme: "dark",
+    viewport: { width: 760, height: 900 },
+  });
+  const page = await context.newPage();
+  try {
+    const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+
+    // Narrow desktop pane (< 896px) uses T3-style Select dropdowns in a single non-overflowing row.
+    await expect(page.getByRole("tablist", { name: "Usage period" })).toHaveCount(0);
+    for (const label of ["Usage period", "Usage metric", "Refresh usage"]) {
+      const box = await page.getByRole("button", { name: label }).boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x + box!.width).toBeLessThanOrEqual(761);
+    }
+
+    // Hero stacks vertically so the chart stays fully visible inside the pane.
+    const chartHeaderRow = page
+      .getByRole("heading", { name: "Hourly cost" })
+      .locator("xpath=..");
+    await expect(chartHeaderRow).toBeVisible();
+    const chartBox = await chartHeaderRow.boundingBox();
+    expect(chartBox).not.toBeNull();
+    expect(chartBox!.x + chartBox!.width).toBeLessThanOrEqual(761);
+    expect(chartBox!.width).toBeGreaterThan(300);
+
+    // Totals wraps to 2 columns instead of squeezing 5 columns into one row.
+    const processedBox = await page.getByText("Processed tokens", { exact: true }).boundingBox();
+    const uncachedBox = await page.getByText("Uncached input", { exact: true }).boundingBox();
+    expect(processedBox).not.toBeNull();
+    expect(uncachedBox).not.toBeNull();
+    expect(uncachedBox!.y).toBeGreaterThan(processedBox!.y + 20);
+
+    // Cost by type expands to full pane width rather than stopping at 50%.
+    const totalsHeaderBox = await page
+      .getByRole("heading", { name: "Totals" })
+      .locator("xpath=..")
+      .boundingBox();
+    const costByTypeHeaderBox = await page
+      .getByRole("heading", { name: "Cost by type" })
+      .locator("xpath=..")
+      .boundingBox();
+    expect(totalsHeaderBox).not.toBeNull();
+    expect(costByTypeHeaderBox).not.toBeNull();
+    expect(costByTypeHeaderBox!.width).toBeGreaterThan(totalsHeaderBox!.width * 0.85);
+
     expect(pageErrors).toEqual([]);
   } finally {
     await context.close();
