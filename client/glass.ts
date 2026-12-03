@@ -38,14 +38,18 @@ export function withAlpha(color: string, alpha: number): string {
   return rgb ? `rgba(${rgb.join(", ")}, ${alpha})` : color;
 }
 
+export function isDarkColor(color: string): boolean {
+  const rgb = parseRgb(color);
+  if (!rgb) return false;
+  const [r, g, b] = rgb;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 127.5;
+}
+
 /** A see-through blurred surface where the platform can blur what is behind it, else a solid one. */
 export function glassStyle(surface: string, web: boolean): ViewStyle {
-  const rgb = parseRgb(surface);
-  if (!web || !rgb) return { backgroundColor: surface };
-  const [r, g, b] = rgb;
-  const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 127.5;
+  if (!web || !parseRgb(surface)) return { backgroundColor: surface };
   return {
     backgroundColor: withAlpha(surface, GLASS_OPACITY),
-    backdropFilter: dark ? DARK_FILTER : LIGHT_FILTER,
+    backdropFilter: isDarkColor(surface) ? DARK_FILTER : LIGHT_FILTER,
   };
 }

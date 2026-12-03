@@ -285,8 +285,15 @@ test("renders Breakdown charts side-by-side on wide screens, supports Line/Bar t
   await waitForUsageLoaded(page);
   const weekdayList = page.getByRole("list", { name: "Day of week share breakdown" });
   await expect(weekdayList).toBeVisible();
-  await expect(weekdayList.getByRole("listitem", { name: /, highest$/ }).locator("svg")).toBeVisible();
-  await expect(weekdayList.getByRole("listitem", { name: /, lowest$/ }).locator("svg")).toBeVisible();
+  const peakBadge = weekdayList.getByRole("listitem", { name: /, highest$/ }).locator("svg");
+  const lowestBadge = weekdayList.getByRole("listitem", { name: /, lowest$/ }).locator("svg");
+  await expect(peakBadge).toBeVisible();
+  await expect(lowestBadge).toBeVisible();
+  const peakBadgeBox = await peakBadge.boundingBox();
+  const lowestBadgeBox = await lowestBadge.boundingBox();
+  expect(peakBadgeBox).not.toBeNull();
+  expect(lowestBadgeBox).not.toBeNull();
+  expect(Math.abs(peakBadgeBox!.x - lowestBadgeBox!.x)).toBeLessThanOrEqual(1);
   await expect(page.getByRole("tablist", { name: "Rows per page" })).toHaveCount(0);
   await page.getByRole("tab", { name: "Past 24h" }).click();
   await waitForUsageLoaded(page);

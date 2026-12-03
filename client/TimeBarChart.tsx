@@ -4,12 +4,26 @@ import { type ReactNode, useRef } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { UsageMetric } from "./aggregate.js";
 import { formatMetric, formatPercent } from "./format.js";
+import { isDarkColor } from "./glass.js";
 import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import type { RowExtremum } from "./timeBuckets.js";
 import { textStyles } from "./ui.js";
 
-export const PEAK_COLOR = "#e09f24";
-export const LOWEST_COLOR = "#3d9e8c";
+interface ExtremumPalette {
+  readonly bar: string;
+  readonly icon: string;
+  readonly badgeBg: string;
+}
+
+const LIGHT_EXTREMUM: Readonly<Record<"peak" | "lowest", ExtremumPalette>> = {
+  peak: { bar: "#d48806", icon: "#9a5504", badgeBg: "rgba(212, 136, 6, 0.16)" },
+  lowest: { bar: "#178577", icon: "#0d6b61", badgeBg: "rgba(23, 133, 119, 0.15)" },
+};
+
+const DARK_EXTREMUM: Readonly<Record<"peak" | "lowest", ExtremumPalette>> = {
+  peak: { bar: "#eab308", icon: "#fbbf24", badgeBg: "rgba(251, 191, 36, 0.18)" },
+  lowest: { bar: "#2dd4bf", icon: "#5eead4", badgeBg: "rgba(45, 212, 191, 0.18)" },
+};
 
 const POINTER = Platform.OS === "web" ? ({ cursor: "pointer" } as const) : null;
 
@@ -40,10 +54,13 @@ export interface TimeBarChartProps<Id extends string = string> {
   readonly footer?: ReactNode;
 }
 
+function extremumPalette(theme: PluginTheme, extremum: "peak" | "lowest"): ExtremumPalette {
+  return (isDarkColor(theme.colors.surface0) ? DARK_EXTREMUM : LIGHT_EXTREMUM)[extremum];
+}
+
 export function weekdayBarColor(theme: PluginTheme, extremum: RowExtremum): string {
-  if (extremum === "peak") return PEAK_COLOR;
-  if (extremum === "lowest") return LOWEST_COLOR;
-  return theme.colors.accent;
+  if (extremum === null) return theme.colors.accent;
+  return extremumPalette(theme, extremum).bar;
 }
 
 function extremumAriaSuffix(extremum: RowExtremum): string {
@@ -52,14 +69,34 @@ function extremumAriaSuffix(extremum: RowExtremum): string {
   return "";
 }
 
-function ExtremumBadge({ extremum }: { readonly extremum: RowExtremum }) {
-  if (extremum === "peak") {
-    return <Icon name="Crown" size={12} color={PEAK_COLOR} />;
-  }
-  if (extremum === "lowest") {
-    return <Icon name="ArrowDown" size={11} color={LOWEST_COLOR} />;
-  }
-  return null;
+function ExtremumBadge({
+  theme,
+  extremum,
+}: {
+  readonly theme: PluginTheme;
+  readonly extremum: RowExtremum;
+}) {
+  if (extremum === null) return null;
+  const palette = extremumPalette(theme, extremum);
+  return (
+    <View
+      style={{
+        width: 18,
+        height: 18,
+        borderRadius: RADIUS.full,
+        backgroundColor: palette.badgeBg,
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+      }}
+    >
+      <Icon
+        name={extremum === "peak" ? "Crown" : "ArrowDown"}
+        size={12}
+        color={palette.icon}
+      />
+    </View>
+  );
 }
 
 function BarTrack({
@@ -205,9 +242,10 @@ function InlineBarContent<Id extends string>({
     <>
       <View
         style={{
-          width: 44,
+          width: 48,
           flexDirection: "row",
           alignItems: "center",
+          justifyContent: "space-between",
           gap: space(1),
           flexShrink: 0,
         }}
@@ -224,7 +262,7 @@ function InlineBarContent<Id extends string>({
         >
           {row.label}
         </Text>
-        <ExtremumBadge extremum={row.extremum} />
+        <ExtremumBadge theme={theme} extremum={row.extremum} />
       </View>
       <BarTrack theme={theme} ratio={row.ratio} color={row.barColor} positive={interactive} flex />
       <ValueReadout
@@ -296,7 +334,7 @@ function StackedBarContent<Id extends string>({
               </Text>
             ) : null}
           </Text>
-          <ExtremumBadge extremum={row.extremum} />
+          <ExtremumBadge theme={theme} extremum={row.extremum} />
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space(1.5), flexShrink: 0 }}>
           <ValueReadout
