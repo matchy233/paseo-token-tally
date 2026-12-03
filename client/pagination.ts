@@ -1,7 +1,12 @@
-export const PAGE_SIZES = [10, 20, 50, "all"] as const;
+export const PAGE_SIZES = [5, 10, 20, 50, "all"] as const;
 export type PageSize = (typeof PAGE_SIZES)[number];
 
+export const MIN_PAGE_SIZE = 5;
 export const DEFAULT_PAGE_SIZE = 10;
+
+export function shouldShowPager(total: number): boolean {
+  return total > MIN_PAGE_SIZE;
+}
 
 export interface PageSlice<Row> {
   readonly rows: readonly Row[];

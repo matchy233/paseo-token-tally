@@ -4,16 +4,17 @@ import { useEffect, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { formatCount } from "./format.js";
 import {
-  DEFAULT_PAGE_SIZE,
   type PageSize,
   type PageSlice,
+  shouldShowPager,
 } from "./pagination.js";
 import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { Segmented, type SegmentOption } from "./ui.js";
 
-type PageSizeKey = "10" | "20" | "50" | "all";
+type PageSizeKey = "5" | "10" | "20" | "50" | "all";
 
 const SIZE_OPTIONS: readonly SegmentOption<PageSizeKey>[] = [
+  { value: "5", label: "5" },
   { value: "10", label: "10" },
   { value: "20", label: "20" },
   { value: "50", label: "50" },
@@ -21,6 +22,7 @@ const SIZE_OPTIONS: readonly SegmentOption<PageSizeKey>[] = [
 ];
 
 const PAGE_SIZE_BY_KEY: Record<PageSizeKey, PageSize> = {
+  "5": 5,
   "10": 10,
   "20": 20,
   "50": 50,
@@ -28,6 +30,7 @@ const PAGE_SIZE_BY_KEY: Record<PageSizeKey, PageSize> = {
 };
 
 const KEY_BY_PAGE_SIZE: Record<PageSize, PageSizeKey> = {
+  5: "5",
   10: "10",
   20: "20",
   50: "50",
@@ -106,7 +109,7 @@ export function Pager({
   useEffect(() => {
     if (page !== undefined && slice.page !== page) onPageChange(slice.page);
   }, [page, slice.page, onPageChange]);
-  if (slice.total <= DEFAULT_PAGE_SIZE) return null;
+  if (!shouldShowPager(slice.total)) return null;
   const role = roles(theme);
   return (
     <View

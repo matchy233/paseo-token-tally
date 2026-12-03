@@ -15,7 +15,7 @@ import type { UsageRange } from "./window.js";
 
 const Kept = z.array(z.string()).catch([]);
 const PageSizeSchema = z
-  .union([z.literal(10), z.literal(20), z.literal(50), z.literal("all")])
+  .union([z.literal(5), z.literal(10), z.literal(20), z.literal(50), z.literal("all")])
   .catch(DEFAULT_PAGE_SIZE);
 const HourField = z.number().int().min(0).max(23);
 const DaypartsSchema = z
