@@ -44,12 +44,14 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
   await page.getByRole("tab", { name: "Hour" }).click();
   await expect(page.getByText("Total", { exact: true }).first()).toBeVisible();
 
-  // Pagination defaults to 10 rows per page, advances on Next, and persists page size across reload.
+  // Pagination defaults to 10 rows per page, supports 5/10/20/50/All, advances on Next, and persists page size across reload.
   await expect(page.getByText(/^Showing 1\u201310 of 1[12]$/)).toBeVisible();
-  await page.getByRole("button", { name: "Next page" }).click();
-  await expect(page.getByText(/^Showing 11\u20131[12] of 1[12]$/)).toBeVisible();
-
   const rowsPerPage = page.getByRole("tablist", { name: "Rows per page" });
+  await rowsPerPage.getByRole("tab", { name: "5", exact: true }).click();
+  await expect(page.getByText(/^Showing 1\u20135 of 1[12]$/)).toBeVisible();
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(page.getByText(/^Showing 6\u201310 of 1[12]$/)).toBeVisible();
+
   await rowsPerPage.getByRole("tab", { name: "20" }).click();
   await expect(page.getByText(/^Showing 1\u20131[12] of 1[12]$/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Next page" })).toBeDisabled();
@@ -157,8 +159,10 @@ test("filters by provider, project, and model via breadcrumb and filter bar menu
   await page.getByRole("checkbox", { name: "All projects" }).click();
   await page.keyboard.press("Escape");
 
-  // Model menu: filter to a single model, then restore All models.
-  await page.getByRole("button", { name: "Filter models" }).click();
+  // Model menu lives inside the breadcrumb on single-host wide screens: filter to a single model, then restore All models.
+  const breadcrumb = page.getByRole("navigation", { name: "Usage breadcrumb" });
+  await expect(breadcrumb.getByRole("button", { name: "Filter models" })).toBeVisible();
+  await breadcrumb.getByRole("button", { name: "Filter models" }).click();
   await page.getByRole("checkbox", { name: "All models" }).click();
   await page.getByRole("checkbox", { name: E2E_MODELS.codexPriced }).click();
   await page.keyboard.press("Escape");

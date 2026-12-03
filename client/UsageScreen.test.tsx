@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import type { PluginPaseoApi, PluginScreenProps } from "@getpaseo/plugin/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
@@ -55,7 +55,11 @@ function chooseHeaderOption(control: "Usage period" | "Usage metric", option: st
   fireEvent.click(screen.getByRole("menuitem", { name: option }));
 }
 
-function renderUsage(paseo: Paseo = {}, compact = true) {
+function renderUsage(
+  paseo: Paseo = {},
+  compact = true,
+  buckets: UsageSummary["buckets"] = [],
+) {
   const props: PluginScreenProps = {
     host: { id: "selected", label: "Selected host" },
     layout: { compact, platform: compact ? "ios" : "web" },
@@ -83,9 +87,9 @@ function renderUsage(paseo: Paseo = {}, compact = true) {
       readAt: "2026-11-28T12:00:00Z",
       resolution: "hour",
       timeZone: "UTC",
-      buckets: [],
+      buckets,
       sources: [],
-      pricing: { status: "fresh", fetchedAt: null, knownModels: 0 },
+      pricing: { status: "fresh", fetchedAt: null, knownModels: buckets.length },
       scanDurationMs: 0,
     }),
   );
@@ -209,10 +213,37 @@ it("keeps the figures on screen while another period loads", async () => {
   await screen.findByText("Daily cost");
 });
 
-it("renders inline segmented period and metric controls on wide layouts", async () => {
-  renderUsage({}, false);
-  await screen.findAllByText("No activity in this window.");
+it("renders inline segmented period and metric controls and puts All models in the breadcrumb on wide single-host layouts", async () => {
+  const bucketBase = {
+    project: "alpha",
+    totals: {
+      uncachedInputTokens: 1000,
+      cachedInputTokens: 0,
+      cacheCreationTokens: 0,
+      outputTokens: 500,
+      reasoningTokens: 0,
+    },
+    categoryCostUsd: {
+      input: 0.05,
+      cacheRead: 0,
+      cacheWrite: 0,
+      output: 0.05,
+    },
+    cacheSavingsUsd: 0,
+    records: 1,
+    unpricedRecords: 0,
+  };
+  renderUsage({}, false, [
+    { ...bucketBase, bucket: "2026-11-28T10", provider: "claude", model: "claude-sonnet-4-5", costUsd: 0.1 },
+    { ...bucketBase, bucket: "2026-11-28T11", provider: "codex", model: "gpt-5", costUsd: 0.05 },
+  ]);
 
+  const breadcrumbNav = screen.getByRole("navigation", { name: "Usage breadcrumb" });
+  await within(breadcrumbNav).findByRole("button", { name: "Filter models" });
   expect(screen.getByRole("tablist", { name: "Usage period" })).toBeTruthy();
   expect(screen.getByRole("tablist", { name: "Usage metric" })).toBeTruthy();
+
+  // Limits hides the model filter from the breadcrumb.
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  expect(within(breadcrumbNav).queryByRole("button", { name: "Filter models" })).toBeNull();
 });

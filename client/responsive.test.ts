@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   HEADER_WIDE_MIN_WIDTH,
   HERO_SIDE_BY_SIDE_MIN_WIDTH,
+  MODEL_BREADCRUMB_MIN_WIDTH,
+  modelFilterInBreadcrumb,
+  OVERVIEW_SPACIOUS_MIN_WIDTH,
   overviewLayout,
+  PAGE_SPACIOUS_MIN_WIDTH,
+  pageDensity,
   pageIsCompact,
   resolveHeaderMode,
   TABLE_MEDIUM_MIN_WIDTH,
@@ -18,7 +23,7 @@ describe("resolveHeaderMode", () => {
     expect(resolveHeaderMode(0, true)).toBe("compact");
   });
 
-  it("switches between compact dropdowns and wide inline controls at 896px", () => {
+  it("switches between compact dropdowns and wide inline controls at HEADER_WIDE_MIN_WIDTH", () => {
     expect(resolveHeaderMode(1, false)).toBe("compact");
     expect(resolveHeaderMode(HEADER_WIDE_MIN_WIDTH - 1, false)).toBe("compact");
     expect(resolveHeaderMode(HEADER_WIDE_MIN_WIDTH, false)).toBe("wide");
@@ -26,7 +31,7 @@ describe("resolveHeaderMode", () => {
   });
 });
 
-describe("pageIsCompact", () => {
+describe("pageIsCompact and pageDensity", () => {
   it("respects layout.compact before measurement and container width afterward", () => {
     expect(pageIsCompact(0, true)).toBe(true);
     expect(pageIsCompact(0, false)).toBe(false);
@@ -34,6 +39,26 @@ describe("pageIsCompact", () => {
     expect(pageIsCompact(639, false)).toBe(true);
     expect(pageIsCompact(640, false)).toBe(false);
     expect(pageIsCompact(720, true)).toBe(true);
+  });
+
+  it("returns compact, wide, and spacious page densities", () => {
+    expect(pageDensity(0, true)).toBe("compact");
+    expect(pageDensity(0, false)).toBe("wide");
+    expect(pageDensity(639, false)).toBe("compact");
+    expect(pageDensity(PAGE_SPACIOUS_MIN_WIDTH - 1, false)).toBe("wide");
+    expect(pageDensity(PAGE_SPACIOUS_MIN_WIDTH, false)).toBe("spacious");
+    expect(pageDensity(PAGE_SPACIOUS_MIN_WIDTH, true)).toBe("compact");
+  });
+});
+
+describe("modelFilterInBreadcrumb", () => {
+  it("places models in the breadcrumb when there is no machine filter and width permits", () => {
+    expect(modelFilterInBreadcrumb(0, false, false)).toBe(true);
+    expect(modelFilterInBreadcrumb(0, true, false)).toBe(false);
+    expect(modelFilterInBreadcrumb(1, false, false)).toBe(false);
+    expect(modelFilterInBreadcrumb(MODEL_BREADCRUMB_MIN_WIDTH - 1, false, false)).toBe(false);
+    expect(modelFilterInBreadcrumb(MODEL_BREADCRUMB_MIN_WIDTH, false, false)).toBe(true);
+    expect(modelFilterInBreadcrumb(1200, false, true)).toBe(false);
   });
 });
 
@@ -44,12 +69,14 @@ describe("overviewLayout", () => {
       totalsColumns: 2,
       shareBarFullWidth: true,
       breakdownSideBySide: false,
+      spacious: false,
     });
     expect(overviewLayout(0, false)).toEqual({
       heroSideBySide: true,
       totalsColumns: 5,
       shareBarFullWidth: false,
       breakdownSideBySide: true,
+      spacious: false,
     });
   });
 
@@ -60,6 +87,7 @@ describe("overviewLayout", () => {
       totalsColumns: 2,
       shareBarFullWidth: true,
       breakdownSideBySide: false,
+      spacious: false,
     });
   });
 
@@ -70,16 +98,20 @@ describe("overviewLayout", () => {
       totalsColumns: 5,
       shareBarFullWidth: true,
       breakdownSideBySide: false,
+      spacious: false,
     });
   });
 
-  it("switches hero, share bar, and breakdown side-by-side at 720px", () => {
+  it("switches hero, share bar, and breakdown side-by-side at 720px and spacious at 1120px", () => {
     expect(overviewLayout(HERO_SIDE_BY_SIDE_MIN_WIDTH, false)).toEqual({
       heroSideBySide: true,
       totalsColumns: 5,
       shareBarFullWidth: false,
       breakdownSideBySide: true,
+      spacious: false,
     });
+    expect(overviewLayout(OVERVIEW_SPACIOUS_MIN_WIDTH - 1, false).spacious).toBe(false);
+    expect(overviewLayout(OVERVIEW_SPACIOUS_MIN_WIDTH, false).spacious).toBe(true);
   });
 
   it("keeps breakdown non-side-by-side when compact mobile toggle mode is active", () => {
