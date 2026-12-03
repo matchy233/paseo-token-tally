@@ -15,7 +15,7 @@ import {
   type UsageMetric,
   usageNotices,
 } from "./aggregate.js";
-import { DimensionMenu, FilterBar } from "./FilterBar.js";
+import { DimensionMenu, FilterBar, offersModels } from "./FilterBar.js";
 import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
@@ -43,7 +43,15 @@ import {
   visibleProviders,
 } from "./screenFilter.js";
 import type { UsageTab } from "./shortcuts.js";
-import { type HeaderMode, pageIsCompact, resolveHeaderMode } from "./responsive.js";
+import {
+  type HeaderMode,
+  modelFilterInBreadcrumb,
+  PAGE_MAX_WIDTH,
+  type PageDensity,
+  pageDensity,
+  pageIsCompact,
+  resolveHeaderMode,
+} from "./responsive.js";
 import { FilterMenu, Segmented, SelectMenu, textStyles } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
@@ -402,6 +410,7 @@ function ScreenHeader({
   filter,
   onFilterChange,
   project,
+  model,
   controls,
   filters,
 }: {
@@ -411,6 +420,8 @@ function ScreenHeader({
   readonly onFilterChange: FilterChange;
   /** The current breadcrumb item, after providers; null when there is no project to choose. */
   readonly project: ReactNode;
+  /** Optional model filter placed inline in the breadcrumb when no machine filter bar is shown. */
+  readonly model?: ReactNode;
   readonly controls: ReactNode;
   /** A second row under the breadcrumb: the machine and model menus. */
   readonly filters: ReactNode;
@@ -470,6 +481,14 @@ function ScreenHeader({
                 <BreadcrumbSeparator theme={theme} />
               </View>
               <View style={crumbSlot}>{project}</View>
+            </>
+          ) : null}
+          {model ? (
+            <>
+              <View style={{ flexShrink: 0 }}>
+                <BreadcrumbSeparator theme={theme} />
+              </View>
+              <View style={crumbSlot}>{model}</View>
             </>
           ) : null}
         </View>
@@ -594,8 +613,11 @@ function ScreenDialog({
   );
 }
 
-const COMPACT_PAGE = { paddingHorizontal: 16, paddingTop: 20 };
-const WIDE_PAGE = { paddingHorizontal: 24, paddingTop: 32 };
+const PAGE_PADDING: Record<PageDensity, { readonly paddingHorizontal: number; readonly paddingTop: number }> = {
+  compact: { paddingHorizontal: 16, paddingTop: 20 },
+  wide: { paddingHorizontal: 24, paddingTop: 28 },
+  spacious: { paddingHorizontal: 32, paddingTop: 32 },
+};
 
 function limitsCaption(hosts: readonly HostUsage[], label: string): readonly string[] | null {
   return hosts.length > 1 ? [`Limits from ${label}`] : null;
@@ -627,7 +649,7 @@ function HeaderActions({
   );
 }
 
-/** The project menu for the breadcrumb and the row under it; Limits has neither. */
+/** Breadcrumb project/model menus and the secondary filter row; Limits has no model or filter bar. */
 function screenMenus(
   view: {
     readonly theme: PluginTheme;
@@ -635,11 +657,14 @@ function screenMenus(
     readonly summary: MergedUsageSummary | undefined;
     readonly filter: ScreenFilter;
     readonly timeZone: string;
+    readonly screenWidth: number;
+    readonly compact: boolean;
+    readonly onLimits: boolean;
   },
   onChange: FilterChange,
   onOpenPrices: () => void,
 ) {
-  const { theme, hosts, summary, filter, timeZone } = view;
+  const { theme, hosts, summary, filter, timeZone, screenWidth, compact, onLimits } = view;
   const labelOf = (dimension: FilterDimension, value: string) =>
     valueLabel(dimension, value, hosts, summary);
   const menu = { theme, filter, labelOf, onChange };
@@ -654,10 +679,19 @@ function screenMenus(
       onOpenModelPrices={onOpenPrices}
     />
   ) : null;
+  const showModels = !onLimits && offersModels(summary, filter);
+  const inlineModel = showModels && modelFilterInBreadcrumb(screenWidth, compact, hasMachines);
+  const model = inlineModel ? (
+    <DimensionMenu {...menu} dimension="models" summary={summary} />
+  ) : null;
+  const showFilterRow = !onLimits && (Boolean(machines) || (showModels && !inlineModel));
   return {
     hasMachines,
     project: <DimensionMenu {...menu} dimension="projects" summary={summary} />,
-    filters: <FilterBar {...menu} machines={machines} summary={summary} />,
+    model,
+    filters: showFilterRow ? (
+      <FilterBar {...menu} machines={machines} summary={summary} showModels={!inlineModel} />
+    ) : null,
   };
 }
 
@@ -666,6 +700,7 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const [screenWidth, setScreenWidth] = useState(0);
   const headerMode = resolveHeaderMode(screenWidth, compact);
   const compactPage = pageIsCompact(screenWidth, compact);
+  const density = pageDensity(screenWidth, compact);
   const { preferences, update } = useUsagePreferences();
   const { metric: tab, range, pageSize, breakdown, chartStyle, dayparts, filter } = preferences;
   const setTab = (metric: UsageTab) => update({ metric });
@@ -693,7 +728,16 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
     : machineNotice(shown, merged, timeZone);
   const openPrices = () => setDialog({ kind: "prices" });
   const menus = screenMenus(
-    { theme, hosts, summary: data.usage?.summary, filter, timeZone },
+    {
+      theme,
+      hosts,
+      summary: data.usage?.summary,
+      filter,
+      timeZone,
+      screenWidth,
+      compact,
+      onLimits,
+    },
     setFilter,
     openPrices,
   );
@@ -731,15 +775,16 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
           filter={filter}
           onFilterChange={setFilter}
           project={menus.project}
+          model={menus.model}
           controls={controls}
-          filters={onLimits ? null : menus.filters}
+          filters={menus.filters}
         />
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ alignItems: "center" }}>
           <View
             style={{
               width: "100%",
-              maxWidth: 1104,
-              ...(compactPage ? COMPACT_PAGE : WIDE_PAGE),
+              maxWidth: PAGE_MAX_WIDTH,
+              ...PAGE_PADDING[density],
               paddingBottom: 48,
             }}
           >

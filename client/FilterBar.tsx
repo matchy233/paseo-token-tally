@@ -63,11 +63,12 @@ export function DimensionMenu({
 }
 
 /** One option is no choice at all, e.g. a single model in the window. */
-function offersModels(summary: Labelled, filter: ScreenFilter): boolean {
+export function offersModels(summary: Labelled | undefined, filter: ScreenFilter): boolean {
+  if (!summary) return false;
   return filterOptions(summary, "models", filter).length > 1 || filter.models.length > 0;
 }
 
-/** The row under the breadcrumb: the machine menu, then the model menu. */
+/** The row under the breadcrumb: the machine menu, and optionally the model menu. */
 export function FilterBar({
   theme,
   machines,
@@ -75,6 +76,7 @@ export function FilterBar({
   filter,
   labelOf,
   onChange,
+  showModels = true,
 }: {
   readonly theme: PluginTheme;
   readonly machines: ReactNode;
@@ -83,11 +85,14 @@ export function FilterBar({
   readonly filter: ScreenFilter;
   readonly labelOf: (dimension: FilterDimension, value: string) => string;
   readonly onChange: (next: ScreenFilter) => void;
+  readonly showModels?: boolean;
 }) {
+  const models = showModels && offersModels(summary, filter);
+  if (!machines && !models) return null;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space(3) }}>
       {machines}
-      {summary && offersModels(summary, filter) ? (
+      {models ? (
         <DimensionMenu
           theme={theme}
           dimension="models"

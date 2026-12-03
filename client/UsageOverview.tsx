@@ -290,9 +290,13 @@ function ProviderRows({
 function Totals({
   theme,
   columns,
+  spacious,
   overview,
   comparison,
-}: Pick<OverviewProps, "theme" | "overview" | "comparison"> & { readonly columns: 2 | 5 }) {
+}: Pick<OverviewProps, "theme" | "overview" | "comparison"> & {
+  readonly columns: 2 | 5;
+  readonly spacious: boolean;
+}) {
   const text = textStyles(theme);
   const metrics: readonly [string, (figures: Overview) => number, (value: number) => string][] = [
     ["Processed tokens", (figures) => figures.totalTokens, formatTokens],
@@ -307,7 +311,12 @@ function Totals({
         {metrics.map(([label, figure, format]) => (
           <View
             key={label}
-            style={{ width: columns === 2 ? "50%" : "20%", minWidth: 0, paddingRight: 16, gap: 2 }}
+            style={{
+              width: columns === 2 ? "50%" : "20%",
+              minWidth: 0,
+              paddingRight: spacious ? 24 : 16,
+              gap: 2,
+            }}
           >
             <Text style={text.label}>{label}</Text>
             <Text style={text.figure}>{format(figure(overview))}</Text>
@@ -432,6 +441,7 @@ function PeriodTable({
 type CompactDisplay = "table" | "chart";
 
 const DONUT_COLUMN_WIDTH = 248;
+const SPACIOUS_DONUT_COLUMN_WIDTH = 276;
 type ContentProps = OverviewProps & {
   readonly view: BreakdownView;
   readonly paging: BreakdownPaging;
@@ -709,12 +719,14 @@ function toggleKey(current: ReadonlySet<string>, key: string): ReadonlySet<strin
 function BreakdownBody({
   compact,
   sideBySide,
+  spacious,
   compactDisplay,
   chart,
   table,
 }: {
   readonly compact: boolean;
   readonly sideBySide: boolean;
+  readonly spacious: boolean;
   readonly compactDisplay: CompactDisplay;
   readonly chart: ReactNode;
   readonly table: ReactNode;
@@ -722,14 +734,18 @@ function BreakdownBody({
   if (compact) return chart && compactDisplay === "chart" ? chart : table;
   const rowLayout = chart !== null && sideBySide;
   const chartStyle = rowLayout
-    ? ({ width: DONUT_COLUMN_WIDTH, flexShrink: 0, paddingTop: 4 } as const)
+    ? ({
+        width: spacious ? SPACIOUS_DONUT_COLUMN_WIDTH : DONUT_COLUMN_WIDTH,
+        flexShrink: 0,
+        paddingTop: 4,
+      } as const)
     : ({ width: "100%" } as const);
   return (
     <View
       style={{
         flexDirection: rowLayout ? "row" : "column",
         alignItems: rowLayout ? "flex-start" : "stretch",
-        gap: chart ? 24 : 0,
+        gap: chart ? (spacious ? 32 : 24) : 0,
       }}
     >
       {chart ? (
@@ -746,9 +762,14 @@ function BreakdownBody({
 
 function Breakdown({
   sideBySide,
+  spacious,
   dialogCompact,
   ...props
-}: OverviewProps & { readonly sideBySide: boolean; readonly dialogCompact: boolean }) {
+}: OverviewProps & {
+  readonly sideBySide: boolean;
+  readonly spacious: boolean;
+  readonly dialogCompact: boolean;
+}) {
   const view = props.breakdown;
   const [compactDisplay, setCompactDisplay] = useState<CompactDisplay>("table");
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -826,6 +847,7 @@ function Breakdown({
       <BreakdownBody
         compact={props.compact}
         sideBySide={sideBySide}
+        spacious={spacious}
         compactDisplay={compactDisplay}
         chart={chart}
         table={table}
@@ -856,15 +878,25 @@ export function UsageOverview(props: OverviewProps) {
   return (
     <View
       onLayout={(event) => setContentWidth(Math.floor(event.nativeEvent.layout.width))}
-      style={{ gap: 24 }}
+      style={{ gap: layout.spacious ? 32 : 24 }}
     >
       {props.notices.map((notice) => (
         <Text key={notice} style={text.muted}>
           {notice}
         </Text>
       ))}
-      <View style={{ flexDirection: layout.heroSideBySide ? "row" : "column", gap: 24 }}>
-        <View style={{ width: layout.heroSideBySide ? 288 : "100%", gap: 20 }}>
+      <View
+        style={{
+          flexDirection: layout.heroSideBySide ? "row" : "column",
+          gap: layout.spacious ? 36 : 24,
+        }}
+      >
+        <View
+          style={{
+            width: layout.heroSideBySide ? (layout.spacious ? 320 : 288) : "100%",
+            gap: 20,
+          }}
+        >
           <Headline {...props} />
           <ProviderRows {...props} />
         </View>
@@ -906,6 +938,7 @@ export function UsageOverview(props: OverviewProps) {
       <Totals
         theme={theme}
         columns={layout.totalsColumns}
+        spacious={layout.spacious}
         overview={overview}
         comparison={props.comparison}
       />
@@ -913,7 +946,7 @@ export function UsageOverview(props: OverviewProps) {
         <View
           style={{
             width: layout.shareBarFullWidth ? "100%" : "50%",
-            paddingRight: layout.shareBarFullWidth ? 0 : 24,
+            paddingRight: layout.shareBarFullWidth ? 0 : layout.spacious ? 32 : 24,
           }}
         >
           {metric === "tokens" ? (
@@ -936,6 +969,7 @@ export function UsageOverview(props: OverviewProps) {
       <Breakdown
         {...props}
         sideBySide={layout.breakdownSideBySide}
+        spacious={layout.spacious}
         dialogCompact={dialogCompact}
       />
     </View>

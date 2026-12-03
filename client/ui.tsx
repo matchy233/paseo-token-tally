@@ -457,6 +457,7 @@ export function FilterMenu({
   const close = useCallback(() => setOpen(false), []);
   useEscape(open, close);
   useOutsidePress(open, containerRef, close);
+  const hasDetail = options.some((option) => Boolean(option.detail));
   return (
     <View ref={containerRef} style={{ zIndex: 20, minWidth: 0, flexShrink: 1 }}>
       <MenuTrigger
@@ -478,7 +479,8 @@ export function FilterMenu({
             {
               top: (outline ? space(7) : TEXT.sm.lineHeight) + space(1),
               left: 0,
-              minWidth: 160,
+              minWidth: hasDetail ? 240 : 180,
+              maxWidth: 340,
             },
           ]}
         >
@@ -585,8 +587,6 @@ function useEscape(open: boolean, close: () => void) {
   });
 }
 
-const ROW: ViewStyle = { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" };
-
 function outlineTrigger(
   role: ReturnType<typeof roles>,
   hovered: boolean,
@@ -604,7 +604,7 @@ function outlineTrigger(
   };
 }
 
-/** T3's `MenuCheckboxItem`: a 1rem check column, the label, and any detail on the right. */
+/** T3's `MenuCheckboxItem`: a 1rem check column, the label, and an optional muted detail line under it. */
 function MenuCheckboxItem({
   theme,
   option,
@@ -614,6 +614,7 @@ function MenuCheckboxItem({
 }) {
   const [highlighted, setHighlighted] = useState(false);
   const role = roles(theme);
+  const hasDetail = Boolean(option.detail);
   return (
     <Pressable
       accessibilityRole="checkbox"
@@ -622,25 +623,28 @@ function MenuCheckboxItem({
       onPress={option.onPress}
       onHoverIn={() => setHighlighted(true)}
       onHoverOut={() => setHighlighted(false)}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space(2),
-        minHeight: space(7),
-        paddingVertical: space(1),
-        paddingStart: space(2),
-        paddingEnd: space(4),
-        borderRadius: RADIUS.sm,
-        backgroundColor: highlighted ? role.highlight : "transparent",
-      }}
+      style={[
+        {
+          flexDirection: "row",
+          alignItems: hasDetail ? "flex-start" : "center",
+          gap: space(2),
+          minHeight: space(7),
+          paddingVertical: hasDetail ? space(1.5) : space(1),
+          paddingStart: space(2),
+          paddingEnd: space(3),
+          borderRadius: RADIUS.sm,
+          backgroundColor: highlighted ? role.highlight : "transparent",
+        },
+        Platform.OS === "web" ? { cursor: "pointer" } : null,
+      ]}
     >
-      <View style={{ width: ICON["4"] }}>
+      <View style={{ width: ICON["4"], flexShrink: 0, paddingTop: hasDetail ? 2 : 0 }}>
         {option.checked ? <Icon name="Check" size={ICON["4"]} color={role.foreground} /> : null}
       </View>
-      <View style={[ROW, { gap: space(3) }]}>
-        <View style={[ROW, { gap: space(2) }]}>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), minWidth: 0 }}>
           {option.leading}
-          <Text numberOfLines={1} style={{ flexShrink: 1, color: role.foreground, ...TEXT.sm }}>
+          <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: role.foreground, ...TEXT.sm }}>
             {option.label}
           </Text>
         </View>

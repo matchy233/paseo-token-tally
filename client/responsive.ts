@@ -1,13 +1,18 @@
 import { space } from "./scale.js";
 
-/** Matches T3 Code's `@4xl/usage-header` (`56rem`) container breakpoint. */
-export const HEADER_WIDE_MIN_WIDTH = 896;
+/** Fits 4 breadcrumb items plus inline segmented controls cleanly, matching T3's header pattern. */
+export const HEADER_WIDE_MIN_WIDTH = 960;
+export const MODEL_BREADCRUMB_MIN_WIDTH = 560;
 export const HERO_SIDE_BY_SIDE_MIN_WIDTH = 720;
 export const TOTALS_FIVE_COL_MIN_WIDTH = 640;
+export const PAGE_SPACIOUS_MIN_WIDTH = 1200;
+export const OVERVIEW_SPACIOUS_MIN_WIDTH = 1120;
+export const PAGE_MAX_WIDTH = 1360;
 export const TABLE_WIDE_MIN_WIDTH = 600;
 export const TABLE_MEDIUM_MIN_WIDTH = 440;
 
 export type HeaderMode = "compact" | "wide";
+export type PageDensity = "compact" | "wide" | "spacious";
 export type TableMode = "narrow" | "medium" | "wide";
 
 export interface OverviewLayout {
@@ -15,6 +20,7 @@ export interface OverviewLayout {
   readonly totalsColumns: 2 | 5;
   readonly shareBarFullWidth: boolean;
   readonly breakdownSideBySide: boolean;
+  readonly spacious: boolean;
 }
 
 export type TableColumns =
@@ -50,6 +56,25 @@ export function pageIsCompact(width: number, compact: boolean): boolean {
   return width > 0 && width < TOTALS_FIVE_COL_MIN_WIDTH;
 }
 
+export function pageDensity(width: number, compact: boolean): PageDensity {
+  if (pageIsCompact(width, compact)) return "compact";
+  return width >= PAGE_SPACIOUS_MIN_WIDTH ? "spacious" : "wide";
+}
+
+/**
+ * When there is no multi-machine filter bar, place the model menu inline in the breadcrumb once
+ * there is room for 4 breadcrumb items; on narrow widths keep it on the secondary filter row.
+ */
+export function modelFilterInBreadcrumb(
+  width: number,
+  compact: boolean,
+  hasMachines: boolean,
+): boolean {
+  if (hasMachines) return false;
+  if (width <= 0) return !compact;
+  return width >= MODEL_BREADCRUMB_MIN_WIDTH;
+}
+
 export function overviewLayout(width: number, compact: boolean): OverviewLayout {
   if (width <= 0) {
     return {
@@ -57,6 +82,7 @@ export function overviewLayout(width: number, compact: boolean): OverviewLayout 
       totalsColumns: compact ? 2 : 5,
       shareBarFullWidth: compact,
       breakdownSideBySide: !compact,
+      spacious: false,
     };
   }
   const heroSideBySide = width >= HERO_SIDE_BY_SIDE_MIN_WIDTH;
@@ -65,6 +91,7 @@ export function overviewLayout(width: number, compact: boolean): OverviewLayout 
     totalsColumns: width >= TOTALS_FIVE_COL_MIN_WIDTH ? 5 : 2,
     shareBarFullWidth: !heroSideBySide,
     breakdownSideBySide: !compact && heroSideBySide,
+    spacious: width >= OVERVIEW_SPACIOUS_MIN_WIDTH,
   };
 }
 
