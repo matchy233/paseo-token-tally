@@ -43,7 +43,8 @@ import {
   visibleProviders,
 } from "./screenFilter.js";
 import type { UsageTab } from "./shortcuts.js";
-import { FilterMenu, Segmented, textStyles } from "./ui.js";
+import { type HeaderMode, pageIsCompact, resolveHeaderMode } from "./responsive.js";
+import { FilterMenu, Segmented, SelectMenu, textStyles } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
 import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
@@ -251,6 +252,7 @@ function ScreenBody({
 interface ContentProps {
   readonly theme: PluginTheme;
   readonly compact: boolean;
+  readonly compactPage: boolean;
   readonly tab: UsageTab;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly filter: ScreenFilter;
@@ -368,7 +370,7 @@ function ScreenContent(props: ContentProps) {
     return data.limits ? (
       <LimitsView
         theme={theme}
-        compact={compact}
+        compact={props.compactPage}
         providers={data.limits.providers}
         credits={data.credits}
         visible={visible}
@@ -396,16 +398,15 @@ function BreadcrumbSeparator({ theme }: { readonly theme: PluginTheme }) {
 
 function ScreenHeader({
   theme,
-  compact,
+  mode,
   filter,
   onFilterChange,
   project,
   controls,
   filters,
-  trailing,
 }: {
   readonly theme: PluginTheme;
-  readonly compact: boolean;
+  readonly mode: HeaderMode;
   readonly filter: ScreenFilter;
   readonly onFilterChange: FilterChange;
   /** The current breadcrumb item, after providers; null when there is no project to choose. */
@@ -413,10 +414,10 @@ function ScreenHeader({
   readonly controls: ReactNode;
   /** A second row under the breadcrumb: the machine and model menus. */
   readonly filters: ReactNode;
-  /** Sits at the right end of the breadcrumb row on a compact screen. */
-  readonly trailing: ReactNode;
 }) {
   const role = roles(theme);
+  const compact = mode === "compact";
+  const crumbSlot = compact ? ({ flexShrink: 1, minWidth: 36 } as const) : ({ flexShrink: 1, minWidth: 0 } as const);
   return (
     <View
       style={{
@@ -433,31 +434,44 @@ function ScreenHeader({
         style={{
           zIndex: 30,
           minHeight: 32,
-          gap: 8,
-          flexDirection: compact ? "column" : "row",
-          alignItems: compact ? "stretch" : "center",
+          gap: compact ? space(2) : space(3),
+          flexDirection: "row",
+          alignItems: "center",
           justifyContent: "space-between",
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), zIndex: 20 }}>
-          <View
-            role="navigation"
-            aria-label="Usage breadcrumb"
-            style={{ flexDirection: "row", alignItems: "center", gap: space(3), minWidth: 0 }}
+        <View
+          role="navigation"
+          aria-label="Usage breadcrumb"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: compact ? space(1.5) : space(3),
+            zIndex: 20,
+          }}
+        >
+          <Text
+            accessibilityRole="header"
+            style={[breadcrumb, { color: role.muted, flexShrink: 0 }]}
           >
-            <Text accessibilityRole="header" style={[breadcrumb, { color: role.muted }]}>
-              Usage
-            </Text>
+            Usage
+          </Text>
+          <View style={{ flexShrink: 0 }}>
             <BreadcrumbSeparator theme={theme} />
-            <ProviderFilter theme={theme} filter={filter} onChange={onFilterChange} />
-            {project ? (
-              <>
-                <BreadcrumbSeparator theme={theme} />
-                {project}
-              </>
-            ) : null}
           </View>
-          {compact ? <View style={{ marginLeft: "auto" }}>{trailing}</View> : null}
+          <View style={crumbSlot}>
+            <ProviderFilter theme={theme} filter={filter} onChange={onFilterChange} />
+          </View>
+          {project ? (
+            <>
+              <View style={{ flexShrink: 0 }}>
+                <BreadcrumbSeparator theme={theme} />
+              </View>
+              <View style={crumbSlot}>{project}</View>
+            </>
+          ) : null}
         </View>
         {controls}
       </View>
@@ -468,7 +482,7 @@ function ScreenHeader({
 
 function ScreenControls({
   theme,
-  compact,
+  mode,
   tab,
   range,
   onTabChange,
@@ -476,47 +490,54 @@ function ScreenControls({
   refresh,
 }: {
   readonly theme: PluginTheme;
-  readonly compact: boolean;
+  readonly mode: HeaderMode;
   readonly tab: UsageTab;
   readonly range: UsageRange;
   readonly onTabChange: (tab: UsageTab) => void;
   readonly onRangeChange: (range: UsageRange) => void;
   readonly refresh: ReactNode;
 }) {
-  const period =
-    tab === "limits" ? null : (
+  if (mode === "compact") {
+    return (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0, zIndex: 30 }}>
+        {tab === "limits" ? null : (
+          <SelectMenu
+            theme={theme}
+            label="Usage period"
+            options={RANGE_OPTIONS}
+            value={range}
+            onChange={onRangeChange}
+          />
+        )}
+        <SelectMenu
+          theme={theme}
+          label="Usage metric"
+          options={TAB_OPTIONS}
+          value={tab}
+          onChange={onTabChange}
+        />
+        {refresh}
+      </View>
+    );
+  }
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0, zIndex: 30 }}>
+      {tab === "limits" ? null : (
+        <Segmented
+          theme={theme}
+          label="Usage period"
+          options={RANGE_OPTIONS}
+          value={range}
+          onChange={onRangeChange}
+        />
+      )}
       <Segmented
         theme={theme}
-        label="Usage period"
-        options={RANGE_OPTIONS}
-        value={range}
-        onChange={onRangeChange}
+        label="Usage metric"
+        options={TAB_OPTIONS}
+        value={tab}
+        onChange={onTabChange}
       />
-    );
-  const metric = (
-    <Segmented
-      theme={theme}
-      label="Usage metric"
-      options={TAB_OPTIONS}
-      value={tab}
-      onChange={onTabChange}
-    />
-  );
-  // On a phone the tabs sit on their own row so hiding the period on Limits cannot shift them,
-  // and refresh moves up beside the breadcrumb.
-  return compact ? (
-    <View style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row" }}>{metric}</View>
-      {period ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
-          {period}
-        </ScrollView>
-      ) : null}
-    </View>
-  ) : (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      {period}
-      {metric}
       {refresh}
     </View>
   );
@@ -642,6 +663,9 @@ function screenMenus(
 
 export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const compact = layout.compact;
+  const [screenWidth, setScreenWidth] = useState(0);
+  const headerMode = resolveHeaderMode(screenWidth, compact);
+  const compactPage = pageIsCompact(screenWidth, compact);
   const { preferences, update } = useUsagePreferences();
   const { metric: tab, range, pageSize, breakdown, chartStyle, dayparts, filter } = preferences;
   const setTab = (metric: UsageTab) => update({ metric });
@@ -685,7 +709,7 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const controls = (
     <ScreenControls
       theme={theme}
-      compact={compact}
+      mode={headerMode}
       tab={tab}
       range={range}
       onTabChange={setTab}
@@ -696,29 +720,33 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
 
   return (
     <OverlayHost>
-      <View ref={root} style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+      <View
+        ref={root}
+        onLayout={(event) => setScreenWidth(Math.floor(event.nativeEvent.layout.width))}
+        style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+      >
         <ScreenHeader
           theme={theme}
-          compact={compact}
+          mode={headerMode}
           filter={filter}
           onFilterChange={setFilter}
           project={menus.project}
           controls={controls}
           filters={onLimits ? null : menus.filters}
-          trailing={refresh}
         />
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ alignItems: "center" }}>
           <View
             style={{
               width: "100%",
               maxWidth: 1104,
-              ...(compact ? COMPACT_PAGE : WIDE_PAGE),
+              ...(compactPage ? COMPACT_PAGE : WIDE_PAGE),
               paddingBottom: 48,
             }}
           >
             <ScreenBody
               theme={theme}
               compact={compact}
+              compactPage={compactPage}
               tab={tab}
               visible={visible}
               filter={filter}

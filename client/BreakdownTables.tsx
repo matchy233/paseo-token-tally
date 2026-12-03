@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useState } from "react";
-import { Pressable, Text, type TextStyle, View } from "react-native";
+import { type LayoutChangeEvent, Pressable, Text, type TextStyle, View } from "react-native";
 import { metricValue, modelKey, type ModelTotals, sortModels, type UsageMetric } from "./aggregate.js";
 import {
   type BreakdownAmount,
@@ -14,7 +14,8 @@ import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js
 import { Pager } from "./Pager.js";
 import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.js";
 import { ProviderMark, providerColors } from "./providers.js";
-import { ICON, roles, space, TABULAR, TEXT } from "./scale.js";
+import { type TableColumns, tableColumns, tableMode } from "./responsive.js";
+import { ICON, roles, TABULAR, TEXT } from "./scale.js";
 import { ChangeNote, HoverRow, textStyles } from "./ui.js";
 
 export interface ProjectTableProps {
@@ -46,7 +47,13 @@ export interface ModelBreakdownTableProps {
   readonly onOpenModel?: (key: string) => void;
 }
 
-const COLUMN = { index: 32, cost: 104, share: 80, tokens: 80, cue: space(6) } as const;
+function useTableColumns(compact: boolean): [TableColumns, (event: LayoutChangeEvent) => void] {
+  const [width, setWidth] = useState(0);
+  return [
+    tableColumns(tableMode(width, compact)),
+    (event) => setWidth(Math.floor(event.nativeEvent.layout.width)),
+  ];
+}
 
 const countLabel = (count: number, one: string, many: string) =>
   `${formatCount(count)} ${count === 1 ? one : many}`;
@@ -59,62 +66,118 @@ function figureStyle(theme: PluginTheme, width: number, strong = false): TextSty
   return {
     ...textStyles(theme).body,
     width,
+    flexShrink: 0,
     textAlign: "right",
     color: strong ? theme.colors.foreground : theme.colors.foregroundMuted,
     fontVariant: TABULAR,
   };
 }
 
+function NarrowFigures({
+  theme,
+  width,
+  metric,
+  costText,
+  tokensText,
+  unpriced,
+}: {
+  readonly theme: PluginTheme;
+  readonly width: number;
+  readonly metric: UsageMetric;
+  readonly costText: string;
+  readonly tokensText: string;
+  readonly unpriced: boolean;
+}) {
+  const text = textStyles(theme);
+  const tokensPrimary = metric === "tokens";
+  const primary = tokensPrimary ? tokensText : costText;
+  const secondary = tokensPrimary ? costText : tokensText;
+  const primaryColor =
+    tokensPrimary || !unpriced ? theme.colors.foreground : theme.colors.foregroundMuted;
+  return (
+    <View style={{ width, flexShrink: 0, alignItems: "flex-end", gap: 1 }}>
+      <Text numberOfLines={1} style={[text.body, { color: primaryColor, fontVariant: TABULAR }]}>
+        {primary}
+      </Text>
+      <Text numberOfLines={1} style={[text.label, { fontVariant: TABULAR }]}>
+        {secondary}
+      </Text>
+    </View>
+  );
+}
+
+function shareOf(
+  amount: BreakdownAmount | MachineAmount,
+  metric: UsageMetric,
+  unpriced: boolean,
+): number | null {
+  if (!("costShare" in amount)) return null;
+  if (metric === "tokens") return amount.tokenShare;
+  return unpriced ? null : amount.costShare;
+}
+
 function Figures({
   theme,
-  compact,
+  columns,
   metric,
   amount,
   unpriced = false,
 }: {
   readonly theme: PluginTheme;
-  readonly compact: boolean;
+  readonly columns: TableColumns;
   readonly metric: UsageMetric;
   readonly amount: BreakdownAmount | MachineAmount;
   readonly unpriced?: boolean;
 }) {
-  const share =
-    "costShare" in amount
-      ? metric === "tokens"
-        ? amount.tokenShare
-        : unpriced
-          ? null
-          : amount.costShare
-      : null;
+  const costText = unpriced ? "Unpriced" : formatUsd(amount.costUsd);
+  const tokensText = formatTokens(amount.totalTokens);
+  if (columns.mode === "narrow") {
+    return (
+      <NarrowFigures
+        theme={theme}
+        width={columns.figure}
+        metric={metric}
+        costText={costText}
+        tokensText={tokensText}
+        unpriced={unpriced}
+      />
+    );
+  }
+  const share = shareOf(amount, metric, unpriced);
   return (
     <>
-      <Text style={figureStyle(theme, COLUMN.cost, !unpriced)}>
-        {unpriced ? "Unpriced" : formatUsd(amount.costUsd)}
+      <Text numberOfLines={1} style={figureStyle(theme, columns.cost, !unpriced)}>
+        {costText}
       </Text>
-      {compact ? null : (
-        <Text style={figureStyle(theme, COLUMN.share)}>
+      {columns.mode === "wide" ? (
+        <Text numberOfLines={1} style={figureStyle(theme, columns.share)}>
           {share === null ? "" : formatPercent(share)}
         </Text>
-      )}
-      <Text style={figureStyle(theme, COLUMN.tokens)}>{formatTokens(amount.totalTokens)}</Text>
+      ) : null}
+      <Text numberOfLines={1} style={figureStyle(theme, columns.tokens)}>
+        {tokensText}
+      </Text>
     </>
   );
 }
 
 function TableHeader({
   theme,
-  compact,
+  columns,
+  metric,
   name,
   interactive = false,
 }: {
   readonly theme: PluginTheme;
-  readonly compact: boolean;
+  readonly columns: TableColumns;
+  readonly metric: UsageMetric;
   readonly name: string;
   readonly interactive?: boolean;
 }) {
   const cell = (width: number | undefined, align: "left" | "right"): TextStyle => ({
     ...textStyles(theme).label,
     width,
+    flexShrink: width === undefined ? 1 : 0,
     textAlign: align,
     paddingVertical: 8,
   });
@@ -128,12 +191,18 @@ function TableHeader({
         paddingHorizontal: 8,
       }}
     >
-      <Text style={cell(COLUMN.index, "left")}>#</Text>
-      <Text style={{ ...cell(undefined, "left"), flex: 1 }}>{name}</Text>
-      <Text style={cell(COLUMN.cost, "right")}>Cost</Text>
-      {compact ? null : <Text style={cell(COLUMN.share, "right")}>Share</Text>}
-      <Text style={cell(COLUMN.tokens, "right")}>Tokens</Text>
-      {interactive ? <View aria-hidden style={{ width: COLUMN.cue }} /> : null}
+      <Text style={cell(columns.index, "left")}>#</Text>
+      <Text style={{ ...cell(undefined, "left"), flex: 1, minWidth: 0 }}>{name}</Text>
+      {columns.mode === "narrow" ? (
+        <Text style={cell(columns.figure, "right")}>{metric === "tokens" ? "Tokens" : "Cost"}</Text>
+      ) : (
+        <>
+          <Text style={cell(columns.cost, "right")}>Cost</Text>
+          {columns.mode === "wide" ? <Text style={cell(columns.share, "right")}>Share</Text> : null}
+          <Text style={cell(columns.tokens, "right")}>Tokens</Text>
+        </>
+      )}
+      {interactive ? <View aria-hidden style={{ width: columns.cue, flexShrink: 0 }} /> : null}
     </View>
   );
 }
@@ -167,6 +236,8 @@ function MachineChip({ theme, label }: { readonly theme: PluginTheme; readonly l
   return (
     <View
       style={{
+        maxWidth: "100%",
+        flexShrink: 1,
         paddingHorizontal: 6,
         paddingVertical: 1,
         borderRadius: 999,
@@ -175,7 +246,10 @@ function MachineChip({ theme, label }: { readonly theme: PluginTheme; readonly l
         backgroundColor: theme.colors.surface1,
       }}
     >
-      <Text numberOfLines={1} style={[textStyles(theme).label, { ...TEXT["2xs"], maxWidth: 160 }]}>
+      <Text
+        numberOfLines={1}
+        style={[textStyles(theme).label, { ...TEXT["2xs"], flexShrink: 1, maxWidth: 160 }]}
+      >
         {label}
       </Text>
     </View>
@@ -198,13 +272,22 @@ interface RowFrame {
   readonly onPress?: () => void;
 }
 
-function RowCue({ theme, hovered }: { readonly theme: PluginTheme; readonly hovered: boolean }) {
+function RowCue({
+  theme,
+  width,
+  hovered,
+}: {
+  readonly theme: PluginTheme;
+  readonly width: number;
+  readonly hovered: boolean;
+}) {
   const role = roles(theme);
   return (
     <View
       aria-hidden
       style={{
-        width: COLUMN.cue,
+        width,
+        flexShrink: 0,
         alignItems: "flex-end",
         justifyContent: "center",
         opacity: hovered ? 1 : 0.28,
@@ -230,7 +313,7 @@ function DetailLine({
 }) {
   if (!detail && !change) return null;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 2 }}>
       {detail ? (
         <Text numberOfLines={1} style={[textStyles(theme).label, { flexShrink: 1 }]}>
           {detail}
@@ -241,12 +324,55 @@ function DetailLine({
   );
 }
 
+function RowTitleBlock({
+  theme,
+  inlineTrailing,
+  leading,
+  title,
+  trailing,
+}: {
+  readonly theme: PluginTheme;
+  readonly inlineTrailing: boolean;
+  readonly leading?: ReactNode;
+  readonly title: string;
+  readonly trailing?: ReactNode;
+}) {
+  const text = textStyles(theme);
+  const titleNode = (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
+      {leading}
+      <Text numberOfLines={1} style={[text.body, { flexShrink: 1, minWidth: 0 }]}>
+        {title}
+      </Text>
+    </View>
+  );
+  if (inlineTrailing || !trailing) {
+    return (
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6, minWidth: 0 }}>
+        {titleNode}
+        {trailing}
+      </View>
+    );
+  }
+  return (
+    <View style={{ gap: 4, minWidth: 0 }}>
+      {titleNode}
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6, minWidth: 0, maxWidth: "100%" }}>
+        {trailing}
+      </View>
+    </View>
+  );
+}
+
 function BreakdownRow({
   theme,
-  compact,
+  columns,
   metric,
   row,
-}: Pick<ProjectTableProps, "theme" | "compact" | "metric"> & { readonly row: RowFrame }) {
+}: Pick<ProjectTableProps, "theme" | "metric"> & {
+  readonly columns: TableColumns;
+  readonly row: RowFrame;
+}) {
   const text = textStyles(theme);
   return (
     <HoverRow
@@ -266,28 +392,28 @@ function BreakdownRow({
     >
       {(hovered) => (
         <>
-          <Text style={[text.label, { width: COLUMN.index, fontVariant: TABULAR }]}>
+          <Text style={[text.label, { width: columns.index, flexShrink: 0, fontVariant: TABULAR }]}>
             {row.index}
           </Text>
-          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-              {row.leading}
-              <Text numberOfLines={1} style={[text.body, { flexShrink: 1 }]}>
-                {row.title}
-              </Text>
-              {row.trailing}
-            </View>
+          <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: 8, gap: 2 }}>
+            <RowTitleBlock
+              theme={theme}
+              inlineTrailing={columns.mode === "wide"}
+              leading={row.leading}
+              title={row.title}
+              trailing={row.trailing}
+            />
             <DetailLine theme={theme} detail={row.detail} change={row.change} />
             <ShareLine value={metricValue(row.amount, metric)} peak={row.peak} color={row.barColor} />
           </View>
           <Figures
             theme={theme}
-            compact={compact}
+            columns={columns}
             metric={metric}
             amount={row.amount}
             unpriced={row.unpriced}
           />
-          {row.onPress ? <RowCue theme={theme} hovered={hovered} /> : null}
+          {row.onPress ? <RowCue theme={theme} width={columns.cue} hovered={hovered} /> : null}
         </>
       )}
     </HoverRow>
@@ -296,12 +422,13 @@ function BreakdownRow({
 
 function MachineRows({
   theme,
-  compact,
+  columns,
   metric,
   machines,
   machineLabel,
   interactive,
-}: Pick<ProjectTableProps, "theme" | "compact" | "metric"> & {
+}: Pick<ProjectTableProps, "theme" | "metric"> & {
+  readonly columns: TableColumns;
   readonly machineLabel: (serverId: string) => string;
   readonly machines: readonly MachineAmount[];
   readonly interactive: boolean;
@@ -315,7 +442,7 @@ function MachineRows({
           style={{
             flexDirection: "row",
             alignItems: "center",
-            paddingLeft: 8 + COLUMN.index,
+            paddingLeft: 8 + columns.index,
             paddingRight: 8,
             paddingVertical: 6,
             borderBottomWidth: 1,
@@ -323,7 +450,7 @@ function MachineRows({
             backgroundColor: theme.colors.surface1,
           }}
         >
-          <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: 8 }}>
             <Text numberOfLines={1} style={text.body}>
               {machineLabel(machine.serverId)}
             </Text>
@@ -333,8 +460,8 @@ function MachineRows({
               </Text>
             ) : null}
           </View>
-          <Figures theme={theme} compact={compact} metric={metric} amount={machine} />
-          {interactive ? <View aria-hidden style={{ width: COLUMN.cue }} /> : null}
+          <Figures theme={theme} columns={columns} metric={metric} amount={machine} />
+          {interactive ? <View aria-hidden style={{ width: columns.cue, flexShrink: 0 }} /> : null}
         </View>
       ))}
     </>
@@ -428,6 +555,7 @@ export function ModelBreakdownTable({
   onHoverKeyChange,
   onOpenModel,
 }: ModelBreakdownTableProps) {
+  const [columns, onLayout] = useTableColumns(compact);
   const colors = providerColors(theme);
   const sorted = sortModels(models, metric);
   const peak = peakOf(sorted, metric);
@@ -436,8 +564,14 @@ export function ModelBreakdownTable({
     : paginate(sorted, 1, "all");
   const interactive = Boolean(onOpenModel);
   return (
-    <View>
-      <TableHeader theme={theme} compact={compact} name="Model" interactive={interactive} />
+    <View onLayout={onLayout}>
+      <TableHeader
+        theme={theme}
+        columns={columns}
+        metric={metric}
+        name="Model"
+        interactive={interactive}
+      />
       {sorted.length === 0 ? <NoRows theme={theme} /> : null}
       {slice.rows.map((model, index) => {
         const key = modelKey(model);
@@ -445,7 +579,7 @@ export function ModelBreakdownTable({
           <BreakdownRow
             key={key}
             theme={theme}
-            compact={compact}
+            columns={columns}
             metric={metric}
             row={{
               index: slice.start + index,
@@ -480,7 +614,7 @@ export function ModelBreakdownTable({
 
 function ProjectItem({
   theme,
-  compact,
+  columns,
   metric,
   project,
   index,
@@ -493,7 +627,8 @@ function ProjectItem({
   onToggle,
   onHoverChange,
   onOpenProject,
-}: Pick<ProjectTableProps, "theme" | "compact" | "metric" | "comparison" | "onOpenProject"> & {
+}: Pick<ProjectTableProps, "theme" | "metric" | "comparison" | "onOpenProject"> & {
+  readonly columns: TableColumns;
   readonly project: ProjectRow;
   readonly index: number;
   readonly peak: number;
@@ -509,7 +644,7 @@ function ProjectItem({
     <View>
       <BreakdownRow
         theme={theme}
-        compact={compact}
+        columns={columns}
         metric={metric}
         row={{
           index,
@@ -536,7 +671,7 @@ function ProjectItem({
       {split && open ? (
         <MachineRows
           theme={theme}
-          compact={compact}
+          columns={columns}
           metric={metric}
           machines={project.machines}
           machineLabel={machineLabel}
@@ -561,6 +696,7 @@ export function ProjectTable(props: ProjectTableProps) {
     onToggleProject,
     onOpenProject,
   } = props;
+  const [columns, onLayout] = useTableColumns(compact);
   const showMachines = machines.length > 1;
   const machineLabel = (serverId: string) => labelOf(machines, serverId);
   const [localExpanded, toggleLocal] = useToggleSet();
@@ -572,10 +708,11 @@ export function ProjectTable(props: ProjectTableProps) {
     ? paginate(rows, paging.page, paging.pageSize)
     : paginate(rows, 1, DEFAULT_PAGE_SIZE);
   return (
-    <View>
+    <View onLayout={onLayout}>
       <TableHeader
         theme={theme}
-        compact={compact}
+        columns={columns}
+        metric={metric}
         name="Project"
         interactive={Boolean(onOpenProject)}
       />
@@ -584,7 +721,7 @@ export function ProjectTable(props: ProjectTableProps) {
         <ProjectItem
           key={project.key}
           theme={theme}
-          compact={compact}
+          columns={columns}
           metric={metric}
           project={project}
           index={slice.start + index}

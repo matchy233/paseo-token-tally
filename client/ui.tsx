@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
 import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
@@ -238,6 +238,8 @@ function MenuTrigger({
       <Text
         numberOfLines={1}
         style={{
+          flexShrink: 1,
+          minWidth: 0,
           color: role.foreground,
           ...TEXT.sm,
           fontWeight: WEIGHT.medium,
@@ -246,10 +248,177 @@ function MenuTrigger({
       >
         {label}
       </Text>
-      <View style={{ opacity: lit ? 1 : 0.6 }}>
+      <View style={{ opacity: lit ? 1 : 0.6, flexShrink: 0 }}>
         <Icon name="ChevronDown" size={ICON["3.5"]} color={role.muted} />
       </View>
     </Pressable>
+  );
+}
+
+function popupSurfaceStyle(role: ReturnType<typeof roles>): ViewStyle {
+  return {
+    position: "absolute",
+    padding: space(1),
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: role.border,
+    backgroundColor: role.popover,
+    shadowColor: "#000",
+    shadowOpacity: 0.55,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 16 },
+    elevation: 6,
+  };
+}
+
+function isDomContainer(value: unknown): value is { contains: (node: Node | null) => boolean } {
+  return typeof value === "object" && value !== null && "contains" in value && typeof value.contains === "function";
+}
+
+function useOutsidePress(open: boolean, containerRef: RefObject<View | null>, close: () => void) {
+  useEffect(() => {
+    if (!open || typeof document === "undefined" || typeof Node === "undefined") return;
+    const onPointerDown = (event: PointerEvent) => {
+      const container = containerRef.current;
+      if (isDomContainer(container) && event.target instanceof Node && container.contains(event.target)) {
+        return;
+      }
+      close();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [open, containerRef, close]);
+}
+
+function SelectOptionItem({
+  theme,
+  label,
+  selected,
+  onSelect,
+}: {
+  readonly theme: PluginTheme;
+  readonly label: string;
+  readonly selected: boolean;
+  readonly onSelect: () => void;
+}) {
+  const [highlighted, setHighlighted] = useState(false);
+  const role = roles(theme);
+  return (
+    <Pressable
+      accessibilityRole="menuitem"
+      aria-selected={selected}
+      accessibilityLabel={label}
+      onPress={onSelect}
+      onHoverIn={() => setHighlighted(true)}
+      onHoverOut={() => setHighlighted(false)}
+      style={[
+        {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space(2),
+          minHeight: space(7),
+          paddingVertical: space(1),
+          paddingStart: space(2),
+          paddingEnd: space(3),
+          borderRadius: RADIUS.sm,
+          backgroundColor: highlighted ? role.highlight : "transparent",
+        },
+        Platform.OS === "web" ? { cursor: "pointer" } : null,
+      ]}
+    >
+      <View style={{ width: ICON["3.5"] }}>
+        {selected ? <Icon name="Check" size={ICON["3.5"]} color={role.foreground} /> : null}
+      </View>
+      <Text numberOfLines={1} style={{ color: role.foreground, ...TEXT.xs, fontWeight: selected ? WEIGHT.medium : WEIGHT.normal }}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** T3's compact ghost `Select`: single-select dropdown used in narrow headers. */
+export function SelectMenu<Value extends string>({
+  theme,
+  label,
+  options,
+  value,
+  onChange,
+  align = "end",
+}: {
+  readonly theme: PluginTheme;
+  readonly label: string;
+  readonly options: readonly SegmentOption<Value>[];
+  readonly value: Value;
+  readonly onChange: (value: Value) => void;
+  readonly align?: "start" | "end";
+}) {
+  const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const containerRef = useRef<View>(null);
+  const role = roles(theme);
+  const close = useCallback(() => setOpen(false), []);
+  useEscape(open, close);
+  useOutsidePress(open, containerRef, close);
+  const current = options.find((option) => option.value === value)?.label ?? value;
+  const lit = hovered || open;
+  return (
+    <View ref={containerRef} style={{ zIndex: 30, flexShrink: 0 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onPress={() => setOpen((wasOpen) => !wasOpen)}
+        onHoverIn={() => setHovered(true)}
+        onHoverOut={() => setHovered(false)}
+        style={[
+          {
+            height: space(7),
+            flexDirection: "row",
+            alignItems: "center",
+            gap: space(1),
+            paddingHorizontal: space(1.5),
+            borderRadius: RADIUS.md,
+            backgroundColor: lit ? role.highlight : "transparent",
+          },
+          Platform.OS === "web" ? { cursor: "pointer" } : null,
+        ]}
+      >
+        <Text numberOfLines={1} style={{ color: role.foreground, ...TEXT.xs, fontWeight: WEIGHT.medium }}>
+          {current}
+        </Text>
+        <View style={{ opacity: lit ? 1 : 0.65 }}>
+          <Icon name="ChevronDown" size={ICON["3"]} color={role.muted} />
+        </View>
+      </Pressable>
+      {open ? (
+        <View
+          role="menu"
+          aria-label={label}
+          style={[
+            popupSurfaceStyle(role),
+            {
+              top: space(7) + space(1),
+              minWidth: 132,
+              ...(align === "end" ? { right: 0 } : { left: 0 }),
+            },
+          ]}
+        >
+          {options.map((option) => (
+            <SelectOptionItem
+              key={option.value}
+              theme={theme}
+              label={option.label}
+              selected={option.value === value}
+              onSelect={() => {
+                setOpen(false);
+                onChange(option.value);
+              }}
+            />
+          ))}
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -282,11 +451,14 @@ export function FilterMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const containerRef = useRef<View>(null);
   const role = roles(theme);
   const shown = searchOptions(options, query);
-  useEscape(open, () => setOpen(false));
+  const close = useCallback(() => setOpen(false), []);
+  useEscape(open, close);
+  useOutsidePress(open, containerRef, close);
   return (
-    <View style={{ zIndex: 20, minWidth: 0 }}>
+    <View ref={containerRef} style={{ zIndex: 20, minWidth: 0, flexShrink: 1 }}>
       <MenuTrigger
         theme={theme}
         label={label}
@@ -301,22 +473,14 @@ export function FilterMenu({
       />
       {open ? (
         <View
-          style={{
-            position: "absolute",
-            top: (outline ? space(7) : TEXT.sm.lineHeight) + space(1),
-            left: 0,
-            minWidth: 160,
-            padding: space(1),
-            borderRadius: RADIUS.lg,
-            borderWidth: 1,
-            borderColor: role.border,
-            backgroundColor: role.popover,
-            shadowColor: "#000",
-            shadowOpacity: 0.55,
-            shadowRadius: 20,
-            shadowOffset: { width: 0, height: 16 },
-            elevation: 6,
-          }}
+          style={[
+            popupSurfaceStyle(role),
+            {
+              top: (outline ? space(7) : TEXT.sm.lineHeight) + space(1),
+              left: 0,
+              minWidth: 160,
+            },
+          ]}
         >
           {searchable ? (
             <MenuSearch theme={theme} label={searchable} value={query} onChange={setQuery} />

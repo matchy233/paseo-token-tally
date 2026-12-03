@@ -44,6 +44,7 @@ import { type BreakdownPaging, type PageSize, paginate } from "./pagination.js";
 import { ProjectDialog } from "./ProjectDialog.js";
 import { type Comparison, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
+import { overviewLayout, pageIsCompact } from "./responsive.js";
 import { UsageChart } from "./UsageChart.js";
 import { ICON, RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import type { ScreenFilter } from "./screenFilter.js";
@@ -288,10 +289,10 @@ function ProviderRows({
 
 function Totals({
   theme,
-  compact,
+  columns,
   overview,
   comparison,
-}: Pick<OverviewProps, "theme" | "compact" | "overview" | "comparison">) {
+}: Pick<OverviewProps, "theme" | "overview" | "comparison"> & { readonly columns: 2 | 5 }) {
   const text = textStyles(theme);
   const metrics: readonly [string, (figures: Overview) => number, (value: number) => string][] = [
     ["Processed tokens", (figures) => figures.totalTokens, formatTokens],
@@ -304,7 +305,10 @@ function Totals({
     <Section theme={theme} title="Totals">
       <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 16, paddingVertical: 4 }}>
         {metrics.map(([label, figure, format]) => (
-          <View key={label} style={{ width: compact ? "50%" : "20%", paddingRight: 24, gap: 2 }}>
+          <View
+            key={label}
+            style={{ width: columns === 2 ? "50%" : "20%", minWidth: 0, paddingRight: 16, gap: 2 }}
+          >
             <Text style={text.label}>{label}</Text>
             <Text style={text.figure}>{format(figure(overview))}</Text>
             <ChangeNote theme={theme} change={overviewChange(comparison, overview, figure)} />
@@ -427,7 +431,6 @@ function PeriodTable({
 
 type CompactDisplay = "table" | "chart";
 
-const SIDE_BY_SIDE_MIN_WIDTH = 720;
 const DONUT_COLUMN_WIDTH = 248;
 type ContentProps = OverviewProps & {
   readonly view: BreakdownView;
@@ -741,10 +744,13 @@ function BreakdownBody({
   );
 }
 
-function Breakdown(props: OverviewProps) {
+function Breakdown({
+  sideBySide,
+  dialogCompact,
+  ...props
+}: OverviewProps & { readonly sideBySide: boolean; readonly dialogCompact: boolean }) {
   const view = props.breakdown;
   const [compactDisplay, setCompactDisplay] = useState<CompactDisplay>("table");
-  const [containerWidth, setContainerWidth] = useState(0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [expandedProjects, setExpandedProjects] = useState<ReadonlySet<string>>(() => new Set());
@@ -772,8 +778,6 @@ function Breakdown(props: OverviewProps) {
   };
   const visual = breakdownVisual(view, props);
   const hasChart = visualHasData(visual);
-  const sideBySide =
-    !props.compact && (containerWidth === 0 || containerWidth >= SIDE_BY_SIDE_MIN_WIDTH);
   const clearActive = (id: string) => setActiveId((current) => (current === id ? null : current));
   const table = (
     <BreakdownTableView
@@ -819,38 +823,52 @@ function Breakdown(props: OverviewProps) {
         />
       }
     >
-      <View onLayout={(event) => setContainerWidth(Math.floor(event.nativeEvent.layout.width))}>
-        <BreakdownBody
-          compact={props.compact}
-          sideBySide={sideBySide}
-          compactDisplay={compactDisplay}
-          chart={chart}
-          table={table}
-        />
-      </View>
-      <OpenModel {...props} modelKey={modelKey} onClose={() => setModelKey(null)} />
-      <OpenProject {...props} projectKey={projectKey} onClose={() => setProjectKey(null)} />
+      <BreakdownBody
+        compact={props.compact}
+        sideBySide={sideBySide}
+        compactDisplay={compactDisplay}
+        chart={chart}
+        table={table}
+      />
+      <OpenModel
+        {...props}
+        compact={dialogCompact}
+        modelKey={modelKey}
+        onClose={() => setModelKey(null)}
+      />
+      <OpenProject
+        {...props}
+        compact={dialogCompact}
+        projectKey={projectKey}
+        onClose={() => setProjectKey(null)}
+      />
     </Section>
   );
 }
 
 export function UsageOverview(props: OverviewProps) {
   const { theme, compact, overview, metric, resolution } = props;
+  const [contentWidth, setContentWidth] = useState(0);
+  const layout = overviewLayout(contentWidth, compact);
+  const dialogCompact = pageIsCompact(contentWidth, compact);
   const text = textStyles(theme);
   const chartTitle = `${resolution === "hour" ? "Hourly" : "Daily"} ${metric === "tokens" ? "processed tokens" : "cost"}`;
   return (
-    <View style={{ gap: 24 }}>
+    <View
+      onLayout={(event) => setContentWidth(Math.floor(event.nativeEvent.layout.width))}
+      style={{ gap: 24 }}
+    >
       {props.notices.map((notice) => (
         <Text key={notice} style={text.muted}>
           {notice}
         </Text>
       ))}
-      <View style={{ flexDirection: compact ? "column" : "row", gap: 24 }}>
-        <View style={{ width: compact ? "100%" : 288, gap: 20 }}>
+      <View style={{ flexDirection: layout.heroSideBySide ? "row" : "column", gap: 24 }}>
+        <View style={{ width: layout.heroSideBySide ? 288 : "100%", gap: 20 }}>
           <Headline {...props} />
           <ProviderRows {...props} />
         </View>
-        <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 12 }}>
+        <View style={{ flex: layout.heroSideBySide ? 1 : undefined, minWidth: 0, gap: 12 }}>
           <View
             style={{
               flexDirection: "row",
@@ -885,9 +903,19 @@ export function UsageOverview(props: OverviewProps) {
           />
         </View>
       </View>
-      <Totals {...props} />
+      <Totals
+        theme={theme}
+        columns={layout.totalsColumns}
+        overview={overview}
+        comparison={props.comparison}
+      />
       {overview.totalTokens > 0 ? (
-        <View style={{ width: compact ? "100%" : "50%", paddingRight: compact ? 0 : 24 }}>
+        <View
+          style={{
+            width: layout.shareBarFullWidth ? "100%" : "50%",
+            paddingRight: layout.shareBarFullWidth ? 0 : 24,
+          }}
+        >
           {metric === "tokens" ? (
             <ShareBar
               theme={theme}
@@ -905,7 +933,11 @@ export function UsageOverview(props: OverviewProps) {
           )}
         </View>
       ) : null}
-      <Breakdown {...props} />
+      <Breakdown
+        {...props}
+        sideBySide={layout.breakdownSideBySide}
+        dialogCompact={dialogCompact}
+      />
     </View>
   );
 }
