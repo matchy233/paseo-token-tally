@@ -139,4 +139,54 @@ describe("SelectMenu", () => {
     fireEvent.pointerDown(screen.getByRole("button", { name: "Outside" }));
     expect(screen.queryByRole("menu", { name: "Usage metric" })).toBeNull();
   });
+
+  it("supports ArrowDown/ArrowUp keyboard navigation, restores focus on Escape, and closes other open menus", () => {
+    const onRangeChange = vi.fn();
+    const onMetricChange = vi.fn();
+    render(
+      <div>
+        <SelectMenu
+          theme={theme}
+          label="Usage period"
+          value="24h"
+          onChange={onRangeChange}
+          options={[
+            { value: "24h", label: "Past 24h" },
+            { value: "7d", label: "7 days" },
+          ]}
+        />
+        <SelectMenu
+          theme={theme}
+          label="Usage metric"
+          value="cost"
+          onChange={onMetricChange}
+          options={[
+            { value: "cost", label: "Cost" },
+            { value: "tokens", label: "Tokens" },
+            { value: "limits", label: "Limits" },
+          ]}
+        />
+      </div>,
+    );
+
+    const periodTrigger = screen.getByRole("button", { name: "Usage period" });
+    const metricTrigger = screen.getByRole("button", { name: "Usage metric" });
+
+    // Open period menu, then open metric menu -> period closes automatically.
+    fireEvent.click(periodTrigger);
+    expect(screen.getByRole("menu", { name: "Usage period" })).toBeTruthy();
+
+    metricTrigger.focus();
+    fireEvent.keyDown(metricTrigger, { key: "ArrowDown" });
+    expect(screen.queryByRole("menu", { name: "Usage period" })).toBeNull();
+    expect(screen.getByRole("menu", { name: "Usage metric" })).toBeTruthy();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Cost");
+
+    // ArrowDown moves to Tokens, Escape closes and returns focus to trigger.
+    fireEvent.keyDown(screen.getByRole("menu", { name: "Usage metric" }), { key: "ArrowDown" });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Tokens");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Usage metric" })).toBeNull();
+    expect(document.activeElement).toBe(metricTrigger);
+  });
 });

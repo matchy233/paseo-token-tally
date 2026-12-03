@@ -409,4 +409,18 @@ describe("UsageChart Line/Bar toggle, Hour daypart donut, and Day weekday chart"
     expect(parsed.chartStyle).toBe("bar");
     expect(parsed.dayparts).toEqual(DEFAULT_DAYPARTS);
   });
+
+  it("opens model details on Space key when a legend row is focused and scales font size for million-dollar totals", () => {
+    const millionModels = [{ ...makeModels(1)[0]!, costUsd: 1_318_520.27 }];
+    render(<Harness compact={false} models={millionModels} />);
+    const ring = screen.getByRole("img", { name: /Model share donut chart/i });
+    const totalNode = within(ring).getByText("$1,318,520.27");
+    expect(totalNode.style.fontSize).toBe("13px");
+
+    const legend = screen.getByRole("list", { name: "Model share breakdown" });
+    const item = within(legend).getByRole("listitem", { name: /model-1/ });
+    item.focus();
+    fireEvent.keyDown(item, { key: " " });
+    expect(screen.getByRole("dialog", { name: "model-1" })).toBeTruthy();
+  });
 });

@@ -206,16 +206,32 @@ describe("combineMachines", () => {
     expect(view.live).toEqual(["desk"]);
   });
 
-  it("reports another range's answer and a refresh in flight", () => {
+  it("reports another range's answer and a refresh in flight while all hosts are still pending", () => {
     const view = combineMachines(
       [
         { ...deskQuery, placeholder: true },
-        { ...laptopQuery, fetching: true },
+        { ...laptopQuery, placeholder: true, fetching: true },
       ],
       "desk",
       new Set(),
     );
     expect(view).toMatchObject({ stale: true, refreshing: true });
+    expect(view.merged.counted).toEqual(["desk", "laptop"]);
+  });
+
+  it("drops stale placeholder answers once any selected machine returns fresh data for the new range", () => {
+    const view = combineMachines(
+      [
+        { ...deskQuery, placeholder: true, fetching: true },
+        { ...laptopQuery, placeholder: false },
+      ],
+      "desk",
+      new Set(),
+    );
+    expect(view.merged.counted).toEqual(["laptop"]);
+    expect(view.usage?.summary.buckets.map((entry) => entry.costUsd)).toEqual([5]);
+    expect(view.hosts.find((host) => host.serverId === "desk")?.state).toBe("loading");
+    expect(view).toMatchObject({ stale: false, refreshing: true });
   });
 
   it("waits while a machine loads, then names the failure when none answered", () => {

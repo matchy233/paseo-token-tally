@@ -31,6 +31,7 @@ const emptyFilter: ScreenFilter = { providers: [], machines: [], models: [], pro
 const twoModelsSummary = {
   buckets: [
     {
+      serverId: "host-a",
       bucket: "2026-11-28T10",
       provider: "claude" as const,
       model: "claude-sonnet-4-5",
@@ -49,6 +50,7 @@ const twoModelsSummary = {
       unpricedRecords: 0,
     },
     {
+      serverId: "host-a",
       bucket: "2026-11-28T11",
       provider: "codex" as const,
       model: "gpt-5",

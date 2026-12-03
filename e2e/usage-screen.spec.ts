@@ -271,6 +271,17 @@ test("renders Breakdown charts side-by-side on wide screens, supports Line/Bar t
   await waitForUsageLoaded(page);
   await page.getByRole("tab", { name: "Model", exact: true }).click();
 
+  // Model legend opens details with Space as well as Enter.
+  const firstModelLegend = page
+    .getByRole("list", { name: "Model share breakdown" })
+    .getByRole("listitem")
+    .first();
+  await firstModelLegend.focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("dialog").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
   expect(pageErrors).toEqual([]);
 });
 
@@ -295,7 +306,24 @@ test("toggles Table and Chart on compact mobile viewports and opens details on t
     await page.getByRole("tab", { name: "Hour", exact: true }).tap();
     await expect(displayToggle).toBeVisible();
     await displayToggle.getByRole("tab", { name: "Chart", exact: true }).tap();
-    await expect(page.getByRole("img", { name: /Time of day share donut chart/ })).toBeVisible();
+    const hourRing = page.getByRole("img", { name: /Time of day share donut chart/ });
+    await expect(hourRing).toBeVisible();
+    // First touch tap on a daypart legend row highlights it instead of toggling back to total.
+    const firstDaypart = page
+      .getByRole("list", { name: "Time of day share breakdown" })
+      .getByRole("listitem")
+      .first();
+    await firstDaypart.tap();
+    await expect(hourRing).not.toContainText("Total cost");
+    await firstDaypart.tap();
+    await expect(hourRing).toContainText("Total cost");
+
+    // Touch tap on the Bar plot opens its tooltip.
+    await page.getByRole("tab", { name: "Bar", exact: true }).tap();
+    const usagePlot = page.getByRole("img", { name: /Usage chart\. Point at or tap/ });
+    await usagePlot.tap();
+    await expect(usagePlot.getByText("Claude Code", { exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Line", exact: true }).tap();
 
     await page.getByRole("tab", { name: "Model", exact: true }).tap();
     await displayToggle.getByRole("tab", { name: "Chart", exact: true }).tap();
@@ -348,6 +376,18 @@ test("toggles Table and Chart on compact mobile viewports and opens details on t
     expect(projectCostBox).not.toBeNull();
     expect(projectNameBox!.width).toBeGreaterThan(50);
     expect(projectNameBox!.x + projectNameBox!.width).toBeLessThanOrEqual(projectCostBox!.x + 1);
+
+    // Even at 320px, Filter projects is clickable and Pager controls stay within the viewport.
+    await page.setViewportSize({ width: 320, height: 812 });
+    await page.getByRole("button", { name: "Filter projects" }).tap();
+    await expect(page.getByRole("checkbox", { name: "All projects", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("tab", { name: "Hour", exact: true }).tap();
+    await displayToggle.getByRole("tab", { name: "Table", exact: true }).tap();
+    const nextPageBox = await page.getByRole("button", { name: "Next page" }).boundingBox();
+    expect(nextPageBox).not.toBeNull();
+    expect(nextPageBox!.x + nextPageBox!.width).toBeLessThanOrEqual(321);
 
     expect(pageErrors).toEqual([]);
   } finally {
