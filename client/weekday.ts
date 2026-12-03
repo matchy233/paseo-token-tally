@@ -1,4 +1,5 @@
 import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js";
+import { positiveBounds, rowExtremum, type RowExtremum } from "./timeBuckets.js";
 
 export const WEEKDAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export type WeekdayId = (typeof WEEKDAY_ORDER)[number];
@@ -14,7 +15,6 @@ const WEEKDAY_META: Readonly<Record<WeekdayId, { readonly label: string; readonl
 };
 
 const DAY_PERIOD_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
-const EMPTY_KEYS: ReadonlySet<string> = new Set();
 
 export interface WeekdayRow {
   readonly id: WeekdayId;
@@ -23,6 +23,7 @@ export interface WeekdayRow {
   readonly value: number;
   readonly share: number;
   readonly ratio: number;
+  readonly extremum: RowExtremum;
   readonly costUsd: number;
   readonly totalTokens: number;
   readonly periodKeys: readonly string[];
@@ -31,6 +32,7 @@ export interface WeekdayRow {
 export interface WeekdaySummary {
   readonly total: number;
   readonly peak: number;
+  readonly lowest: number;
   readonly rows: readonly WeekdayRow[];
 }
 
@@ -96,8 +98,8 @@ export function aggregateWeekdays(
   const buckets = collectWeekdayBuckets(periods, metric);
   const values = WEEKDAY_ORDER.map((id) => buckets[id].value);
   const total = values.reduce((sum, value) => sum + value, 0);
-  const peak = Math.max(0, ...values);
-  if (total <= 0) return { total: 0, peak: 0, rows: [] };
+  const bounds = positiveBounds(values);
+  if (total <= 0) return { total: 0, peak: 0, lowest: 0, rows: [] };
   const rows = WEEKDAY_ORDER.map((id): WeekdayRow => {
     const bucket = buckets[id];
     const meta = WEEKDAY_META[id];
@@ -107,31 +109,12 @@ export function aggregateWeekdays(
       fullLabel: meta.fullLabel,
       value: bucket.value,
       share: bucket.value / total,
-      ratio: bucket.value / peak,
+      ratio: bucket.value / bounds.peak,
+      extremum: rowExtremum(bucket.value, bounds),
       costUsd: bucket.costUsd,
       totalTokens: bucket.totalTokens,
       periodKeys: bucket.periodKeys,
     };
   });
-  return { total, peak, rows };
-}
-
-export function weekdayIdForKey(
-  summary: WeekdaySummary,
-  key: string | null,
-): WeekdayId | null {
-  if (key === null) return null;
-  const direct = summary.rows.find((row) => row.id === key && row.value > 0);
-  if (direct) return direct.id;
-  const member = summary.rows.find((row) => row.periodKeys.includes(key));
-  return member ? member.id : null;
-}
-
-export function weekdayItemKeys(
-  summary: WeekdaySummary,
-  activeId: string | null,
-): ReadonlySet<string> {
-  if (activeId === null) return EMPTY_KEYS;
-  const row = summary.rows.find((entry) => entry.id === activeId);
-  return row ? new Set(row.periodKeys) : new Set([activeId]);
+  return { total, peak: bounds.peak, lowest: bounds.lowest, rows };
 }

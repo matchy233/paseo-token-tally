@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import {
   Platform,
   Pressable,
@@ -27,7 +27,7 @@ import { textStyles } from "./ui.js";
 const DONUT_SIZE = 184;
 const INNER_RATIO = 0.66;
 
-export type DonutNoun = "model" | "project" | "time";
+export type DonutNoun = "model" | "project";
 
 export interface BreakdownDonutProps {
   readonly theme: PluginTheme;
@@ -39,13 +39,11 @@ export interface BreakdownDonutProps {
   readonly onActiveChange: (id: string | null) => void;
   readonly onClearActive?: (id: string) => void;
   readonly onSelectItem?: (key: string) => void;
-  readonly footer?: ReactNode;
 }
 
 const NOUN_LABELS: Readonly<Record<DonutNoun, string>> = {
   model: "Model",
   project: "Project",
-  time: "Time of day",
 };
 
 function totalFontStyle(text: string): { readonly fontSize: number; readonly lineHeight: number } {
@@ -396,18 +394,6 @@ function LegendRow({
         ]}
       >
         {slice.label}
-        {slice.sublabel ? (
-          <Text
-            style={{
-              color: theme.colors.foregroundMuted,
-              ...TEXT["2xs"],
-              fontWeight: WEIGHT.normal,
-              fontVariant: TABULAR,
-            }}
-          >
-            {` ${slice.sublabel}`}
-          </Text>
-        ) : null}
       </Text>
       <Text style={[text.label, { fontVariant: TABULAR, flexShrink: 0 }]}>
         {formatPercent(slice.share)}
@@ -475,7 +461,6 @@ export function BreakdownDonut(props: BreakdownDonutProps) {
           );
         })}
       </View>
-      {props.footer ?? null}
     </View>
   );
 }

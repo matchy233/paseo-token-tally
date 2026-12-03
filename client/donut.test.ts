@@ -1,12 +1,10 @@
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { describe, expect, it } from "vitest";
 import type { UsageProvider } from "../shared/usage.js";
-import type { ModelTotals, PeriodTotals } from "./aggregate.js";
+import type { ModelTotals } from "./aggregate.js";
 import type { ProjectRow } from "./breakdown.js";
-import { DEFAULT_DAYPARTS } from "./dayparts.js";
 import {
   activeItemKeys,
-  daypartDonutGeometry,
   donutSliceAt,
   donutSvg,
   mixOklab,
@@ -276,31 +274,5 @@ describe("donutSvg, hit testing, highlight mapping, and press resolution", () =>
       kind: "highlight",
       id: "__other__",
     });
-  });
-
-  it("builds chronological daypart group slices with memberKeys highlighting and non-opening presses", () => {
-    const hour = (hh: string, costUsd: number, totalTokens: number): PeriodTotals => ({
-      period: `2026-12-02T${hh}`,
-      costUsd,
-      totalTokens,
-      byProvider: {},
-    });
-    const dayparts = daypartDonutGeometry({
-      periods: [hour("08", 30, 300), hour("09", 10, 100), hour("20", 60, 600), hour("02", 0, 50)],
-      boundaries: DEFAULT_DAYPARTS,
-      metric: "cost",
-    });
-    expect(dayparts.total).toBe(100);
-    expect(dayparts.slices.map((slice) => [slice.id, slice.kind, slice.sublabel])).toEqual([
-      ["morning", "group", "06–12"],
-      ["evening", "group", "18–00"],
-    ]);
-    expect(sliceIdForKey(dayparts, "2026-12-02T09")).toBe("morning");
-    expect(sliceIdForKey(dayparts, "2026-12-02T02")).toBeNull();
-    expect([...activeItemKeys(dayparts, "morning")]).toEqual(["2026-12-02T08", "2026-12-02T09"]);
-    expect([...activeItemKeys(dayparts, "2026-12-02T09")]).toEqual(["2026-12-02T09"]);
-    expect(
-      resolveDonutPress({ hit: dayparts.slices[0]!, hoveringRing: true, activeId: null }),
-    ).toEqual({ kind: "highlight", id: "morning" });
   });
 });

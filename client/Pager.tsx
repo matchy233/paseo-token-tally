@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { formatCount } from "./format.js";
 import {
+  PAGE_SIZES,
   type PageSize,
   type PageSlice,
+  resolvePageSize,
   shouldShowPager,
 } from "./pagination.js";
 import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
@@ -96,6 +98,7 @@ export function Pager({
   page,
   slice,
   pageSize,
+  options = PAGE_SIZES,
   onPageChange,
   onPageSizeChange,
 }: {
@@ -103,6 +106,7 @@ export function Pager({
   readonly page?: number;
   readonly slice: Pick<PageSlice<unknown>, "page" | "pageCount" | "total" | "start" | "end">;
   readonly pageSize: PageSize;
+  readonly options?: readonly PageSize[];
   readonly onPageChange: (page: number) => void;
   readonly onPageSizeChange: (pageSize: PageSize) => void;
 }) {
@@ -111,6 +115,10 @@ export function Pager({
   }, [page, slice.page, onPageChange]);
   if (!shouldShowPager(slice.total)) return null;
   const role = roles(theme);
+  const sizeOptions = SIZE_OPTIONS.filter((option) =>
+    options.includes(PAGE_SIZE_BY_KEY[option.value]),
+  );
+  const activeSize = resolvePageSize(pageSize, options);
   return (
     <View
       style={{
@@ -139,8 +147,8 @@ export function Pager({
         <Segmented
           theme={theme}
           label="Rows per page"
-          options={SIZE_OPTIONS}
-          value={KEY_BY_PAGE_SIZE[pageSize]}
+          options={sizeOptions}
+          value={KEY_BY_PAGE_SIZE[activeSize]}
           onChange={(key) => onPageSizeChange(PAGE_SIZE_BY_KEY[key])}
         />
         <View style={{ flexDirection: "row", alignItems: "center", gap: space(1.5) }}>

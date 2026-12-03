@@ -3,6 +3,7 @@ import type { PeriodTotals } from "./aggregate.js";
 import {
   aggregateDayparts,
   canStepDaypartBoundary,
+  DAYPART_COLORS,
   DAYPART_ORDER,
   daypartForHour,
   daypartRanges,
@@ -12,7 +13,9 @@ import {
   periodHour,
   sameDaypartBoundaries,
   stepDaypartBoundary,
+  summarizeDayparts,
 } from "./dayparts.js";
+import { bucketIdForKey, bucketItemKeys } from "./timeBuckets.js";
 
 function hourPeriod(hour: number, costUsd: number, totalTokens: number): PeriodTotals {
   const hh = String(hour).padStart(2, "0");
@@ -135,6 +138,45 @@ describe("hour parsing and daypart aggregation", () => {
     expect(nightOwl.find((entry) => entry.id === "night")).toMatchObject({
       value: 60,
       periodKeys: ["2026-12-02T02", "2026-12-02T23"],
+    });
+  });
+
+  it("summarizes dayparts with sky-vibe colors, peak/lowest extrema, and key mapping", () => {
+    expect(DAYPART_COLORS).toEqual({
+      morning: "#e8b22e",
+      afternoon: "#3b9ae1",
+      evening: "#e06c4d",
+      night: "#534fb5",
+    });
+
+    const summary = summarizeDayparts(
+      [hourPeriod(8, 30, 300), hourPeriod(14, 15, 150), hourPeriod(20, 55, 550)],
+      DEFAULT_DAYPARTS,
+      "cost",
+    );
+    expect(summary.total).toBe(100);
+    expect(summary.peak).toBe(55);
+    expect(summary.lowest).toBe(15);
+    expect(summary.rows.map((row) => [row.id, row.extremum])).toEqual([
+      ["morning", null],
+      ["afternoon", "lowest"],
+      ["evening", "peak"],
+      ["night", null],
+    ]);
+    expect(summary.rows[2]).toMatchObject({ id: "evening", ratio: 1, share: 0.55 });
+    expect(bucketIdForKey(summary.rows, "2026-12-02T08")).toBe("morning");
+    expect(bucketIdForKey(summary.rows, "night")).toBeNull();
+    expect([...bucketItemKeys(summary.rows, "evening")]).toEqual(["2026-12-02T20"]);
+
+    // Single positive daypart has no distinct peak/lowest extremum.
+    const single = summarizeDayparts([hourPeriod(9, 25, 250)], DEFAULT_DAYPARTS, "cost");
+    expect(single.rows.every((row) => row.extremum === null)).toBe(true);
+
+    expect(summarizeDayparts([hourPeriod(9, 0, 0)], DEFAULT_DAYPARTS, "cost")).toEqual({
+      total: 0,
+      peak: 0,
+      lowest: 0,
+      rows: [],
     });
   });
 });

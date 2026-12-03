@@ -13,6 +13,8 @@ import {
   readPreferences,
 } from "./usagePreferences.js";
 import type { UsageResolution } from "../shared/usage.js";
+import type { PageSize } from "./pagination.js";
+import type { UsageRange } from "./window.js";
 
 const platformState = vi.hoisted(() => ({ drawsSvgImages: true }));
 
@@ -148,6 +150,8 @@ function Harness({
   initialView = "model",
   metric = "cost",
   resolution = "day",
+  range,
+  pageSize = 20,
   models = makeModels(2),
   projects = makeProjects(2),
   periods,
@@ -156,6 +160,8 @@ function Harness({
   readonly initialView?: BreakdownView;
   readonly metric?: UsageMetric;
   readonly resolution?: UsageResolution;
+  readonly range?: UsageRange;
+  readonly pageSize?: PageSize;
   readonly models?: readonly ModelTotals[];
   readonly projects?: readonly ProjectRow[];
   readonly periods?: readonly PeriodTotals[];
@@ -176,9 +182,9 @@ function Harness({
       ]}
       metric={metric}
       resolution={resolution}
-      range={resolution === "hour" ? "24h" : "7d"}
+      range={range ?? (resolution === "hour" ? "24h" : "7d")}
       filter={{ machines: [], providers: [], models: [], projects: [] }}
-      pageSize={20}
+      pageSize={pageSize}
       onPageSizeChange={vi.fn()}
       breakdown={breakdown}
       onBreakdownChange={setBreakdown}
@@ -358,39 +364,52 @@ describe("UsageChart Line/Bar toggle, Hour daypart donut, and Day weekday chart"
     expect(barTab.getAttribute("aria-selected")).toBe("true");
   });
 
-  it("renders Hour daypart donut, syncs hover with PeriodTable, and updates live when editing time ranges", () => {
+  it("renders Hour daypart horizontal bar chart with crown/lowest badges and live time-range edits", () => {
     const periods: PeriodTotals[] = [
       { period: "2026-12-02T09", costUsd: 30, totalTokens: 300, byProvider: { claude: { costUsd: 30, totalTokens: 300 } } },
       { period: "2026-12-02T23", costUsd: 70, totalTokens: 700, byProvider: { claude: { costUsd: 70, totalTokens: 700 } } },
     ];
     render(<Harness compact={false} initialView="time" resolution="hour" periods={periods} />);
-    const ring = screen.getByRole("img", { name: /Time of day share donut chart/i });
-    const legend = screen.getByRole("list", { name: "Time of day share breakdown" });
-    expect(ring.textContent).toContain("$100.00");
-    expect(within(legend).getByRole("listitem", { name: /Morning, 30.0%, \$30.00/ })).toBeTruthy();
-    expect(within(legend).getByRole("listitem", { name: /Evening, 70.0%, \$70.00/ })).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /Time of day share donut chart/i })).toBeNull();
+    expect(screen.getByText("By time of day")).toBeTruthy();
+    const list = screen.getByRole("list", { name: "Time of day share breakdown" });
+    const morning = within(list).getByRole("listitem", {
+      name: /Morning 06–12, 30.0%, \$30.00, lowest/,
+    });
+    const evening = within(list).getByRole("listitem", {
+      name: /Evening 18–00, 70.0%, \$70.00, highest/,
+    });
+    expect(within(morning).getByTestId("icon-ArrowDown")).toBeTruthy();
+    expect(within(evening).getByTestId("icon-Crown")).toBeTruthy();
 
     // Open time-range editor and shift Night start from 00:00 -> 23:00, moving 23:00 into Night.
     fireEvent.click(screen.getByRole("button", { name: "Edit time ranges" }));
     fireEvent.click(screen.getByRole("button", { name: "Earlier Night start" }));
-    expect(within(legend).queryByRole("listitem", { name: /Evening/ })).toBeNull();
-    expect(within(legend).getByRole("listitem", { name: /Night, 70.0%, \$70.00/ })).toBeTruthy();
+    const night = within(list).getByRole("listitem", {
+      name: /Night 23–06, 70.0%, \$70.00, highest/,
+    });
+    expect(within(night).getByTestId("icon-Crown")).toBeTruthy();
 
     // Reset restores default boundaries.
     fireEvent.click(screen.getByRole("button", { name: "Reset time ranges" }));
-    expect(within(legend).getByRole("listitem", { name: /Evening, 70.0%, \$70.00/ })).toBeTruthy();
+    expect(
+      within(list).getByRole("listitem", { name: /Evening 18–00, 70.0%, \$70.00, highest/ }),
+    ).toBeTruthy();
   });
 
-  it("renders Day weekday bar chart and validates persisted chartStyle and dayparts preferences", () => {
+  it("renders Day weekday bar chart with peak/lowest badges and validates persisted preferences", () => {
     const periods: PeriodTotals[] = [
       { period: "2026-12-07", costUsd: 40, totalTokens: 400, byProvider: { claude: { costUsd: 40, totalTokens: 400 } } },
       { period: "2026-12-09", costUsd: 20, totalTokens: 200, byProvider: { claude: { costUsd: 20, totalTokens: 200 } } },
     ];
     render(<Harness compact={false} initialView="time" resolution="day" periods={periods} />);
     const list = screen.getByRole("list", { name: "Day of week share breakdown" });
-    const monday = within(list).getByRole("listitem", { name: /Monday, 66.7%, \$40.00/ });
-    expect(monday).toBeTruthy();
-    expect(within(list).getByRole("listitem", { name: /Wednesday, 33.3%, \$20.00/ })).toBeTruthy();
+    const monday = within(list).getByRole("listitem", { name: /Monday, 66.7%, \$40.00, highest/ });
+    const wednesday = within(list).getByRole("listitem", {
+      name: /Wednesday, 33.3%, \$20.00, lowest/,
+    });
+    expect(within(monday).getByTestId("icon-Crown")).toBeTruthy();
+    expect(within(wednesday).getByTestId("icon-ArrowDown")).toBeTruthy();
 
     fireEvent.pointerEnter(monday, { pointerType: "mouse" });
     expect(getComputedStyle(monday).backgroundColor).toBe("rgb(28, 28, 28)");
@@ -408,6 +427,53 @@ describe("UsageChart Line/Bar toggle, Hour daypart donut, and Day weekday chart"
     });
     expect(parsed.chartStyle).toBe("bar");
     expect(parsed.dayparts).toEqual(DEFAULT_DAYPARTS);
+  });
+
+  it("omits pagination for 24h and 7d period tables, hides 20/50 on 30d, and keeps full options on 90d", () => {
+    const hours: PeriodTotals[] = Array.from({ length: 14 }, (_, index) => ({
+      period: `2026-12-02T${String(index).padStart(2, "0")}`,
+      costUsd: 5,
+      totalTokens: 500,
+      byProvider: { claude: { costUsd: 5, totalTokens: 500 } },
+    }));
+    const { rerender } = render(
+      <Harness compact={false} initialView="time" resolution="hour" range="24h" pageSize={5} periods={hours} />,
+    );
+    expect(screen.queryByRole("tablist", { name: "Rows per page" })).toBeNull();
+
+    const days = (count: number): PeriodTotals[] =>
+      Array.from({ length: count }, (_, index) => {
+        const day = new Date(Date.UTC(2026, 9, 1 + index));
+        const iso = day.toISOString().slice(0, 10);
+        return {
+          period: iso,
+          costUsd: 10,
+          totalTokens: 1000,
+          byProvider: { claude: { costUsd: 10, totalTokens: 1000 } },
+        };
+      });
+
+    rerender(
+      <Harness compact={false} initialView="time" resolution="day" range="7d" pageSize={5} periods={days(7)} />,
+    );
+    expect(screen.queryByRole("tablist", { name: "Rows per page" })).toBeNull();
+
+    rerender(
+      <Harness compact={false} initialView="time" resolution="day" range="30d" pageSize={20} periods={days(15)} />,
+    );
+    const pager30 = screen.getByRole("tablist", { name: "Rows per page" });
+    expect(within(pager30).getByRole("tab", { name: "5" })).toBeTruthy();
+    expect(within(pager30).getByRole("tab", { name: "10" })).toBeTruthy();
+    expect(within(pager30).queryByRole("tab", { name: "20" })).toBeNull();
+    expect(within(pager30).queryByRole("tab", { name: "50" })).toBeNull();
+    expect(within(pager30).getByRole("tab", { name: "All" }).getAttribute("aria-selected")).toBe("true");
+
+    rerender(
+      <Harness compact={false} initialView="time" resolution="day" range="90d" pageSize={20} periods={days(25)} />,
+    );
+    const pager90 = screen.getByRole("tablist", { name: "Rows per page" });
+    expect(within(pager90).getByRole("tab", { name: "20" }).getAttribute("aria-selected")).toBe("true");
+    expect(within(pager90).getByRole("tab", { name: "50" })).toBeTruthy();
   });
 
   it("opens model details on Space key when a legend row is focused and scales font size for million-dollar totals", () => {

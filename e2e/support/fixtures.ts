@@ -181,6 +181,22 @@ export async function seedSyntheticFixtures(options: {
     ...hourlyTurns,
   ]);
 
+  const dailyHistoryTurns = Array.from({ length: 12 }, (_, index) => {
+    const daysAgo = index + 15;
+    return claudeTurnLine({
+      timestampMs: nowMs - daysAgo * 24 * HOUR_MS,
+      sessionId: `claude-alpha-day-${daysAgo}`,
+      requestId: `req-alpha-day-${daysAgo}`,
+      messageId: `msg-alpha-day-${daysAgo}`,
+      model: E2E_MODELS.claudePriced,
+      cwd: alphaDir,
+      inputTokens: 1_000,
+      cacheReadTokens: 1_000,
+      cacheCreationTokens: 200,
+      outputTokens: 200,
+    });
+  });
+
   await writeJsonLines(NodePath.join(claudeAlphaDir, "session-earlier.jsonl"), [
     claudeTurnLine({
       timestampMs: nowMs - 30 * HOUR_MS,
@@ -194,6 +210,7 @@ export async function seedSyntheticFixtures(options: {
       cacheCreationTokens: 2_000,
       outputTokens: 1_500,
     }),
+    ...dailyHistoryTurns,
   ]);
 
   await writeJsonLines(NodePath.join(claudeBetaDir, "session-unpriced.jsonl"), [

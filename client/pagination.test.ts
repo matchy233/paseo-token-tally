@@ -4,6 +4,9 @@ import {
   MIN_PAGE_SIZE,
   PAGE_SIZES,
   paginate,
+  PERIOD_30D_PAGE_SIZES,
+  periodPageSizes,
+  resolvePageSize,
   shouldShowPager,
 } from "./pagination.js";
 
@@ -79,5 +82,26 @@ describe("shouldShowPager", () => {
     expect(shouldShowPager(5)).toBe(false);
     expect(shouldShowPager(6)).toBe(true);
     expect(shouldShowPager(11)).toBe(true);
+  });
+});
+
+describe("periodPageSizes and resolvePageSize", () => {
+  it("disables pagination for 24h and 7d, restricts 30d to 5/10/All, and keeps full options for 90d", () => {
+    expect(periodPageSizes("24h")).toBeNull();
+    expect(periodPageSizes("7d")).toBeNull();
+    expect(periodPageSizes("30d")).toEqual(PERIOD_30D_PAGE_SIZES);
+    expect(PERIOD_30D_PAGE_SIZES).toEqual([5, 10, "all"]);
+    expect(periodPageSizes("90d")).toEqual(PAGE_SIZES);
+  });
+
+  it("resolves unsupported or disabled page sizes cleanly to all while keeping supported choices", () => {
+    expect(resolvePageSize(5, null)).toBe("all");
+    expect(resolvePageSize(10, null)).toBe("all");
+    expect(resolvePageSize(5, PERIOD_30D_PAGE_SIZES)).toBe(5);
+    expect(resolvePageSize(10, PERIOD_30D_PAGE_SIZES)).toBe(10);
+    expect(resolvePageSize(20, PERIOD_30D_PAGE_SIZES)).toBe("all");
+    expect(resolvePageSize(50, PERIOD_30D_PAGE_SIZES)).toBe("all");
+    expect(resolvePageSize("all", PERIOD_30D_PAGE_SIZES)).toBe("all");
+    expect(resolvePageSize(20, PAGE_SIZES)).toBe(20);
   });
 });

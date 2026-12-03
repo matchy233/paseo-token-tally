@@ -1,11 +1,29 @@
+import type { UsageRange } from "./window.js";
+
 export const PAGE_SIZES = [5, 10, 20, 50, "all"] as const;
 export type PageSize = (typeof PAGE_SIZES)[number];
+
+export const PERIOD_30D_PAGE_SIZES: readonly PageSize[] = [5, 10, "all"];
 
 export const MIN_PAGE_SIZE = 5;
 export const DEFAULT_PAGE_SIZE = 10;
 
 export function shouldShowPager(total: number): boolean {
   return total > MIN_PAGE_SIZE;
+}
+
+export function periodPageSizes(range: UsageRange): readonly PageSize[] | null {
+  if (range === "24h" || range === "7d") return null;
+  if (range === "30d") return PERIOD_30D_PAGE_SIZES;
+  return PAGE_SIZES;
+}
+
+export function resolvePageSize(
+  pageSize: PageSize,
+  options: readonly PageSize[] | null,
+): PageSize {
+  if (options === null) return "all";
+  return options.includes(pageSize) ? pageSize : "all";
 }
 
 export interface PageSlice<Row> {

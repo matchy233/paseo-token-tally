@@ -43,35 +43,50 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
 
   await page.getByRole("tab", { name: "Hour" }).click();
   await expect(page.getByText("Total", { exact: true }).first()).toBeVisible();
+  // Past 24h Hour breakdown shows all active hours without a pager.
+  await expect(page.getByRole("tablist", { name: "Rows per page" })).toHaveCount(0);
 
-  // Pagination defaults to 10 rows per page, supports 5/10/20/50/All, advances on Next, and persists page size across reload.
-  await expect(page.getByText(/^Showing 1\u201310 of 1[12]$/)).toBeVisible();
-  const rowsPerPage = page.getByRole("tablist", { name: "Rows per page" });
-  await rowsPerPage.getByRole("tab", { name: "5", exact: true }).click();
-  await expect(page.getByText(/^Showing 1\u20135 of 1[12]$/)).toBeVisible();
+  // 30 days Day breakdown restricts pager options to 5/10/All (no 20 or 50).
+  await page.getByRole("tab", { name: "30 days" }).click();
+  await waitForUsageLoaded(page);
+  await expect(page.getByText(/^Showing 1\u201310 of 1[345]$/)).toBeVisible();
+  const rowsPerPage30 = page.getByRole("tablist", { name: "Rows per page" });
+  await expect(rowsPerPage30.getByRole("tab", { name: "20" })).toHaveCount(0);
+  await expect(rowsPerPage30.getByRole("tab", { name: "50" })).toHaveCount(0);
+  await rowsPerPage30.getByRole("tab", { name: "5", exact: true }).click();
+  await expect(page.getByText(/^Showing 1\u20135 of 1[345]$/)).toBeVisible();
   await page.getByRole("button", { name: "Next page" }).click();
-  await expect(page.getByText(/^Showing 6\u201310 of 1[12]$/)).toBeVisible();
+  await expect(page.getByText(/^Showing 6\u201310 of 1[345]$/)).toBeVisible();
 
-  await rowsPerPage.getByRole("tab", { name: "20" }).click();
-  await expect(page.getByText(/^Showing 1\u20131[12] of 1[12]$/)).toBeVisible();
+  // 90 days Day breakdown offers full 5/10/20/50/All options and persists pageSize=20 across reload.
+  await page.getByRole("tab", { name: "90 days" }).click();
+  await waitForUsageLoaded(page);
+  const rowsPerPage90 = page.getByRole("tablist", { name: "Rows per page" });
+  await rowsPerPage90.getByRole("tab", { name: "20" }).click();
+  await expect(page.getByText(/^Showing 1\u20131[345] of 1[345]$/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Next page" })).toBeDisabled();
-  await expect(rowsPerPage.getByRole("tab", { name: "20" })).toHaveAttribute(
+  await expect(rowsPerPage90.getByRole("tab", { name: "20" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
 
-  // Give device preference write a moment to settle, then verify pageSize=20 persists across reload.
+  // Give device preference write a moment to settle, then verify Day + pageSize=20 persist across reload.
   await page.waitForTimeout(400);
   const reloadSession = await openUsageScreen(page, daemon.baseUrl);
-  await expect(page.getByRole("tab", { name: "Hour" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Day", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await expect(
     page.getByRole("tablist", { name: "Rows per page" }).getByRole("tab", { name: "20" }),
   ).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByText(/^Showing 1\u20131[12] of 1[12]$/)).toBeVisible();
+  await expect(page.getByText(/^Showing 1\u20131[345] of 1[345]$/)).toBeVisible();
 
-  // Restore default page size 10 so later checks stay clean.
+  // Restore default page size 10 and Past 24h so later checks stay clean.
   await page.getByRole("tablist", { name: "Rows per page" }).getByRole("tab", { name: "10" }).click();
-  await expect(page.getByText(/^Showing 1\u201310 of 1[12]$/)).toBeVisible();
+  await expect(page.getByText(/^Showing 1\u201310 of 1[345]$/)).toBeVisible();
+  await page.getByRole("tab", { name: "Past 24h" }).click();
+  await waitForUsageLoaded(page);
 
   await page.getByRole("tab", { name: "Model" }).click();
   await expect(pricedClaudeRow).toBeVisible();
@@ -254,19 +269,25 @@ test("renders Breakdown charts side-by-side on wide screens, supports Line/Bar t
   await page.keyboard.press("Escape");
   await expect(projectDialog).toHaveCount(0);
 
-  // Hour tab shows the Time of day donut and editable time ranges.
+  // Hour tab shows the Time of day horizontal bar chart (no donut, no pager) and editable time ranges.
   await page.getByRole("tab", { name: "Hour", exact: true }).click();
-  await expect(page.getByRole("img", { name: /Time of day share donut chart/ })).toBeVisible();
+  await expect(page.getByRole("img", { name: /Time of day share donut chart/ })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Time of day share breakdown" })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Rows per page" })).toHaveCount(0);
   await page.getByRole("button", { name: "Edit time ranges" }).click();
   await page.getByRole("button", { name: "Earlier Night start" }).click();
   await expect(page.getByRole("button", { name: "Reset time ranges" })).toBeVisible();
   await page.getByRole("button", { name: "Reset time ranges" }).click();
   await page.getByRole("button", { name: "Close time ranges" }).click();
 
-  // 7 days Day tab shows the weekday horizontal bar chart; restore Past 24h + Model tab.
+  // 7 days Day tab shows the weekday horizontal bar chart with peak/lowest icons and no pager; restore Past 24h + Model tab.
   await page.getByRole("tab", { name: "7 days" }).click();
   await waitForUsageLoaded(page);
-  await expect(page.getByRole("list", { name: "Day of week share breakdown" })).toBeVisible();
+  const weekdayList = page.getByRole("list", { name: "Day of week share breakdown" });
+  await expect(weekdayList).toBeVisible();
+  await expect(weekdayList.getByRole("listitem", { name: /, highest$/ }).locator("svg")).toBeVisible();
+  await expect(weekdayList.getByRole("listitem", { name: /, lowest$/ }).locator("svg")).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Rows per page" })).toHaveCount(0);
   await page.getByRole("tab", { name: "Past 24h" }).click();
   await waitForUsageLoaded(page);
   await page.getByRole("tab", { name: "Model", exact: true }).click();
@@ -306,17 +327,19 @@ test("toggles Table and Chart on compact mobile viewports and opens details on t
     await page.getByRole("tab", { name: "Hour", exact: true }).tap();
     await expect(displayToggle).toBeVisible();
     await displayToggle.getByRole("tab", { name: "Chart", exact: true }).tap();
-    const hourRing = page.getByRole("img", { name: /Time of day share donut chart/ });
-    await expect(hourRing).toBeVisible();
-    // First touch tap on a daypart legend row highlights it instead of toggling back to total.
-    const firstDaypart = page
-      .getByRole("list", { name: "Time of day share breakdown" })
-      .getByRole("listitem")
-      .first();
-    await firstDaypart.tap();
-    await expect(hourRing).not.toContainText("Total cost");
-    await firstDaypart.tap();
-    await expect(hourRing).toContainText("Total cost");
+    const daypartList = page.getByRole("list", { name: "Time of day share breakdown" });
+    await expect(daypartList).toBeVisible();
+    // First touch tap on a positive daypart bar row highlights it instead of toggling back off.
+    const activeDaypart = daypartList.locator('[role="listitem"]:not([aria-disabled="true"])').first();
+    const beforeBg = await activeDaypart.evaluate((node) => getComputedStyle(node).backgroundColor);
+    await activeDaypart.tap();
+    await expect
+      .poll(() => activeDaypart.evaluate((node) => getComputedStyle(node).backgroundColor))
+      .not.toBe(beforeBg);
+    await activeDaypart.tap();
+    await expect
+      .poll(() => activeDaypart.evaluate((node) => getComputedStyle(node).backgroundColor))
+      .toBe(beforeBg);
 
     // Touch tap on the Bar plot opens its tooltip.
     await page.getByRole("tab", { name: "Bar", exact: true }).tap();
@@ -383,7 +406,11 @@ test("toggles Table and Chart on compact mobile viewports and opens details on t
     await expect(page.getByRole("checkbox", { name: "All projects", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
 
-    await page.getByRole("tab", { name: "Hour", exact: true }).tap();
+    // Switch to 90 days Day table so the full 5/10/20/50/All Pager renders and stays within 320px.
+    await page.getByRole("button", { name: "Usage period" }).tap();
+    await page.getByRole("menuitem", { name: "90 days" }).tap();
+    await waitForUsageLoaded(page);
+    await page.getByRole("tab", { name: "Day", exact: true }).tap();
     await displayToggle.getByRole("tab", { name: "Table", exact: true }).tap();
     const nextPageBox = await page.getByRole("button", { name: "Next page" }).boundingBox();
     expect(nextPageBox).not.toBeNull();

@@ -3,11 +3,9 @@ import {
   metricValue,
   modelKey,
   type ModelTotals,
-  type PeriodTotals,
   type UsageMetric,
 } from "./aggregate.js";
 import { type ProjectRow, rankRows } from "./breakdown.js";
-import { aggregateDayparts, type DaypartBoundaries } from "./dayparts.js";
 import { parseRgb, type Rgb } from "./glass.js";
 
 export const DEFAULT_MAX_SLICES = 6;
@@ -35,12 +33,11 @@ type Oklab = readonly [number, number, number];
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
 
 interface RawSlice {
-  readonly kind: "item" | "group" | "other";
+  readonly kind: "item" | "other";
   readonly id: string;
   readonly itemKey: string | null;
   readonly memberKeys: readonly string[];
   readonly label: string;
-  readonly sublabel?: string;
   readonly provider?: UsageProvider;
   readonly count: number;
   readonly value: number;
@@ -55,22 +52,7 @@ export type DonutSlice =
       readonly id: string;
       readonly itemKey: string;
       readonly label: string;
-      readonly sublabel?: string;
       readonly provider?: UsageProvider;
-      readonly value: number;
-      readonly share: number;
-      readonly costUsd: number;
-      readonly totalTokens: number;
-      readonly color: string;
-      readonly startAngle: number;
-      readonly endAngle: number;
-    }
-  | {
-      readonly kind: "group";
-      readonly id: string;
-      readonly label: string;
-      readonly sublabel?: string;
-      readonly memberKeys: readonly string[];
       readonly value: number;
       readonly share: number;
       readonly costUsd: number;
@@ -83,7 +65,6 @@ export type DonutSlice =
       readonly kind: "other";
       readonly id: "__other__";
       readonly label: string;
-      readonly sublabel?: string;
       readonly count: number;
       readonly memberKeys: readonly string[];
       readonly value: number;
@@ -207,7 +188,6 @@ function toDonutSlice(
 ): DonutSlice {
   const base = {
     label: entry.label,
-    ...(entry.sublabel ? { sublabel: entry.sublabel } : {}),
     value: entry.value,
     share,
     costUsd: entry.costUsd,
@@ -218,9 +198,6 @@ function toDonutSlice(
   };
   if (entry.kind === "other") {
     return { kind: "other", id: "__other__", count: entry.count, memberKeys: entry.memberKeys, ...base };
-  }
-  if (entry.kind === "group") {
-    return { kind: "group", id: entry.id, memberKeys: entry.memberKeys, ...base };
   }
   return {
     kind: "item",
@@ -362,33 +339,6 @@ export function projectDonutGeometry({
     (tail) =>
       tailTotals(tail, metric, otherColor(mutedColor, surfaceColor), (entry) => entry.key),
   );
-  return assignAngles(raw);
-}
-
-export function daypartDonutGeometry({
-  periods,
-  boundaries,
-  metric,
-}: {
-  readonly periods: readonly PeriodTotals[];
-  readonly boundaries: DaypartBoundaries;
-  readonly metric: UsageMetric;
-}): DonutGeometry {
-  const raw: RawSlice[] = aggregateDayparts(periods, boundaries, metric)
-    .filter((entry) => entry.value > 0)
-    .map((entry) => ({
-      kind: "group",
-      id: entry.id,
-      itemKey: null,
-      memberKeys: entry.periodKeys,
-      label: entry.label,
-      sublabel: entry.shortRange,
-      count: entry.periodKeys.length,
-      value: entry.value,
-      costUsd: entry.costUsd,
-      totalTokens: entry.totalTokens,
-      color: entry.color,
-    }));
   return assignAngles(raw);
 }
 

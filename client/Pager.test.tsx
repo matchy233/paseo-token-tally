@@ -3,7 +3,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Pager } from "./Pager.js";
-import { paginate } from "./pagination.js";
+import { paginate, PERIOD_30D_PAGE_SIZES } from "./pagination.js";
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: () => null,
@@ -89,5 +89,25 @@ describe("Pager", () => {
       />,
     );
     expect(onPageChange).toHaveBeenCalledWith(2);
+  });
+
+  it("restricts page-size tabs when options are passed and highlights All for unsupported sizes", () => {
+    const slice = paginate(Array.from({ length: 12 }, (_, i) => i), 1, "all");
+    render(
+      <Pager
+        theme={theme}
+        page={1}
+        slice={slice}
+        pageSize={20}
+        options={PERIOD_30D_PAGE_SIZES}
+        onPageChange={vi.fn()}
+        onPageSizeChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: "5" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "10" })).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "20" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "50" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "All" }).getAttribute("aria-selected")).toBe("true");
   });
 });

@@ -20,10 +20,14 @@ import type { ProjectRow } from "./breakdown.js";
 import { BreakdownDonut, type DonutNoun } from "./BreakdownDonut.js";
 import { ModelBreakdownTable, ProjectTable } from "./BreakdownTables.js";
 import { DaypartEditor } from "./DaypartEditor.js";
-import { type DaypartBoundaries, DEFAULT_DAYPARTS } from "./dayparts.js";
+import {
+  type DaypartBoundaries,
+  type DaypartSummary,
+  DEFAULT_DAYPARTS,
+  summarizeDayparts,
+} from "./dayparts.js";
 import {
   activeItemKeys,
-  daypartDonutGeometry,
   type DonutGeometry,
   modelDonutGeometry,
   projectDonutGeometry,
@@ -40,7 +44,13 @@ import {
 } from "./format.js";
 import { ModelDialog } from "./ModelDialog.js";
 import { Pager } from "./Pager.js";
-import { type BreakdownPaging, type PageSize, paginate } from "./pagination.js";
+import {
+  type BreakdownPaging,
+  type PageSize,
+  paginate,
+  periodPageSizes,
+  resolvePageSize,
+} from "./pagination.js";
 import { ProjectDialog } from "./ProjectDialog.js";
 import { type Comparison, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
@@ -53,13 +63,9 @@ import { drawsSvgImages } from "./platform.js";
 import { ShareBar } from "./ShareBar.js";
 import { ChangeNote, HoverRow, Section, Segmented, textStyles } from "./ui.js";
 import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
-import {
-  aggregateWeekdays,
-  weekdayIdForKey,
-  weekdayItemKeys,
-  type WeekdaySummary,
-} from "./weekday.js";
-import { WeekdayChart } from "./WeekdayChart.js";
+import { aggregateWeekdays, type WeekdaySummary } from "./weekday.js";
+import { bucketIdForKey, bucketItemKeys } from "./timeBuckets.js";
+import { TimeBarChart, type TimeBarRow, weekdayBarColor } from "./TimeBarChart.js";
 import type { UsageRange } from "./window.js";
 
 interface OverviewProps {
@@ -344,10 +350,11 @@ function PeriodTable({
   theme,
   overview,
   resolution,
+  range,
   paging,
   highlightedKeys,
   onHoverKeyChange,
-}: Pick<OverviewProps, "theme" | "overview" | "resolution"> & {
+}: Pick<OverviewProps, "theme" | "overview" | "resolution" | "range"> & {
   readonly paging: BreakdownPaging;
   readonly highlightedKeys: ReadonlySet<string>;
   readonly onHoverKeyChange: (key: string, hovered: boolean) => void;
@@ -359,7 +366,9 @@ function PeriodTable({
       : PERIOD_COLUMNS_WIDE;
   const text = textStyles(theme);
   const rows = breakdownPeriods(overview.periods);
-  const slice = paginate(rows, paging.page, paging.pageSize);
+  const pageOptions = periodPageSizes(range);
+  const effectivePageSize = resolvePageSize(paging.pageSize, pageOptions);
+  const slice = paginate(rows, paging.page, effectivePageSize);
   const windowPeriods = overview.periods.map((entry) => entry.period);
   const providers = overview.providers.map((entry) => entry.provider);
   const cell = (width: number, color = theme.colors.foregroundMuted): TextStyle => ({
@@ -433,14 +442,17 @@ function PeriodTable({
           )}
         </View>
       </ScrollView>
-      <Pager
-        theme={theme}
-        page={paging.page}
-        slice={slice}
-        pageSize={paging.pageSize}
-        onPageChange={paging.onPageChange}
-        onPageSizeChange={paging.onPageSizeChange}
-      />
+      {pageOptions !== null ? (
+        <Pager
+          theme={theme}
+          page={paging.page}
+          slice={slice}
+          pageSize={effectivePageSize}
+          options={pageOptions}
+          onPageChange={paging.onPageChange}
+          onPageSizeChange={paging.onPageSizeChange}
+        />
+      ) : null}
     </View>
   );
 }
@@ -497,6 +509,7 @@ function BreakdownTableView({ view, ...props }: ContentProps) {
 
 type BreakdownVisual =
   | { readonly kind: "donut"; readonly noun: DonutNoun; readonly geometry: DonutGeometry }
+  | { readonly kind: "daypart"; readonly summary: DaypartSummary }
   | { readonly kind: "weekday"; readonly summary: WeekdaySummary };
 
 function breakdownVisual(view: BreakdownView, props: OverviewProps): BreakdownVisual {
@@ -508,13 +521,12 @@ function breakdownVisual(view: BreakdownView, props: OverviewProps): BreakdownVi
       };
     }
     return {
-      kind: "donut",
-      noun: "time",
-      geometry: daypartDonutGeometry({
-        periods: props.overview.periods,
-        boundaries: props.dayparts ?? DEFAULT_DAYPARTS,
-        metric: props.metric,
-      }),
+      kind: "daypart",
+      summary: summarizeDayparts(
+        props.overview.periods,
+        props.dayparts ?? DEFAULT_DAYPARTS,
+        props.metric,
+      ),
     };
   }
   const { surface0: surfaceColor, foregroundMuted: mutedColor, accent: accentColor } =
@@ -546,18 +558,16 @@ function breakdownVisual(view: BreakdownView, props: OverviewProps): BreakdownVi
 }
 
 function visualHasData(visual: BreakdownVisual): boolean {
-  return visual.kind === "weekday"
-    ? visual.summary.rows.length > 0
-    : visual.geometry.slices.length > 0;
+  if (visual.kind === "donut") return visual.geometry.slices.length > 0;
+  return visual.summary.rows.length > 0;
 }
 
 function visualHighlightedKeys(
   visual: BreakdownVisual,
   activeId: string | null,
 ): ReadonlySet<string> {
-  return visual.kind === "weekday"
-    ? weekdayItemKeys(visual.summary, activeId)
-    : activeItemKeys(visual.geometry, activeId);
+  if (visual.kind !== "donut") return bucketItemKeys(visual.summary.rows, activeId);
+  return activeItemKeys(visual.geometry, activeId);
 }
 
 function renderBreakdownChart({
@@ -579,32 +589,69 @@ function renderBreakdownChart({
 }): ReactNode {
   if (!visualHasData(visual)) return null;
   if (visual.kind === "weekday") {
+    const rows: readonly TimeBarRow[] = visual.summary.rows.map((row) => ({
+      id: row.id,
+      label: row.label,
+      fullLabel: row.fullLabel,
+      value: row.value,
+      share: row.share,
+      ratio: row.ratio,
+      barColor: weekdayBarColor(props.theme, row.extremum),
+      extremum: row.extremum,
+    }));
     return (
-      <WeekdayChart
+      <TimeBarChart
         theme={props.theme}
         metric={props.metric}
-        summary={visual.summary}
+        title="By day of week"
+        listLabel="Day of week share breakdown"
+        total={visual.summary.total}
+        rows={rows}
+        layout="inline"
         compact={props.compact}
-        activeId={weekdayIdForKey(visual.summary, activeId)}
+        activeId={bucketIdForKey(visual.summary.rows, activeId)}
         onActiveChange={onActiveChange}
         onClearActive={onClearActive}
       />
     );
   }
-  const onSelectItem =
-    visual.noun === "model"
-      ? onSelectModel
-      : visual.noun === "project"
-        ? onSelectProject
-        : undefined;
-  const footer =
-    visual.noun === "time" && props.onDaypartsChange ? (
+  if (visual.kind === "daypart") {
+    const rows: readonly TimeBarRow[] = visual.summary.rows.map((row) => ({
+      id: row.id,
+      label: row.label,
+      sublabel: row.shortRange,
+      fullLabel: `${row.label} ${row.shortRange}`,
+      value: row.value,
+      share: row.share,
+      ratio: row.ratio,
+      barColor: row.color,
+      extremum: row.extremum,
+    }));
+    const footer = props.onDaypartsChange ? (
       <DaypartEditor
         theme={props.theme}
         boundaries={props.dayparts ?? DEFAULT_DAYPARTS}
         onChange={props.onDaypartsChange}
       />
     ) : null;
+    return (
+      <TimeBarChart
+        theme={props.theme}
+        metric={props.metric}
+        title="By time of day"
+        listLabel="Time of day share breakdown"
+        total={visual.summary.total}
+        rows={rows}
+        layout="stacked"
+        compact={props.compact}
+        activeId={bucketIdForKey(visual.summary.rows, activeId)}
+        onActiveChange={onActiveChange}
+        onClearActive={onClearActive}
+        footer={footer}
+      />
+    );
+  }
+  const onSelectItem = visual.noun === "model" ? onSelectModel : onSelectProject;
   return (
     <BreakdownDonut
       theme={props.theme}
@@ -616,7 +663,6 @@ function renderBreakdownChart({
       onActiveChange={onActiveChange}
       onClearActive={onClearActive}
       onSelectItem={onSelectItem}
-      footer={footer}
     />
   );
 }

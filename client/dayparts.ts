@@ -1,4 +1,5 @@
 import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js";
+import { positiveBounds, rowExtremum, type RowExtremum } from "./timeBuckets.js";
 
 export const DAYPART_ORDER = ["morning", "afternoon", "evening", "night"] as const;
 export type DaypartId = (typeof DAYPART_ORDER)[number];
@@ -25,10 +26,10 @@ export const DAYPART_LABELS: Readonly<Record<DaypartId, string>> = {
 };
 
 export const DAYPART_COLORS: Readonly<Record<DaypartId, string>> = {
-  morning: "#d49b35",
-  afternoon: "#2a9d8f",
-  evening: "#d97757",
-  night: "#8c7bd1",
+  morning: "#e8b22e",
+  afternoon: "#3b9ae1",
+  evening: "#e06c4d",
+  night: "#534fb5",
 };
 
 export interface DaypartRange {
@@ -51,6 +52,19 @@ export interface DaypartTotals {
   readonly costUsd: number;
   readonly totalTokens: number;
   readonly periodKeys: readonly string[];
+}
+
+export interface DaypartRow extends DaypartTotals {
+  readonly share: number;
+  readonly ratio: number;
+  readonly extremum: RowExtremum;
+}
+
+export interface DaypartSummary {
+  readonly total: number;
+  readonly peak: number;
+  readonly lowest: number;
+  readonly rows: readonly DaypartRow[];
 }
 
 function mod24(hour: number): number {
@@ -208,4 +222,23 @@ export function aggregateDayparts(
       periodKeys: bucket.periodKeys,
     };
   });
+}
+
+export function summarizeDayparts(
+  periods: readonly PeriodTotals[],
+  boundaries: DaypartBoundaries,
+  metric: UsageMetric,
+): DaypartSummary {
+  const entries = aggregateDayparts(periods, boundaries, metric);
+  const values = entries.map((entry) => entry.value);
+  const total = values.reduce((sum, value) => sum + value, 0);
+  const bounds = positiveBounds(values);
+  if (total <= 0) return { total: 0, peak: 0, lowest: 0, rows: [] };
+  const rows = entries.map((entry): DaypartRow => ({
+    ...entry,
+    share: entry.value / total,
+    ratio: entry.value / bounds.peak,
+    extremum: rowExtremum(entry.value, bounds),
+  }));
+  return { total, peak: bounds.peak, lowest: bounds.lowest, rows };
 }
