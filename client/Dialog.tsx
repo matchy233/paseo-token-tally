@@ -9,6 +9,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -186,7 +187,9 @@ function DialogLayer({
  */
 function useWebFocus(close: { readonly current: () => void }) {
   const card = useRef<View>(null);
-  useEffect(() => {
+  // Layout effect: a key pressed right after the dialog appears must already find it focused and
+  // listening, or Esc goes to the element that opened it and the dialog stays open.
+  useLayoutEffect(() => {
     const page = webDocument();
     if (!page) return;
     const node = webElement(card.current);

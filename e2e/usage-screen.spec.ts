@@ -313,6 +313,32 @@ test("renders Breakdown charts side-by-side on wide screens, supports Line/Bar t
   expect(pageErrors).toEqual([]);
 });
 
+test("closes a dialog on Escape pressed the moment it opens", async ({ page }) => {
+  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  await page.getByRole("tab", { name: "Model", exact: true }).click();
+  // Escape lands as soon as the dialog is in the page, before the browser paints it.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('[role="dialog"]')) return;
+      observer.disconnect();
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    observer.observe(document, { subtree: true, childList: true });
+  });
+  await page
+    .getByRole("list", { name: "Model share breakdown" })
+    .getByRole("listitem")
+    .first()
+    .focus();
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  expect(pageErrors).toEqual([]);
+});
+
 test("toggles Table and Chart on compact mobile viewports and opens details on two-tap touch", async ({
   browser,
 }) => {
