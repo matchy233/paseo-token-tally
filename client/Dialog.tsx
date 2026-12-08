@@ -14,6 +14,7 @@ import {
 } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { glassStyle, withAlpha } from "./glass.js";
+import { webDocument, webElement } from "./dom.js";
 import { ICON, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
 
 interface Layer {
@@ -186,14 +187,15 @@ function DialogLayer({
 function useWebFocus(close: { readonly current: () => void }) {
   const card = useRef<View>(null);
   useEffect(() => {
-    if (!web || typeof document === "undefined") return;
-    const node = card.current as unknown as HTMLElement | null;
-    const previous = document.activeElement as HTMLElement | null;
-    if (node && !node.contains(document.activeElement)) node.focus();
+    const page = webDocument();
+    if (!page) return;
+    const node = webElement(card.current);
+    const previous = webElement(page.activeElement);
+    if (node && !node.contains(page.activeElement)) node.focus();
     const onKey = (event: KeyboardEvent) => handleDialogKey(node, event, close);
-    document.addEventListener("keydown", onKey);
+    page.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("keydown", onKey);
+      page.removeEventListener("keydown", onKey);
       if (previous?.isConnected) previous.focus();
     };
   }, [close]);
@@ -221,7 +223,7 @@ function trapTab(card: HTMLElement, event: KeyboardEvent) {
   const first = stops[0];
   if (!first) return;
   const last = stops[stops.length - 1] ?? first;
-  const active = document.activeElement;
+  const active = card.ownerDocument.activeElement;
   const inside = active !== card && card.contains(active);
   const edge = event.shiftKey ? first : last;
   if (inside && active !== edge) return;

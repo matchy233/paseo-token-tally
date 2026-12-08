@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useRef } from "react";
-import { Platform } from "react-native";
+import { webDocument, webElement } from "./dom.js";
 import { type KeyFocus, usageShortcut, type UsageShortcut } from "./shortcuts.js";
 
 function typingIn(target: Element): boolean {
@@ -31,10 +31,11 @@ export function useUsageShortcuts(
   const latest = useRef({ onLimits, apply });
   latest.current = { onLimits, apply };
   useEffect(() => {
-    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const page = webDocument()?.defaultView;
+    if (!page) return;
     const mac = isMac();
     const onKeyDown = (event: KeyboardEvent) => {
-      const node = root.current instanceof Element ? root.current : null;
+      const node = webElement(root.current);
       const shortcut = usageShortcut(event, {
         mac,
         focus: keyFocus(event.target, node),
@@ -45,7 +46,7 @@ export function useUsageShortcuts(
       event.stopPropagation();
       latest.current.apply(shortcut);
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    page.addEventListener("keydown", onKeyDown, true);
+    return () => page.removeEventListener("keydown", onKeyDown, true);
   }, [root]);
 }

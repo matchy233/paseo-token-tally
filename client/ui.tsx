@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
+import { webDocument, webElement } from "./dom.js";
 import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
 import {
@@ -274,18 +275,6 @@ function popupSurfaceStyle(role: ReturnType<typeof roles>): ViewStyle {
   };
 }
 
-function isDomContainer(value: unknown): value is { contains: (node: Node | null) => boolean } {
-  return typeof value === "object" && value !== null && "contains" in value && typeof value.contains === "function";
-}
-
-function isDomFocusable(value: unknown): value is { focus: () => void } {
-  return typeof value === "object" && value !== null && "focus" in value && typeof value.focus === "function";
-}
-
-function isDomElement(value: unknown): value is HTMLElement {
-  return typeof HTMLElement !== "undefined" && value instanceof HTMLElement;
-}
-
 const openMenuClosers = new Set<() => void>();
 
 function registerOpenMenu(close: () => void): () => void {
@@ -305,9 +294,14 @@ function useExclusiveMenu(open: boolean, close: () => void) {
   }, [open, close]);
 }
 
+function menuItems(menu: HTMLElement): HTMLElement[] {
+  return Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+}
+
 function focusMenuItem(menu: unknown, index: number | "first" | "last") {
-  if (!isDomElement(menu)) return;
-  const items = Array.from(menu.querySelectorAll('[role="menuitem"]')).filter(isDomElement);
+  const element = webElement(menu);
+  if (!element) return;
+  const items = menuItems(element);
   if (items.length === 0) return;
   const target =
     index === "first"
@@ -320,16 +314,15 @@ function focusMenuItem(menu: unknown, index: number | "first" | "last") {
 
 function useOutsidePress(open: boolean, containerRef: RefObject<View | null>, close: () => void) {
   useEffect(() => {
-    if (!open || typeof document === "undefined" || typeof Node === "undefined") return;
+    const page = webDocument();
+    if (!open || !page) return;
     const onPointerDown = (event: PointerEvent) => {
-      const container = containerRef.current;
-      if (isDomContainer(container) && event.target instanceof Node && container.contains(event.target)) {
-        return;
-      }
+      const container = webElement(containerRef.current);
+      if (container && event.target instanceof Node && container.contains(event.target)) return;
       close();
     };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+    page.addEventListener("pointerdown", onPointerDown, true);
+    return () => page.removeEventListener("pointerdown", onPointerDown, true);
   }, [open, containerRef, close]);
 }
 
@@ -405,15 +398,15 @@ export function SelectMenu<Value extends string>({
   const close = useCallback(() => setOpen(false), []);
   const closeAndRestoreFocus = useCallback(() => {
     setOpen(false);
-    if (isDomFocusable(triggerRef.current)) triggerRef.current.focus();
+    webElement(triggerRef.current)?.focus();
   }, []);
   useExclusiveMenu(open, close);
   useEscape(open, closeAndRestoreFocus);
   useOutsidePress(open, containerRef, close);
 
   useEffect(() => {
-    const trigger = triggerRef.current;
-    if (!isDomElement(trigger)) return;
+    const trigger = webElement(triggerRef.current);
+    if (!trigger) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       event.preventDefault();
@@ -431,16 +424,16 @@ export function SelectMenu<Value extends string>({
 
   useEffect(() => {
     if (!open) return;
-    const menu = menuRef.current;
+    const menu = webElement(menuRef.current);
     const pending = pendingFocusRef.current;
     if (pending) {
       pendingFocusRef.current = null;
       focusMenuItem(menu, pending);
     }
-    if (!isDomElement(menu)) return;
+    if (!menu) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      const items = Array.from(menu.querySelectorAll('[role="menuitem"]')).filter(isDomElement);
-      const current = items.findIndex((item) => item === document.activeElement);
+      const items = menuItems(menu);
+      const current = items.findIndex((item) => item === menu.ownerDocument.activeElement);
       if (event.key === "ArrowDown") {
         event.preventDefault();
         focusMenuItem(menu, current < 0 ? 0 : current + 1);
@@ -515,7 +508,7 @@ export function SelectMenu<Value extends string>({
               onSelect={() => {
                 setOpen(false);
                 onChange(option.value);
-                if (isDomFocusable(triggerRef.current)) triggerRef.current.focus();
+                webElement(triggerRef.current)?.focus();
               }}
             />
           ))}
@@ -561,7 +554,7 @@ export function FilterMenu({
   const close = useCallback(() => setOpen(false), []);
   const closeAndRestoreFocus = useCallback(() => {
     setOpen(false);
-    if (isDomFocusable(triggerRef.current)) triggerRef.current.focus();
+    webElement(triggerRef.current)?.focus();
   }, []);
   useExclusiveMenu(open, close);
   useEscape(open, closeAndRestoreFocus);
@@ -686,14 +679,15 @@ function MenuActionItem({
  */
 function useEscape(open: boolean, close: () => void) {
   useEffect(() => {
-    if (!open || typeof document === "undefined") return;
+    const page = webDocument();
+    if (!open || !page) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
       close();
     };
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
+    page.addEventListener("keydown", onKey, true);
+    return () => page.removeEventListener("keydown", onKey, true);
   });
 }
 

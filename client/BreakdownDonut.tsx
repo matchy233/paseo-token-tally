@@ -19,6 +19,7 @@ import {
   type DonutSlice,
 } from "./donut.js";
 import { formatMetric, formatPercent } from "./format.js";
+import { webElement } from "./dom.js";
 import { drawsSvgImages } from "./platform.js";
 import { pressOffset } from "./pointer.js";
 import { donutLegendBeside } from "./responsive.js";
@@ -290,22 +291,6 @@ function legendRowStyle(
   };
 }
 
-function isKeyTarget(
-  value: unknown,
-): value is {
-  addEventListener: (type: "keydown", listener: (event: KeyboardEvent) => void) => void;
-  removeEventListener: (type: "keydown", listener: (event: KeyboardEvent) => void) => void;
-} {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "addEventListener" in value &&
-    typeof value.addEventListener === "function" &&
-    "removeEventListener" in value &&
-    typeof value.removeEventListener === "function"
-  );
-}
-
 function LegendRow({
   theme,
   metric,
@@ -341,8 +326,8 @@ function LegendRow({
   const highlightedRef = useRef(highlighted);
   highlightedRef.current = highlighted;
   useEffect(() => {
-    const node = rowRef.current;
-    if (!isKeyTarget(node)) return;
+    const node = webElement(rowRef.current);
+    if (!node) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== " ") return;
       event.preventDefault();
