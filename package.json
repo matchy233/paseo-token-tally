@@ -1,6 +1,6 @@
 {
   "name": "paseo-token-tally",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Token usage, cost, and plan limits across 8 coding agents (Claude, Codex, Grok, Cursor, OpenCode, Antigravity, Pi, Muse) from local transcripts.",
   "license": "MIT",
   "repository": {
