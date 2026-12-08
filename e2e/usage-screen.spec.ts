@@ -319,20 +319,25 @@ test("closes a dialog on Escape pressed the moment it opens", async ({ page }) =
   // Escape lands as soon as the dialog is in the page, before the browser paints it.
   await page.evaluate(() => {
     const observer = new MutationObserver(() => {
-      if (!document.querySelector('[role="dialog"]')) return;
+      const dialog = document.querySelector('[role="dialog"]');
+      if (!dialog) return;
       observer.disconnect();
+      document.body.dataset["escapedDialog"] = dialog.getAttribute("aria-label") ?? "";
       (document.activeElement ?? document.body).dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
     });
     observer.observe(document, { subtree: true, childList: true });
   });
-  await page
+  const firstLegend = page
     .getByRole("list", { name: "Model share breakdown" })
     .getByRole("listitem")
-    .first()
-    .focus();
+    .first();
+  const model = (await firstLegend.getAttribute("aria-label"))?.split(",")[0];
+  expect(model).toBeTruthy();
+  await firstLegend.focus();
   await page.keyboard.press("Space");
+  await expect(page.locator("body")).toHaveAttribute("data-escaped-dialog", model!);
   await page.waitForTimeout(500);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
