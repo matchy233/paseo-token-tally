@@ -197,9 +197,9 @@ async function oauthLogin(deps: ClaudeDeps, login: ClaudeLogin) {
     await readJson(deps, Credentials, NodePath.join(login.configDir, ".credentials.json"))
   )?.claudeAiOauth;
   const token = oauth?.accessToken?.trim();
-  if (!token) return undefined;
-  const expired = oauth?.expiresAt !== undefined && oauth.expiresAt <= deps.now();
-  const subscription = { type: oauth?.subscriptionType, tier: oauth?.rateLimitTier };
+  if (!oauth || !token) return undefined;
+  const expired = oauth.expiresAt !== undefined && oauth.expiresAt <= deps.now();
+  const subscription = { type: oauth.subscriptionType, tier: oauth.rateLimitTier };
   return { token, expired, subscription };
 }
 
@@ -247,25 +247,26 @@ async function accountEmail(deps: ClaudeDeps, login: ClaudeLogin): Promise<strin
   return account?.emailAddress?.trim() || null;
 }
 
+async function requestKeepingLast(
+  deps: ClaudeDeps,
+  token: string,
+  account: Pick<ClaudeUsage, "email" | "subscription">,
+  last: Promise<ClaudeUsage> | undefined,
+): Promise<ClaudeUsage> {
+  try {
+    return { ...account, failure: null, answer: await requestUsage(deps, token) };
+  } catch (error) {
+    const failure = error instanceof Error ? error : new Error(String(error));
+    return { ...account, failure, answer: (await last)?.answer ?? null };
+  }
+}
+
 /** Asks Claude once per login per freshness window, however many readers want the answer. */
 export function claudeUsageReader(deps: ClaudeDeps) {
   const requests = new Map<
     string,
     { at: number; readonly email: string | null; readonly usage: Promise<ClaudeUsage> }
   >();
-
-  async function ask(
-    token: string,
-    account: Pick<ClaudeUsage, "email" | "subscription">,
-    last: Promise<ClaudeUsage> | undefined,
-  ): Promise<ClaudeUsage> {
-    try {
-      return { ...account, failure: null, answer: await requestUsage(deps, token) };
-    } catch (error) {
-      const failure = error instanceof Error ? error : new Error(String(error));
-      return { ...account, failure, answer: (await last)?.answer ?? null };
-    }
-  }
 
   /** Undefined when this daemon has no readable login in that home. */
   async function read(login: ClaudeLogin): Promise<ClaudeUsage | undefined> {
@@ -280,7 +281,7 @@ export function claudeUsageReader(deps: ClaudeDeps) {
       return { ...account, failure: "expired", answer: (await last?.usage)?.answer ?? null };
     }
     if (last && deps.now() - last.at < FRESH_MS) return last.usage;
-    const usage = ask(signedIn.token, account, last?.usage);
+    const usage = requestKeepingLast(deps, signedIn.token, account, last?.usage);
     requests.set(login.configDir, { at: deps.now(), email, usage });
     return usage;
   }

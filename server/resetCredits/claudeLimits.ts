@@ -57,18 +57,21 @@ function legacyScoped(body: Body): ScopedLimit[] {
   });
 }
 
+/** The model or surface a limit applies to; a model wins when both are named. */
+function scopeOf(scope: z.infer<typeof ScopedEntry>["scope"]) {
+  for (const dimension of ["model", "surface"] as const) {
+    const id = scope[dimension]?.id?.trim() || null;
+    const name = scope[dimension]?.display_name?.trim() || id;
+    if (name) return { dimension, id, name };
+  }
+  return undefined;
+}
+
 function scopedLimit(entry: unknown): ScopedLimit[] {
   const read = ScopedEntry.safeParse(entry).data;
-  if (!read) return [];
-  for (const dimension of ["model", "surface"] as const) {
-    const id = read.scope[dimension]?.id?.trim() || null;
-    const name = read.scope[dimension]?.display_name?.trim() || id;
-    if (name) {
-      const usedPct = read.percent ?? null;
-      return [{ dimension, id, name, usedPct, resetsAt: read.resets_at ?? null }];
-    }
-  }
-  return [];
+  const scope = read && scopeOf(read.scope);
+  if (!scope) return [];
+  return [{ ...scope, usedPct: read.percent ?? null, resetsAt: read.resets_at ?? null }];
 }
 
 const slug = (name: string) =>
