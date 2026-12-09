@@ -5,7 +5,7 @@ import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { listResetCredits } from "../shared/resetCredits.js";
 import type { UsageProvider } from "../shared/usage.js";
 import { knownProvider } from "./aggregate.js";
-import { claudeLoginCards } from "./claudeLogins.js";
+import { withClaudeLogins } from "./claudeLogins.js";
 import { limitAccounts, type ProviderUsage } from "./limitAccounts.js";
 import {
   collectLimitPools,
@@ -89,7 +89,8 @@ function staleNotice({ status, displayName, error, fetchedAt }: ProviderUsage, n
 /**
  * Pools and read problems of the providers the filter shows; providers it cannot name always show.
  * `credits` are the banked resets of this daemon's logins, placed on the accounts they belong to.
- * `logins` are the Claude limits this daemon read itself, for accounts `providers` does not report.
+ * `logins` are the Claude limits this daemon read itself, for accounts `providers` does not report
+ * or reports without limits.
  */
 export function limitsModel(
   providers: readonly ProviderUsage[],
@@ -98,8 +99,7 @@ export function limitsModel(
   credits: ResetCreditList = { accounts: [], errors: [] },
   logins: readonly ClaudeLoginLimits[] = [],
 ) {
-  const added = claudeLoginCards(providers, logins);
-  const shown = [...providers, ...added].filter((usage) => {
+  const shown = withClaudeLogins(providers, logins).filter((usage) => {
     const provider = knownProvider(usage.providerId);
     return provider === null || visible.has(provider);
   });

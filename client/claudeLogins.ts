@@ -3,26 +3,36 @@ import { knownProvider } from "./aggregate.js";
 import { accountEmail } from "./resetCredits.js";
 import type { ProviderUsage } from "./usageReports.js";
 
-/** Cards for the logins this plugin read itself; Paseo's report of an account always wins. */
-export function claudeLoginCards(
+function loginCard({ email, planLabel, fetchedAt, windows, error }: ClaudeLoginLimits) {
+  return {
+    providerId: "claude",
+    displayName: `Claude (${email})`,
+    sourceLabel: "Claude",
+    status: windows.length === 0 && error ? "error" : "available",
+    planLabel,
+    fetchedAt,
+    windows,
+    error,
+  } satisfies ProviderUsage;
+}
+
+/**
+ * Paseo's reports plus the Claude logins this plugin read itself. Paseo's report of an account
+ * wins, unless it has no limits and this plugin's read does.
+ */
+export function withClaudeLogins(
   providers: readonly ProviderUsage[],
   logins: readonly ClaudeLoginLimits[],
 ): ProviderUsage[] {
-  const reported = new Set(
-    providers
-      .filter((usage) => knownProvider(usage.providerId) === "claude")
-      .map((usage) => accountEmail(usage.displayName)),
-  );
-  return logins
-    .filter((login) => !reported.has(login.email.toLowerCase()))
-    .map(({ email, planLabel, fetchedAt, windows, error }) => ({
-      providerId: "claude",
-      displayName: `Claude (${email})`,
-      sourceLabel: "Claude",
-      status: windows.length === 0 && error ? "error" : "available",
-      planLabel,
-      fetchedAt,
-      windows,
-      error,
-    }));
+  const own = new Map(logins.map((login) => [login.email.toLowerCase(), loginCard(login)]));
+  const merged = providers.map((usage) => {
+    const email =
+      knownProvider(usage.providerId) === "claude" ? accountEmail(usage.displayName) : undefined;
+    const mine = email && own.get(email);
+    if (!email || !mine) return usage;
+    own.delete(email);
+    if (usage.windows.length > 0 || mine.windows.length === 0) return usage;
+    return { ...mine, providerId: usage.providerId, displayName: usage.displayName };
+  });
+  return [...merged, ...own.values()];
 }

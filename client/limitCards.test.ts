@@ -246,6 +246,40 @@ describe("limitsModel with the Claude logins this plugin reads", () => {
     expect(model.notices).toEqual([]);
   });
 
+  it("shows its own read of an account Paseo failed to read, in Paseo's place", () => {
+    const failed = { ...paseo("claude", "Claude (me@x.com)"), status: "error" as const };
+    const rateLimited = { ...failed, windows: [], error: "Rate limited by Claude." };
+    const model = limitsModel(
+      [rateLimited, paseo("claude", "Claude (b@x.com)")],
+      claude,
+      now,
+      none,
+      [login("me@x.com", "Claude usage API returned 429")],
+    );
+    expect(emails(model).sort()).toEqual(["b@x.com", "me@x.com"]);
+    const mine = model.pools[0]!.accounts.find((account) => account.email === "me@x.com");
+    expect(mine!.windows[0]!.usedPercent).toBe(70);
+    expect(model.problems).toEqual([]);
+    expect(model.notices).toEqual([
+      "Claude (me@x.com): Claude usage API returned 429 — showing limits read 1h ago",
+    ]);
+  });
+
+  it("keeps Paseo's failure when its own read has no limits either", () => {
+    const failed = { ...paseo("claude", "Claude (me@x.com)"), status: "error" as const };
+    const rateLimited = { ...failed, windows: [], error: "Rate limited by Claude." };
+    const model = limitsModel([rateLimited], claude, now, none, [
+      login("me@x.com", "Claude usage API returned 429", null),
+    ]);
+    expect(model.pools).toEqual([]);
+    expect(model.problems).toEqual([
+      expect.objectContaining({
+        displayName: "Claude (me@x.com)",
+        message: "Rate limited by Claude.",
+      }),
+    ]);
+  });
+
   it("still adds an account another provider uses the same email for", () => {
     const model = limitsModel([paseo("codex", "Codex (me@x.com)")], claude, now, none, [
       login("me@x.com"),
