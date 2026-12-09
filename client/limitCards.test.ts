@@ -178,3 +178,82 @@ describe("limitsModel", () => {
     ).toMatchObject({ empty: false });
   });
 });
+
+describe("limitsModel with the Claude logins this plugin reads", () => {
+  const paseo = (providerId: string, displayName: string) => ({
+    providerId,
+    displayName,
+    status: "available" as const,
+    planLabel: null,
+    sourceLabel: "Claude",
+    fetchedAt: null,
+    error: null,
+    windows: [{ id: "weekly", label: "Weekly", usedPct: 10, durationSeconds: 604800 }],
+  });
+  const login = (email: string, error: string | null = null, usedPct: number | null = 70) => ({
+    email,
+    planLabel: "Max 20x",
+    fetchedAt: usedPct === null ? null : "2026-09-03T11:00:00.000Z",
+    error,
+    windows:
+      usedPct === null
+        ? []
+        : [{ id: "weekly", label: "Weekly", usedPct, resetsAt: null, durationSeconds: 604800 }],
+  });
+  const none = { accounts: [], errors: [] };
+  const claude = new Set(["claude"] as const);
+  const emails = (model: ReturnType<typeof limitsModel>) =>
+    model.pools.flatMap((pool) => pool.accounts.map((entry) => entry.email));
+
+  it("adds only the accounts Paseo does not report, and Paseo's own entry wins", () => {
+    const model = limitsModel(
+      [paseo("claude", "Claude (Me@x.com)")],
+      claude,
+      now,
+      {
+        accounts: [{ provider: "claude", email: "work@x.com", availableCount: 2, options: [] }],
+        errors: [],
+      },
+      [login("me@x.com"), login("work@x.com")],
+    );
+    expect(emails(model)).toEqual(["me@x.com", "work@x.com"]);
+    const [mine, work] = model.pools[0]!.accounts;
+    expect(mine!.windows[0]!.usedPercent).toBe(10);
+    expect(work).toMatchObject({
+      displayName: "Claude (work@x.com)",
+      planLabel: "Max 20x",
+      resetCredits: { availableCount: 2 },
+    });
+    expect(work!.windows[0]!.usedPercent).toBe(70);
+    expect(model.notices).toEqual([]);
+  });
+
+  it("still adds an account another provider uses the same email for", () => {
+    const model = limitsModel([paseo("codex", "Codex (me@x.com)")], claude, now, none, [
+      login("me@x.com"),
+    ]);
+    expect(model.pools.map((pool) => pool.driver)).toEqual(["claude"]);
+  });
+
+  it("keeps stale windows with a notice, and shows a login never read as a problem", () => {
+    const model = limitsModel([], claude, now, none, [
+      login("stale@x.com", "Claude usage API returned 429"),
+      login("new@x.com", "Login expired. Run claude to refresh it.", null),
+    ]);
+    expect(emails(model)).toEqual(["stale@x.com"]);
+    expect(model.notices).toEqual(["Claude (stale@x.com): Claude usage API returned 429"]);
+    expect(model.problems).toEqual([
+      expect.objectContaining({
+        displayName: "Claude (new@x.com)",
+        message: "Login expired. Run claude to refresh it.",
+      }),
+    ]);
+  });
+
+  it("hides them with their notices when the filter hides Claude", () => {
+    const model = limitsModel([], new Set(), now, none, [
+      login("stale@x.com", "Claude usage API returned 429"),
+    ]);
+    expect(model).toMatchObject({ empty: true, notices: [] });
+  });
+});

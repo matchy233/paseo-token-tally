@@ -4,14 +4,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, UsageSummary } from "../shared/usage.js";
 import type { UsageReportsApi } from "./forkSdk.js";
 import { UsageScreen } from "./UsageScreen.js";
 
-const { summarizeHere, listCredits, usePaseo } = vi.hoisted(() => ({
+const { summarizeHere, listCredits, listLogins, usePaseo } = vi.hoisted(() => ({
   summarizeHere: vi.fn(),
   listCredits: vi.fn(),
+  listLogins: vi.fn(),
   usePaseo: vi.fn<() => Partial<PluginPaseoApi> & { usage?: UsageReportsApi }>(),
 }));
 
@@ -31,6 +33,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
   useRpc: ({ name }: { name: string }) => {
     if (name === getUsageSummary.name) return summarizeHere;
     if (name === listResetCredits.name) return listCredits;
+    if (name === listClaudeLoginLimits.name) return listLogins;
     if (name.startsWith("settings.history."))
       return async () => ({ status: "ready", revision: "missing", values: { retentionDays: 90 } });
     if (name === redeemResetCredit.name)
@@ -82,6 +85,7 @@ function renderUsage(
   };
   usePaseo.mockReturnValue(paseo);
   listCredits.mockResolvedValue({ accounts: [], errors: [] });
+  listLogins.mockResolvedValue({ accounts: [] });
   summarizeHere.mockResolvedValue(
     UsageSummary.parse({
       readAt: "2026-11-28T12:00:00Z",
@@ -180,6 +184,42 @@ it("reads Limits through the providers usage list when the app has no usage repo
     expect(listUsage).toHaveBeenCalledTimes(2);
     expect(listCredits).toHaveBeenCalledTimes(2);
   });
+});
+
+function showLimitsWithoutReports() {
+  const listReports = vi.fn<UsageReportsApi["listReports"]>();
+  listReports.mockResolvedValue({ requestId: "limits", reports: [] });
+  renderUsage({ usage: { listReports } });
+  chooseHeaderOption("Usage metric", "Limits");
+}
+
+it("shows and refreshes the Claude logins only this plugin reads", async () => {
+  listLogins.mockResolvedValueOnce({
+    accounts: [
+      {
+        email: "work@example.com",
+        planLabel: null,
+        windows: [],
+        fetchedAt: null,
+        error: "Login expired. Run claude to refresh it.",
+      },
+    ],
+  });
+  showLimitsWithoutReports();
+
+  await screen.findByText("Login expired. Run claude to refresh it.");
+  fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+
+  await waitFor(() => expect(listLogins).toHaveBeenCalledTimes(2));
+});
+
+it("shows Limits as usual on a host whose plugin cannot list Claude logins", async () => {
+  listLogins.mockRejectedValueOnce(new Error("Unknown RPC: limits.claude-logins"));
+  showLimitsWithoutReports();
+
+  await screen.findByText("No provider reports subscription limits.");
+  expect(screen.queryByText(/limits\.claude-logins/)).toBeNull();
+  expect(listLogins).toHaveBeenCalledOnce();
 });
 
 it("keeps the chosen Breakdown tab when the period or the metric changes", async () => {

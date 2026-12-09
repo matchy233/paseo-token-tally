@@ -6,6 +6,7 @@ import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import { listResetCredits } from "../shared/resetCredits.js";
 import type { UsageProvider } from "../shared/usage.js";
 import {
@@ -194,16 +195,29 @@ function useLimitsData(onLimits: boolean) {
     gcTime: KEEP_MS,
     enabled: onLimits && Boolean(readLimits),
   });
+  // Accounts Paseo does not read. A host on an older plugin has no such RPC and shows none.
+  const listLogins = useRpc(listClaudeLoginLimits);
+  const logins = useQuery({
+    queryKey: ["claude-logins"],
+    queryFn: () => listLogins({}),
+    staleTime: 60_000,
+    gcTime: KEEP_MS,
+    enabled: onLimits && Boolean(readLimits),
+    retry: false,
+  });
   return {
     unavailable: !readLimits,
     limits: limits.data,
     credits: credits.data,
-    refreshing: limits.isFetching || refreshLimits.isPending || credits.isFetching,
+    logins: logins.data?.accounts,
+    refreshing:
+      limits.isFetching || refreshLimits.isPending || credits.isFetching || logins.isFetching,
     error: limits.error ?? refreshLimits.error,
     refresh: () => {
       if (!readLimits) return;
       refreshLimits.mutate(readLimits);
       void credits.refetch();
+      void logins.refetch();
     },
   };
 }
@@ -224,6 +238,7 @@ function useUsageData(
     limitsUnavailable: onLimits && limits.unavailable,
     limits: limits.limits,
     credits: limits.credits,
+    logins: limits.logins,
     stale: usage.stale,
     refreshing: onLimits ? limits.refreshing : usage.refreshing,
     error: onLimits ? limits.error : usage.error,
@@ -381,6 +396,7 @@ function ScreenContent(props: ContentProps) {
         compact={props.compactPage}
         providers={data.limits.providers}
         credits={data.credits}
+        logins={data.logins}
         visible={visible}
         now={data.limits.now}
         onRedeemed={data.refresh}

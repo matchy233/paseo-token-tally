@@ -16,7 +16,7 @@ Project attribution inspects each session's working directory and its Git remote
 The **Usage** screen has three views:
 
 - **Cost** and **Tokens**: Headline totals, cache hit rate and estimated cache savings, a switchable **Line / Bar** multi-provider trend chart, cost/token split by type (input, cache read, cache write, output), provider/project/model filters, and container-responsive **Breakdown** views: interactive **Model** and **Project** donut charts beside paginated tables, a dawn-to-midnight **Hour** daypart bar chart with editable time ranges, and a **Day** weekday bar chart highlighting highest and lowest days. Clicking a model or project row or slice opens a detail dialog with its own trend chart, type breakdown, and (for projects) per-model table.
-- **Limits**: Displays plan quota windows reported by connected Paseo usage sources, and shows available reset credits for Claude and Codex with an explicit **Redeem** action when eligible.
+- **Limits**: Displays plan quota windows reported by connected Paseo usage sources, adds a card for each Claude account signed in on the host that Paseo does not report, and shows available reset credits for Claude and Codex with an explicit **Redeem** action when eligible.
 
 ## Setup and requirements
 
@@ -37,10 +37,10 @@ The **Usage** screen has three views:
 - **Network requests**:
   - **Pricing table**: Fetches `model_prices_and_context_window.json` from `raw.githubusercontent.com/BerriAI/litellm` (falling back to the GitHub Contents API) with no credentials or user data sent, and caches it locally.
   - **Cursor usage** (optional, only if Cursor is signed in locally): Reads Cursor's local access token from `state.vscdb` or `~/.config/cursor/auth.json` and requests billed events only from `https://api2.cursor.sh/aiserver.v1.DashboardService` with HTTP redirects disabled.
-  - **Claude reset credits** (optional, only on the **Limits** tab when one of those Claude homes has a `.credentials.json`): Calls `https://api.anthropic.com` to list available reset credits and redeems a credit only when you explicitly trigger it. macOS Keychain is not accessed, so on macOS `~/.claude` itself is skipped.
+  - **Claude limits and reset credits** (optional, only on the **Limits** tab when one of those Claude homes has a `.credentials.json`): Calls `https://api.anthropic.com` to read limit windows and available reset credits, and redeems a credit only when you explicitly trigger it. macOS Keychain is not accessed, so on macOS `~/.claude` itself is skipped.
   - **Codex reset credits** (optional, only on the **Limits** tab when the `codex` CLI is installed): Runs `codex app-server` over stdio to read and (when triggered) redeem Codex reset credits; the plugin does not read Codex tokens directly.
 - **No telemetry**: Prompt text, tool outputs, and session contents are never uploaded to any third party.
 - **Limitations**:
   - Cost figures are API-equivalent estimates derived from logged token counts and pricing tables, not invoice totals from provider billing portals.
-  - Plan quota windows on the **Limits** tab depend on Paseo usage sources installed and configured on the host.
+  - Plan quota windows on the **Limits** tab depend on Paseo usage sources installed and configured on the host, except for the Claude accounts the plugin reads itself.
   - On macOS, Claude reset-credit lookup works only for homes with a `.credentials.json` file; the default `~/.claude` keeps its login in the Keychain, which the daemon does not read.

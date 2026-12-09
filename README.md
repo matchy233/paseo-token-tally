@@ -43,7 +43,7 @@
 
 | Provider | Source | Notes |
 | --- | --- | --- |
-| **Claude Code** | Local JSONL transcripts (`$CLAUDE_CONFIG_DIR` or `~/.claude`, `extends: claude` provider homes, zerosub homes) | Includes reset-credit lookup & redemption on the **Limits** tab |
+| **Claude Code** | Local JSONL transcripts (`$CLAUDE_CONFIG_DIR` or `~/.claude`, `extends: claude` provider homes, zerosub homes) | Includes limits for accounts Paseo does not report, and reset-credit lookup & redemption, on the **Limits** tab |
 | **Codex** | Local rollouts (`~/.codex/sessions`, `archived_sessions`, `$CODEX_HOME`) | Includes reset-credit lookup & redemption via local `codex app-server` |
 | **Antigravity** | Local SQLite conversations (`~/.gemini/*/conversations`, `~/.config/antigravity`) | Also reads T3 Code Antigravity profiles when present |
 | **OpenCode** | Local SQLite DB & legacy JSON storage (`~/.local/share/opencode`) | Deduplicates across 1.x / 2.x schemas |
@@ -117,7 +117,7 @@ Open **Usage** from the sidebar footer, or press `Cmd/Ctrl+K` and run **Open usa
 ## Data access & limits
 
 - **Local only by default**: Reads local transcript directories and Git remote configs (read-only), and writes incremental scan & rate caches under `$PASEO_HOME/plugin-data/token-tally`. Prompt text and session contents are never uploaded.
-- **Optional network requests**: Fetches the public LiteLLM pricing table (`raw.githubusercontent.com/BerriAI/litellm`, no credentials); queries `api2.cursor.sh` only when Cursor is signed in locally (redirects disabled); queries `api.anthropic.com` / local `codex app-server` on the **Limits** tab for reset credits.
+- **Optional network requests**: Fetches the public LiteLLM pricing table (`raw.githubusercontent.com/BerriAI/litellm`, no credentials); queries `api2.cursor.sh` only when Cursor is signed in locally (redirects disabled); queries `api.anthropic.com` / local `codex app-server` on the **Limits** tab for reset credits and Claude limit windows.
 - **Estimates, not invoices**: Dollar amounts are API-equivalent estimates computed from logged tokens and pricing tables.
 
 See [OVERVIEW.md](OVERVIEW.md) ([中文说明](OVERVIEW.zh-CN.md)) for the full data-access and capability disclosure.

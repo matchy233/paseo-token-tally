@@ -4,6 +4,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Text, View, type LayoutChangeEvent } from "react-native";
+import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { UsageProvider } from "../shared/usage.js";
 import { ArrangedCards } from "./ArrangedCards.js";
 import type { LimitBalance, LimitProblem, ProviderUsage } from "./limitAccounts.js";
@@ -893,6 +894,7 @@ export function LimitsView({
   compact,
   providers,
   credits,
+  logins,
   visible,
   now,
   onRedeemed,
@@ -901,13 +903,14 @@ export function LimitsView({
   readonly compact: boolean;
   readonly providers: readonly ProviderUsage[];
   readonly credits: ResetCreditList | undefined;
+  readonly logins: readonly ClaudeLoginLimits[] | undefined;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly now: number;
   readonly onRedeemed: () => void;
 }) {
   const { pools, balances, problems, notices, empty } = useMemo(
-    () => limitsModel(providers, visible, now, credits),
-    [providers, visible, now, credits],
+    () => limitsModel(providers, visible, now, credits, logins),
+    [providers, visible, now, credits, logins],
   );
   const cards = useMemo(() => limitCards(pools, balances, problems), [pools, balances, problems]);
   const renderCard = useCallback(

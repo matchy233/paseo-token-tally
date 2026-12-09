@@ -1,9 +1,11 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): layout decisions of
 // apps/web/src/components/usage/UsageLimitsPooled.tsx (PoolWindowCard, PoolBar, SegmentTriggers).
 import type { RpcOutput } from "@getpaseo/plugin";
+import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { listResetCredits } from "../shared/resetCredits.js";
 import type { UsageProvider } from "../shared/usage.js";
 import { knownProvider } from "./aggregate.js";
+import { claudeLoginCards } from "./claudeLogins.js";
 import { limitAccounts, type ProviderUsage } from "./limitAccounts.js";
 import {
   collectLimitPools,
@@ -79,21 +81,29 @@ export type ResetCreditList = RpcOutput<typeof listResetCredits>;
 /**
  * Pools and read problems of the providers the filter shows; providers it cannot name always show.
  * `credits` are the banked resets of this daemon's logins, placed on the accounts they belong to.
+ * `logins` are the Claude limits this daemon read itself, for accounts `providers` does not report.
  */
 export function limitsModel(
   providers: readonly ProviderUsage[],
   visible: ReadonlySet<UsageProvider>,
   now: number,
   credits: ResetCreditList = { accounts: [], errors: [] },
+  logins: readonly ClaudeLoginLimits[] = [],
 ) {
-  const shown = providers.filter((usage) => {
+  const added = claudeLoginCards(providers, logins);
+  const shown = [...providers, ...added].filter((usage) => {
     const provider = knownProvider(usage.providerId);
     return provider === null || visible.has(provider);
   });
   const read = limitAccounts(shown);
   const pools = collectLimitPools(withResetCredits(read.accounts, credits.accounts), now);
   const { balances, problems } = read;
-  const notices = credits.errors;
+  // Windows kept from an earlier read hide the failure unless it is said here.
+  const stale = shown.filter((usage) => added.includes(usage) && usage.status === "available");
+  const notices = [
+    ...credits.errors,
+    ...stale.flatMap(({ displayName, error }) => (error ? [`${displayName}: ${error}`] : [])),
+  ];
   return {
     pools,
     balances,
