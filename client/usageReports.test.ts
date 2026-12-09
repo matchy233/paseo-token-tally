@@ -69,7 +69,12 @@ describe("reportToProviderUsage", () => {
         report: { status: "error", error: "Rate limited by Claude." },
         lastSuccessful: {
           fetchedAt: "2026-11-27T11:40:00Z",
-          report: { status: "available", windows: [WINDOW], planLabel: "Max 5x" },
+          report: {
+            status: "available",
+            windows: [WINDOW],
+            planLabel: "Max 5x",
+            details: [{ id: "extra_usage", label: "Extra usage", value: "Disabled" }],
+          },
         },
       }),
       NOW,
@@ -78,6 +83,7 @@ describe("reportToProviderUsage", () => {
       status: "available",
       planLabel: "Max 5x",
       fetchedAt: "2026-11-27T11:40:00Z",
+      details: [{ id: "extra_usage", label: "Extra usage", value: "Disabled" }],
       error: "Rate limited by Claude.",
     });
     expect(usage.windows).toEqual([WINDOW]);
