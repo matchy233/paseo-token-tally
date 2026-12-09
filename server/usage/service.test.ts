@@ -129,8 +129,12 @@ describe("usage service", () => {
       // Before the window.
       claudeTurn("m0", "2026-11-19T15:59:59Z", "s0"),
     ]);
-    // A second Claude profile holding a copy of m2 and a new session.
-    await write(NodePath.join(home, ".claude.work", "projects", "p", "b.jsonl"), [
+    // A second, zerosub-managed Claude home holding a copy of m2 and a new session.
+    const work = NodePath.join(home, "work");
+    await write(NodePath.join(home, ".paseo", "zerosub", "state.json"), [
+      { version: 1, accounts: [{ family: "claude", home: work }] },
+    ]);
+    await write(NodePath.join(work, "projects", "p", "b.jsonl"), [
       claudeTurn("m2", "2026-11-21T01:00:00Z", "s2"),
       claudeTurn("m3", "2026-11-21T02:00:00Z", "s3"),
     ]);

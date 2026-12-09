@@ -15,7 +15,7 @@ export default function contribute(server: PluginServerContext) {
   );
   const resetCredits = createDaemonResetCreditService();
   server.handle(getUsageSummary, (input, ctx) => usage.readSummary(input, ctx.paseo));
-  server.handle(listResetCredits, () => resetCredits.list());
-  server.handle(redeemResetCredit, (input) => resetCredits.use(input));
+  server.handle(listResetCredits, (_input, ctx) => resetCredits.list(ctx.paseo));
+  server.handle(redeemResetCredit, (input, ctx) => resetCredits.use(input, ctx.paseo));
   return () => {};
 }

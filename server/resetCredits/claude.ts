@@ -151,24 +151,12 @@ export interface ClaudeLogin {
 }
 
 /**
- * Every Claude login on this machine: `$CLAUDE_CONFIG_DIR`, `~/.claude` and each `~/.claude.<name>`
- * profile (the same homes the usage scan reads). The default home keeps its account file beside it,
- * as the CLI does; every other directory keeps it inside.
+ * The login kept in each Claude home. The default home keeps its account file beside it, as the
+ * CLI does; every other directory keeps it inside.
  */
-export function claudeLogins(
-  environment: NodeJS.ProcessEnv,
-  home: string,
-  homeDirectoryNames: readonly string[],
-): ClaudeLogin[] {
+export function claudeLogins(home: string, claudeHomes: readonly string[]): ClaudeLogin[] {
   const defaultDir = NodePath.join(home, ".claude");
-  const configured = environment["CLAUDE_CONFIG_DIR"]?.trim();
-  const profiles = homeDirectoryNames
-    .filter((name) => name.startsWith(".claude.") && name.length > ".claude.".length)
-    .map((name) => NodePath.join(home, name));
-  const dirs = [
-    ...new Set([...(configured ? [NodePath.normalize(configured)] : []), defaultDir, ...profiles]),
-  ];
-  return dirs.map((configDir) => ({
+  return claudeHomes.map((configDir) => ({
     configDir,
     accountConfigPath:
       configDir === defaultDir

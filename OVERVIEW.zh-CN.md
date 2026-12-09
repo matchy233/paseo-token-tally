@@ -29,7 +29,7 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 ## 数据访问、网络请求与限制
 
 - **本机只读访问**：
-  - 用户目录下的各 provider 会话与日志目录（`~/.claude`、`~/.claude.*`、`$CLAUDE_CONFIG_DIR`、`~/.codex`、`$CODEX_HOME`、`~/.pi/agent/sessions`、`$PI_CODING_AGENT_DIR`、`$PI_CODING_AGENT_SESSION_DIR`、`~/.grok/sessions`、`$GROK_HOME`、`~/.local/share/muse/sessions`、`~/.local/share/opencode`、`$XDG_DATA_HOME`、`~/.gemini/*/conversations`、`~/.config/antigravity`，以及存在时的 T3 Code Antigravity 配置目录）。
+  - 用户目录下的各 provider 会话与日志目录（`$CLAUDE_CONFIG_DIR` 或 `~/.claude`、继承 Claude 的 Paseo provider 所设的 `CLAUDE_CONFIG_DIR`、`$PASEO_HOME/zerosub/state.json` 列出的 Claude 账号目录、`~/.codex`、`$CODEX_HOME`、`~/.pi/agent/sessions`、`$PI_CODING_AGENT_DIR`、`$PI_CODING_AGENT_SESSION_DIR`、`~/.grok/sessions`、`$GROK_HOME`、`~/.local/share/muse/sessions`、`~/.local/share/opencode`、`$XDG_DATA_HOME`、`~/.gemini/*/conversations`、`~/.config/antigravity`，以及存在时的 T3 Code Antigravity 配置目录）。
   - 工作区 `.git/config` 与 `~/.ssh/config`（仅用于归一化仓库名做项目聚合）。
 - **本机写入位置**：
   - `$PASEO_HOME/plugin-data/token-tally`（默认 `~/.paseo/plugin-data/token-tally`）：存放增量扫描缓存与本地缓存的 LiteLLM 价格表。
@@ -37,7 +37,7 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 - **外部网络请求**：
   - **模型价格表**：从 `raw.githubusercontent.com/BerriAI/litellm`（备用为 GitHub Contents API）拉取 `model_prices_and_context_window.json` 并缓存到本地，不附带任何凭据或用户数据。
   - **Cursor 用量**（可选，仅在本地已登录 Cursor 时触发）：读取本机 `state.vscdb` 或 `~/.config/cursor/auth.json` 中的访问令牌，并仅向 `https://api2.cursor.sh/aiserver.v1.DashboardService` 请求计费事件（禁用 HTTP 重定向）。
-  - **Claude reset credits**（可选，仅在打开 **Limits** 页且本机存在 `~/.claude/.credentials.json` 或 `~/.claude.<profile>/.credentials.json` 时触发）：请求 `https://api.anthropic.com` 查询可用重置次数，仅在用户主动点击兑换时发起兑换；不读取 macOS Keychain。
+  - **Claude reset credits**（可选，仅在打开 **Limits** 页且上述某个 Claude 目录内有 `.credentials.json` 时触发）：请求 `https://api.anthropic.com` 查询可用重置次数，仅在用户主动点击兑换时发起兑换；不读取 macOS Keychain。
   - **Codex reset credits**（可选，仅在打开 **Limits** 页且本机安装了 `codex` CLI 时触发）：通过 stdio 调用本机 `codex app-server` 查询并在用户点击时兑换，插件不直接读取 Codex 凭据。
 - **无遥测上报**：不会向任何第三方发送 prompt 文本、工具输出或会话内容。
 - **已知限制**：

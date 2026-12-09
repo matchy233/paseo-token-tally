@@ -1,7 +1,5 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/server/src/provider/Drivers/claudeUsage.ts
-import * as NodePath from "node:path";
-
 import {
   asObject,
   nonEmptyString,
@@ -115,24 +113,3 @@ export const claudeUsageFormat: TranscriptFormat<void> = {
   usageMarkers: ['"usage"'],
   parseLine: (line) => parseClaudeLine(line),
 };
-
-/**
- * T3 reads each configured Claude home plus the default one. Paseo has no such setting, so read
- * `$CLAUDE_CONFIG_DIR`, `~/.claude` and every `~/.claude.<name>` profile directory.
- * `homeDirectoryNames` are the names of directories directly inside `home`.
- */
-export function claudeDirectories(
-  environment: NodeJS.ProcessEnv,
-  home: string,
-  homeDirectoryNames: readonly string[],
-): string[] {
-  const configured = environment["CLAUDE_CONFIG_DIR"]?.trim();
-  const homes = [
-    ...(configured ? [NodePath.normalize(configured)] : []),
-    NodePath.join(home, ".claude"),
-    ...homeDirectoryNames
-      .filter((name) => name.startsWith(".claude.") && name.length > ".claude.".length)
-      .map((name) => NodePath.join(home, name)),
-  ];
-  return [...new Set(homes)].map((dir) => NodePath.join(dir, "projects"));
-}

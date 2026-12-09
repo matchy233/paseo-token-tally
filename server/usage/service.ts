@@ -49,6 +49,7 @@ import {
   scanOpenCode,
   transcriptSources,
 } from "./sources.js";
+import type { ProviderConfigClient } from "../claudeHomes.js";
 import { countUsage, providerSource, windowDirs } from "./tally.js";
 import { scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
 import { windowsPathOfWsl } from "./wslPath.js";
@@ -106,8 +107,10 @@ export type PriceSettingsRead =
   | { readonly status: "ready"; readonly values: PriceSettings }
   | { readonly status: "invalid"; readonly error: string };
 
+type PaseoClient = AgentDirectoryClient & ProviderConfigClient;
+
 export interface UsageService {
-  readSummary(input: UsageSummaryInput, paseo?: AgentDirectoryClient): Promise<UsageSummary>;
+  readSummary(input: UsageSummaryInput, paseo?: PaseoClient): Promise<UsageSummary>;
   /** Resolves once the scan cache writes started by earlier summaries have finished. */
   flush(): Promise<void>;
 }
@@ -269,10 +272,12 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     cache: ScanCache,
     windowStartMs: number,
     refresh: boolean,
+    paseo: ProviderConfigClient | undefined,
   ): Promise<ScannedDir[]> {
     // Directories scan in order: the first copy of a duplicate decides its bucket.
     const scanned: ScannedDir[] = [];
-    for (const { format, dir } of await transcriptSources(options.environment, options.home)) {
+    const sources = await transcriptSources(options.environment, options.home, paseo);
+    for (const { format, dir } of sources) {
       scanned.push(await scanTranscriptDir(cache, format, dir, windowStartMs, refresh));
     }
     scanned.push(...(await scanOpenCode(options.environment, options.home, windowStartMs)));
@@ -282,7 +287,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
 
   async function scan(
     input: UsageSummaryInput,
-    paseo: AgentDirectoryClient | undefined,
+    paseo: PaseoClient | undefined,
   ): Promise<UsageSummary> {
     const startedAt = performance.now();
     const { sinceMs, untilMs } = parseWindow(input);
@@ -296,7 +301,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const { files: cache, projects: projectMemory } = state;
     // Antigravity has its own cache. Wait for both scans to settle before releasing the queue.
     const [transcripts, antigravity] = await Promise.allSettled([
-      scanTranscripts(cache, windowStartMs, refresh),
+      scanTranscripts(cache, windowStartMs, refresh, paseo),
       scanAntigravity(read, options.environment, options.home, windowStartMs),
     ]);
     if (transcripts.status === "rejected") throw transcripts.reason;
@@ -375,7 +380,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
   // One scan at a time: scans share the file cache.
   let queue: Promise<unknown> = Promise.resolve();
   // A request identical to one still waiting or running shares its scan.
-  const inflight = new Map<AgentDirectoryClient | undefined, Map<string, Promise<UsageSummary>>>();
+  const inflight = new Map<PaseoClient | undefined, Map<string, Promise<UsageSummary>>>();
   return {
     readSummary(input, paseo) {
       const pending = inflight.get(paseo) ?? new Map<string, Promise<UsageSummary>>();

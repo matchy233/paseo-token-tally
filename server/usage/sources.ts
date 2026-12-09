@@ -7,7 +7,8 @@ import {
   antigravityRoots,
   type createAntigravityReader,
 } from "./antigravity.js";
-import { claudeDirectories, claudeUsageFormat } from "./claude.js";
+import { claudeHomes, type ProviderConfigClient } from "../claudeHomes.js";
+import { claudeUsageFormat } from "./claude.js";
 import { codexDirectories, codexUsageFormat } from "./codex.js";
 import { readCursorToken, readCursorUsage, type CursorRead, type FetchApi } from "./cursor.js";
 import { opencodeRoots, readOpenCodeUsage } from "./opencode.js";
@@ -22,13 +23,6 @@ async function realDirectories(dirs: readonly string[]): Promise<string[]> {
   return [...new Set(resolved)];
 }
 
-export async function homeDirectoryNames(home: string): Promise<string[]> {
-  const entries = await NodeFS.readdir(home, { withFileTypes: true }).catch(() => []);
-  return entries
-    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
-    .map((entry) => entry.name);
-}
-
 export interface TranscriptSource {
   readonly format: TranscriptFormat<unknown>;
   readonly dir: string;
@@ -38,9 +32,12 @@ export interface TranscriptSource {
 export async function transcriptSources(
   environment: NodeJS.ProcessEnv,
   home: string,
+  paseo?: ProviderConfigClient,
 ): Promise<TranscriptSource[]> {
-  const names = await homeDirectoryNames(home);
-  const claude = await realDirectories(claudeDirectories(environment, home, names));
+  const claudeProjects = (await claudeHomes({ environment, home, paseo })).map((dir) =>
+    NodePath.join(dir, "projects"),
+  );
+  const claude = await realDirectories(claudeProjects);
   const codex = await realDirectories(codexDirectories(environment, home));
   const pi = await realDirectories(piDirectories(environment, home));
   const grok = await realDirectories(grokDirectories(environment, home));

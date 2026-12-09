@@ -1,6 +1,7 @@
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { paseoHome } from "./paseoHome.js";
 import { fetchJson } from "./usage/rates.js";
 import type { HistorySettingsRead } from "./usage/retention.js";
 import {
@@ -11,8 +12,7 @@ import {
 
 /** Paseo gives plugins no data directory, so use `$PASEO_HOME/plugin-data/token-tally`. */
 export function pluginDataDir(environment: NodeJS.ProcessEnv, home: string): string {
-  const paseoHome = environment["PASEO_HOME"]?.trim() || NodePath.join(home, ".paseo");
-  return NodePath.join(paseoHome, "plugin-data", "token-tally");
+  return NodePath.join(paseoHome(environment, home), "plugin-data", "token-tally");
 }
 
 export function createDaemonUsageService(

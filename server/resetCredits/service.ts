@@ -6,6 +6,7 @@ import type {
   redeemResetCredit,
 } from "../../shared/resetCredits.js";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
+import type { ProviderConfigClient } from "../claudeHomes.js";
 
 /** Paseo's own Claude usage source polls the same endpoint, and a 429 there lasts tens of minutes. */
 const FRESH_MS = 5 * 60_000;
@@ -13,12 +14,13 @@ const PROVIDER_NAMES: Record<ResetCreditProvider, string> = { claude: "Claude", 
 
 export interface ResetCreditReader {
   /** The banked resets of every login this daemon can read; empty when there is none. */
-  read(): Promise<AccountResetCredits[]>;
+  read(paseo?: ProviderConfigClient): Promise<AccountResetCredits[]>;
   /** `email` names which login to spend from; null when the account has no email. */
   use(
     email: string | null,
     creditId: string | null,
     requestId: string,
+    paseo?: ProviderConfigClient,
   ): Promise<ResetCreditOutcome>;
 }
 
@@ -39,11 +41,15 @@ export function createResetCreditService(deps: {
   // One redemption per provider at a time: two clicks must not race to spend two credits.
   const redemptions = new Map<ResetCreditProvider, Promise<unknown>>();
 
-  async function readProvider(provider: ResetCreditProvider): Promise<string | null> {
+  async function readProvider(
+    provider: ResetCreditProvider,
+    paseo: ProviderConfigClient | undefined,
+  ): Promise<string | null> {
     const last = readings.get(provider);
     if (last && deps.now() - last.at < FRESH_MS) return null;
     try {
-      readings.set(provider, { at: deps.now(), accounts: await deps.readers[provider].read() });
+      const accounts = await deps.readers[provider].read(paseo);
+      readings.set(provider, { at: deps.now(), accounts });
       return null;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -54,8 +60,8 @@ export function createResetCreditService(deps: {
     }
   }
 
-  async function list(): Promise<RpcOutput<typeof listResetCredits>> {
-    const errors = await Promise.all(providers.map(readProvider));
+  async function list(paseo?: ProviderConfigClient): Promise<RpcOutput<typeof listResetCredits>> {
+    const errors = await Promise.all(providers.map((provider) => readProvider(provider, paseo)));
     return {
       accounts: providers.flatMap((provider) => readings.get(provider)?.accounts ?? []),
       errors: errors.filter((error): error is string => error !== null),
@@ -64,6 +70,7 @@ export function createResetCreditService(deps: {
 
   function use(
     input: RpcInput<typeof redeemResetCredit>,
+    paseo?: ProviderConfigClient,
   ): Promise<RpcOutput<typeof redeemResetCredit>> {
     const previous = redemptions.get(input.provider) ?? Promise.resolve();
     const run = previous
@@ -75,6 +82,7 @@ export function createResetCreditService(deps: {
               input.email,
               input.creditId,
               input.requestId,
+              paseo,
             ),
           };
         } finally {

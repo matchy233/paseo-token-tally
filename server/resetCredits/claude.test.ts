@@ -276,39 +276,13 @@ describe("redeemClaudeResetCredit", () => {
 });
 
 describe("claudeLogins", () => {
-  it("lists the CLI's home login and every ~/.claude.<name> profile", () => {
-    expect(
-      claudeLogins({}, "/home/me", [".claude", ".claude.work", ".config", ".claude.", ".claudex"]),
-    ).toEqual([
-      {
-        configDir: NodePath.join("/home/me", ".claude"),
-        accountConfigPath: NodePath.join("/home/me", ".claude.json"),
-      },
-      {
-        configDir: NodePath.join("/home/me", ".claude.work"),
-        accountConfigPath: NodePath.join("/home/me", ".claude.work", ".claude.json"),
-      },
+  it("keeps the default home's account file beside it and every other one inside", () => {
+    const defaultDir = NodePath.join("/home/me", ".claude");
+    const work = NodePath.join("/home/me", "work");
+    expect(claudeLogins("/home/me", [work, defaultDir])).toEqual([
+      { configDir: work, accountConfigPath: NodePath.join(work, ".claude.json") },
+      { configDir: defaultDir, accountConfigPath: NodePath.join("/home/me", ".claude.json") },
     ]);
-  });
-
-  it("puts CLAUDE_CONFIG_DIR first and lists a directory only once", () => {
-    const logins = claudeLogins({ CLAUDE_CONFIG_DIR: " /work " }, "/home/me", []);
-    expect(logins.map((login) => login.configDir)).toEqual([
-      NodePath.normalize("/work"),
-      NodePath.join("/home/me", ".claude"),
-    ]);
-    expect(logins[0]!.accountConfigPath).toBe(
-      NodePath.join(NodePath.normalize("/work"), ".claude.json"),
-    );
-    const work = NodePath.join("/home/me", ".claude.work");
-    expect(
-      claudeLogins({ CLAUDE_CONFIG_DIR: work }, "/home/me", [".claude.work"]).map(
-        (login) => login.configDir,
-      ),
-    ).toEqual([work, NodePath.join("/home/me", ".claude")]);
-    expect(claudeLogins({ CLAUDE_CONFIG_DIR: " " }, "/home/me", [])[0]!.configDir).toBe(
-      NodePath.join("/home/me", ".claude"),
-    );
   });
 });
 

@@ -29,7 +29,7 @@ The **Usage** screen has three views:
 ## Data access, network requests, and limitations
 
 - **Local files read (read-only)**:
-  - Provider transcript and session folders under your home directory (`~/.claude`, `~/.claude.*`, `$CLAUDE_CONFIG_DIR`, `~/.codex`, `$CODEX_HOME`, `~/.pi/agent/sessions`, `$PI_CODING_AGENT_DIR`, `$PI_CODING_AGENT_SESSION_DIR`, `~/.grok/sessions`, `$GROK_HOME`, `~/.local/share/muse/sessions`, `~/.local/share/opencode`, `$XDG_DATA_HOME`, `~/.gemini/*/conversations`, `~/.config/antigravity`, and T3 Code Antigravity profiles when present).
+  - Provider transcript and session folders under your home directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`, the `CLAUDE_CONFIG_DIR` of Paseo providers extending Claude, Claude account homes listed in `$PASEO_HOME/zerosub/state.json`, `~/.codex`, `$CODEX_HOME`, `~/.pi/agent/sessions`, `$PI_CODING_AGENT_DIR`, `$PI_CODING_AGENT_SESSION_DIR`, `~/.grok/sessions`, `$GROK_HOME`, `~/.local/share/muse/sessions`, `~/.local/share/opencode`, `$XDG_DATA_HOME`, `~/.gemini/*/conversations`, `~/.config/antigravity`, and T3 Code Antigravity profiles when present).
   - Workspace `.git/config` and `~/.ssh/config` (only to normalize repository names for project grouping).
 - **Local files written**:
   - Incremental scan cache and cached LiteLLM pricing JSON under `$PASEO_HOME/plugin-data/token-tally` (defaults to `~/.paseo/plugin-data/token-tally`).
@@ -37,7 +37,7 @@ The **Usage** screen has three views:
 - **Network requests**:
   - **Pricing table**: Fetches `model_prices_and_context_window.json` from `raw.githubusercontent.com/BerriAI/litellm` (falling back to the GitHub Contents API) with no credentials or user data sent, and caches it locally.
   - **Cursor usage** (optional, only if Cursor is signed in locally): Reads Cursor's local access token from `state.vscdb` or `~/.config/cursor/auth.json` and requests billed events only from `https://api2.cursor.sh/aiserver.v1.DashboardService` with HTTP redirects disabled.
-  - **Claude reset credits** (optional, only on the **Limits** tab when local `~/.claude/.credentials.json` or `~/.claude.<profile>/.credentials.json` exists): Calls `https://api.anthropic.com` to list available reset credits and redeems a credit only when you explicitly trigger it. macOS Keychain is not accessed.
+  - **Claude reset credits** (optional, only on the **Limits** tab when one of those Claude homes has a `.credentials.json`): Calls `https://api.anthropic.com` to list available reset credits and redeems a credit only when you explicitly trigger it. macOS Keychain is not accessed.
   - **Codex reset credits** (optional, only on the **Limits** tab when the `codex` CLI is installed): Runs `codex app-server` over stdio to read and (when triggered) redeem Codex reset credits; the plugin does not read Codex tokens directly.
 - **No telemetry**: Prompt text, tool outputs, and session contents are never uploaded to any third party.
 - **Limitations**:

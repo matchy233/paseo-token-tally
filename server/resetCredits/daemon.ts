@@ -15,7 +15,7 @@ import {
   redeemCodexResetCredit,
   type OpenCodexRpc,
 } from "./codex.js";
-import { homeDirectoryNames } from "../usage/sources.js";
+import { claudeHomes, type ProviderConfigClient } from "../claudeHomes.js";
 import { createResetCreditService } from "./service.js";
 
 const FALLBACK_CLAUDE_VERSION = "2.1.0";
@@ -69,10 +69,10 @@ export const openCodex: OpenCodexRpc = async () => {
   }
 };
 
-/** Looked up on every call, so a profile signed in after the daemon started is found. */
-async function currentClaudeLogins() {
+/** Looked up on every call, so a home configured after the daemon started is found. */
+async function currentClaudeLogins(paseo: ProviderConfigClient | undefined) {
   const home = NodeOS.homedir();
-  return claudeLogins(process.env, home, await homeDirectoryNames(home));
+  return claudeLogins(home, await claudeHomes({ environment: process.env, home, paseo }));
 }
 
 export function createDaemonResetCreditService() {
@@ -88,10 +88,10 @@ export function createDaemonResetCreditService() {
     log: (message) => console.warn(message),
     readers: {
       claude: {
-        read: async () => readClaudeAccounts(await currentClaudeLogins(), claude),
-        use: async (email, creditId, requestId) => {
+        read: async (paseo) => readClaudeAccounts(await currentClaudeLogins(paseo), claude),
+        use: async (email, creditId, requestId, paseo) => {
           if (!creditId) throw new Error("Claude needs a reset credit to redeem.");
-          return redeemClaudeResetCreditFor(await currentClaudeLogins(), claude, {
+          return redeemClaudeResetCreditFor(await currentClaudeLogins(paseo), claude, {
             email,
             grantId: creditId,
             requestId,

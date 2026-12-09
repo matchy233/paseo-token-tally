@@ -43,7 +43,7 @@
 
 | Provider | Source | Notes |
 | --- | --- | --- |
-| **Claude Code** | Local JSONL transcripts (`~/.claude`, `~/.claude.*`, `$CLAUDE_CONFIG_DIR`) | Includes reset-credit lookup & redemption on the **Limits** tab |
+| **Claude Code** | Local JSONL transcripts (`$CLAUDE_CONFIG_DIR` or `~/.claude`, `extends: claude` provider homes, zerosub homes) | Includes reset-credit lookup & redemption on the **Limits** tab |
 | **Codex** | Local rollouts (`~/.codex/sessions`, `archived_sessions`, `$CODEX_HOME`) | Includes reset-credit lookup & redemption via local `codex app-server` |
 | **Antigravity** | Local SQLite conversations (`~/.gemini/*/conversations`, `~/.config/antigravity`) | Also reads T3 Code Antigravity profiles when present |
 | **OpenCode** | Local SQLite DB & legacy JSON storage (`~/.local/share/opencode`) | Deduplicates across 1.x / 2.x schemas |

@@ -1,7 +1,7 @@
 // Test shapes ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 import { describe, expect, it } from "vitest";
 
-import { claudeDirectories, parseClaudeLine } from "./claude.js";
+import { parseClaudeLine } from "./claude.js";
 
 function claudeLine(overrides: {
   messageId: string;
@@ -175,19 +175,3 @@ describe("parseClaudeLine edge cases", () => {
   });
 });
 
-describe("claudeDirectories", () => {
-  it("lists CLAUDE_CONFIG_DIR, ~/.claude and every ~/.claude.<name> home directory once", () => {
-    const dirs = claudeDirectories({ CLAUDE_CONFIG_DIR: "/h/.claude.work" }, "/h", [
-      ".claude",
-      ".claude.work",
-      ".claude.team",
-      ".claude.",
-      ".codex",
-    ]);
-    expect(dirs.map((dir) => dir.replaceAll("\\", "/"))).toEqual([
-      "/h/.claude.work/projects",
-      "/h/.claude/projects",
-      "/h/.claude.team/projects",
-    ]);
-  });
-});
