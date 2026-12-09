@@ -5,6 +5,7 @@ import { execCommand, spawnProcess, terminateProcess } from "@getpaseo/plugin/se
 
 import {
   claudeLogins,
+  claudeUsageReader,
   readClaudeAccounts,
   redeemClaudeResetCreditFor,
   type ClaudeDeps,
@@ -83,19 +84,21 @@ export function createDaemonResetCreditService() {
     readText,
     fetch: (url, init) => fetch(url, init),
   };
+  const usage = claudeUsageReader(claude);
   return createResetCreditService({
     now: Date.now,
     log: (message) => console.warn(message),
     readers: {
       claude: {
-        read: async (paseo) => readClaudeAccounts(await currentClaudeLogins(paseo), claude),
+        read: async (paseo) => readClaudeAccounts(await currentClaudeLogins(paseo), usage),
         use: async (email, creditId, requestId, paseo) => {
           if (!creditId) throw new Error("Claude needs a reset credit to redeem.");
-          return redeemClaudeResetCreditFor(await currentClaudeLogins(paseo), claude, {
+          const logins = await currentClaudeLogins(paseo);
+          return redeemClaudeResetCreditFor(logins, claude, {
             email,
             grantId: creditId,
             requestId,
-          });
+          }).finally(usage.expire);
         },
       },
       codex: {

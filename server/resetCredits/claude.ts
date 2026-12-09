@@ -8,6 +8,7 @@ import type {
   ResetCreditOption,
   ResetCreditOutcome,
 } from "../../shared/resetCredits.js";
+import { FRESH_MS } from "./service.js";
 
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
@@ -43,7 +44,7 @@ const CedarEmber = z.object({
   grants: z.array(z.unknown()).optional(),
   next_grant_id: z.string().nullable().optional(),
 });
-const UsageResponse = z.object({ cedar_ember: z.unknown().optional() });
+const UsageResponse = z.object({ cedar_ember: z.unknown().optional() }).passthrough();
 const ClaimResponse = z.object({ result: z.string() });
 
 const FAILURES = {
@@ -185,13 +186,15 @@ const isDefaultHome = (login: ClaudeLogin) =>
   NodePath.dirname(login.accountConfigPath) !== login.configDir;
 
 /** macOS keeps the default home's token in the keychain, which the daemon does not read. */
-async function accessToken(deps: ClaudeDeps, login: ClaudeLogin): Promise<string | undefined> {
+async function oauthLogin(deps: ClaudeDeps, login: ClaudeLogin) {
   if (deps.platform === "darwin" && isDefaultHome(login)) return undefined;
   const oauth = (
     await readJson(deps, Credentials, NodePath.join(login.configDir, ".credentials.json"))
   )?.claudeAiOauth;
-  if (oauth?.expiresAt !== undefined && oauth.expiresAt <= deps.now()) return undefined;
-  return oauth?.accessToken?.trim() || undefined;
+  const token = oauth?.accessToken?.trim();
+  if (!token) return undefined;
+  const expired = oauth?.expiresAt !== undefined && oauth.expiresAt <= deps.now();
+  return { token, expired };
 }
 
 /** This tsconfig's lib predates `AbortSignal.timeout`. */
@@ -209,33 +212,96 @@ async function claudeHeaders(deps: ClaudeDeps, token: string): Promise<Record<st
   };
 }
 
-/** The signed-in account's banked resets; undefined when this daemon has no readable login. */
-export async function readClaudeResetCredits(
-  login: ClaudeLogin,
-  deps: ClaudeDeps,
-): Promise<AccountResetCredits | undefined> {
-  const token = await accessToken(deps, login);
-  if (!token) return undefined;
+export interface UsageAnswer {
+  readonly body: z.infer<typeof UsageResponse>;
+  readonly fetchedAt: string;
+}
+
+/** A login's usage. A failed or skipped read keeps the account's last good answer. */
+export type ClaudeUsage = { readonly email: string | null } & (
+  | { readonly failure: null; readonly answer: UsageAnswer }
+  | { readonly failure: Error | "expired"; readonly answer: UsageAnswer | null }
+);
+
+async function requestUsage(deps: ClaudeDeps, token: string): Promise<UsageAnswer> {
   const response = await deps.fetch(`${API_BASE}/api/oauth/usage?cedar_ember=1&skip_spend=1`, {
     headers: await claudeHeaders(deps, token),
     signal: timeoutSignal(READ_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`Claude usage API returned ${response.status}`);
-  const credits = claudeResetCredits(
-    UsageResponse.parse(await response.json()).cedar_ember,
-    deps.now(),
-  );
-  if (!credits) return undefined;
+  const body = UsageResponse.parse(await response.json());
+  return { body, fetchedAt: new Date(deps.now()).toISOString() };
+}
+
+async function accountEmail(deps: ClaudeDeps, login: ClaudeLogin): Promise<string | null> {
   const account = (await readJson(deps, AccountConfig, login.accountConfigPath))?.oauthAccount;
-  return { provider: "claude", email: account?.emailAddress?.trim() || null, ...credits };
+  return account?.emailAddress?.trim() || null;
+}
+
+/** Asks Claude once per login per freshness window, however many readers want the answer. */
+export function claudeUsageReader(deps: ClaudeDeps) {
+  const requests = new Map<
+    string,
+    { at: number; readonly email: string | null; readonly usage: Promise<ClaudeUsage> }
+  >();
+
+  async function ask(
+    token: string,
+    email: string | null,
+    last: Promise<ClaudeUsage> | undefined,
+  ): Promise<ClaudeUsage> {
+    try {
+      return { email, failure: null, answer: await requestUsage(deps, token) };
+    } catch (error) {
+      const failure = error instanceof Error ? error : new Error(String(error));
+      return { email, failure, answer: (await last)?.answer ?? null };
+    }
+  }
+
+  /** Undefined when this daemon has no readable login in that home. */
+  async function read(login: ClaudeLogin): Promise<ClaudeUsage | undefined> {
+    const signedIn = await oauthLogin(deps, login);
+    if (!signedIn) return undefined;
+    const email = await accountEmail(deps, login);
+    // No await between this lookup and the `set`, so concurrent reads share one request.
+    const cached = requests.get(login.configDir);
+    const last = cached?.email === email ? cached : undefined;
+    if (signedIn.expired) {
+      return { email, failure: "expired", answer: (await last?.usage)?.answer ?? null };
+    }
+    if (last && deps.now() - last.at < FRESH_MS) return last.usage;
+    const usage = ask(signedIn.token, email, last?.usage);
+    requests.set(login.configDir, { at: deps.now(), email, usage });
+    return usage;
+  }
+
+  /** The next read asks again, e.g. after a reset refilled a limit. */
+  function expire(): void {
+    for (const request of requests.values()) request.at = -Infinity;
+  }
+
+  return { now: deps.now, read, expire };
+}
+export type ClaudeUsageReader = ReturnType<typeof claudeUsageReader>;
+
+/** The signed-in account's banked resets; undefined when this daemon has no readable login. */
+export async function readClaudeResetCredits(
+  login: ClaudeLogin,
+  usage: ClaudeUsageReader,
+): Promise<AccountResetCredits | undefined> {
+  const read = await usage.read(login);
+  if (!read || read.failure === "expired") return undefined;
+  if (read.failure) throw read.failure;
+  const credits = claudeResetCredits(read.answer.body.cedar_ember, usage.now());
+  return credits && { provider: "claude", email: read.email, ...credits };
 }
 
 /** Each login's banked resets, one entry per account: two directories signed in as one account count once. */
 export async function readClaudeAccounts(
   logins: readonly ClaudeLogin[],
-  deps: ClaudeDeps,
+  usage: ClaudeUsageReader,
 ): Promise<AccountResetCredits[]> {
-  const read = await Promise.all(logins.map((login) => readClaudeResetCredits(login, deps)));
+  const read = await Promise.all(logins.map((login) => readClaudeResetCredits(login, usage)));
   const seen = new Set<string>();
   return read.flatMap((entry) => {
     if (!entry) return [];
@@ -269,11 +335,11 @@ function claimOutcome(result: string): ResetCreditOutcome {
 }
 
 async function claimLogin(login: ClaudeLogin, deps: ClaudeDeps) {
-  const token = await accessToken(deps, login);
+  const signedIn = await oauthLogin(deps, login);
   const account = (await readJson(deps, AccountConfig, login.accountConfigPath))?.oauthAccount;
   const organization = account?.organizationUuid?.trim();
-  if (!token || !organization) throw new Error(FAILURES.signedOut);
-  return { token, organization };
+  if (!signedIn || signedIn.expired || !organization) throw new Error(FAILURES.signedOut);
+  return { token: signedIn.token, organization };
 }
 
 /** Redeems one grant. `requestId` is the claim's idempotency key. */

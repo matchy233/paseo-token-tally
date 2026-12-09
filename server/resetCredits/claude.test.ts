@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   claudeLogins,
   claudeResetCredits,
+  claudeUsageReader,
   readClaudeAccounts,
   readClaudeResetCredits,
   redeemClaudeResetCreditFor,
@@ -167,12 +168,14 @@ describe("readClaudeResetCredits", () => {
     const seen: RequestInit[] = [];
     const credits = await readClaudeResetCredits(
       LOGIN,
-      deps((_url, init) => {
-        seen.push(init);
-        return Response.json({
-          cedar_ember: { eligible: true, next_grant_id: "grant_a", grants: [grant({})] },
-        });
-      }),
+      claudeUsageReader(
+        deps((_url, init) => {
+          seen.push(init);
+          return Response.json({
+            cedar_ember: { eligible: true, next_grant_id: "grant_a", grants: [grant({})] },
+          });
+        }),
+      ),
     );
     expect(credits).toMatchObject({
       provider: "claude",
@@ -188,7 +191,7 @@ describe("readClaudeResetCredits", () => {
 
   it("asks for the reset grants and skips spend", async () => {
     const d = deps(() => Response.json({ cedar_ember: { eligible: true, grants: [] } }));
-    await readClaudeResetCredits(LOGIN, d);
+    await readClaudeResetCredits(LOGIN, claudeUsageReader(d));
     expect(d.calls).toEqual([
       "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1",
     ]);
@@ -203,21 +206,21 @@ describe("readClaudeResetCredits", () => {
       ...FILES,
       [CREDENTIALS]: `{"claudeAiOauth":{"accessToken":"t","expiresAt":${NOW}}}`,
     });
-    expect(await readClaudeResetCredits(defaultHome, keychain)).toBeUndefined();
-    expect(await readClaudeResetCredits(LOGIN, missing)).toBeUndefined();
-    expect(await readClaudeResetCredits(LOGIN, expired)).toBeUndefined();
+    expect(await readClaudeResetCredits(defaultHome, claudeUsageReader(keychain))).toBeUndefined();
+    expect(await readClaudeResetCredits(LOGIN, claudeUsageReader(missing))).toBeUndefined();
+    expect(await readClaudeResetCredits(LOGIN, claudeUsageReader(expired))).toBeUndefined();
     expect([keychain.calls, missing.calls, expired.calls]).toEqual([[], [], []]);
     await expect(
       readClaudeResetCredits(
         LOGIN,
-        deps(() => Response.json({}, { status: 429 })),
+        claudeUsageReader(deps(() => Response.json({}, { status: 429 }))),
       ),
     ).rejects.toThrow("Claude usage API returned 429");
   });
 
   it("reads the token file of a macOS home other than the default one", async () => {
     const d = deps(() => Response.json({ cedar_ember: { eligible: true, grants: [] } }));
-    await readClaudeResetCredits(LOGIN, { ...d, platform: "darwin" });
+    await readClaudeResetCredits(LOGIN, claudeUsageReader({ ...d, platform: "darwin" }));
     expect(d.calls).toHaveLength(1);
   });
 });
@@ -317,7 +320,7 @@ describe("readClaudeAccounts", () => {
       tokens.push((init.headers as Record<string, string>)["authorization"]);
       return withGrants(tokens.length)();
     }, TWO_ACCOUNTS);
-    const accounts = await readClaudeAccounts([LOGIN, WORK], d);
+    const accounts = await readClaudeAccounts([LOGIN, WORK], claudeUsageReader(d));
     expect(accounts.map((entry) => [entry.email, entry.availableCount])).toEqual([
       ["me@example.com", 1],
       ["Work@example.com", 2],
@@ -329,7 +332,8 @@ describe("readClaudeAccounts", () => {
     const missing = { configDir: "/gone", accountConfigPath: "/gone/.claude.json" };
     const same = { configDir: "/c2", accountConfigPath: "/c/.claude.json" };
     const files = { ...FILES, [NodePath.join("/c2", ".credentials.json")]: FILES[CREDENTIALS]! };
-    const accounts = await readClaudeAccounts([missing, LOGIN, same], deps(withGrants(1), files));
+    const usage = claudeUsageReader(deps(withGrants(1), files));
+    const accounts = await readClaudeAccounts([missing, LOGIN, same], usage);
     expect(accounts.map((entry) => entry.email)).toEqual(["me@example.com"]);
   });
 
@@ -341,7 +345,7 @@ describe("readClaudeAccounts", () => {
           : withGrants(1)(),
       TWO_ACCOUNTS,
     );
-    await expect(readClaudeAccounts([LOGIN, WORK], d)).rejects.toThrow(
+    await expect(readClaudeAccounts([LOGIN, WORK], claudeUsageReader(d))).rejects.toThrow(
       "Claude usage API returned 429",
     );
   });
