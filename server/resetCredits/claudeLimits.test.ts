@@ -94,6 +94,49 @@ describe("Claude login limits", () => {
     });
   });
 
+  it("names scoped limits as Paseo does while the API migrates to limits[]", async () => {
+    const scoped = (scope: object, percent: number) => ({ kind: "weekly_scoped", percent, scope });
+    const { accounts } = machine(BOTH, {
+      fetch: async () =>
+        Response.json({
+          five_hour: null,
+          seven_day: { utilization: "40" },
+          seven_day_opus: { utilization: 5, resets_at: RESET },
+          seven_day_omelette: { utilization: 9 },
+          limits: [
+            scoped({ model: { id: "claude-opus", display_name: "Opus" } }, 6),
+            scoped({ surface: { display_name: "Omelette" } }, 1),
+            scoped({ surface: { id: " claude_design " } }, 2),
+            scoped({ model: { id: "a", display_name: "Mythos 5" } }, 3),
+            scoped({ model: { id: "a", display_name: "Mythos" } }, 4),
+            scoped({ model: { id: "b", display_name: "Mythos" } }, 7),
+            scoped({ model: null, surface: null }, 8),
+          ],
+        }),
+    });
+    const [main] = (await accounts.limits()).accounts;
+    expect(main!.windows.map((entry) => [entry.id, entry.label, entry.usedPct])).toEqual([
+      ["weekly", "Weekly", 40],
+      ["weekly_model_claude-opus", "Weekly · Opus", 6],
+      ["weekly_model_omelette", "Weekly · Omelette", 9],
+      ["weekly_surface_omelette", "Weekly · Omelette", 1],
+      ["weekly_surface_claude_design", "Weekly · claude_design", 2],
+      ["weekly_model_a", "Weekly · Mythos", 4],
+      ["weekly_model_b", "Weekly · Mythos", 7],
+    ]);
+    expect(main!.windows[1]!.resetsAt).toBe(RESET);
+  });
+
+  it("labels a plan without a multiplier by its type alone", async () => {
+    const { accounts } = machine(
+      files(WORK, "work-token", "work@example.com", {
+        subscriptionType: "pro",
+        rateLimitTier: "default_claude_ai",
+      }),
+    );
+    expect((await accounts.limits()).accounts[0]!.planLabel).toBe("Pro");
+  });
+
   it("answers both limits and reset credits from one request per login", async () => {
     const { state, accounts } = machine(BOTH);
     const [limits, credits] = await Promise.all([
