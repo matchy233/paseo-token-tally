@@ -16,6 +16,13 @@ export function formatDuration(ms: number): string {
   return `${minutes}m`;
 }
 
+export function formatAgo(elapsedMs: number): string {
+  if (elapsedMs >= DAY) return `${Math.floor(elapsedMs / DAY)}d ago`;
+  if (elapsedMs >= HOUR) return `${Math.floor(elapsedMs / HOUR)}h ago`;
+  if (elapsedMs >= MINUTE) return `${Math.floor(elapsedMs / MINUTE)}m ago`;
+  return "just now";
+}
+
 /** `full` reads "resets in 2h 5m", `in` reads "in 2h 5m", `refill` reads "↻ 2h 5m". */
 export function formatResetsIn(
   window: Pick<LimitWindow, "resetsAt">,

@@ -5,6 +5,7 @@ import type {
   UsageReportEntry,
   UsageWindowReading,
 } from "./forkSdk.js";
+import { formatAgo } from "./limitsCopy.js";
 
 export type { UsageReportEntry };
 
@@ -23,17 +24,6 @@ export interface ProviderUsage {
   readonly error: string | null;
 }
 
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-
-function ago(elapsedMs: number): string {
-  if (elapsedMs >= DAY) return `${Math.floor(elapsedMs / DAY)}d ago`;
-  if (elapsedMs >= HOUR) return `${Math.floor(elapsedMs / HOUR)}h ago`;
-  if (elapsedMs >= MINUTE) return `${Math.floor(elapsedMs / MINUTE)}m ago`;
-  return "just now";
-}
-
 function problemText(
   problem: Extract<UsageReport, { status: "unavailable" }>["problem"],
   now: number,
@@ -43,7 +33,7 @@ function problemText(
     ? `Run ${problem.refreshedBy} to refresh it.`
     : "Sign in again.";
   if (problem.kind === "rejected") return `Login rejected (HTTP ${problem.status}). ${remedy}`;
-  return `Login expired ${ago(Math.max(0, now - Date.parse(problem.expiresAt)))}. ${remedy}`;
+  return `Login expired ${formatAgo(Math.max(0, now - Date.parse(problem.expiresAt)))}. ${remedy}`;
 }
 
 /** Why a report has no windows, in words; null for one that read fine. */
