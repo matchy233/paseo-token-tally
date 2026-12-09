@@ -37,10 +37,10 @@ The **Usage** screen has three views:
 - **Network requests**:
   - **Pricing table**: Fetches `model_prices_and_context_window.json` from `raw.githubusercontent.com/BerriAI/litellm` (falling back to the GitHub Contents API) with no credentials or user data sent, and caches it locally.
   - **Cursor usage** (optional, only if Cursor is signed in locally): Reads Cursor's local access token from `state.vscdb` or `~/.config/cursor/auth.json` and requests billed events only from `https://api2.cursor.sh/aiserver.v1.DashboardService` with HTTP redirects disabled.
-  - **Claude reset credits** (optional, only on the **Limits** tab when one of those Claude homes has a `.credentials.json`): Calls `https://api.anthropic.com` to list available reset credits and redeems a credit only when you explicitly trigger it. macOS Keychain is not accessed.
+  - **Claude reset credits** (optional, only on the **Limits** tab when one of those Claude homes has a `.credentials.json`): Calls `https://api.anthropic.com` to list available reset credits and redeems a credit only when you explicitly trigger it. macOS Keychain is not accessed, so on macOS `~/.claude` itself is skipped.
   - **Codex reset credits** (optional, only on the **Limits** tab when the `codex` CLI is installed): Runs `codex app-server` over stdio to read and (when triggered) redeem Codex reset credits; the plugin does not read Codex tokens directly.
 - **No telemetry**: Prompt text, tool outputs, and session contents are never uploaded to any third party.
 - **Limitations**:
   - Cost figures are API-equivalent estimates derived from logged token counts and pricing tables, not invoice totals from provider billing portals.
   - Plan quota windows on the **Limits** tab depend on Paseo usage sources installed and configured on the host.
-  - Claude reset-credit lookup on macOS requires a `.credentials.json` file because the daemon does not read the macOS Keychain.
+  - On macOS, Claude reset-credit lookup works only for homes with a `.credentials.json` file; the default `~/.claude` keeps its login in the Keychain, which the daemon does not read.

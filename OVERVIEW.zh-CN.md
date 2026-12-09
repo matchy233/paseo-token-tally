@@ -37,10 +37,10 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 - **外部网络请求**：
   - **模型价格表**：从 `raw.githubusercontent.com/BerriAI/litellm`（备用为 GitHub Contents API）拉取 `model_prices_and_context_window.json` 并缓存到本地，不附带任何凭据或用户数据。
   - **Cursor 用量**（可选，仅在本地已登录 Cursor 时触发）：读取本机 `state.vscdb` 或 `~/.config/cursor/auth.json` 中的访问令牌，并仅向 `https://api2.cursor.sh/aiserver.v1.DashboardService` 请求计费事件（禁用 HTTP 重定向）。
-  - **Claude reset credits**（可选，仅在打开 **Limits** 页且上述某个 Claude 目录内有 `.credentials.json` 时触发）：请求 `https://api.anthropic.com` 查询可用重置次数，仅在用户主动点击兑换时发起兑换；不读取 macOS Keychain。
+  - **Claude reset credits**（可选，仅在打开 **Limits** 页且上述某个 Claude 目录内有 `.credentials.json` 时触发）：请求 `https://api.anthropic.com` 查询可用重置次数，仅在用户主动点击兑换时发起兑换；不读取 macOS Keychain，因此在 macOS 上会跳过默认的 `~/.claude`。
   - **Codex reset credits**（可选，仅在打开 **Limits** 页且本机安装了 `codex` CLI 时触发）：通过 stdio 调用本机 `codex app-server` 查询并在用户点击时兑换，插件不直接读取 Codex 凭据。
 - **无遥测上报**：不会向任何第三方发送 prompt 文本、工具输出或会话内容。
 - **已知限制**：
   - 费用为基于日志 token 与价格表推算的 API 等价估算值，不代表服务商账单实际扣款。
   - **Limits** 页的套餐额度窗口依赖宿主上已安装的 Paseo usage source。
-  - 在 macOS 上查询 Claude reset credits 需要本机存在 `.credentials.json` 文件（daemon 不会读取 macOS Keychain）。
+  - 在 macOS 上，只有带 `.credentials.json` 文件的目录能查询 Claude reset credits；默认的 `~/.claude` 把登录信息存在 Keychain 里，daemon 不会读取。

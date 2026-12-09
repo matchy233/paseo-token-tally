@@ -197,12 +197,13 @@ describe("readClaudeResetCredits", () => {
   it("reads nothing from keychain logins, missing or expired logins, or failed requests", async () => {
     const ok = () => Response.json({ cedar_ember: { eligible: true, grants: [] } });
     const keychain = { ...deps(ok), platform: "darwin" as const };
+    const defaultHome = { configDir: "/c", accountConfigPath: "/c.json" };
     const missing = deps(ok, {});
     const expired = deps(ok, {
       ...FILES,
       [CREDENTIALS]: `{"claudeAiOauth":{"accessToken":"t","expiresAt":${NOW}}}`,
     });
-    expect(await readClaudeResetCredits(LOGIN, keychain)).toBeUndefined();
+    expect(await readClaudeResetCredits(defaultHome, keychain)).toBeUndefined();
     expect(await readClaudeResetCredits(LOGIN, missing)).toBeUndefined();
     expect(await readClaudeResetCredits(LOGIN, expired)).toBeUndefined();
     expect([keychain.calls, missing.calls, expired.calls]).toEqual([[], [], []]);
@@ -212,6 +213,12 @@ describe("readClaudeResetCredits", () => {
         deps(() => Response.json({}, { status: 429 })),
       ),
     ).rejects.toThrow("Claude usage API returned 429");
+  });
+
+  it("reads the token file of a macOS home other than the default one", async () => {
+    const d = deps(() => Response.json({ cedar_ember: { eligible: true, grants: [] } }));
+    await readClaudeResetCredits(LOGIN, { ...d, platform: "darwin" });
+    expect(d.calls).toHaveLength(1);
   });
 });
 

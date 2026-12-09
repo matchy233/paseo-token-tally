@@ -180,9 +180,13 @@ async function readJson<Schema extends z.ZodType>(deps: ClaudeDeps, schema: Sche
   return text === null ? undefined : schema.parse(JSON.parse(text));
 }
 
-/** macOS keeps the token in the keychain, which the daemon does not read. */
+/** Only the default home keeps its account file outside itself, see `claudeLogins`. */
+const isDefaultHome = (login: ClaudeLogin) =>
+  NodePath.dirname(login.accountConfigPath) !== login.configDir;
+
+/** macOS keeps the default home's token in the keychain, which the daemon does not read. */
 async function accessToken(deps: ClaudeDeps, login: ClaudeLogin): Promise<string | undefined> {
-  if (deps.platform === "darwin") return undefined;
+  if (deps.platform === "darwin" && isDefaultHome(login)) return undefined;
   const oauth = (
     await readJson(deps, Credentials, NodePath.join(login.configDir, ".credentials.json"))
   )?.claudeAiOauth;
