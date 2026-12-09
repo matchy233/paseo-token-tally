@@ -63,6 +63,40 @@ describe("reportToProviderUsage", () => {
     expect(usage).toMatchObject({ status: "error", error: "HTTP 500", windows: [] });
   });
 
+  it("shows the last successful read under the latest failure, dated when it was read", () => {
+    const usage = reportToProviderUsage(
+      entry({
+        report: { status: "error", error: "Rate limited by Claude." },
+        lastSuccessful: {
+          fetchedAt: "2026-11-27T11:40:00Z",
+          report: { status: "available", windows: [WINDOW], planLabel: "Max 5x" },
+        },
+      }),
+      NOW,
+    );
+    expect(usage).toMatchObject({
+      status: "available",
+      planLabel: "Max 5x",
+      fetchedAt: "2026-11-27T11:40:00Z",
+      error: "Rate limited by Claude.",
+    });
+    expect(usage.windows).toEqual([WINDOW]);
+  });
+
+  it("ignores the last successful read once the latest read succeeds", () => {
+    const usage = reportToProviderUsage(
+      entry({
+        report: { status: "available", windows: [] },
+        lastSuccessful: {
+          fetchedAt: "2026-11-27T11:40:00Z",
+          report: { status: "available", windows: [WINDOW] },
+        },
+      }),
+      NOW,
+    );
+    expect(usage).toMatchObject({ fetchedAt: "2026-11-27T11:59:00Z", windows: [], error: null });
+  });
+
   it("explains an unavailable report from its problem", () => {
     const noQuota = reportToProviderUsage(
       entry({

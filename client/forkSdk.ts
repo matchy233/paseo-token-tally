@@ -42,6 +42,8 @@ export interface UsageReportEntry {
   sourceLabel: string;
   icon?: string;
   report: UsageReport;
+  /** The latest read that succeeded, kept while `report` is a failure. */
+  lastSuccessful?: { fetchedAt: string; report: Extract<UsageReport, { status: "available" }> };
 }
 
 export interface UsageReportsApi {

@@ -43,19 +43,21 @@ function errorText(report: UsageReport, now: number): string | null {
   return null;
 }
 
+/** The latest failure owns the error; only a successful read owns the figures and their date. */
 export function reportToProviderUsage(entry: UsageReportEntry, now: number): ProviderUsage {
-  const { report } = entry;
   const label = entry.account.label;
+  const kept = entry.report.status === "available" ? undefined : entry.lastSuccessful;
+  const { report, fetchedAt } = kept ?? entry;
   return {
     providerId: entry.sourceId,
     displayName: label ? `${entry.sourceLabel} (${label})` : entry.sourceLabel,
     status: report.status,
     planLabel: report.status === "available" ? (report.planLabel ?? null) : null,
     sourceLabel: entry.sourceLabel,
-    fetchedAt: entry.fetchedAt,
+    fetchedAt,
     windows: report.status === "available" ? report.windows : [],
     details: report.status === "available" ? (report.details ?? []) : [],
-    error: errorText(report, now),
+    error: errorText(entry.report, now),
   };
 }
 
