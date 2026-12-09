@@ -15,7 +15,7 @@ import {
   type LimitPoolReset,
   type LimitPoolWindow,
 } from "./limits.js";
-import { formatResetsIn } from "./limitsCopy.js";
+import { formatAgo, formatResetsIn } from "./limitsCopy.js";
 import { withResetCredits } from "./resetCredits.js";
 
 /** Tailwind `@2xl` container width, where segments grow and show names. */
@@ -78,6 +78,14 @@ export function cardLayout(compact: boolean): typeof STACKED | typeof SIDE_BY_SI
 
 export type ResetCreditList = RpcOutput<typeof listResetCredits>;
 
+/** Says why a card shows an earlier read, and how old it is; null for a fresh card. */
+function staleNotice({ status, displayName, error, fetchedAt }: ProviderUsage, now: number) {
+  if (status !== "available" || !error) return null;
+  const failure = `${displayName}: ${error.replace(/\.$/, "")}`;
+  if (!fetchedAt) return failure;
+  return `${failure} — showing limits read ${formatAgo(Math.max(0, now - Date.parse(fetchedAt)))}`;
+}
+
 /**
  * Pools and read problems of the providers the filter shows; providers it cannot name always show.
  * `credits` are the banked resets of this daemon's logins, placed on the accounts they belong to.
@@ -99,11 +107,7 @@ export function limitsModel(
   const pools = collectLimitPools(withResetCredits(read.accounts, credits.accounts), now);
   const { balances, problems } = read;
   // Windows kept from an earlier read hide the failure unless it is said here.
-  const stale = shown.filter((usage) => added.includes(usage) && usage.status === "available");
-  const notices = [
-    ...credits.errors,
-    ...stale.flatMap(({ displayName, error }) => (error ? [`${displayName}: ${error}`] : [])),
-  ];
+  const notices = [...credits.errors, ...shown.flatMap((usage) => staleNotice(usage, now) ?? [])];
   return {
     pools,
     balances,

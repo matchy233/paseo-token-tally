@@ -164,6 +164,24 @@ describe("limitsModel", () => {
     expect(model.notices).toEqual(["Codex: Codex exited before it answered."]);
   });
 
+  it("warns when Paseo shows an earlier read because the latest one failed", () => {
+    const model = limitsModel(
+      [
+        {
+          ...entry("claude", "Claude (me@x.com)"),
+          fetchedAt: "2026-09-03T11:48:00.000Z",
+          error: "Rate limited by Claude.",
+        },
+      ],
+      new Set(["claude"]),
+      now,
+    );
+    expect(model.pools[0]!.accounts[0]!.windows[0]!.usedPercent).toBe(10);
+    expect(model.notices).toEqual([
+      "Claude (me@x.com): Rate limited by Claude — showing limits read 12m ago",
+    ]);
+  });
+
   it("is empty only without pools, balances, problems and notices", () => {
     expect(limitsModel([], new Set(), now)).toMatchObject({ empty: true });
     expect(limitsModel([{ ...entry("x", "X"), windows: [] }], new Set(), now)).toMatchObject({
@@ -241,7 +259,9 @@ describe("limitsModel with the Claude logins this plugin reads", () => {
       login("new@x.com", "Login expired. Run claude to refresh it.", null),
     ]);
     expect(emails(model)).toEqual(["stale@x.com"]);
-    expect(model.notices).toEqual(["Claude (stale@x.com): Claude usage API returned 429"]);
+    expect(model.notices).toEqual([
+      "Claude (stale@x.com): Claude usage API returned 429 — showing limits read 1h ago",
+    ]);
     expect(model.problems).toEqual([
       expect.objectContaining({
         displayName: "Claude (new@x.com)",
