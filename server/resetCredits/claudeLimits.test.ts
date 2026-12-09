@@ -217,6 +217,14 @@ describe("Claude login limits", () => {
     ]);
   });
 
+  it("keeps the first home's answer when two homes answered at the same moment", async () => {
+    const { accounts } = machine({
+      ...files(DEFAULT, "main-token", "same@example.com", { subscriptionType: "pro" }),
+      ...files(WORK, "work-token", "same@example.com", { subscriptionType: "max" }),
+    });
+    expect((await accounts.limits()).accounts.map((entry) => entry.planLabel)).toEqual(["Pro"]);
+  });
+
   it("reads a managed macOS home but not the keychain's default one", async () => {
     const { state, accounts } = machine(BOTH, { platform: "darwin" });
     expect((await accounts.limits()).accounts.map((entry) => entry.email)).toEqual([
