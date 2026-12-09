@@ -3,13 +3,8 @@ import * as NodeOS from "node:os";
 
 import { execCommand, spawnProcess, terminateProcess } from "@getpaseo/plugin/server";
 
-import {
-  claudeLogins,
-  claudeUsageReader,
-  readClaudeAccounts,
-  redeemClaudeResetCreditFor,
-  type ClaudeDeps,
-} from "./claude.js";
+import { claudeLogins } from "./claude.js";
+import { createClaudeAccounts } from "./claudeAccounts.js";
 import {
   connectCodexRpc,
   readCodexResetCredits,
@@ -76,31 +71,22 @@ async function currentClaudeLogins(paseo: ProviderConfigClient | undefined) {
   return claudeLogins(home, await claudeHomes({ environment: process.env, home, paseo }));
 }
 
-export function createDaemonResetCreditService() {
-  const claude: ClaudeDeps = {
-    platform: process.platform,
-    now: Date.now,
-    version: claudeVersion(),
-    readText,
-    fetch: (url, init) => fetch(url, init),
-  };
-  const usage = claudeUsageReader(claude);
-  return createResetCreditService({
+export function createDaemonAccountServices() {
+  const claude = createClaudeAccounts(
+    {
+      platform: process.platform,
+      now: Date.now,
+      version: claudeVersion(),
+      readText,
+      fetch: (url, init) => fetch(url, init),
+    },
+    currentClaudeLogins,
+  );
+  const resetCredits = createResetCreditService({
     now: Date.now,
     log: (message) => console.warn(message),
     readers: {
-      claude: {
-        read: async (paseo) => readClaudeAccounts(await currentClaudeLogins(paseo), usage),
-        use: async (email, creditId, requestId, paseo) => {
-          if (!creditId) throw new Error("Claude needs a reset credit to redeem.");
-          const logins = await currentClaudeLogins(paseo);
-          return redeemClaudeResetCreditFor(logins, claude, {
-            email,
-            grantId: creditId,
-            requestId,
-          }).finally(usage.expire);
-        },
-      },
+      claude: claude.resetCredits,
       codex: {
         read: async () => {
           const account = await readCodexResetCredits(openCodex);
@@ -110,4 +96,5 @@ export function createDaemonResetCreditService() {
       },
     },
   });
+  return { resetCredits, claudeLimits: claude.limits };
 }

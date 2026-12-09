@@ -20,7 +20,12 @@ const CLAIM_TIMEOUT_MS = 25_000;
 
 const Credentials = z.object({
   claudeAiOauth: z
-    .object({ accessToken: z.string().optional(), expiresAt: z.number().optional() })
+    .object({
+      accessToken: z.string().optional(),
+      expiresAt: z.number().optional(),
+      subscriptionType: z.string().nullish(),
+      rateLimitTier: z.string().nullish(),
+    })
     .optional(),
 });
 const AccountConfig = z.object({
@@ -194,7 +199,8 @@ async function oauthLogin(deps: ClaudeDeps, login: ClaudeLogin) {
   const token = oauth?.accessToken?.trim();
   if (!token) return undefined;
   const expired = oauth?.expiresAt !== undefined && oauth.expiresAt <= deps.now();
-  return { token, expired };
+  const subscription = { type: oauth?.subscriptionType, tier: oauth?.rateLimitTier };
+  return { token, expired, subscription };
 }
 
 /** This tsconfig's lib predates `AbortSignal.timeout`. */
@@ -218,7 +224,10 @@ export interface UsageAnswer {
 }
 
 /** A login's usage. A failed or skipped read keeps the account's last good answer. */
-export type ClaudeUsage = { readonly email: string | null } & (
+export type ClaudeUsage = {
+  readonly email: string | null;
+  readonly subscription: { readonly type?: string | null; readonly tier?: string | null };
+} & (
   | { readonly failure: null; readonly answer: UsageAnswer }
   | { readonly failure: Error | "expired"; readonly answer: UsageAnswer | null }
 );
@@ -247,14 +256,14 @@ export function claudeUsageReader(deps: ClaudeDeps) {
 
   async function ask(
     token: string,
-    email: string | null,
+    account: Pick<ClaudeUsage, "email" | "subscription">,
     last: Promise<ClaudeUsage> | undefined,
   ): Promise<ClaudeUsage> {
     try {
-      return { email, failure: null, answer: await requestUsage(deps, token) };
+      return { ...account, failure: null, answer: await requestUsage(deps, token) };
     } catch (error) {
       const failure = error instanceof Error ? error : new Error(String(error));
-      return { email, failure, answer: (await last)?.answer ?? null };
+      return { ...account, failure, answer: (await last)?.answer ?? null };
     }
   }
 
@@ -266,11 +275,12 @@ export function claudeUsageReader(deps: ClaudeDeps) {
     // No await between this lookup and the `set`, so concurrent reads share one request.
     const cached = requests.get(login.configDir);
     const last = cached?.email === email ? cached : undefined;
+    const account = { email, subscription: signedIn.subscription };
     if (signedIn.expired) {
-      return { email, failure: "expired", answer: (await last?.usage)?.answer ?? null };
+      return { ...account, failure: "expired", answer: (await last?.usage)?.answer ?? null };
     }
     if (last && deps.now() - last.at < FRESH_MS) return last.usage;
-    const usage = ask(signedIn.token, email, last?.usage);
+    const usage = ask(signedIn.token, account, last?.usage);
     requests.set(login.configDir, { at: deps.now(), email, usage });
     return usage;
   }
