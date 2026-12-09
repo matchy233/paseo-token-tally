@@ -247,6 +247,10 @@ async function accountEmail(deps: ClaudeDeps, login: ClaudeLogin): Promise<strin
   return account?.emailAddress?.trim() || null;
 }
 
+async function answerOf(usage: Promise<ClaudeUsage> | undefined) {
+  return (await usage)?.answer ?? null;
+}
+
 async function requestKeepingLast(
   deps: ClaudeDeps,
   token: string,
@@ -257,7 +261,7 @@ async function requestKeepingLast(
     return { ...account, failure: null, answer: await requestUsage(deps, token) };
   } catch (error) {
     const failure = error instanceof Error ? error : new Error(String(error));
-    return { ...account, failure, answer: (await last)?.answer ?? null };
+    return { ...account, failure, answer: await answerOf(last) };
   }
 }
 
@@ -278,7 +282,7 @@ export function claudeUsageReader(deps: ClaudeDeps) {
     const last = cached?.email === email ? cached : undefined;
     const account = { email, subscription: signedIn.subscription };
     if (signedIn.expired) {
-      return { ...account, failure: "expired", answer: (await last?.usage)?.answer ?? null };
+      return { ...account, failure: "expired", answer: await answerOf(last?.usage) };
     }
     if (last && deps.now() - last.at < FRESH_MS) return last.usage;
     const usage = requestKeepingLast(deps, signedIn.token, account, last?.usage);
