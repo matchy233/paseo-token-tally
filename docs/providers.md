@@ -82,7 +82,7 @@ Passive hooks (agent.turn.after + Codex rollout backfill) ─►        │
 
 - Gated by host setting `limits.claudeExtraLogins` (default `true`).
 - Discovers Claude homes from `$CLAUDE_CONFIG_DIR`, `~/.claude`, Paseo `extends: "claude"` providers, and `$PASEO_HOME/zerosub/state.json` (`server/claudeHomes.ts`).
-- Reads `.credentials.json` and `.claude.json` per home. On macOS, the default `~/.claude` home is skipped because its credentials live in the macOS Keychain, which the daemon does not access.
+- Reads account metadata from `.claude.json` and credentials from `.credentials.json`. On macOS it skips `~/.claude` and checks each other home’s Claude Code Keychain item first via `/usr/bin/security`. A missing or unreadable item allows file fallback. A signed-out item does not.
 - Calls `https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1` through `claudeUsageReader` (`server/resetCredits/claudeAccounts.ts`) with bounded concurrency (3 logins at a time) and per-account error isolation so one failing account never discards healthy accounts. Shares a 5-minute success cache (30-second transient / 60-second HTTP 429 retry backoff) between `limits.claude-logins` and `reset-credits.list`, retaining the last successful response on transient errors.
 - Records normalized snapshots (`claudeLimitsToSnapshots`) into SQLite with `source: "oauth"`.
 
@@ -98,7 +98,7 @@ Passive hooks (agent.turn.after + Codex rollout backfill) ─►        │
 ### 4. Claude and Codex reset credits (`server/resetCredits/`)
 
 - Exposed via `reset-credits.list` and `reset-credits.use`.
-- **Claude** (`claude.ts`): reuses `claudeUsageReader` for discovered `.credentials.json` homes; redeems via `POST https://api.anthropic.com/api/organizations/{org}/reset_rate_limits` with `program: "cedar_ember"`.
+- **Claude** (`claude.ts`): reuses `claudeUsageReader` for discovered logins; redeems via `POST https://api.anthropic.com/api/organizations/{org}/reset_rate_limits` with `program: "cedar_ember"`.
 - **Codex** (`codex.ts`): gated by `limits.codexResetCredits` (default `true`); spawns windowless `codex app-server` over stdio JSON-RPC (`account/read`, `account/rateLimits/read`, `account/rateLimitResetCredit/consume`). The plugin never reads Codex OAuth tokens directly. Live rate limits returned during `list` are normalized with `parseCodexRateLimitsPayload` and written to SQLite (`source: "rpc"`).
 - **Double-spend protection** (`service.ts`): requests are serialized per provider, cached for 5 minutes (`RESET_CREDITS_FRESH_MS`), and keyed by a caller-supplied `requestId`. Successful redemptions write a marker row to `quota_credit_redemptions` so quota history classifies the drop as `credit_redeemed` rather than `scheduled`.
 

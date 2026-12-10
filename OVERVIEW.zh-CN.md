@@ -42,7 +42,7 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 - **外部网络请求与本机 CLI 调用**：
   - **模型价格表**：从 `raw.githubusercontent.com/BerriAI/litellm`（备用为 GitHub Contents API）拉取 `model_prices_and_context_window.json` 并缓存到本地，不附带任何凭据或用户数据。
   - **Cursor 用量**（可选，仅在本地已登录 Cursor 时触发）：读取本机 `state.vscdb` 或 `~/.config/cursor/auth.json` 中的访问令牌，并仅向 `https://api2.cursor.sh/aiserver.v1.DashboardService` 请求计费事件（禁用 HTTP 重定向）。
-  - **Claude 额度与 reset credits**（仅在打开 **Limits** 页且上述某个 Claude 目录内有 `.credentials.json` 时触发）：请求 `https://api.anthropic.com` 查询额外 Claude 账号的额度窗口（由 `claudeExtraLogins` 控制，默认开启）以及可用的 Claude reset credits（打开 **Limits** 页时对已发现的 `.credentials.json` 账号始终启用，仅在用户主动点击兑换时发起兑换）；不读取 macOS Keychain，因此在 macOS 上会跳过默认的 `~/.claude`。
+  - **Claude 额度与 reset credits** — 打开 **Limits** 页时，daemon 会向 `https://api.anthropic.com` 查询可读取的账号。`claudeExtraLogins` 默认开启，控制是否查询额外账号的额度窗口。可用的 reset credits 始终会查询，只有用户主动点击时才会兑换。在 macOS 上，daemon 跳过 `~/.claude`，对其他 Claude 目录使用 `/usr/bin/security` 读取 Claude Code 的 Keychain 条目。条目不存在或无法读取时，改读 `.credentials.json`。
   - **Antigravity 多账号额度**（默认开启 `antigravityExtraLogins`，仅在打开 **Limits** 页且本机存在个人 `--gemini_dir` profile 时触发）：对每个 profile 执行本机 `agy --gemini_dir=<dir> usage --json` 查询额度窗口。
   - **Codex reset credits**（默认开启 `codexResetCredits`，仅在打开 **Limits** 页且本机安装了 `codex` CLI 时触发）：通过 stdio 调用本机 `codex app-server` 查询并在用户点击时兑换，插件不直接读取 Codex 凭据。
   - **Pi API-key 余额**（需手动开启 `piBalances`，默认关闭）：使用 `~/.pi/agent/auth.json` 中的明文 key 通过 Paseo usage source 接口请求 `https://api.deepseek.com/user/balance`、`https://api.moonshot.cn/v1/users/me/balance` 或 `https://api.moonshot.ai/v1/users/me/balance`（禁用 HTTP 重定向）。
@@ -51,4 +51,4 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 - **已知限制**：
   - 费用为基于日志 token 与价格表推算的 API 等价估算值，不代表服务商账单实际扣款。
   - **Limits** 页的套餐额度窗口依赖宿主上已安装的 Paseo usage source，以及插件自行读取的额外 Claude / Antigravity 账号和手动开启的 Pi 余额查询。
-  - 在 macOS 上，只有带 `.credentials.json` 文件的目录能查询 Claude reset credits；默认的 `~/.claude` 把登录信息存在 Keychain 里，daemon 不会读取。
+  - macOS 上的默认 Claude 账号无法通过插件查询 reset credits。

@@ -44,6 +44,19 @@ async function readText(path: string): Promise<string | null> {
   }
 }
 
+async function readKeychain(service: string): Promise<string | null> {
+  try {
+    const { stdout } = await execCommand(
+      "/usr/bin/security",
+      ["find-generic-password", "-s", service, "-w"],
+      { timeout: 10_000, shell: false },
+    );
+    return stdout;
+  } catch {
+    return null;
+  }
+}
+
 function runClaudeVersion() {
   const { command, shell } = windowlessLaunch("claude", process.platform);
   return execCommand(command, ["--version"], { timeout: 10_000, shell });
@@ -102,6 +115,7 @@ export function createDaemonAccountServices(options?: {
       now: Date.now,
       version: claudeVersion(),
       readText,
+      readKeychain,
       fetch: (url, init) => fetch(url, init),
     },
     currentClaudeLogins,

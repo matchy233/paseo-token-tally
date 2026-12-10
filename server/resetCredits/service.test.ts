@@ -106,6 +106,38 @@ describe("reset credits & extra login limits", () => {
     expect(reads.filter((r) => r === "claude")).toHaveLength(3);
   });
 
+  it("reads only non-default Claude Keychain logins on macOS and falls back to the file when unavailable", async () => {
+    const home = "/home/user";
+    const logins = [
+      ...claudeLogins(home, [NodePath.join(home, ".claude")]),
+      { configDir: "/c", accountConfigPath: "/c/.claude.json" },
+    ];
+    const credentials = (accessToken: string) => JSON.stringify({ claudeAiOauth: { accessToken } });
+    const services: string[] = [];
+    const tokens: (string | null)[] = [];
+    for (const item of [credentials("current"), null, "invalid", '{"mcpOAuth":{}}']) {
+      const reader = claudeUsageReader({
+        platform: "darwin",
+        now: Date.now,
+        version: async () => "2.1.0",
+        readKeychain: async (service) => {
+          services.push(service);
+          return item;
+        },
+        readText: async (path) => path.endsWith(".credentials.json")
+          ? credentials("file")
+          : JSON.stringify({ oauthAccount: { emailAddress: "work@example.com" } }),
+        fetch: async (_, init) => {
+          tokens.push(new Headers(init?.headers).get("authorization"));
+          return Response.json({});
+        },
+      });
+      await readClaudeLimits(logins, reader);
+    }
+    expect(services).toEqual(Array(4).fill("Claude Code-credentials-facd442e"));
+    expect(tokens).toEqual(["Bearer current", "Bearer file", "Bearer file"]);
+  });
+
   it("prefers fresh .claude.json plan tier over stale .credentials.json when reading Claude limits", async () => {
     const HOME = NodePath.join("/home", "user");
     const WORK = NodePath.join(HOME, ".claude-work");
@@ -132,6 +164,7 @@ describe("reset credits & extra login limits", () => {
       now: () => Date.parse("2026-12-08T12:00:00Z"),
       version: async () => "2.1.0",
       readText: async (path) => contents[path] ?? null,
+      readKeychain: async () => null,
       fetch: async () =>
         Response.json({
           five_hour: { utilization: 12, resets_at: "2026-12-08T17:00:00.000Z" },
@@ -508,6 +541,7 @@ describe("reset credits & extra login limits", () => {
       now: () => clock,
       version: async () => "2.1.0",
       readText: async (p) => files[p] ?? null,
+      readKeychain: async () => null,
       fetch: async (_url, init) => {
         const auth = String((init?.headers as Record<string, string>)["authorization"] ?? "");
         const token = auth.replace(/^Bearer /, "");

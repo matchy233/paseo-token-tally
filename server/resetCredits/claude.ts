@@ -1,5 +1,6 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/server/src/provider/claudeResetCredits.ts (reading and redeeming Claude's banked resets).
+import { createHash } from "node:crypto";
 import * as NodePath from "node:path";
 import { z } from "zod";
 
@@ -187,6 +188,8 @@ export interface ClaudeDeps {
   readonly version: () => Promise<string>;
   /** A file's text, or null when it does not exist. */
   readonly readText: (path: string) => Promise<string | null>;
+  /** A macOS keychain item's password, or null when it is missing or cannot be read. */
+  readonly readKeychain: (service: string) => Promise<string | null>;
   readonly fetch: (url: string, init?: RequestInit) => Promise<Response>;
 }
 
@@ -199,12 +202,35 @@ async function readJson<Schema extends z.ZodType>(deps: ClaudeDeps, schema: Sche
 const isDefaultHome = (login: ClaudeLogin) =>
   NodePath.dirname(login.accountConfigPath) !== login.configDir;
 
-/** macOS keeps the default home's token in the keychain, which the daemon does not read. */
+/** Claude Code's keychain item for a config directory other than the default one. */
+function keychainService(configDir: string): string {
+  const hash = createHash("sha256").update(configDir).digest("hex").slice(0, 8);
+  return `Claude Code-credentials-${hash}`;
+}
+
+async function keychainCredentials(deps: ClaudeDeps, configDir: string) {
+  const text = await deps.readKeychain(keychainService(configDir));
+  if (text === null) return undefined;
+  try {
+    return Credentials.parse(JSON.parse(text));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Claude Code on macOS keeps the login in the keychain and stops updating `.credentials.json`, so
+ * the file only stands in for a missing or unreadable item.
+ */
+async function storedCredentials(deps: ClaudeDeps, configDir: string) {
+  const item = deps.platform === "darwin" ? await keychainCredentials(deps, configDir) : undefined;
+  return item ?? readJson(deps, Credentials, NodePath.join(configDir, ".credentials.json"));
+}
+
+/** The default macOS home's keychain item is left alone, so that login is not read. */
 async function oauthLogin(deps: ClaudeDeps, login: ClaudeLogin) {
   if (deps.platform === "darwin" && isDefaultHome(login)) return undefined;
-  const oauth = (
-    await readJson(deps, Credentials, NodePath.join(login.configDir, ".credentials.json"))
-  )?.claudeAiOauth;
+  const oauth = (await storedCredentials(deps, login.configDir))?.claudeAiOauth;
   const token = oauth?.accessToken?.trim();
   if (!oauth || !token) return undefined;
   const expired = oauth.expiresAt !== undefined && oauth.expiresAt <= deps.now();

@@ -72,4 +72,4 @@ Daemon logs are written under `$PASEO_HOME/daemon.log` (default `~/.paseo/daemon
 | Model shows **Unpriced** | Check `$PASEO_HOME/plugin-data/token-tally/litellm-rates.json`, `server/usage/modelAliases.ts`, or configure an override in **Custom model prices**. |
 | Empty **Limits** history charts | Verify `limits.quotaHistoryEnabled` is on and inspect `$PASEO_HOME/token-tally/quota-history.sqlite`. Check `$PASEO_HOME/daemon.log` for SQLite availability warnings (`node:sqlite`). |
 | Extra Antigravity profile missing | Confirm the profile has `antigravity-cli/settings.json` and `antigravity-cli/antigravity-oauth-token` with `auth_method: "consumer"`, and test `agy --gemini_dir=<dir> usage --json` manually. |
-| Extra Claude profile missing on macOS | On macOS, `~/.claude` stores credentials in Keychain and is intentionally skipped; extra homes require a `.credentials.json` file. |
+| Extra Claude profile missing on macOS | The daemon skips `~/.claude`. Check the extra home’s Claude Code Keychain item or its fallback `.credentials.json` file. |
