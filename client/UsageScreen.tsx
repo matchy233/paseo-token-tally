@@ -617,6 +617,7 @@ function useUsageData(
     quotaHistoryByDays: limits.quotaHistoryByDays,
     requestHistoryDays: limits.requestHistoryDays,
     prefetchHistoryDays: limits.prefetchHistoryDays,
+    limitsMachine: host.label,
     stale: usage.stale,
     limitsRefreshing: limits.limitsRefreshing,
     refreshing: onLimits ? limits.refreshing : usage.refreshing,
@@ -810,6 +811,7 @@ function ScreenContent(props: ContentProps) {
           providers={data.limits.providers}
           credits={data.credits}
           logins={data.logins}
+          machine={data.limitsMachine}
           antigravityLogins={data.antigravityLogins}
           quotaHistoryByDays={data.quotaHistoryByDays}
           onRequestHistoryDays={data.requestHistoryDays}

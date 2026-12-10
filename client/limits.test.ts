@@ -13,7 +13,7 @@ import {
 import { knownProvider } from "../shared/contracts/quotaSnapshots.js";
 import { limitAccounts } from "./limitAccounts.js";
 import { hatchSvg, hatchWidthPercent, paceMark } from "./limitBar.js";
-import { poolBarLayout } from "./limitCards.js";
+import { limitsModel, poolBarLayout } from "./limitCards.js";
 import {
   collectLimitPools,
   elapsedShare,
@@ -443,6 +443,59 @@ describe("limits accounts, balances, logins, and credits", () => {
       { text: "Me@X.com", sensitive: true },
       { text: ")", sensitive: false },
     ]);
+  });
+});
+
+describe("a Claude login whose saved token expired", () => {
+  const now = Date.parse("2026-09-03T12:00:00.000Z");
+  const message = (
+    machine: string,
+    configDir: string | null,
+    { windows = false, expiresAt = "2026-09-02T12:00:00.000Z" } = {},
+  ) => {
+    const login = {
+      email: "me@example.com",
+      planLabel: null,
+      windows: [],
+      fetchedAt: null,
+      error: { expiresAt, configDir, windows },
+    };
+    const model = limitsModel([], new Set(["claude"]), now, undefined, [login], [], machine);
+    return model.problems[0]?.message;
+  };
+
+  it.each([
+    [
+      "the default home",
+      message("laptop-wsl", null),
+      "The token saved on laptop-wsl expired 1d ago; the account is not signed out. Run `claude` there once to refresh it.",
+    ],
+    [
+      "another home",
+      message("laptop-wsl", "~/.claude.work"),
+      "The token saved on laptop-wsl for ~/.claude.work expired 1d ago; the account is not signed out. Run `CLAUDE_CONFIG_DIR=~/.claude.work claude` there once to refresh it.",
+    ],
+    [
+      "a Windows host",
+      message("desktop", "~\\.claude.work", { windows: true }),
+      "The token saved on desktop for ~\\.claude.work expired 1d ago; the account is not signed out. Run `claude` there once with CLAUDE_CONFIG_DIR set to that directory to refresh it.",
+    ],
+    [
+      "an unnamed host and unreadable date",
+      message(" ", null, { expiresAt: "" }),
+      "The token saved on this machine expired; the account is not signed out. Run `claude` there once to refresh it.",
+    ],
+  ])("says where the token is and how to refresh it: %s", (_, actual, expected) => {
+    expect(actual).toBe(expected);
+  });
+
+  it("quotes a directory the shell would split, leaving ~ to expand", () => {
+    expect(message("laptop", "~/Claude's homes/work")).toContain(
+      "`CLAUDE_CONFIG_DIR=~/'Claude'\\''s homes/work' claude`",
+    );
+    expect(message("laptop", "/srv/claude homes")).toContain(
+      "`CLAUDE_CONFIG_DIR='/srv/claude homes' claude`",
+    );
   });
 });
 

@@ -10,6 +10,15 @@ export const ClaudeLimitWindow = z.object({
 });
 export type ClaudeLimitWindow = z.infer<typeof ClaudeLimitWindow>;
 
+/** A saved access token that ran out; running Claude Code with its directory renews it. */
+export const ExpiredToken = z.object({
+  expiresAt: z.string(),
+  /** With `~` for the home directory; null for the default `~/.claude`. */
+  configDir: z.string().nullable(),
+  /** The daemon runs on Windows. */
+  windows: z.boolean(),
+});
+
 /** The limits of one Claude account signed in on this daemon. */
 export const ClaudeLoginLimits = z.object({
   email: z.string(),
@@ -18,6 +27,6 @@ export const ClaudeLoginLimits = z.object({
   windows: z.array(ClaudeLimitWindow),
   fetchedAt: z.string().nullable(),
   /** Why the latest read failed. */
-  error: z.string().nullable(),
+  error: z.union([z.string(), ExpiredToken]).nullable(),
 });
 export type ClaudeLoginLimits = z.infer<typeof ClaudeLoginLimits>;

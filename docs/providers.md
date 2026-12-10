@@ -83,6 +83,7 @@ Passive hooks (agent.turn.after + Codex rollout backfill) ─►        │
 - Gated by host setting `limits.claudeExtraLogins` (default `true`).
 - Discovers Claude homes from `$CLAUDE_CONFIG_DIR`, `~/.claude`, Paseo `extends: "claude"` providers, and `$PASEO_HOME/zerosub/state.json` (`server/claudeHomes.ts`).
 - Reads account metadata from `.claude.json` and credentials from `.credentials.json`. On macOS it skips `~/.claude` and checks each other home’s Claude Code Keychain item first via `/usr/bin/security`. A missing or unreadable item allows file fallback. A signed-out item does not.
+- An expired token returns `error` as `{ expiresAt, configDir, windows }` instead of text, and no request is sent. The client turns it into a message naming the host, the config directory, and the command that refreshes the token (`expiredTokenText` in `client/limitsCopy.ts`).
 - Calls `https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1` through `claudeUsageReader` (`server/resetCredits/claudeAccounts.ts`) with bounded concurrency (3 logins at a time) and per-account error isolation so one failing account never discards healthy accounts. Shares a 5-minute success cache (30-second transient / 60-second HTTP 429 retry backoff) between `limits.claude-logins` and `reset-credits.list`, retaining the last successful response on transient errors.
 - Records normalized snapshots (`claudeLimitsToSnapshots`) into SQLite with `source: "oauth"`.
 

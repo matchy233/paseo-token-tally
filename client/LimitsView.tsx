@@ -1358,6 +1358,7 @@ export const LimitsView = memo(function LimitsView({
   quotaHistoryByDays,
   onRequestHistoryDays,
   onPrefetchHistoryDays,
+  machine,
   visible,
   now,
   displayMode = "remaining",
@@ -1373,6 +1374,8 @@ export const LimitsView = memo(function LimitsView({
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
   readonly onRequestHistoryDays?: (days: QuotaHistoryBucketKey) => void;
   readonly onPrefetchHistoryDays?: (days: QuotaHistoryBucketKey) => void;
+  /** The host the limits were read on. */
+  readonly machine?: string;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly now: number;
   readonly displayMode?: LimitDisplayMode;
@@ -1381,8 +1384,8 @@ export const LimitsView = memo(function LimitsView({
 }) {
   const visibleKey = useMemo(() => Array.from(visible).sort().join(","), [visible]);
   const model = useMemo(
-    () => limitsModel(providers, visible, now, credits, logins, antigravityLogins),
-    [providers, visible, now, credits, logins, antigravityLogins],
+    () => limitsModel(providers, visible, now, credits, logins, antigravityLogins, machine),
+    [providers, visible, now, credits, logins, antigravityLogins, machine],
   );
   const readAt = useMemo(() => latestFetchedAt(providers), [providers]);
   const currentSnapshot = useMemo<LimitsSnapshot>(

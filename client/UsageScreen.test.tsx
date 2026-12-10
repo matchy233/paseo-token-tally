@@ -266,14 +266,16 @@ it("loads Limits via providers.listUsage(), merges extra Claude/Antigravity logi
         planLabel: null,
         windows: [],
         fetchedAt: null,
-        error: "Login expired. Run claude to refresh it.",
+        error: { expiresAt: "2000-01-01T00:00:00Z", configDir: "~/.claude.work", windows: false },
       },
     ],
   });
   listAntigravityLogins.mockRejectedValueOnce(new Error("Unknown RPC: limits.antigravity-logins"));
 
   chooseHeaderOption("Usage metric", "Limits");
-  await screen.findByText("Login expired. Run claude to refresh it.");
+  await screen.findByText(
+    /^The token saved on Selected host for ~\/\.claude\.work expired \d+d ago; .*`CLAUDE_CONFIG_DIR=~\/\.claude\.work claude`/,
+  );
   expect(screen.queryByText(/limits\.antigravity-logins/)).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));

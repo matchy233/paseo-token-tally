@@ -145,7 +145,7 @@ function staleNotice({ status, displayName, error, fetchedAt }: ProviderUsage, n
  * Pools and read problems of the providers the filter shows; providers it cannot name always show.
  * `credits` are the banked resets of this daemon's logins, placed on the accounts they belong to.
  * `logins` are the Claude limits this daemon read itself, for accounts `providers` does not report
- * or reports without limits.
+ * or reports without limits. `machine` names the host that holds those logins.
  */
 export function limitsModel(
   providers: readonly ProviderUsage[],
@@ -154,9 +154,10 @@ export function limitsModel(
   credits: ResetCreditList = { accounts: [], errors: [] },
   logins: readonly ClaudeLoginLimits[] = [],
   antigravityLogins: readonly AntigravityLoginLimits[] = [],
+  machine = "",
 ) {
   const shown = withAntigravityLogins(
-    withClaudeLogins(providers, logins),
+    withClaudeLogins(providers, logins, machine, now),
     antigravityLogins,
   ).filter((usage) => {
     const provider = knownProvider(usage.providerId);

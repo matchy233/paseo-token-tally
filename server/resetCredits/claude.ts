@@ -164,6 +164,8 @@ function optionsByKind(live: readonly Grant[]): ResetCreditOption[] {
 export interface ClaudeLogin {
   readonly configDir: string;
   readonly accountConfigPath: string;
+  /** `configDir` as a message names it, with `~` for the home directory; null for the default one. */
+  readonly shownDir: string | null;
 }
 
 /**
@@ -172,13 +174,19 @@ export interface ClaudeLogin {
  */
 export function claudeLogins(home: string, claudeHomes: readonly string[]): ClaudeLogin[] {
   const defaultDir = NodePath.join(home, ".claude");
-  return claudeHomes.map((configDir) => ({
-    configDir,
-    accountConfigPath:
-      configDir === defaultDir
-        ? NodePath.join(home, ".claude.json")
-        : NodePath.join(configDir, ".claude.json"),
-  }));
+  const fromHome = (dir: string) => {
+    const below = NodePath.relative(home, dir);
+    const inside = below && !below.startsWith("..") && !NodePath.isAbsolute(below);
+    return inside ? NodePath.join("~", below) : dir;
+  };
+  return claudeHomes.map((configDir) => {
+    const isDefault = configDir === defaultDir;
+    return {
+      configDir,
+      accountConfigPath: NodePath.join(isDefault ? home : configDir, ".claude.json"),
+      shownDir: isDefault ? null : fromHome(configDir),
+    };
+  });
 }
 
 export interface ClaudeDeps {
@@ -197,10 +205,6 @@ async function readJson<Schema extends z.ZodType>(deps: ClaudeDeps, schema: Sche
   const text = await deps.readText(path);
   return text === null ? undefined : schema.parse(JSON.parse(text));
 }
-
-/** Only the default home keeps its account file outside itself, see `claudeLogins`. */
-const isDefaultHome = (login: ClaudeLogin) =>
-  NodePath.dirname(login.accountConfigPath) !== login.configDir;
 
 /** Claude Code's keychain item for a config directory other than the default one. */
 function keychainService(configDir: string): string {
@@ -229,13 +233,14 @@ async function storedCredentials(deps: ClaudeDeps, configDir: string) {
 
 /** The default macOS home's keychain item is left alone, so that login is not read. */
 async function oauthLogin(deps: ClaudeDeps, login: ClaudeLogin) {
-  if (deps.platform === "darwin" && isDefaultHome(login)) return undefined;
+  if (deps.platform === "darwin" && login.shownDir === null) return undefined;
   const oauth = (await storedCredentials(deps, login.configDir))?.claudeAiOauth;
   const token = oauth?.accessToken?.trim();
   if (!oauth || !token) return undefined;
-  const expired = oauth.expiresAt !== undefined && oauth.expiresAt <= deps.now();
+  const { expiresAt } = oauth;
+  const expiredAt = expiresAt !== undefined && expiresAt <= deps.now() ? expiresAt : null;
   const subscription = { type: oauth.subscriptionType, tier: oauth.rateLimitTier };
-  return { token, expired, subscription };
+  return { token, expiredAt, subscription };
 }
 
 /** This tsconfig's lib predates `AbortSignal.timeout`. */
@@ -264,7 +269,12 @@ export type ClaudeUsage = {
   readonly subscription: { readonly type?: string | null; readonly tier?: string | null };
 } & (
   | { readonly failure: null; readonly answer: UsageAnswer }
-  | { readonly failure: Error | "expired"; readonly answer: UsageAnswer | null }
+  | { readonly failure: Error; readonly answer: UsageAnswer | null }
+  | {
+      readonly failure: "expired";
+      readonly expiredAt: number;
+      readonly answer: UsageAnswer | null;
+    }
 );
 
 async function requestUsage(deps: ClaudeDeps, token: string): Promise<UsageAnswer> {
@@ -361,8 +371,9 @@ export function claudeUsageReader(deps: ClaudeDeps) {
       tier: profile.rateLimitTier ?? signedIn.subscription.tier,
     };
     const account = { email, subscription };
-    if (signedIn.expired) {
-      return { ...account, failure: "expired", answer: await answerOf(last?.usage) };
+    const { expiredAt } = signedIn;
+    if (expiredAt !== null) {
+      return { ...account, failure: "expired", expiredAt, answer: await answerOf(last?.usage) };
     }
     if (last && deps.now() - last.at < last.retryAfterMs) return last.usage;
     const usage = requestKeepingLast(deps, signedIn.token, account, last?.usage);
@@ -387,7 +398,7 @@ export function claudeUsageReader(deps: ClaudeDeps) {
     for (const request of requests.values()) request.at = -Infinity;
   }
 
-  return { now: deps.now, read, expire };
+  return { platform: deps.platform, now: deps.now, read, expire };
 }
 export type ClaudeUsageReader = ReturnType<typeof claudeUsageReader>;
 
@@ -469,7 +480,8 @@ async function claimLogin(login: ClaudeLogin, deps: ClaudeDeps) {
   const signedIn = await oauthLogin(deps, login);
   const account = (await readJson(deps, AccountConfig, login.accountConfigPath))?.oauthAccount;
   const organization = account?.organizationUuid?.trim();
-  if (!signedIn || signedIn.expired || !organization) throw new Error(FAILURES.signedOut);
+  if (!signedIn || signedIn.expiredAt !== null || !organization)
+    throw new Error(FAILURES.signedOut);
   return { token: signedIn.token, organization };
 }
 

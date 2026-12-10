@@ -134,13 +134,21 @@ function planLabel({ type, tier }: ClaudeUsage["subscription"]): string | null {
   return multiplier && PLAN_MULTIPLIER.test(multiplier) ? `${label} ${multiplier}` : label;
 }
 
-function failureText(failure: ClaudeUsage["failure"]): string | null {
-  if (failure === "expired") return "Login expired. Run claude to refresh it.";
-  return failure?.message ?? null;
+function readError(
+  usage: ClaudeUsage,
+  configDir: string | null,
+  windows: boolean,
+): ClaudeLoginLimits["error"] {
+  if (usage.failure !== "expired") return usage.failure?.message ?? null;
+  return { expiresAt: new Date(usage.expiredAt).toISOString(), configDir, windows };
 }
 
 /** Undefined without an email: nothing could tell the account apart from the ones Paseo lists. */
-function loginLimits(usage: ClaudeUsage | undefined): ClaudeLoginLimits[] {
+function loginLimits(
+  usage: ClaudeUsage | undefined,
+  configDir: string | null,
+  windows: boolean,
+): ClaudeLoginLimits[] {
   if (!usage?.email) return [];
   const body = usage.answer?.body;
   return [
@@ -149,7 +157,7 @@ function loginLimits(usage: ClaudeUsage | undefined): ClaudeLoginLimits[] {
       planLabel: planLabel(usage.subscription),
       windows: body ? [...unscopedWindows(body), ...scopedWindows(body)] : [],
       fetchedAt: usage.answer?.fetchedAt ?? null,
-      error: failureText(usage.failure),
+      error: readError(usage, configDir, windows),
     },
   ];
 }
@@ -159,12 +167,14 @@ export async function readClaudeLimits(
   logins: readonly ClaudeLogin[],
   usage: ClaudeUsageReader,
 ): Promise<ClaudeLoginLimits[]> {
+  const windows = usage.platform === "win32";
   // One unreadable home must not hide the other accounts.
-  const read = await mapWithConcurrency(logins, CLAUDE_LOGIN_CONCURRENCY, (login) =>
-    usage.read(login).catch(() => undefined),
-  );
+  const read = await mapWithConcurrency(logins, CLAUDE_LOGIN_CONCURRENCY, async (login) => {
+    const answer = await usage.read(login).catch(() => undefined);
+    return loginLimits(answer, login.shownDir, windows);
+  });
   const accounts = new Map<string, ClaudeLoginLimits>();
-  for (const entry of read.flatMap(loginLimits)) {
+  for (const entry of read.flat()) {
     const key = entry.email.toLowerCase();
     const kept = accounts.get(key);
     if (!kept || (entry.fetchedAt ?? "") > (kept.fetchedAt ?? "")) accounts.set(key, entry);

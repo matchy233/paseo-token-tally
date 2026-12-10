@@ -1,9 +1,15 @@
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import { knownProvider } from "./aggregate.js";
+import { expiredTokenText } from "./limitsCopy.js";
 import { accountEmail } from "./resetCredits.js";
 import type { ProviderUsage } from "./usageReports.js";
 
-function loginCard({ email, planLabel, fetchedAt, windows, error }: ClaudeLoginLimits) {
+function loginCard(login: ClaudeLoginLimits, machine: string, now: number) {
+  const { email, planLabel, fetchedAt, windows } = login;
+  const error =
+    login.error && typeof login.error !== "string"
+      ? expiredTokenText({ machine, ...login.error }, now)
+      : login.error;
   return {
     providerId: "claude",
     displayName: `Claude (${email})`,
@@ -23,8 +29,12 @@ function loginCard({ email, planLabel, fetchedAt, windows, error }: ClaudeLoginL
 export function withClaudeLogins(
   providers: readonly ProviderUsage[],
   logins: readonly ClaudeLoginLimits[],
+  machine: string,
+  now: number,
 ): ProviderUsage[] {
-  const own = new Map(logins.map((login) => [login.email.toLowerCase(), loginCard(login)]));
+  const own = new Map(
+    logins.map((login) => [login.email.toLowerCase(), loginCard(login, machine, now)]),
+  );
   const merged = providers.map((usage) => {
     const email =
       knownProvider(usage.providerId) === "claude" ? accountEmail(usage.displayName) : undefined;

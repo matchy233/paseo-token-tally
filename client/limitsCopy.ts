@@ -111,3 +111,34 @@ export function formatResetsIn(
   if (style === "refill") return `↻ ${duration}`;
   return `resets in ${duration}`;
 }
+
+// `~` only expands outside quotes.
+function shellWord(path: string): string {
+  if (/^[\w./~@+=,:-]+$/.test(path)) return path;
+  const home = path.startsWith("~/") ? "~/" : "";
+  return `${home}'${path.slice(home.length).split("'").join("'\\''")}'`;
+}
+
+/**
+ * Each machine keeps its own copy of a login's token, so an expired one says nothing about the
+ * account, only that Claude Code has not run there lately.
+ */
+export function expiredTokenText(
+  token: {
+    readonly machine: string;
+    readonly expiresAt: string;
+    readonly configDir: string | null;
+    readonly windows: boolean;
+  },
+  now: number,
+): string {
+  const { machine, expiresAt, configDir, windows } = token;
+  const place = machine.trim() || "this machine";
+  const where = configDir ? `${place} for ${configDir}` : place;
+  const at = Date.parse(expiresAt);
+  const ago = Number.isFinite(at) ? ` ${formatAgo(Math.max(0, now - at))}` : "";
+  const run =
+    configDir && !windows ? `CLAUDE_CONFIG_DIR=${shellWord(configDir)} claude` : "claude";
+  const setting = configDir && windows ? " with CLAUDE_CONFIG_DIR set to that directory" : "";
+  return `The token saved on ${where} expired${ago}; the account is not signed out. Run \`${run}\` there once${setting} to refresh it.`;
+}

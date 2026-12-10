@@ -15,6 +15,7 @@ import {
   claudeLogins,
   claudeUsageReader,
   readClaudeAccountsWithErrors,
+  redeemClaudeResetCredit,
   type ClaudeDeps,
 } from "./claude.js";
 import { readClaudeLimits } from "./claudeLimits.js";
@@ -110,7 +111,7 @@ describe("reset credits & extra login limits", () => {
     const home = "/home/user";
     const logins = [
       ...claudeLogins(home, [NodePath.join(home, ".claude")]),
-      { configDir: "/c", accountConfigPath: "/c/.claude.json" },
+      { configDir: "/c", accountConfigPath: "/c/.claude.json", shownDir: "/c" },
     ];
     const credentials = (accessToken: string) => JSON.stringify({ claudeAiOauth: { accessToken } });
     const services: string[] = [];
@@ -179,6 +180,55 @@ describe("reset credits & extra login limits", () => {
       error: null,
     });
     expect(entry?.windows.map((w) => w.id)).toEqual(["five_hour", "weekly"]);
+  });
+
+  it("reports an expired token with its directory and last windows, and sends nothing with it", async () => {
+    const HOME = NodePath.resolve("/home/user");
+    const DEFAULT = NodePath.join(HOME, ".claude");
+    const WORK = NodePath.join(HOME, "work");
+    const OUTSIDE = NodePath.resolve("/srv/claude");
+    const expiresAt = Date.parse("2026-12-08T12:01:00.000Z");
+    let clock = expiresAt - 60_000;
+    let requests = 0;
+    const emails = new Map([
+      [NodePath.join(HOME, ".claude.json"), "main@example.com"],
+      [NodePath.join(WORK, ".claude.json"), "work@example.com"],
+      [NodePath.join(OUTSIDE, ".claude.json"), "outside@example.com"],
+    ]);
+    const deps: ClaudeDeps = {
+      platform: "win32",
+      now: () => clock,
+      version: async () => "2.1.0",
+      readText: async (path) =>
+        path.endsWith(".credentials.json")
+          ? JSON.stringify({ claudeAiOauth: { accessToken: "token", expiresAt } })
+          : JSON.stringify({
+              oauthAccount: { emailAddress: emails.get(path), organizationUuid: "org-1" },
+            }),
+      readKeychain: async () => null,
+      fetch: async () => {
+        requests += 1;
+        return Response.json({
+          seven_day: { utilization: 40, resets_at: "2026-12-15T00:00:00.000Z" },
+        });
+      },
+    };
+    const logins = claudeLogins(HOME, [DEFAULT, WORK, OUTSIDE]);
+    const usage = claudeUsageReader(deps);
+    const before = await readClaudeLimits(logins, usage);
+    expect(before.map((entry) => entry.windows.length)).toEqual([1, 1, 1]);
+
+    clock = expiresAt;
+    const error = { expiresAt: "2026-12-08T12:01:00.000Z", windows: true };
+    expect(await readClaudeLimits(logins, usage)).toEqual([
+      { ...before[0], error: { ...error, configDir: null } },
+      { ...before[1], error: { ...error, configDir: NodePath.join("~", "work") } },
+      { ...before[2], error: { ...error, configDir: OUTSIDE } },
+    ]);
+    await expect(
+      redeemClaudeResetCredit(logins[1]!, deps, { grantId: "g1", requestId: "r1" }),
+    ).rejects.toThrow("Sign in to Claude again");
+    expect(requests).toBe(3);
   });
 
   it("parses Codex reset credits and Antigravity consumer OAuth, JSON/TSV limits, and --gemini_dir flags", () => {
