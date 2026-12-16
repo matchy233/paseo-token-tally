@@ -33,6 +33,8 @@ export interface LimitAccount {
   readonly planLabel: string | undefined;
   /** Where Paseo read the account from, when it says. */
   readonly source: string | undefined;
+  /** Machines this account is signed in on, when pooling connected hosts. */
+  readonly hosts?: readonly string[];
   /** Banked resets, when this daemon is signed in to the account. */
   readonly resetCredits?: AccountResetCredits | undefined;
   readonly checkedAt: string;

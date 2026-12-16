@@ -1013,7 +1013,7 @@ export function UsageOverview(props: OverviewProps) {
             <ShareBar
               theme={theme}
               title="Cost by type"
-              segments={costTypeSegments(overview.categoryCost)}
+              segments={costTypeSegments(overview.categoryCost, overview.unsplitCostUsd)}
               format={formatUsd}
             />
           )}

@@ -256,4 +256,63 @@ describe("limitAccounts", () => {
     const { accounts } = limitAccounts([usage({ fetchedAt: null, windows: [weekly] })]);
     expect(accounts[0]!.checkedAt).toBe("1970-01-01T00:00:00.000Z");
   });
+
+  it("pools the same account seen on two machines into one row with the fresher read", () => {
+    const { accounts } = limitAccounts([
+      usage({
+        fetchedAt: "2026-11-26T10:00:00.000Z",
+        windows: [{ ...weekly, usedPct: 10, remainingPct: 90 }],
+        hostId: "desk",
+        hostLabel: "Desk",
+        hostLabels: ["Desk"],
+      }),
+      usage({
+        fetchedAt: "2026-11-26T11:00:00.000Z",
+        windows: [{ ...weekly, usedPct: 40, remainingPct: 60 }],
+        hostId: "laptop",
+        hostLabel: "Laptop",
+        hostLabels: ["Laptop"],
+      }),
+      usage({
+        displayName: "Claude (other@example.com)",
+        windows: [weekly],
+        hostId: "laptop",
+        hostLabel: "Laptop",
+        hostLabels: ["Laptop"],
+      }),
+    ]);
+    expect(accounts).toHaveLength(2);
+    expect(accounts[0]).toMatchObject({
+      displayName: "Claude (me@example.com)",
+      hosts: ["Desk", "Laptop"],
+      checkedAt: "2026-11-26T11:00:00.000Z",
+      windows: [{ usedPercent: 40 }],
+    });
+  });
+
+  it("keeps the configured hub label when the direct external read merges with Paseo's bridge copy", () => {
+    const { accounts } = limitAccounts([
+      usage({
+        providerId: "codex",
+        displayName: "Codex (me@example.com)",
+        sourceLabel: "Codex",
+        fetchedAt: "2026-11-26T11:00:00.000Z",
+        windows: [weekly],
+      }),
+      usage({
+        providerId: "codex",
+        displayName: "Work hub (me@example.com)",
+        sourceLabel: "Work hub",
+        fetchedAt: "2026-11-26T10:00:00.000Z",
+        windows: [weekly],
+        external: true,
+      }),
+    ]);
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]).toMatchObject({
+      displayName: "Work hub (me@example.com)",
+      providerLabel: "Work hub",
+      source: "Work hub",
+    });
+  });
 });

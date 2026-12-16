@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  normalizeSourceUsage,
   readingToProviderUsage,
   reportToProviderUsage,
   type UsageReportEntry,
@@ -27,6 +28,57 @@ const WINDOW = {
   remainingPct: 60,
   resetsAt: "2026-12-01T00:00:00Z",
 };
+
+describe("normalizeSourceUsage", () => {
+  it("maps Paseo's bridged hub labels back to provider names with and without sourceLabel", () => {
+    expect(
+      normalizeSourceUsage({
+        providerId: "token-tally-codex",
+        displayName: "Token Tally Codex (me@example.com)",
+        status: "available",
+        planLabel: null,
+        sourceLabel: null,
+        fetchedAt: null,
+        windows: [],
+        error: null,
+      }),
+    ).toMatchObject({
+      providerId: "codex",
+      sourceLabel: "Codex",
+      displayName: "Codex (me@example.com)",
+    });
+    expect(
+      normalizeSourceUsage({
+        providerId: "claude",
+        displayName: "Token Tally Claude (me@example.com)",
+        status: "available",
+        planLabel: null,
+        sourceLabel: "Token Tally Claude",
+        fetchedAt: null,
+        windows: [],
+        error: null,
+      }),
+    ).toMatchObject({
+      providerId: "claude",
+      sourceLabel: "Claude Code",
+      displayName: "Claude Code (me@example.com)",
+    });
+  });
+
+  it("leaves native provider readings unchanged", () => {
+    const usage = {
+      providerId: "codex",
+      displayName: "Codex (me@example.com)",
+      status: "available" as const,
+      planLabel: null,
+      sourceLabel: "Codex",
+      fetchedAt: null,
+      windows: [],
+      error: null,
+    };
+    expect(normalizeSourceUsage(usage)).toBe(usage);
+  });
+});
 
 describe("reportToProviderUsage", () => {
   it("names an account the way the legacy list does: source, then the account in brackets", () => {

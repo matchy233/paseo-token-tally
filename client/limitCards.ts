@@ -45,13 +45,19 @@ export function poolBarLayout(pool: LimitPoolWindow, width: number) {
 export const creditCount = (member: LimitPoolMember) =>
   member.account.resetCredits?.availableCount ?? 0;
 
-export function segmentLabel(member: LimitPoolMember, now: number): string {
+export function segmentLabel(member: LimitPoolMember, now: number, showUsed = false): string {
   const timeLeft = paceRemainingPercent(member.window, now);
+  const remaining = remainingPercent(member.window);
+  const shown = showUsed ? 100 - remaining : remaining;
   const credits = creditCount(member);
   return [
-    `${member.account.displayName}: ${remainingPercent(member.window)}% left`,
+    `${member.account.displayName}: ${shown}% ${showUsed ? "used" : "left"}`,
     formatResetsIn(member.window, now),
-    timeLeft === null ? null : `${timeLeft}% of the window left`,
+    timeLeft === null
+      ? null
+      : showUsed
+        ? `${100 - timeLeft}% of the window elapsed`
+        : `${timeLeft}% of the window left`,
     credits ? `${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : null,
   ]
     .filter(Boolean)

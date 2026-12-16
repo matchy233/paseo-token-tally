@@ -1,6 +1,11 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Text, View } from "react-native";
-import { costTypeSegments, tokenTypeSegments, type UsageOverview } from "./aggregate.js";
+import {
+  costTypeSegments,
+  speedCostSegments,
+  tokenTypeSegments,
+  type UsageOverview,
+} from "./aggregate.js";
 import { formatTokens, formatUsd } from "./format.js";
 import type { ModelStat } from "./modelDetails.js";
 import { space, TABULAR, TEXT, WEIGHT } from "./scale.js";
@@ -50,6 +55,8 @@ export function UsageTypeBars({
   readonly unpriced: boolean;
 }) {
   const half = { width: compact ? "100%" : "50%", paddingRight: compact ? 0 : space(5) } as const;
+  const text = textStyles(theme);
+  const hasSpeedCost = usage.speedCost.fast + usage.speedCost.ultrafast > 0;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space(8) }}>
       {unpriced ? null : (
@@ -57,7 +64,7 @@ export function UsageTypeBars({
           <ShareBar
             theme={theme}
             title="Cost by type"
-            segments={costTypeSegments(usage.categoryCost)}
+            segments={costTypeSegments(usage.categoryCost, usage.unsplitCostUsd)}
             format={formatUsd}
           />
         </View>
@@ -70,6 +77,29 @@ export function UsageTypeBars({
           format={formatTokens}
         />
       </View>
+      {!unpriced && hasSpeedCost ? (
+        <View style={half}>
+          <ShareBar
+            theme={theme}
+            title="Cost by speed"
+            segments={speedCostSegments(usage.speedCost)}
+            format={formatUsd}
+            aside={
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <Text style={text.label}>Premium</Text>
+                <Text
+                  style={[
+                    text.label,
+                    { color: theme.colors.foreground, fontVariant: TABULAR },
+                  ]}
+                >
+                  {formatUsd(usage.speedCost.premium)}
+                </Text>
+              </View>
+            }
+          />
+        </View>
+      ) : null}
     </View>
   );
 }

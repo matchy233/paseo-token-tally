@@ -339,6 +339,29 @@ export async function startIsolatedDaemon(
       "paseo plugin install",
     );
     await verifyPluginRunning(cli, paseoHome, env);
+    // Seed the first-open Usage access answer so UI tests exercise the Usage screen directly.
+    const settingsDir = NodePath.join(paseoHome, "plugin-settings", PLUGIN_ID);
+    await mkdir(settingsDir, { recursive: true });
+    await writeFile(
+      NodePath.join(settingsDir, "usage-access.json"),
+      JSON.stringify({
+        version: 1,
+        values: {
+          answered: true,
+          allowed: {
+            codex: true,
+            claude: true,
+            grok: true,
+            cursor: true,
+            opencode: true,
+            antigravity: true,
+            pi: true,
+            muse: true,
+          },
+        },
+      }),
+      "utf8",
+    );
     return { baseUrl, cli, home, paseoHome, stop };
   } catch (error) {
     await stop();

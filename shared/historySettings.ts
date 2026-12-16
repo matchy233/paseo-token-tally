@@ -3,7 +3,7 @@
 import { defineSettings, settingsRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
-export const DEFAULT_RETENTION_DAYS = 90;
+export const DEFAULT_RETENTION_DAYS = 92;
 
 export const HistorySettings = z.object({
   /** Days of saved transcript parses to keep; `null` keeps them all. */

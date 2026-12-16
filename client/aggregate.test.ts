@@ -244,22 +244,60 @@ describe("usageNotices", () => {
 describe("type segments", () => {
   const overview = summarizeUsage(data, periods, ALL_PROVIDERS);
 
-  it("splits cost into input, cache read, cache write and output", () => {
-    expect(costTypeSegments(overview.categoryCost).map((segment) => segment.label)).toEqual([
-      "Input",
-      "Cache read",
-      "Cache write",
-      "Output",
-    ]);
-    expect(costTypeSegments(overview.categoryCost)[3]?.value).toBeCloseTo(20);
+  it("splits cost into input, cache read, cache write, output and unsplit other", () => {
+    expect(
+      costTypeSegments(overview.categoryCost, overview.unsplitCostUsd).map((segment) => segment.label),
+    ).toEqual(["Input", "Cache read", "Cache write", "Output", "Other"]);
+    expect(costTypeSegments(overview.categoryCost, overview.unsplitCostUsd)[3]?.value).toBeCloseTo(20);
+    expect(overview.unsplitCostUsd).toBe(0);
   });
 
-  it("splits tokens the same way", () => {
+  it("keeps unsplit provider-reported cost in Other when it clears half a cent", () => {
+    const segments = costTypeSegments(
+      { input: 1, cacheRead: 0, cacheWrite: 0, output: 0 },
+      0.02,
+    );
+    expect(segments.at(-1)).toMatchObject({ label: "Other", value: 0.02 });
+    expect(costTypeSegments({ input: 1, cacheRead: 0, cacheWrite: 0, output: 0 }, 0.001).at(-1)?.value).toBe(0);
+  });
+
+  it("splits tokens into input, cache read, cache write, thinking and other output", () => {
     expect(tokenTypeSegments(overview).map((segment) => segment.value)).toEqual([
       overview.uncachedInputTokens,
       overview.cachedInputTokens,
       overview.cacheCreationTokens,
+      0,
       overview.outputTokens,
     ]);
+    const withThinking = tokenTypeSegments({
+      uncachedInputTokens: 1,
+      cachedInputTokens: 2,
+      cacheCreationTokens: 3,
+      outputTokens: 10,
+      reasoningTokens: 4,
+    });
+    expect(withThinking.map((segment) => [segment.label, segment.value])).toEqual([
+      ["Input", 1],
+      ["Cache read", 2],
+      ["Cache write", 3],
+      ["Thinking", 4],
+      ["Other output", 6],
+    ]);
+  });
+
+  it("adds fast and ultrafast cost and the premium over standard", () => {
+    const fast = summarizeUsage(
+      summary([
+        {
+          ...bucket("2026-11-26", "codex", "gpt-6.2-sol", 10, 100),
+          fastCostUsd: 6,
+          ultrafastCostUsd: 2,
+          speedPremiumUsd: 3,
+        },
+      ]),
+      periods,
+      ALL_PROVIDERS,
+    );
+    expect(fast.speedCost).toEqual({ standard: 2, fast: 6, ultrafast: 2, premium: 3 });
   });
 });

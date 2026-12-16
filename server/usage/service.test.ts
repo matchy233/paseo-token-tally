@@ -101,6 +101,79 @@ const codexRollout = (sessionId: string, timestamp: string) => [
   },
 ];
 
+describe("usage access", () => {
+  const allowed = {
+    codex: true,
+    claude: true,
+    grok: true,
+    cursor: true,
+    opencode: true,
+    antigravity: true,
+    pi: true,
+    muse: true,
+  };
+  it("does not scan denied providers and reads nothing before an answer", async () => {
+    await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
+      claudeTurn("m1", "2026-11-20T01:00:00Z"),
+    ]);
+    await write(
+      NodePath.join(home, ".codex", "sessions", "2026", "11", "20", "rollout.jsonl"),
+      codexRollout("c1", "2026-11-20T03:00:00Z"),
+    );
+    const denied = await createUsageService({
+      home,
+      environment: {},
+      dataDir,
+      fetchJson: async () => rates,
+      now: () => Date.parse("2026-11-26T12:00:00Z"),
+      readAccessSettings: async () => ({
+        status: "ready",
+        values: { answered: true, allowed: { ...allowed, claude: false } },
+      }),
+    }).readSummary(input);
+    expect(denied.buckets.map((bucket) => bucket.provider)).toEqual(["codex"]);
+    expect(denied.sources.find((source) => source.provider === "claude")).toMatchObject({
+      status: "missing",
+      sessions: 0,
+    });
+
+    const unanswered = await createUsageService({
+      home,
+      environment: {},
+      dataDir,
+      fetchJson: async () => rates,
+      now: () => Date.parse("2026-11-26T12:00:00Z"),
+      readAccessSettings: async () => ({
+        status: "ready",
+        values: { answered: false, allowed },
+      }),
+    }).readSummary(input);
+    expect(unanswered.buckets).toEqual([]);
+  });
+
+  it("applies the host model filter before aliases and returns the filtered buckets", async () => {
+    await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
+      claudeTurn("m1", "2026-11-20T01:00:00Z"),
+    ]);
+    await write(
+      NodePath.join(home, ".codex", "sessions", "2026", "11", "20", "rollout.jsonl"),
+      codexRollout("c1", "2026-11-20T03:00:00Z"),
+    );
+    const summary = await createUsageService({
+      home,
+      environment: {},
+      dataDir,
+      fetchJson: async () => rates,
+      now: () => Date.parse("2026-11-26T12:00:00Z"),
+      readFilterSettings: async () => ({
+        status: "ready",
+        values: { exclude: [{ provider: "claude", model: "claude-opus-5-5" }] },
+      }),
+    }).readSummary(input);
+    expect(summary.buckets.map((bucket) => bucket.provider)).toEqual(["codex"]);
+  });
+});
+
 describe("usage service", () => {
   it("reports every provider missing when no transcript directory exists", async () => {
     const summary = await service().readSummary(input);

@@ -23,6 +23,9 @@ export const AccountResetCredits = z.object({
   email: z.string().nullable(),
   availableCount: z.number().int().nonnegative(),
   options: z.array(ResetCreditOption),
+  /** Present for credits redeemed through a configured CLIProxyAPI hub. */
+  sourceId: z.string().min(1).optional(),
+  accountId: z.string().min(1).optional(),
 });
 export type AccountResetCredits = z.infer<typeof AccountResetCredits>;
 
@@ -50,6 +53,9 @@ export const redeemResetCredit = defineRpc({
     creditId: z.string().min(1).nullable(),
     /** Idempotency key for one redemption attempt: reuse it when retrying that attempt. */
     requestId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    /** Set for credits redeemed through a configured CLIProxyAPI hub. */
+    sourceId: z.string().min(1).optional(),
+    accountId: z.string().min(1).optional(),
   }),
   output: z.object({ outcome: ResetCreditOutcome }),
 });

@@ -128,12 +128,18 @@ function mergeAttributedBuckets(
         buckets.set(key, { ...entry, project, agent, serverId });
         continue;
       }
+      const fastCostUsd = sumOptional(prior.fastCostUsd, entry.fastCostUsd);
+      const ultrafastCostUsd = sumOptional(prior.ultrafastCostUsd, entry.ultrafastCostUsd);
+      const speedPremiumUsd = sumOptional(prior.speedPremiumUsd, entry.speedPremiumUsd);
       buckets.set(key, {
         ...prior,
         totals: sumFields(prior.totals, entry.totals),
         categoryCostUsd: sumFields(prior.categoryCostUsd, entry.categoryCostUsd),
         costUsd: prior.costUsd + entry.costUsd,
         cacheSavingsUsd: prior.cacheSavingsUsd + entry.cacheSavingsUsd,
+        ...(fastCostUsd === undefined ? {} : { fastCostUsd }),
+        ...(ultrafastCostUsd === undefined ? {} : { ultrafastCostUsd }),
+        ...(speedPremiumUsd === undefined ? {} : { speedPremiumUsd }),
         records: prior.records + entry.records,
         unpricedRecords: prior.unpricedRecords + entry.unpricedRecords,
         unpricedTokens: (prior.unpricedTokens ?? 0) + (entry.unpricedTokens ?? 0),
@@ -234,12 +240,24 @@ export interface TokenSplit {
   readonly cachedInputTokens: number;
   readonly cacheCreationTokens: number;
   readonly outputTokens: number;
+  /** Part of `outputTokens` spent on reasoning; zero when the provider does not report it. */
+  readonly reasoningTokens: number;
+}
+
+export interface SpeedCost {
+  readonly standard: number;
+  readonly fast: number;
+  readonly ultrafast: number;
+  readonly premium: number;
 }
 
 export interface UsageOverview extends Amount, TokenSplit {
   readonly sessions: number | null;
   readonly cacheSavingsUsd: number;
   readonly categoryCost: CategoryCost;
+  /** Provider-reported cost that could not be split across token types. */
+  readonly unsplitCostUsd: number;
+  readonly speedCost: SpeedCost;
   readonly records: number;
   readonly unpricedRecords: number;
   readonly providers: readonly ProviderTotals[];
@@ -295,6 +313,9 @@ interface Running {
   readonly split: { -readonly [Key in keyof TokenSplit]: number };
   readonly categoryCost: { -readonly [Key in keyof CategoryCost]: number };
   cacheSavingsUsd: number;
+  fastCostUsd: number;
+  ultrafastCostUsd: number;
+  speedPremiumUsd: number;
   records: number;
   unpricedRecords: number;
 }
@@ -306,6 +327,9 @@ function addToRunning(running: Running, entry: UsageBucket) {
     running.categoryCost[key] += entry.categoryCostUsd[key];
   }
   running.cacheSavingsUsd += entry.cacheSavingsUsd;
+  running.fastCostUsd += entry.fastCostUsd ?? 0;
+  running.ultrafastCostUsd += entry.ultrafastCostUsd ?? 0;
+  running.speedPremiumUsd += entry.speedPremiumUsd ?? 0;
   running.records += entry.records;
   running.unpricedRecords += entry.unpricedRecords;
 }
@@ -351,9 +375,13 @@ export function summarizeUsage(
       cachedInputTokens: 0,
       cacheCreationTokens: 0,
       outputTokens: 0,
+      reasoningTokens: 0,
     },
     categoryCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
     cacheSavingsUsd: 0,
+    fastCostUsd: 0,
+    ultrafastCostUsd: 0,
+    speedPremiumUsd: 0,
     records: 0,
     unpricedRecords: 0,
   };
@@ -406,12 +434,24 @@ export function summarizeUsage(
     )
     .sort((left, right) => right.costUsd - left.costUsd || right.totalTokens - left.totalTokens);
 
+  const splitCost =
+    running.categoryCost.input +
+    running.categoryCost.cacheRead +
+    running.categoryCost.cacheWrite +
+    running.categoryCost.output;
   return {
     ...total,
     ...running.split,
     sessions: sessionCount(PROVIDER_ORDER.filter((provider) => visible.has(provider))),
     cacheSavingsUsd: running.cacheSavingsUsd,
     categoryCost: running.categoryCost,
+    unsplitCostUsd: Math.max(0, total.costUsd - splitCost),
+    speedCost: {
+      standard: Math.max(0, total.costUsd - running.fastCostUsd - running.ultrafastCostUsd),
+      fast: running.fastCostUsd,
+      ultrafast: running.ultrafastCostUsd,
+      premium: running.speedPremiumUsd,
+    },
     records: running.records,
     unpricedRecords: running.unpricedRecords,
     providers,
@@ -465,27 +505,42 @@ export function breakdownPeriods(periods: readonly PeriodTotals[]): readonly Per
   return periods.filter((period) => period.totalTokens > 0 || period.costUsd > 0).reverse();
 }
 
-/** Input, cache read, cache write, output: labels and ink strengths shared by cost and tokens. */
-const TYPE_SEGMENTS = [
-  { label: "Input", ink: 0.6 },
-  { label: "Cache read", ink: 0.3 },
-  { label: "Cache write", ink: 0.72 },
-  { label: "Output", ink: 1 },
-] as const;
+const TYPE_COLORS = { input: 0.6, cacheRead: 0.3, cacheWrite: 0.72, other: 0.44, output: 1 };
 
-function typeSegments(values: readonly [number, number, number, number]): readonly ShareSegment[] {
-  return TYPE_SEGMENTS.map((segment, index) => ({ ...segment, value: values[index] ?? 0 }));
-}
-
-export function costTypeSegments(cost: CategoryCost): readonly ShareSegment[] {
-  return typeSegments([cost.input, cost.cacheRead, cost.cacheWrite, cost.output]);
+export function costTypeSegments(cost: CategoryCost, unsplit = 0): readonly ShareSegment[] {
+  return [
+    { label: "Input", value: cost.input, ink: TYPE_COLORS.input },
+    { label: "Cache read", value: cost.cacheRead, ink: TYPE_COLORS.cacheRead },
+    { label: "Cache write", value: cost.cacheWrite, ink: TYPE_COLORS.cacheWrite },
+    { label: "Output", value: cost.output, ink: TYPE_COLORS.output },
+    {
+      label: "Other",
+      value: unsplit >= 0.005 ? unsplit : 0,
+      ink: TYPE_COLORS.other,
+    },
+  ];
 }
 
 export function tokenTypeSegments(tokens: TokenSplit): readonly ShareSegment[] {
-  return typeSegments([
-    tokens.uncachedInputTokens,
-    tokens.cachedInputTokens,
-    tokens.cacheCreationTokens,
-    tokens.outputTokens,
-  ]);
+  const thinking = Math.min(tokens.outputTokens, tokens.reasoningTokens);
+  const otherOutput = tokens.outputTokens - thinking;
+  return [
+    { label: "Input", value: tokens.uncachedInputTokens, ink: TYPE_COLORS.input },
+    { label: "Cache read", value: tokens.cachedInputTokens, ink: TYPE_COLORS.cacheRead },
+    { label: "Cache write", value: tokens.cacheCreationTokens, ink: TYPE_COLORS.cacheWrite },
+    { label: "Thinking", value: thinking, ink: TYPE_COLORS.other },
+    {
+      label: thinking > 0 ? "Other output" : "Output",
+      value: otherOutput,
+      ink: TYPE_COLORS.output,
+    },
+  ];
+}
+
+export function speedCostSegments(cost: SpeedCost): readonly ShareSegment[] {
+  return [
+    { label: "Standard", value: cost.standard, ink: 0.34 },
+    { label: "Fast", value: cost.fast, ink: 0.66 },
+    { label: "Ultrafast", value: cost.ultrafast, ink: 1 },
+  ];
 }

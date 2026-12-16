@@ -7,6 +7,10 @@ import { performance } from "node:perf_hooks";
 import type { PriceSettings } from "../../shared/priceSettings.js";
 import type { UsageProvider, UsageSummary, UsageSummaryInput } from "../../shared/usage.js";
 import {
+  canonicalModelFilter,
+  type UsageModelFilter,
+} from "../../shared/usageFilterSettings.js";
+import {
   loadAgentDirectory,
   type AgentDirectoryClient,
   type AgentInfo,
@@ -50,6 +54,7 @@ import {
   transcriptSources,
 } from "./sources.js";
 import type { ProviderConfigClient } from "../claudeHomes.js";
+import { allowedProvidersFor, type UsageAccessRead } from "../usageAccess.js";
 import { countUsage, providerSource, windowDirs } from "./tally.js";
 import { scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
 import { windowsPathOfWsl } from "./wslPath.js";
@@ -94,8 +99,12 @@ export interface UsageServiceOptions {
   readonly now: () => number;
   /** This machine's price settings, read on every summary; none when absent. */
   readonly readPriceSettings?: () => Promise<PriceSettingsRead>;
-  /** How long saved transcript parses are kept, read on every summary; 90 days when absent. */
+  /** How long saved transcript parses are kept, read on every summary; 92 days when absent. */
   readonly readHistorySettings?: () => Promise<HistorySettingsRead>;
+  /** This machine's model include/exclude filter, read on every summary; none when absent. */
+  readonly readFilterSettings?: () => Promise<FilterSettingsRead>;
+  /** Per-provider usage access allowed by the user; absent allows every provider (unit tests). */
+  readonly readAccessSettings?: () => Promise<UsageAccessRead>;
   /**
    * How long the agent directory and the project lookups are reused between requests; 10 s when
    * absent, 0 to look everything up again each time.
@@ -105,6 +114,10 @@ export interface UsageServiceOptions {
 
 export type PriceSettingsRead =
   | { readonly status: "ready"; readonly values: PriceSettings }
+  | { readonly status: "invalid"; readonly error: string };
+
+export type FilterSettingsRead =
+  | { readonly status: "ready"; readonly values: UsageModelFilter }
   | { readonly status: "invalid"; readonly error: string };
 
 type PaseoClient = AgentDirectoryClient & ProviderConfigClient;
@@ -234,6 +247,19 @@ async function activePrices(read: UsageServiceOptions["readPriceSettings"]): Pro
   };
 }
 
+// T3 ignores an invalid usageModelFilter rather than blocking usage; do the same.
+async function activeModelFilter(
+  read: UsageServiceOptions["readFilterSettings"],
+): Promise<UsageModelFilter | undefined> {
+  if (read === undefined) return undefined;
+  try {
+    const settings = await read();
+    return canonicalModelFilter(settings.status === "ready" ? settings.values : undefined);
+  } catch {
+    return undefined;
+  }
+}
+
 function rateModels(
   windowed: readonly ScannedDir[],
   overrides: RateTable,
@@ -273,15 +299,24 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     windowStartMs: number,
     refresh: boolean,
     paseo: ProviderConfigClient | undefined,
+    allowed: ReadonlySet<UsageProvider>,
   ): Promise<ScannedDir[]> {
     // Directories scan in order: the first copy of a duplicate decides its bucket.
     const scanned: ScannedDir[] = [];
-    const sources = await transcriptSources(options.environment, options.home, paseo);
+    const sources = (await transcriptSources(options.environment, options.home, paseo)).filter(
+      ({ format }) => allowed.has(format.provider),
+    );
     for (const { format, dir } of sources) {
       scanned.push(await scanTranscriptDir(cache, format, dir, windowStartMs, refresh));
     }
-    scanned.push(...(await scanOpenCode(options.environment, options.home, windowStartMs)));
-    scanned.push(...(await scanCursor(options.environment, options.home, windowStartMs, refresh)));
+    const extras: Promise<ScannedDir[]>[] = [];
+    if (allowed.has("opencode")) {
+      extras.push(scanOpenCode(options.environment, options.home, windowStartMs));
+    }
+    if (allowed.has("cursor")) {
+      extras.push(scanCursor(options.environment, options.home, windowStartMs, refresh));
+    }
+    for (const group of await Promise.all(extras)) scanned.push(...group);
     return scanned;
   }
 
@@ -299,10 +334,13 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     if (refresh) databases.clear();
     const read = createAntigravityReader(databases);
     const { files: cache, projects: projectMemory } = state;
+    const allowed = await allowedProvidersFor(options.readAccessSettings);
     // Antigravity has its own cache. Wait for both scans to settle before releasing the queue.
     const [transcripts, antigravity] = await Promise.allSettled([
-      scanTranscripts(cache, windowStartMs, refresh, paseo),
-      scanAntigravity(read, options.environment, options.home, windowStartMs),
+      scanTranscripts(cache, windowStartMs, refresh, paseo, allowed),
+      allowed.has("antigravity")
+        ? scanAntigravity(read, options.environment, options.home, windowStartMs)
+        : Promise.resolve([]),
     ]);
     if (transcripts.status === "rejected") throw transcripts.reason;
     if (antigravity.status === "rejected") throw antigravity.reason;
@@ -310,6 +348,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const windowed = windowDirs(scanned, sinceMs, untilMs);
 
     const { overrides, aliases, error } = await activePrices(options.readPriceSettings);
+    const modelFilter = await activeModelFilter(options.readFilterSettings);
 
     await ratesReady;
     await rates.refreshForUnlistedModels(rateModels(windowed, overrides, aliases));
@@ -338,6 +377,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
         priceOverrides: overrides,
         modelAliases: aliases,
         rateModel: providerRateModel,
+        ...(modelFilter === undefined ? {} : { modelFilter }),
       },
       (record) =>
         attributed.sessions.get(record.sessionId) ?? { project: null, agent: null },
