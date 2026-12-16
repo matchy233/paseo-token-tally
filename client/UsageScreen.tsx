@@ -23,6 +23,7 @@ import type { DaypartBoundaries } from "./dayparts.js";
 import { modelUsage, projectUsage, screenFigures } from "./figures.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
+import { useT } from "./messages.js";
 import type { HostUsage } from "./hosts.js";
 import { OverlayHost } from "./Dialog.js";
 import { MachineFilter } from "./MachineFilter.js";
@@ -44,6 +45,7 @@ import {
   visibleProviders,
 } from "./screenFilter.js";
 import type { UsageTab } from "./shortcuts.js";
+import type { MessageKey, Translate } from "./translations.js";
 import {
   type HeaderMode,
   modelFilterInBreadcrumb,
@@ -60,15 +62,21 @@ import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
 import { useUsagePreferences } from "./useUsagePreferences.js";
 import { useRetentionShortfall } from "./useRetentionShortfall.js";
 import { useUsageShortcuts } from "./useUsageShortcuts.js";
-import { earlierWindow, localTimeZone, RANGE_OPTIONS, type UsageRange } from "./window.js";
+import { earlierWindow, localTimeZone, rangeOptions, type UsageRange } from "./window.js";
 
 type FilterChange = (next: ScreenFilter) => void;
 
-const TAB_OPTIONS = [
-  { value: "cost", label: "Cost" },
-  { value: "tokens", label: "Tokens" },
-  { value: "limits", label: "Limits" },
-] as const;
+const TAB_LABEL_KEYS: Readonly<Record<UsageTab, MessageKey>> = {
+  cost: "common.cost",
+  tokens: "common.tokens",
+  limits: "common.limits",
+};
+
+const TAB_VALUES: readonly UsageTab[] = ["cost", "tokens", "limits"];
+
+function tabOptions(t: Translate): readonly { readonly value: UsageTab; readonly label: string }[] {
+  return TAB_VALUES.map((value) => ({ value, label: t(TAB_LABEL_KEYS[value]) }));
+}
 
 function ProviderFilter({
   theme,
@@ -79,15 +87,16 @@ function ProviderFilter({
   readonly filter: ScreenFilter;
   readonly onChange: FilterChange;
 }) {
+  const { t } = useT();
   const all = allShown(filter, "providers", PROVIDER_ORDER);
   const labelOf = (_: string, provider: string) => PROVIDER_LABELS[provider as UsageProvider];
   return (
     <FilterMenu
       theme={theme}
-      label={filterLabel("providers", PROVIDER_ORDER, filter.providers, labelOf)}
-      accessibilityLabel="Filter providers"
+      label={filterLabel("providers", PROVIDER_ORDER, filter.providers, labelOf, t)}
+      accessibilityLabel={t("providers.filter")}
       all={{
-        label: "All providers",
+        label: t("providers.all"),
         checked: all,
         onPress: () => onChange(showAll(filter, "providers", PROVIDER_ORDER, !all)),
       }}
@@ -106,11 +115,12 @@ function ProviderFilter({
 }
 
 function LoadingBlock({ theme }: { readonly theme: PluginTheme }) {
+  const { t } = useT();
   return (
     <View style={{ height: 320, alignItems: "center", justifyContent: "center", gap: 8 }}>
       <ActivityIndicator color={theme.colors.foregroundMuted} />
       <Text accessibilityLiveRegion="polite" style={textStyles(theme).muted}>
-        Loading usage…
+        {t("screen.loading")}
       </Text>
     </View>
   );
@@ -125,10 +135,11 @@ function RefreshButton({
   readonly busy: boolean;
   readonly onPress: () => void;
 }) {
+  const { t } = useT();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Refresh usage"
+      accessibilityLabel={t("screen.refresh")}
       aria-busy={busy}
       disabled={busy}
       onPress={onPress}
@@ -137,7 +148,7 @@ function RefreshButton({
     >
       {busy ? (
         <ActivityIndicator
-          accessibilityLabel="Refreshing usage"
+          accessibilityLabel={t("screen.refreshing")}
           color={theme.colors.foregroundMuted}
         />
       ) : (
@@ -154,10 +165,11 @@ function PricesButton({
   readonly theme: PluginTheme;
   readonly onPress: () => void;
 }) {
+  const { t } = useT();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Custom model prices"
+      accessibilityLabel={t("screen.customPrices")}
       onPress={onPress}
       hitSlop={6}
       style={{ padding: 6, borderRadius: 6 }}
@@ -324,15 +336,19 @@ function UsageFigures({
     () => screenFigures(usage.summary, usage.request.periods, visible, filter),
     [usage, visible, filter],
   );
-  const span = earlierSpan({
-    resolution: usage.request.input.resolution,
-    periods: usage.request.periods.length,
-  });
+  const { t } = useT();
+  const span = earlierSpan(
+    {
+      resolution: usage.request.input.resolution,
+      periods: usage.request.periods.length,
+    },
+    t,
+  );
   const { historyShortfall } = props;
   const compared = useComparison(span, data.machines.earlier, historyShortfall, visible, filter);
   const notices = useMemo(
-    () => [...usageNotices(usage.summary, visible), ...overrideNotices(shown)],
-    [usage, visible, shown],
+    () => [...usageNotices(usage.summary, visible, t), ...overrideNotices(shown, t)],
+    [usage, visible, shown, t],
   );
   return (
     <View style={{ opacity: data.stale ? 0.5 : 1, gap: 24 }}>
@@ -358,7 +374,9 @@ function UsageFigures({
         onSetPrice={props.onSetPrice}
         comparison={compared}
         historyNote={
-          typeof historyShortfall === "number" ? retentionNote(historyShortfall, span) : undefined
+          typeof historyShortfall === "number"
+            ? retentionNote(historyShortfall, span, t)
+            : undefined
         }
         onOpenHistory={props.onOpenHistory}
         modelUsage={(model) => modelUsage(usage.summary, usage.request.periods, filter, model)}
@@ -371,15 +389,14 @@ function UsageFigures({
 }
 
 function ScreenContent(props: ContentProps) {
+  const { t } = useT();
   const { theme, compact, tab, visible, data } = props;
   if (tab !== "limits" && props.shown.length === 0) {
-    return <Text style={textStyles(theme).muted}>Select a machine to see usage.</Text>;
+    return <Text style={textStyles(theme).muted}>{t("screen.noMachine")}</Text>;
   }
   if (data.limitsUnavailable) {
     return (
-      <Text style={textStyles(theme).muted}>
-        Usage limits are unavailable in this version of Paseo.
-      </Text>
+      <Text style={textStyles(theme).muted}>{t("screen.limitsUnavailable")}</Text>
     );
   }
   if (data.error) {
@@ -442,6 +459,7 @@ function ScreenHeader({
   /** A second row under the breadcrumb: the machine and model menus. */
   readonly filters: ReactNode;
 }) {
+  const { t } = useT();
   const role = roles(theme);
   const compact = mode === "compact";
   const crumbSlot = { flexShrink: 1, minWidth: 0 } as const;
@@ -471,7 +489,7 @@ function ScreenHeader({
       >
         <View
           role="navigation"
-          aria-label="Usage breadcrumb"
+          aria-label={t("screen.breadcrumb")}
           style={{
             flexGrow: 1,
             flexShrink: 1,
@@ -487,7 +505,7 @@ function ScreenHeader({
             accessibilityRole="header"
             style={[breadcrumb, { color: role.muted, flexShrink: 0 }]}
           >
-            Usage
+            {t("app.title")}
           </Text>
           <View style={{ flexShrink: 0 }}>
             <BreadcrumbSeparator theme={theme} />
@@ -536,6 +554,8 @@ function ScreenControls({
   readonly onRangeChange: (range: UsageRange) => void;
   readonly refresh: ReactNode;
 }) {
+  const { t } = useT();
+  const periods = rangeOptions(t);
   if (mode === "compact") {
     return (
       <View
@@ -551,16 +571,16 @@ function ScreenControls({
         {tab === "limits" ? null : (
           <SelectMenu
             theme={theme}
-            label="Usage period"
-            options={RANGE_OPTIONS}
+            label={t("screen.period")}
+            options={periods}
             value={range}
             onChange={onRangeChange}
           />
         )}
         <SelectMenu
           theme={theme}
-          label="Usage metric"
-          options={TAB_OPTIONS}
+          label={t("screen.metric")}
+          options={tabOptions(t)}
           value={tab}
           onChange={onTabChange}
         />
@@ -573,16 +593,16 @@ function ScreenControls({
       {tab === "limits" ? null : (
         <Segmented
           theme={theme}
-          label="Usage period"
-          options={RANGE_OPTIONS}
+          label={t("screen.period")}
+          options={periods}
           value={range}
           onChange={onRangeChange}
         />
       )}
       <Segmented
         theme={theme}
-        label="Usage metric"
-        options={TAB_OPTIONS}
+        label={t("screen.metric")}
+        options={tabOptions(t)}
         value={tab}
         onChange={onTabChange}
       />
@@ -609,6 +629,7 @@ function ScreenDialog({
   readonly localServerId: string;
   readonly onClose: () => void;
 }) {
+  const { t } = useT();
   if (dialog.kind === "prices") {
     return (
       <PriceEditor
@@ -625,7 +646,7 @@ function ScreenDialog({
   }
   return (
     <Modal
-      title="Usage history"
+      title={t("screen.history")}
       open
       onOpenChange={(open) => {
         if (!open) onClose();
@@ -648,8 +669,12 @@ const PAGE_PADDING: Record<PageDensity, { readonly paddingHorizontal: number; re
   spacious: { paddingHorizontal: 32, paddingTop: 32 },
 };
 
-function limitsCaption(hosts: readonly HostUsage[], label: string): readonly string[] | null {
-  return hosts.length > 1 ? [`Limits from ${label}`] : null;
+function limitsCaption(
+  hosts: readonly HostUsage[],
+  label: string,
+  t: Translate,
+): readonly string[] | null {
+  return hosts.length > 1 ? [t("screen.limitsFrom", { label })] : null;
 }
 
 /** Prices then refresh; Limits has no prices, and no refresh when the app cannot read limits. */
@@ -725,6 +750,7 @@ function screenMenus(
 }
 
 export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
+  const { t } = useT();
   const compact = layout.compact;
   const [screenWidth, setScreenWidth] = useState(0);
   const headerMode = resolveHeaderMode(screenWidth, compact);
@@ -753,8 +779,8 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
     shortcut.kind === "tab" ? setTab(shortcut.tab) : setRange(shortcut.range),
   );
   const caption = onLimits
-    ? limitsCaption(hosts, host.label)
-    : machineNotice(shown, merged, timeZone);
+    ? limitsCaption(hosts, host.label, t)
+    : machineNotice(shown, merged, timeZone, t);
   const openPrices = () => setDialog({ kind: "prices" });
   const menus = screenMenus(
     {

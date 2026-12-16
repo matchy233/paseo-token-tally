@@ -5,7 +5,9 @@ import { Platform, Pressable, Text, View } from "react-native";
 import type { UsageMetric } from "./aggregate.js";
 import { formatMetric, formatPercent } from "./format.js";
 import { isDarkColor } from "./glass.js";
+import { useT } from "./messages.js";
 import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import type { Translate } from "./translations.js";
 import type { RowExtremum } from "./timeBuckets.js";
 import { textStyles } from "./ui.js";
 
@@ -63,9 +65,9 @@ export function weekdayBarColor(theme: PluginTheme, extremum: RowExtremum): stri
   return extremumPalette(theme, extremum).bar;
 }
 
-function extremumAriaSuffix(extremum: RowExtremum): string {
-  if (extremum === "peak") return ", highest";
-  if (extremum === "lowest") return ", lowest";
+function extremumAriaSuffix(extremum: RowExtremum, t: Translate): string {
+  if (extremum === "peak") return t("overview.highest");
+  if (extremum === "lowest") return t("overview.lowest");
   return "";
 }
 
@@ -378,6 +380,7 @@ function TimeBarRowView<Id extends string>({
   readonly onActiveChange: (id: Id | null) => void;
   readonly onClearActive: (id: Id) => void;
 }) {
+  const { t } = useT();
   // Snapshot highlight state on press-in because touch fires focus before click on web.
   const highlightedBeforePress = useRef<boolean | null>(null);
   const interactive = row.value > 0;
@@ -392,7 +395,7 @@ function TimeBarRowView<Id extends string>({
   return (
     <Pressable
       role="listitem"
-      aria-label={`${row.fullLabel}, ${formatPercent(row.share)}, ${formatMetric(metric, row.value)}${extremumAriaSuffix(row.extremum)}`}
+      aria-label={`${row.fullLabel}, ${formatPercent(row.share)}, ${formatMetric(metric, row.value)}${extremumAriaSuffix(row.extremum, t)}`}
       disabled={!interactive}
       onPressIn={() => {
         highlightedBeforePress.current = highlighted;

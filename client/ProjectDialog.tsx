@@ -5,8 +5,10 @@ import type { UsageMetric, UsageOverview } from "./aggregate.js";
 import type { ProjectRow } from "./breakdown.js";
 import { ModelBreakdownTable } from "./BreakdownTables.js";
 import { Dialog, DialogPanel } from "./Dialog.js";
-import { formatCount, formatPercent } from "./format.js";
+import { formatPercent } from "./format.js";
+import { useT } from "./messages.js";
 import { isAllUnpriced, projectStats } from "./modelDetails.js";
+import type { Translate } from "./translations.js";
 import { space } from "./scale.js";
 import { Section } from "./ui.js";
 import { UsageChart } from "./UsageChart.js";
@@ -25,22 +27,20 @@ export interface ProjectDialogProps {
   readonly onClose: () => void;
 }
 
-const countUnit = (count: number, one: string, many: string) =>
-  `${formatCount(count)} ${count === 1 ? one : many}`;
-
 function projectDescription(
   project: ProjectRow,
   allUnpriced: boolean,
   multiHost: boolean,
+  t: Translate,
 ): string {
   const sharePart = allUnpriced
-    ? `${formatPercent(project.tokenShare)} of tokens`
-    : `${formatPercent(project.costShare)} of cost`;
+    ? t("dialog.tokenShare", { share: formatPercent(project.tokenShare) })
+    : t("dialog.costShare", { share: formatPercent(project.costShare) });
   const sessionsPart =
-    project.sessions === null ? null : countUnit(project.sessions, "session", "sessions");
+    project.sessions === null ? null : t("dialog.sessions", { count: project.sessions });
   const machinesPart =
     multiHost && project.machines.length > 0
-      ? countUnit(project.machines.length, "machine", "machines")
+      ? t("format.machines", { count: project.machines.length })
       : null;
   return [sharePart, sessionsPart, machinesPart].filter(Boolean).join(" \u00b7 ");
 }
@@ -56,19 +56,20 @@ export function ProjectDialog({
   multiHost,
   onClose,
 }: ProjectDialogProps) {
+  const { t } = useT();
   const allUnpriced = isAllUnpriced(usage);
   return (
     <Dialog
       theme={theme}
       title={project.name}
-      description={projectDescription(project, allUnpriced, multiHost)}
+      description={projectDescription(project, allUnpriced, multiHost, t)}
       maxWidth={768}
       overlayFrom={640}
       onClose={onClose}
     >
       <DialogPanel>
         <View style={{ gap: space(8) }}>
-          <UsageStats theme={theme} compact={compact} stats={projectStats(usage)} />
+          <UsageStats theme={theme} compact={compact} stats={projectStats(usage, t)} />
           <UsageChart
             theme={theme}
             periods={usage.periods}
@@ -83,7 +84,7 @@ export function ProjectDialog({
             usage={usage}
             unpriced={allUnpriced}
           />
-          <Section theme={theme} title="Models" gap={space(2)}>
+          <Section theme={theme} title={t("common.models")} gap={space(2)}>
             <ModelBreakdownTable
               theme={theme}
               compact={compact}

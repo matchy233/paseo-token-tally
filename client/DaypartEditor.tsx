@@ -12,6 +12,7 @@ import {
   sameDaypartBoundaries,
   stepDaypartBoundary,
 } from "./dayparts.js";
+import { useT } from "./messages.js";
 import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { textStyles } from "./ui.js";
 
@@ -83,6 +84,7 @@ function DaypartRow({
   readonly boundaries: DaypartBoundaries;
   readonly onChange: (next: DaypartBoundaries) => void;
 }) {
+  const { t } = useT();
   const canEarlier = canStepDaypartBoundary(boundaries, range.id, -1);
   const canLater = canStepDaypartBoundary(boundaries, range.id, 1);
   return (
@@ -123,7 +125,7 @@ function DaypartRow({
       <View style={{ flexDirection: "row", alignItems: "center", gap: space(1) }}>
         <StepButton
           theme={theme}
-          label={`Earlier ${range.label} start`}
+          label={t("timeRanges.earlierStart", { label: range.label })}
           symbol={"\u2212"}
           disabled={!canEarlier}
           onPress={() => onChange(stepDaypartBoundary(boundaries, range.id, -1))}
@@ -141,7 +143,7 @@ function DaypartRow({
         </Text>
         <StepButton
           theme={theme}
-          label={`Later ${range.label} start`}
+          label={t("timeRanges.laterStart", { label: range.label })}
           symbol="+"
           disabled={!canLater}
           onPress={() => onChange(stepDaypartBoundary(boundaries, range.id, 1))}
@@ -152,16 +154,17 @@ function DaypartRow({
 }
 
 export function DaypartEditor({ theme, boundaries, onChange }: DaypartEditorProps) {
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const text = textStyles(theme);
-  const ranges = daypartRanges(boundaries);
+  const ranges = daypartRanges(boundaries, t);
   const isDefault = sameDaypartBoundaries(boundaries, DEFAULT_DAYPARTS);
   return (
     <View style={{ gap: space(2) }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={open ? "Close time ranges" : "Edit time ranges"}
+          accessibilityLabel={open ? t("timeRanges.closeRanges") : t("timeRanges.editRanges")}
           accessibilityState={{ expanded: open }}
           onPress={() => setOpen((current) => !current)}
           hitSlop={4}
@@ -179,18 +182,18 @@ export function DaypartEditor({ theme, boundaries, onChange }: DaypartEditorProp
         >
           <Icon name="SlidersHorizontal" size={12} color={theme.colors.foregroundMuted} />
           <Text style={[text.label, { color: open ? theme.colors.foreground : theme.colors.foregroundMuted }]}>
-            {open ? "Done" : "Edit time ranges"}
+            {open ? t("common.done") : t("timeRanges.editRanges")}
           </Text>
         </Pressable>
         {open && !isDefault ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Reset time ranges"
+            accessibilityLabel={t("timeRanges.resetRanges")}
             onPress={() => onChange(DEFAULT_DAYPARTS)}
             hitSlop={4}
             style={[{ paddingHorizontal: space(1.5), paddingVertical: space(1) }, POINTER]}
           >
-            <Text style={[text.label, { color: theme.colors.accent }]}>Reset</Text>
+            <Text style={[text.label, { color: theme.colors.accent }]}>{t("common.reset")}</Text>
           </Pressable>
         ) : null}
       </View>

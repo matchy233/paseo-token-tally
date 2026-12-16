@@ -1,5 +1,6 @@
 import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js";
 import { positiveBounds, rowExtremum, type RowExtremum } from "./timeBuckets.js";
+import { english, type MessageKey, type Translate } from "./translations.js";
 
 export const DAYPART_ORDER = ["morning", "afternoon", "evening", "night"] as const;
 export type DaypartId = (typeof DAYPART_ORDER)[number];
@@ -18,11 +19,11 @@ export const DEFAULT_DAYPARTS: DaypartBoundaries = {
   night: 0,
 };
 
-export const DAYPART_LABELS: Readonly<Record<DaypartId, string>> = {
-  morning: "Morning",
-  afternoon: "Afternoon",
-  evening: "Evening",
-  night: "Night",
+const DAYPART_LABEL_KEYS: Readonly<Record<DaypartId, MessageKey>> = {
+  morning: "dayparts.morning",
+  afternoon: "dayparts.afternoon",
+  evening: "dayparts.evening",
+  night: "dayparts.night",
 };
 
 export const DAYPART_COLORS: Readonly<Record<DaypartId, string>> = {
@@ -109,7 +110,10 @@ export function sameDaypartBoundaries(
   return DAYPART_ORDER.every((id) => left[id] === right[id]);
 }
 
-export function daypartRanges(boundaries: DaypartBoundaries): readonly DaypartRange[] {
+export function daypartRanges(
+  boundaries: DaypartBoundaries,
+  t: Translate = english,
+): readonly DaypartRange[] {
   const safe = isValidDaypartBoundaries(boundaries) ? boundaries : DEFAULT_DAYPARTS;
   return DAYPART_ORDER.map((id, index): DaypartRange => {
     const startHour = safe[id];
@@ -117,7 +121,7 @@ export function daypartRanges(boundaries: DaypartBoundaries): readonly DaypartRa
     const endHour = safe[nextId];
     return {
       id,
-      label: DAYPART_LABELS[id],
+      label: t(DAYPART_LABEL_KEYS[id]),
       color: DAYPART_COLORS[id],
       startHour,
       endHour,
@@ -196,8 +200,9 @@ export function aggregateDayparts(
   periods: readonly PeriodTotals[],
   boundaries: DaypartBoundaries,
   metric: UsageMetric,
+  t: Translate = english,
 ): readonly DaypartTotals[] {
-  const ranges = daypartRanges(boundaries);
+  const ranges = daypartRanges(boundaries, t);
   const buckets = emptyDaypartBuckets();
   for (const period of periods) {
     const hour = periodHour(period.period);
@@ -228,8 +233,9 @@ export function summarizeDayparts(
   periods: readonly PeriodTotals[],
   boundaries: DaypartBoundaries,
   metric: UsageMetric,
+  t: Translate = english,
 ): DaypartSummary {
-  const entries = aggregateDayparts(periods, boundaries, metric);
+  const entries = aggregateDayparts(periods, boundaries, metric, t);
   const values = entries.map((entry) => entry.value);
   const total = values.reduce((sum, value) => sum + value, 0);
   const bounds = positiveBounds(values);

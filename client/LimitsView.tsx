@@ -36,14 +36,16 @@ import {
 import { SensitiveText } from "./RedactedText.js";
 import { SegmentPopoverRoot, SegmentTrigger, type SegmentPayload } from "./SegmentPopover.js";
 import { formatDuration, formatResetsIn } from "./limitsCopy.js";
+import { useT } from "./messages.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
+import type { MessageKey } from "./translations.js";
 import { TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { textStyles } from "./ui.js";
 
-const PACE: Record<LimitPace, { readonly icon: string; readonly label: string }> = {
-  ahead: { icon: "TrendingUp", label: "Ahead of pace: spending faster than the window elapses" },
-  on: { icon: "Gauge", label: "On pace with the window" },
-  under: { icon: "TrendingDown", label: "Under pace: headroom left for the rest of the window" },
+const PACE: Record<LimitPace, { readonly icon: string; readonly labelKey: MessageKey }> = {
+  ahead: { icon: "TrendingUp", labelKey: "limits.paceAhead" },
+  on: { icon: "Gauge", labelKey: "limits.paceOn" },
+  under: { icon: "TrendingDown", labelKey: "limits.paceUnder" },
 };
 
 const SEGMENT_RADIUS = 6;
@@ -56,8 +58,9 @@ function useWidth(): [number, (event: LayoutChangeEvent) => void] {
 }
 
 function PaceIcon({ theme, pace }: { readonly theme: PluginTheme; readonly pace: LimitPace }) {
+  const { t } = useT();
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={PACE[pace].label}>
+    <View accessible accessibilityRole="image" accessibilityLabel={t(PACE[pace].labelKey)}>
       <Icon name={PACE[pace].icon} size={14} color={theme.colors.foregroundMuted} />
     </View>
   );
@@ -325,8 +328,9 @@ function SegmentContent(props: {
   readonly now: number;
   readonly showAccountName: boolean;
 }) {
+  const { t } = useT();
   const { theme, member, now, showAccountName } = props;
-  const refillIn = formatResetsIn(member.window, now, "refill");
+  const refillIn = formatResetsIn(member.window, now, "refill", t);
   const credits = creditCount(member);
   return (
     <View
@@ -357,6 +361,7 @@ function PoolSegment(props: {
   readonly height: number;
   readonly showAccountName: boolean;
 }) {
+  const { t } = useT();
   const { theme, payload, color, now, roomy, height } = props;
   const { member } = payload;
   const [width, onLayout] = useWidth();
@@ -370,7 +375,7 @@ function PoolSegment(props: {
   return (
     <SegmentTrigger
       payload={payload}
-      label={segmentLabel(member, now)}
+      label={segmentLabel(member, now, t)}
       style={{
         flex: 1,
         minWidth: 0,
@@ -427,13 +432,14 @@ function LegendRow(props: {
   readonly now: number;
   readonly index: number;
 }) {
+  const { t } = useT();
   const { theme, payload, color, now, index } = props;
   const { member } = payload;
-  const refillIn = formatResetsIn(member.window, now, "refill");
+  const refillIn = formatResetsIn(member.window, now, "refill", t);
   return (
     <SegmentTrigger
       payload={payload}
-      label={segmentLabel(member, now)}
+      label={segmentLabel(member, now, t)}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -550,6 +556,7 @@ function RefillLine({
   pool: LimitPoolWindow;
   now: number;
 }) {
+  const { t } = useT();
   const next = nextRefill(pool, now);
   if (!next) return null;
   return (
@@ -563,7 +570,7 @@ function RefillLine({
       <Text style={{ color: theme.colors.foreground, fontWeight: "500" }}>
         ↻ +{next.restoresPercent}%
       </Text>{" "}
-      in {formatDuration(next.at - now)}
+      {t("limits.refillIn", { duration: formatDuration(next.at - now, t) })}
     </Text>
   );
 }
@@ -575,6 +582,7 @@ function PoolWindowCard(props: {
   readonly color: string;
   readonly now: number;
 }) {
+  const { t } = useT();
   const { theme, compact, pool, color, now } = props;
   const layout = cardLayout(compact);
   return (
@@ -611,7 +619,7 @@ function PoolWindowCard(props: {
             {pool.remainingPercent}%
           </Text>
           <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>
-            left
+            {t("limits.leftWord")}
           </Text>
           {pool.pace ? <PaceIcon theme={theme} pace={pool.pace} /> : null}
         </View>
@@ -656,9 +664,9 @@ function innerCard(theme: PluginTheme) {
   return { ...box(theme, theme.colors.surface0, 8), padding: 16 } as const;
 }
 
-const STATUS_LABEL: Partial<Record<LimitProblem["status"], string>> = {
-  error: "Error",
-  unavailable: "Unavailable",
+const STATUS_LABEL: Partial<Record<LimitProblem["status"], MessageKey>> = {
+  error: "common.error",
+  unavailable: "common.unavailable",
 };
 
 /** The status dot and word Paseo's Usage card shows on a report it could not read. */
@@ -667,14 +675,15 @@ function ReadStatus(props: {
   readonly status: LimitProblem["status"];
 }) {
   const { theme, status } = props;
-  const label = STATUS_LABEL[status];
-  if (!label) return null;
+  const { t } = useT();
+  const key = STATUS_LABEL[status];
+  if (!key) return null;
   const dot = status === "error" ? theme.colors.statusDanger : theme.colors.foregroundMuted;
   return (
     <View style={{ marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 6 }}>
       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />
       <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.xs }}>
-        {label}
+        {t(key)}
       </Text>
     </View>
   );
@@ -908,9 +917,10 @@ export function LimitsView({
   readonly now: number;
   readonly onRedeemed: () => void;
 }) {
+  const { t } = useT();
   const { pools, balances, problems, notices, empty } = useMemo(
-    () => limitsModel(providers, visible, now, credits, logins),
-    [providers, visible, now, credits, logins],
+    () => limitsModel(providers, visible, now, credits, logins, t),
+    [providers, visible, now, credits, logins, t],
   );
   const cards = useMemo(() => limitCards(pools, balances, problems), [pools, balances, problems]);
   const renderCard = useCallback(
@@ -929,7 +939,7 @@ export function LimitsView({
     <SegmentPopoverRoot theme={theme} now={now} onRedeemed={onRedeemed}>
       <View style={{ gap: CARD_GAP }}>
         {empty ? (
-          <Text style={textStyles(theme).muted}>No provider reports subscription limits.</Text>
+          <Text style={textStyles(theme).muted}>{t("limits.none")}</Text>
         ) : null}
         <ArrangedCards
           theme={theme}

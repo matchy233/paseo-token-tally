@@ -10,6 +10,8 @@ import {
 import { getPluginRpc } from "./forkSdk.js";
 import type { MergedUsage } from "./hosts.js";
 import { combineMachines, hostStateFromError, type MachineView } from "./machines.js";
+import { useT } from "./messages.js";
+import type { Translate } from "./translations.js";
 import { earlierWindow, usageWindow, type UsageRange, type UsageWindow } from "./window.js";
 
 /** Reopening Usage shows the last answer at once and refreshes behind it, as T3 does. */
@@ -142,11 +144,13 @@ function combineResults(
   localServerId: string,
   hidden: readonly string[],
   results: readonly UseQueryResult<HostAnswer>[],
+  t: Translate,
 ): CurrentUsage {
   const view = combineMachines(
     machines.map((machine, index) => machineQuery(machine, results[index]!)),
     localServerId,
     new Set(hidden),
+    t,
   );
   return {
     ...view,
@@ -183,6 +187,7 @@ export function useMachineUsage(
   /** The machines the screen filter hides. */
   hidden: readonly string[],
 ): MachineUsage {
+  const { t } = useT();
   const summarizeHere = useRpc(getUsageSummary);
   const machines = useMachineList(host);
   const client = useQueryClient();
@@ -195,8 +200,9 @@ export function useMachineUsage(
   const ask = (serverId: string, input: UsageWindow["input"]) =>
     serverId === host.id ? summarizeHere(input) : askOtherHost(serverId, input);
   const combine = useCallback(
-    (results: UseQueryResult<HostAnswer>[]) => combineResults(machines, host.id, hidden, results),
-    [machines, host.id, hidden],
+    (results: UseQueryResult<HostAnswer>[]) =>
+      combineResults(machines, host.id, hidden, results, t),
+    [machines, host.id, hidden, t],
   );
   const current = useQueries({
     queries: machines.map((machine) => ({

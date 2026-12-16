@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
+import { useT } from "./messages.js";
 import { webDocument, webElement } from "./dom.js";
 import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
@@ -150,6 +151,7 @@ export function HoverRow({
   readonly accessibilityLabel?: string;
   readonly accessibilityHint?: string;
 }) {
+  const { t } = useT();
   const [hovered, setHovered] = useState(false);
   const active = hovered || highlighted;
   const setHover = (next: boolean) => {
@@ -163,7 +165,7 @@ export function HoverRow({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
-        accessibilityHint={accessibilityHint ?? "Open details"}
+        accessibilityHint={accessibilityHint ?? t("overview.openDetails")}
         onPress={onPress}
         onHoverIn={() => setHover(true)}
         onHoverOut={() => setHover(false)}
@@ -559,6 +561,7 @@ export function FilterMenu({
   useExclusiveMenu(open, close);
   useEscape(open, closeAndRestoreFocus);
   useOutsidePress(open, containerRef, close);
+  const { t } = useT();
   const hasDetail = options.some((option) => Boolean(option.detail));
   return (
     <View ref={containerRef} style={{ zIndex: 20, minWidth: 0, flexShrink: 1 }}>
@@ -597,7 +600,9 @@ export function FilterMenu({
               <MenuCheckboxItem key={option.key} theme={theme} option={option} />
             ))}
             {shown.length === 0 ? (
-              <Text style={{ color: role.muted, ...TEXT.xs, padding: space(2) }}>No matches.</Text>
+              <Text style={{ color: role.muted, ...TEXT.xs, padding: space(2) }}>
+                {t("common.noMatches")}
+              </Text>
             ) : null}
           </ScrollView>
           {footer ? (
@@ -772,6 +777,7 @@ function MenuSearch({
   readonly value: string;
   readonly onChange: (value: string) => void;
 }) {
+  const { t } = useT();
   const role = roles(theme);
   return (
     <View style={{ paddingHorizontal: space(2), paddingTop: space(1.5), paddingBottom: space(1) }}>
@@ -791,7 +797,7 @@ function MenuSearch({
         <TextInput
           accessibilityLabel={label}
           value={value}
-          placeholder="Search"
+          placeholder={t("common.search")}
           placeholderTextColor={role.muted}
           autoCapitalize="none"
           autoCorrect={false}
@@ -820,13 +826,14 @@ export function ChangeNote({
   /** Names the earlier window after the figure, for a figure that stands alone. */
   readonly long?: boolean;
 }) {
+  const { t } = useT();
   if (!change) return null;
   const direction = change.kind === "ratio" ? Math.sign(change.ratio) : 0;
-  const text = formatChange(change);
+  const text = formatChange(change, t);
   return (
     <View
       role="img"
-      aria-label={changeLabel(change)}
+      aria-label={changeLabel(change, t)}
       style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
     >
       {direction === 0 ? null : (

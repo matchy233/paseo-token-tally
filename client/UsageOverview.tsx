@@ -34,7 +34,6 @@ import {
   sliceIdForKey,
 } from "./donut.js";
 import {
-  formatCount,
   formatMetric,
   formatPercent,
   formatPeriod,
@@ -43,6 +42,7 @@ import {
   formatUsd,
 } from "./format.js";
 import { ModelDialog } from "./ModelDialog.js";
+import { useT } from "./messages.js";
 import { Pager } from "./Pager.js";
 import {
   type BreakdownPaging,
@@ -63,6 +63,7 @@ import { drawsSvgImages } from "./platform.js";
 import { ShareBar } from "./ShareBar.js";
 import { ChangeNote, HoverRow, Section, Segmented, textStyles } from "./ui.js";
 import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
+import type { Translate } from "./translations.js";
 import { aggregateWeekdays, type WeekdaySummary } from "./weekday.js";
 import { bucketIdForKey, bucketItemKeys } from "./timeBuckets.js";
 import { TimeBarChart, type TimeBarRow, weekdayBarColor } from "./TimeBarChart.js";
@@ -101,8 +102,8 @@ interface OverviewProps {
 }
 
 
-const sessionsLabel = (count: number | null) =>
-  count === null ? "" : `${formatCount(count)} ${count === 1 ? "session" : "sessions"}`;
+const sessionsLabel = (count: number | null, t: Translate) =>
+  count === null ? "" : t("format.sessions", { count });
 
 /** The change from the window before, or why there is none to show. */
 function HeadlineChange({
@@ -145,6 +146,7 @@ function Headline({
   OverviewProps,
   "theme" | "overview" | "metric" | "comparison" | "historyNote" | "onOpenHistory"
 >) {
+  const { t } = useT();
   const text = textStyles(theme);
   const unpricedShare = overview.records > 0 ? overview.unpricedRecords / overview.records : 0;
   return (
@@ -169,7 +171,10 @@ function Headline({
       />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Text style={text.label}>
-          {[sessionsLabel(overview.sessions), metric === "cost" ? "API estimate" : ""]
+          {[
+            sessionsLabel(overview.sessions, t),
+            metric === "cost" ? t("overview.apiEstimate") : "",
+          ]
             .filter(Boolean)
             .join(" · ")}
         </Text>
@@ -183,13 +188,14 @@ function Headline({
 
 /** T3's tooltip-style popover on the API estimate: it opens on hover or press, above the icon. */
 function UnpricedInfo({ theme, share }: { readonly theme: PluginTheme; readonly share: number }) {
+  const { t } = useT();
   const [hovered, setHovered] = useState(false);
   const [pressed, setPressed] = useState(false);
   return (
     <View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Unpriced usage details"
+        accessibilityLabel={t("overview.unpricedDetails")}
         hitSlop={8}
         onPress={() => setPressed((value) => !value)}
         onHoverIn={() => setHovered(true)}
@@ -220,7 +226,7 @@ function UnpricedInfo({ theme, share }: { readonly theme: PluginTheme; readonly 
             }}
           >
             <Text style={{ color: theme.colors.foreground, ...TEXT.xs }}>
-              {`API estimate excludes ${formatPercent(share)} unpriced records.`}
+              {t("overview.apiEstimateExcludes", { share: formatPercent(share) })}
             </Text>
           </View>
         </View>
@@ -235,6 +241,7 @@ function ProviderRows({
   metric,
   comparison,
 }: Pick<OverviewProps, "theme" | "overview" | "metric" | "comparison">) {
+  const { t } = useT();
   const text = textStyles(theme);
   const colors = providerColors(theme);
   return (
@@ -268,7 +275,7 @@ function ProviderRows({
                     fontVariant: TABULAR,
                   }}
                 >
-                  {entry.sessions === null ? "" : `  ${sessionsLabel(entry.sessions)}`}
+                  {entry.sessions === null ? "" : `  ${sessionsLabel(entry.sessions, t)}`}
                 </Text>
               </Text>
             </View>
@@ -279,8 +286,14 @@ function ProviderRows({
           <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <Text style={text.label}>
               {metric === "cost"
-                ? `${formatPercent(entry.costShare)} of cost · ${formatTokenCount(entry.totalTokens)}`
-                : `${formatPercent(entry.tokenShare)} of tokens · ${formatUsd(entry.costUsd)}`}
+                ? t("overview.costAndTokens", {
+                    share: formatPercent(entry.costShare),
+                    tokens: formatTokenCount(entry.totalTokens, t),
+                  })
+                : t("overview.tokensAndCost", {
+                    share: formatPercent(entry.tokenShare),
+                    cost: formatUsd(entry.costUsd),
+                  })}
             </Text>
             <ChangeNote
               theme={theme}
@@ -303,16 +316,17 @@ function Totals({
   readonly columns: 2 | 5;
   readonly spacious: boolean;
 }) {
+  const { t } = useT();
   const text = textStyles(theme);
   const metrics: readonly [string, (figures: Overview) => number, (value: number) => string][] = [
-    ["Processed tokens", (figures) => figures.totalTokens, formatTokens],
-    ["Cached input", (figures) => figures.cachedInputTokens, formatTokens],
-    ["Uncached input", (figures) => figures.uncachedInputTokens, formatTokens],
-    ["Output", (figures) => figures.outputTokens, formatTokens],
-    ["Cache savings", (figures) => figures.cacheSavingsUsd, formatUsd],
+    [t("overview.processedTokens"), (figures) => figures.totalTokens, formatTokens],
+    [t("overview.cachedInput"), (figures) => figures.cachedInputTokens, formatTokens],
+    [t("overview.uncachedInput"), (figures) => figures.uncachedInputTokens, formatTokens],
+    [t("overview.output"), (figures) => figures.outputTokens, formatTokens],
+    [t("overview.cacheSavings"), (figures) => figures.cacheSavingsUsd, formatUsd],
   ];
   return (
-    <Section theme={theme} title="Totals">
+    <Section theme={theme} title={t("overview.totals")}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 16, paddingVertical: 4 }}>
         {metrics.map(([label, figure, format]) => (
           <View
@@ -359,6 +373,7 @@ function PeriodTable({
   readonly highlightedKeys: ReadonlySet<string>;
   readonly onHoverKeyChange: (key: string, hovered: boolean) => void;
 }) {
+  const { t } = useT();
   const [tableWidth, setTableWidth] = useState(0);
   const cols =
     tableWidth > 0 && tableWidth < PERIOD_TABLE_WIDE_MIN_WIDTH
@@ -392,7 +407,7 @@ function PeriodTable({
             }}
           >
             <Text style={{ ...headerCell(theme, undefined, "left"), ...firstColumn }}>
-              {resolution === "hour" ? "Hour" : "Day"}
+              {resolution === "hour" ? t("common.hour") : t("common.day")}
             </Text>
             {providers.map((provider) => (
               <Text
@@ -403,12 +418,12 @@ function PeriodTable({
                 {PROVIDER_LABELS[provider]}
               </Text>
             ))}
-            <Text style={headerCell(theme, cols.cost, "right")}>Total</Text>
-            <Text style={headerCell(theme, cols.tokens, "right")}>Tokens</Text>
+            <Text style={headerCell(theme, cols.cost, "right")}>{t("common.total")}</Text>
+            <Text style={headerCell(theme, cols.tokens, "right")}>{t("common.tokens")}</Text>
           </View>
           {rows.length === 0 ? (
             <Text style={[text.muted, { textAlign: "center", paddingVertical: 24 }]}>
-              No activity in this window.
+              {t("overview.noActivity")}
             </Text>
           ) : (
             slice.rows.map((row) => (
@@ -512,12 +527,16 @@ type BreakdownVisual =
   | { readonly kind: "daypart"; readonly summary: DaypartSummary }
   | { readonly kind: "weekday"; readonly summary: WeekdaySummary };
 
-function breakdownVisual(view: BreakdownView, props: OverviewProps): BreakdownVisual {
+function breakdownVisual(
+  view: BreakdownView,
+  props: OverviewProps,
+  t: Translate,
+): BreakdownVisual {
   if (view === "time") {
     if (props.resolution === "day") {
       return {
         kind: "weekday",
-        summary: aggregateWeekdays(props.overview.periods, props.metric),
+        summary: aggregateWeekdays(props.overview.periods, props.metric, t),
       };
     }
     return {
@@ -526,6 +545,7 @@ function breakdownVisual(view: BreakdownView, props: OverviewProps): BreakdownVi
         props.overview.periods,
         props.dayparts ?? DEFAULT_DAYPARTS,
         props.metric,
+        t,
       ),
     };
   }
@@ -570,23 +590,26 @@ function visualHighlightedKeys(
   return activeItemKeys(visual.geometry, activeId);
 }
 
-function renderBreakdownChart({
-  visual,
-  props,
-  activeId,
-  onActiveChange,
-  onClearActive,
-  onSelectModel,
-  onSelectProject,
-}: {
+function renderBreakdownChart(
+  {
+    visual,
+    props,
+    activeId,
+    onActiveChange,
+    onClearActive,
+    onSelectModel,
+    onSelectProject,
+  }: {
   readonly visual: BreakdownVisual;
   readonly props: OverviewProps;
   readonly activeId: string | null;
   readonly onActiveChange: (id: string | null) => void;
   readonly onClearActive: (id: string) => void;
-  readonly onSelectModel: (key: string) => void;
-  readonly onSelectProject: (key: string) => void;
-}): ReactNode {
+    readonly onSelectModel: (key: string) => void;
+    readonly onSelectProject: (key: string) => void;
+  },
+  t: Translate,
+): ReactNode {
   if (!visualHasData(visual)) return null;
   if (visual.kind === "weekday") {
     const rows: readonly TimeBarRow[] = visual.summary.rows.map((row) => ({
@@ -603,8 +626,8 @@ function renderBreakdownChart({
       <TimeBarChart
         theme={props.theme}
         metric={props.metric}
-        title="By day of week"
-        listLabel="Day of week share breakdown"
+        title={t("overview.byWeekday")}
+        listLabel={t("overview.byWeekdayBreakdown")}
         total={visual.summary.total}
         rows={rows}
         layout="inline"
@@ -638,8 +661,8 @@ function renderBreakdownChart({
       <TimeBarChart
         theme={props.theme}
         metric={props.metric}
-        title="By time of day"
-        listLabel="Time of day share breakdown"
+        title={t("overview.byDaypart")}
+        listLabel={t("overview.byDaypartBreakdown")}
         total={visual.summary.total}
         rows={rows}
         layout="stacked"
@@ -734,29 +757,30 @@ function BreakdownAside({
   readonly onViewChange: (view: BreakdownView) => void;
   readonly onCompactDisplayChange: (display: CompactDisplay) => void;
 }) {
+  const { t } = useT();
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
       {compact && hasDonut ? (
         <Segmented
           theme={theme}
-          label="Breakdown display"
+          label={t("overview.breakdownDisplay")}
           value={compactDisplay}
           onChange={onCompactDisplayChange}
           options={[
-            { value: "table", label: "Table" },
-            { value: "chart", label: "Chart" },
+            { value: "table", label: t("common.table") },
+            { value: "chart", label: t("common.chart") },
           ]}
         />
       ) : null}
       <Segmented
         theme={theme}
-        label="Usage breakdown"
+        label={t("overview.usageBreakdown")}
         value={view}
         onChange={onViewChange}
         options={[
-          { value: "model", label: "Model" },
-          { value: "project", label: "Project" },
-          { value: "time", label: resolution === "hour" ? "Hour" : "Day" },
+          { value: "model", label: t("common.model") },
+          { value: "project", label: t("common.project") },
+          { value: "time", label: resolution === "hour" ? t("common.hour") : t("common.day") },
         ]}
       />
     </View>
@@ -823,6 +847,7 @@ function Breakdown({
   readonly spacious: boolean;
   readonly dialogCompact: boolean;
 }) {
+  const { t } = useT();
   const view = props.breakdown;
   const [compactDisplay, setCompactDisplay] = useState<CompactDisplay>("table");
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -850,7 +875,7 @@ function Breakdown({
       props.onPageSizeChange(next);
     },
   };
-  const visual = breakdownVisual(view, props);
+  const visual = breakdownVisual(view, props, t);
   const hasChart = visualHasData(visual);
   const clearActive = (id: string) => setActiveId((current) => (current === id ? null : current));
   const table = (
@@ -866,20 +891,23 @@ function Breakdown({
       onOpenProject={setProjectKey}
     />
   );
-  const chart = renderBreakdownChart({
-    visual,
-    props,
-    activeId,
-    onActiveChange: setActiveId,
-    onClearActive: clearActive,
-    onSelectModel: setModelKey,
-    onSelectProject: setProjectKey,
-  });
+  const chart = renderBreakdownChart(
+    {
+      visual,
+      props,
+      activeId,
+      onActiveChange: setActiveId,
+      onClearActive: clearActive,
+      onSelectModel: setModelKey,
+      onSelectProject: setProjectKey,
+    },
+    t,
+  );
 
   return (
     <Section
       theme={props.theme}
-      title="Breakdown"
+      title={t("overview.breakdown")}
       gap={12}
       aside={
         <BreakdownAside
@@ -922,12 +950,20 @@ function Breakdown({
 }
 
 export function UsageOverview(props: OverviewProps) {
+  const { t } = useT();
   const { theme, compact, overview, metric, resolution } = props;
   const [contentWidth, setContentWidth] = useState(0);
   const layout = overviewLayout(contentWidth, compact);
   const dialogCompact = pageIsCompact(contentWidth, compact);
   const text = textStyles(theme);
-  const chartTitle = `${resolution === "hour" ? "Hourly" : "Daily"} ${metric === "tokens" ? "processed tokens" : "cost"}`;
+  const chartTitle =
+    resolution === "hour"
+      ? metric === "tokens"
+        ? t("overview.hourlyTokens")
+        : t("overview.hourlyCost")
+      : metric === "tokens"
+        ? t("overview.dailyTokens")
+        : t("overview.dailyCost");
   return (
     <View
       onLayout={(event) => setContentWidth(Math.floor(event.nativeEvent.layout.width))}
@@ -968,12 +1004,12 @@ export function UsageOverview(props: OverviewProps) {
             {drawsSvgImages && props.onChartStyleChange ? (
               <Segmented
                 theme={theme}
-                label="Chart style"
+                label={t("overview.chartStyle")}
                 value={props.chartStyle ?? "line"}
                 onChange={props.onChartStyleChange}
                 options={[
-                  { value: "line", label: "Line" },
-                  { value: "bar", label: "Bar" },
+                  { value: "line", label: t("overview.line") },
+                  { value: "bar", label: t("overview.bar") },
                 ]}
               />
             ) : null}
@@ -1005,15 +1041,15 @@ export function UsageOverview(props: OverviewProps) {
           {metric === "tokens" ? (
             <ShareBar
               theme={theme}
-              title="Tokens by type"
-              segments={tokenTypeSegments(overview)}
+              title={t("overview.tokensByType")}
+              segments={tokenTypeSegments(overview, t)}
               format={formatTokens}
             />
           ) : (
             <ShareBar
               theme={theme}
-              title="Cost by type"
-              segments={costTypeSegments(overview.categoryCost)}
+              title={t("overview.costByType")}
+              segments={costTypeSegments(overview.categoryCost, t)}
               format={formatUsd}
             />
           )}

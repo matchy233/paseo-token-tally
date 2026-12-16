@@ -4,6 +4,7 @@
 // reports Paseo has read.
 import type { LimitAccount, LimitWindow, LimitWindowKind } from "./limits.js";
 import { accountEmail } from "./resetCredits.js";
+import { english, type Translate } from "./translations.js";
 import type { ProviderUsage } from "./usageReports.js";
 
 export type { ProviderUsage } from "./usageReports.js";
@@ -143,9 +144,13 @@ export interface LimitProblem {
   readonly message: string;
 }
 
-function readProblem(usage: ProviderUsage, windows: readonly LimitWindow[]): string | null {
-  if (usage.status !== "available") return usage.error ?? "Could not read limits.";
-  return windows.length === 0 ? "No limits reported." : null;
+function readProblem(
+  usage: ProviderUsage,
+  windows: readonly LimitWindow[],
+  t: Translate,
+): string | null {
+  if (usage.status !== "available") return usage.error ?? t("limits.couldNotRead");
+  return windows.length === 0 ? t("limits.noneReported") : null;
 }
 
 function limitAccount(
@@ -167,7 +172,10 @@ function limitAccount(
   };
 }
 
-export function limitAccounts(providers: readonly ProviderUsage[]): {
+export function limitAccounts(
+  providers: readonly ProviderUsage[],
+  t: Translate = english,
+): {
   readonly accounts: LimitAccount[];
   readonly balances: LimitBalance[];
   readonly problems: LimitProblem[];
@@ -189,7 +197,7 @@ export function limitAccounts(providers: readonly ProviderUsage[]): {
       });
       return;
     }
-    const message = readProblem(usage, windows);
+    const message = readProblem(usage, windows, t);
     if (message) {
       problems.push({ driver, displayName: usage.displayName, status: usage.status, message });
       return;

@@ -2,6 +2,7 @@
 // apps/web/src/components/usage/usageBreakdown.ts and UsageModelDialog.tsx.
 import type { ModelTotals, TokenSplit, UsageOverview } from "./aggregate.js";
 import { formatPercent, formatTokens, formatUsd } from "./format.js";
+import { english, type Translate } from "./translations.js";
 
 export interface ModelStat {
   readonly label: string;
@@ -33,22 +34,33 @@ export function isAllUnpriced(
 }
 
 /** The figures across the top of a detail dialog; a figure that cannot be known is left out. */
-export function usageStats(amount: StatAmount, tokens: TokenSplit): readonly ModelStat[] {
+export function usageStats(
+  amount: StatAmount,
+  tokens: TokenSplit,
+  t: Translate = english,
+): readonly ModelStat[] {
   const perMillion = costPerMillionTokens(amount);
   const hitRate = cacheHitRate(tokens);
   return [
-    { label: "Cost", value: amount.unpriced ? "Unpriced" : formatUsd(amount.costUsd) },
-    { label: "Tokens", value: formatTokens(amount.totalTokens) },
-    perMillion === null ? null : { label: "Per 1M tokens", value: formatUsd(perMillion) },
-    hitRate === null ? null : { label: "Cache hit", value: formatPercent(hitRate) },
+    {
+      label: t("common.cost"),
+      value: amount.unpriced ? t("common.unpriced") : formatUsd(amount.costUsd),
+    },
+    { label: t("common.tokens"), value: formatTokens(amount.totalTokens) },
+    perMillion === null ? null : { label: t("overview.perMillion"), value: formatUsd(perMillion) },
+    hitRate === null ? null : { label: t("overview.cacheHit"), value: formatPercent(hitRate) },
   ].filter((stat) => stat !== null);
 }
 
-export function modelStats(model: ModelTotals, tokens: TokenSplit): readonly ModelStat[] {
-  return usageStats(model, tokens);
+export function modelStats(
+  model: ModelTotals,
+  tokens: TokenSplit,
+  t: Translate = english,
+): readonly ModelStat[] {
+  return usageStats(model, tokens, t);
 }
 
-export function projectStats(usage: UsageOverview): readonly ModelStat[] {
+export function projectStats(usage: UsageOverview, t: Translate = english): readonly ModelStat[] {
   const unpricedTokens = usage.models.reduce((sum, entry) => sum + entry.unpricedTokens, 0);
   return usageStats(
     {
@@ -58,5 +70,6 @@ export function projectStats(usage: UsageOverview): readonly ModelStat[] {
       unpricedTokens,
     },
     usage,
+    t,
   );
 }

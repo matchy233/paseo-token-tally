@@ -19,6 +19,8 @@ import {
   type DonutSlice,
 } from "./donut.js";
 import { formatMetric, formatPercent } from "./format.js";
+import { useT } from "./messages.js";
+import type { MessageKey } from "./translations.js";
 import { webElement } from "./dom.js";
 import { drawsSvgImages } from "./platform.js";
 import { pressOffset } from "./pointer.js";
@@ -43,9 +45,9 @@ export interface BreakdownDonutProps {
   readonly onSelectItem?: (key: string) => void;
 }
 
-const NOUN_LABELS: Readonly<Record<DonutNoun, string>> = {
-  model: "Model",
-  project: "Project",
+const NOUN_KEYS: Readonly<Record<DonutNoun, MessageKey>> = {
+  model: "common.model",
+  project: "common.project",
 };
 
 function totalFontStyle(text: string): { readonly fontSize: number; readonly lineHeight: number } {
@@ -65,6 +67,7 @@ function centerReadout({
   readonly total: number;
   readonly activeSlice: DonutSlice | null;
 }) {
+  const { t } = useT();
   const innerWidth = Math.floor(DONUT_SIZE * INNER_RATIO) - 10;
   const totalText = formatMetric(metric, total);
   return (
@@ -123,7 +126,7 @@ function centerReadout({
               {totalText}
             </Text>
             <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>
-              {metric === "cost" ? "Total cost" : "Total tokens"}
+              {metric === "cost" ? t("overview.totalCost") : t("overview.totalTokens")}
             </Text>
           </>
         )}
@@ -216,6 +219,7 @@ function DonutRing({
   onActiveChange,
   onSelectItem,
 }: BreakdownDonutProps & { readonly activeSlice: DonutSlice | null }) {
+  const { t } = useT();
   const pointer = useDonutPointer({
     slices: geometry.slices,
     activeId,
@@ -235,7 +239,10 @@ function DonutRing({
       ref={pointer.ringRef}
       tabIndex={-1}
       accessibilityRole="image"
-      accessibilityLabel={`${NOUN_LABELS[noun]} share donut chart totaling ${formatMetric(metric, geometry.total)}.`}
+      accessibilityLabel={t("overview.donutTotaling", {
+        noun: t(NOUN_KEYS[noun]),
+        total: formatMetric(metric, geometry.total),
+      })}
       onPress={pointer.handlePress}
       onPointerMove={pointer.handlePointerMove}
       onPointerLeave={pointer.handlePointerLeave}
@@ -312,6 +319,7 @@ function LegendRow({
   readonly onClearActive: (id: string) => void;
   readonly onSelectItem?: (key: string) => void;
 }) {
+  const { t } = useT();
   const text = textStyles(theme);
   const rowRef = useRef<View>(null);
   // On touch, focus fires before click; snapshot highlighted on pressIn so tap #1 selects instead of toggling off.
@@ -346,7 +354,7 @@ function LegendRow({
       ref={rowRef}
       role="listitem"
       aria-label={`${slice.label}, ${formatPercent(slice.share)}, ${formatMetric(metric, slice.value)}`}
-      accessibilityHint={clickable ? "Open details" : undefined}
+      accessibilityHint={clickable ? t("overview.openDetails") : undefined}
       onPressIn={() => {
         highlightedAtPressIn.current = highlighted;
       }}
@@ -415,6 +423,7 @@ const DONUT_LAYOUT = {
 } as const;
 
 export function BreakdownDonut(props: BreakdownDonutProps) {
+  const { t } = useT();
   const {
     theme,
     metric,
@@ -442,7 +451,7 @@ export function BreakdownDonut(props: BreakdownDonutProps) {
       )}
       <View
         role="list"
-        aria-label={`${NOUN_LABELS[props.noun]} share breakdown`}
+        aria-label={t("overview.donutBreakdown", { noun: t(NOUN_KEYS[props.noun]) })}
         style={layout.legend}
       >
         {geometry.slices.map((slice) => {

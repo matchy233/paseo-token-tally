@@ -5,6 +5,7 @@ import { useCallback, useMemo, useState, type ReactElement, type ReactNode } fro
 import { Platform, View } from "react-native";
 import { z } from "zod";
 import { arrangeCards, dropCard } from "./cardOrder.js";
+import { useT } from "./messages.js";
 import {
   DraggableList,
   DraggableListHandle,
@@ -127,6 +128,7 @@ function MovableCard(props: {
   readonly Handle: Handle;
   readonly children: (handle: ReactNode) => ReactElement;
 }) {
+  const { t } = useT();
   const { theme, compact, dragging, label, Handle, children } = props;
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -140,7 +142,7 @@ function MovableCard(props: {
     >
       {children(
         <Handle
-          accessibilityLabel={`Reorder ${label}`}
+          accessibilityLabel={t("breakdown.reorder", { label })}
           testID="usage-limit-card-drag-handle"
           style={{
             position: "absolute",

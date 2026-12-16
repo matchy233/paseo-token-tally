@@ -1,5 +1,6 @@
 import type { UsageBucket, UsageProvider } from "../shared/usage.js";
 import { ALL_PROVIDERS, type MergedUsageSummary, PROVIDER_LABELS } from "./aggregate.js";
+import { english, type MessageKey, type Translate } from "./translations.js";
 
 export const FILTER_DIMENSIONS = ["providers", "machines", "models", "projects"] as const;
 export type FilterDimension = (typeof FILTER_DIMENSIONS)[number];
@@ -59,9 +60,10 @@ export function optionLabel(
   summary: Pick<MergedUsageSummary, "projects">,
   dimension: "models" | "projects",
   value: string,
+  t: Translate = english,
 ): string {
   if (dimension === "projects") {
-    return value === NONE_KEY ? "No project" : (summary.projects[value]?.name ?? value);
+    return value === NONE_KEY ? t("filters.noProject") : (summary.projects[value]?.name ?? value);
   }
   return value;
 }
@@ -72,13 +74,14 @@ export function valueLabel(
   value: string,
   machines: readonly { readonly serverId: string; readonly label: string }[],
   summary: Pick<MergedUsageSummary, "projects"> | undefined,
+  t: Translate = english,
 ): string {
   if (dimension === "providers") return PROVIDER_LABELS[value as UsageProvider] ?? value;
   if (dimension === "machines") {
     return machines.find((machine) => machine.serverId === value)?.label ?? value;
   }
   if (dimension === "models" || summary === undefined) return value;
-  return optionLabel(summary, dimension, value);
+  return optionLabel(summary, dimension, value, t);
 }
 
 /** Built from the unfiltered data plus the hidden values, so no filter hides its own options. */
@@ -86,10 +89,11 @@ export function filterOptions(
   summary: Labelled,
   dimension: "models" | "projects",
   filter: ScreenFilter,
+  t: Translate = english,
 ): FilterChoice[] {
   const values = new Set([...summary.buckets.map(BUCKET_VALUE[dimension]), ...filter[dimension]]);
   return [...values]
-    .map((value) => ({ value, label: optionLabel(summary, dimension, value) }))
+    .map((value) => ({ value, label: optionLabel(summary, dimension, value, t) }))
     .sort((left, right) => left.label.localeCompare(right.label));
 }
 
@@ -137,11 +141,11 @@ export function showAll(
   return { ...filter, [dimension]: hidden };
 }
 
-const NOUNS: Record<FilterDimension, string> = {
-  providers: "providers",
-  machines: "machines",
-  models: "models",
-  projects: "projects",
+const NOUN_KEYS: Record<FilterDimension, MessageKey> = {
+  providers: "dimensions.providers",
+  machines: "dimensions.machines",
+  models: "dimensions.models",
+  projects: "dimensions.projects",
 };
 
 export function filterLabel(
@@ -149,11 +153,12 @@ export function filterLabel(
   universe: readonly string[],
   hidden: readonly string[],
   labelOf: (dimension: FilterDimension, value: string) => string,
+  t: Translate = english,
 ): string {
   const shown = universe.filter((value) => !hidden.includes(value));
-  const noun = NOUNS[dimension];
-  if (shown.length === universe.length) return `All ${noun}`;
+  const noun = t(NOUN_KEYS[dimension]);
+  if (shown.length === universe.length) return t("filters.all", { dimension: noun });
   const [only] = shown;
-  if (only === undefined) return `No ${noun}`;
+  if (only === undefined) return t("filters.none", { dimension: noun });
   return shown.length === 1 ? labelOf(dimension, only) : `${shown.length} ${noun}`;
 }

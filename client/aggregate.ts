@@ -1,6 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/usage/
 // usageBreakdown.ts and usageProviders.ts, reshaped for this plugin's bucket contract.
 import type { CategoryCost, UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
+import { english, type Translate } from "./translations.js";
 
 export type UsageMetric = "cost" | "tokens";
 
@@ -50,16 +51,20 @@ export function knownProvider(providerId: string): UsageProvider | null {
 }
 
 /** Read problems worth showing above the overview. Missing CLIs are normal and stay quiet. */
-export function usageNotices(summary: UsageSummary, visible: ReadonlySet<UsageProvider>): string[] {
+export function usageNotices(
+  summary: UsageSummary,
+  visible: ReadonlySet<UsageProvider>,
+  t: Translate = english,
+): string[] {
   const notices = summary.sources
     .filter((source) => source.status === "failed" && visible.has(source.provider))
-    .map(
-      (source) =>
-        `${PROVIDER_LABELS[source.provider]}: ${source.message ?? "usage could not be read."}`,
+    .map((source) =>
+      t("providers.failed", {
+        provider: PROVIDER_LABELS[source.provider],
+        message: source.message ?? t("providers.readFailed"),
+      }),
     );
-  if (summary.pricing.status === "unavailable") {
-    notices.push("Model prices are unavailable, so costs may read $0.00.");
-  }
+  if (summary.pricing.status === "unavailable") notices.push(t("providers.pricesUnavailable"));
   return notices;
 }
 
@@ -465,27 +470,43 @@ export function breakdownPeriods(periods: readonly PeriodTotals[]): readonly Per
   return periods.filter((period) => period.totalTokens > 0 || period.costUsd > 0).reverse();
 }
 
-/** Input, cache read, cache write, output: labels and ink strengths shared by cost and tokens. */
+/** Input, cache read, cache write, output: label keys and ink strengths shared by cost and tokens. */
 const TYPE_SEGMENTS = [
-  { label: "Input", ink: 0.6 },
-  { label: "Cache read", ink: 0.3 },
-  { label: "Cache write", ink: 0.72 },
-  { label: "Output", ink: 1 },
+  { key: "types.input", ink: 0.6 },
+  { key: "types.cacheRead", ink: 0.3 },
+  { key: "types.cacheWrite", ink: 0.72 },
+  { key: "types.output", ink: 1 },
 ] as const;
 
-function typeSegments(values: readonly [number, number, number, number]): readonly ShareSegment[] {
-  return TYPE_SEGMENTS.map((segment, index) => ({ ...segment, value: values[index] ?? 0 }));
+function typeSegments(
+  values: readonly [number, number, number, number],
+  t: Translate,
+): readonly ShareSegment[] {
+  return TYPE_SEGMENTS.map(({ key, ink }, index) => ({
+    label: t(key),
+    ink,
+    value: values[index] ?? 0,
+  }));
 }
 
-export function costTypeSegments(cost: CategoryCost): readonly ShareSegment[] {
-  return typeSegments([cost.input, cost.cacheRead, cost.cacheWrite, cost.output]);
+export function costTypeSegments(
+  cost: CategoryCost,
+  t: Translate = english,
+): readonly ShareSegment[] {
+  return typeSegments([cost.input, cost.cacheRead, cost.cacheWrite, cost.output], t);
 }
 
-export function tokenTypeSegments(tokens: TokenSplit): readonly ShareSegment[] {
-  return typeSegments([
-    tokens.uncachedInputTokens,
-    tokens.cachedInputTokens,
-    tokens.cacheCreationTokens,
-    tokens.outputTokens,
-  ]);
+export function tokenTypeSegments(
+  tokens: TokenSplit,
+  t: Translate = english,
+): readonly ShareSegment[] {
+  return typeSegments(
+    [
+      tokens.uncachedInputTokens,
+      tokens.cachedInputTokens,
+      tokens.cacheCreationTokens,
+      tokens.outputTokens,
+    ],
+    t,
+  );
 }

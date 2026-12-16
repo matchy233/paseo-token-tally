@@ -1,17 +1,18 @@
 import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js";
 import { positiveBounds, rowExtremum, type RowExtremum } from "./timeBuckets.js";
+import { english, type MessageKey, type Translate } from "./translations.js";
 
 export const WEEKDAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export type WeekdayId = (typeof WEEKDAY_ORDER)[number];
 
-const WEEKDAY_META: Readonly<Record<WeekdayId, { readonly label: string; readonly fullLabel: string }>> = {
-  mon: { label: "Mon", fullLabel: "Monday" },
-  tue: { label: "Tue", fullLabel: "Tuesday" },
-  wed: { label: "Wed", fullLabel: "Wednesday" },
-  thu: { label: "Thu", fullLabel: "Thursday" },
-  fri: { label: "Fri", fullLabel: "Friday" },
-  sat: { label: "Sat", fullLabel: "Saturday" },
-  sun: { label: "Sun", fullLabel: "Sunday" },
+const WEEKDAY_LABEL_KEYS: Readonly<Record<WeekdayId, { readonly short: MessageKey; readonly full: MessageKey }>> = {
+  mon: { short: "weekday.mon.short", full: "weekday.mon.full" },
+  tue: { short: "weekday.tue.short", full: "weekday.tue.full" },
+  wed: { short: "weekday.wed.short", full: "weekday.wed.full" },
+  thu: { short: "weekday.thu.short", full: "weekday.thu.full" },
+  fri: { short: "weekday.fri.short", full: "weekday.fri.full" },
+  sat: { short: "weekday.sat.short", full: "weekday.sat.full" },
+  sun: { short: "weekday.sun.short", full: "weekday.sun.full" },
 };
 
 const DAY_PERIOD_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -94,6 +95,7 @@ function collectWeekdayBuckets(
 export function aggregateWeekdays(
   periods: readonly PeriodTotals[],
   metric: UsageMetric,
+  t: Translate = english,
 ): WeekdaySummary {
   const buckets = collectWeekdayBuckets(periods, metric);
   const values = WEEKDAY_ORDER.map((id) => buckets[id].value);
@@ -102,11 +104,11 @@ export function aggregateWeekdays(
   if (total <= 0) return { total: 0, peak: 0, lowest: 0, rows: [] };
   const rows = WEEKDAY_ORDER.map((id): WeekdayRow => {
     const bucket = buckets[id];
-    const meta = WEEKDAY_META[id];
+    const keys = WEEKDAY_LABEL_KEYS[id];
     return {
       id,
-      label: meta.label,
-      fullLabel: meta.fullLabel,
+      label: t(keys.short),
+      fullLabel: t(keys.full),
       value: bucket.value,
       share: bucket.value / total,
       ratio: bucket.value / bounds.peak,

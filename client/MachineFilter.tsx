@@ -10,6 +10,7 @@ import {
   showValue,
   valueLabel,
 } from "./screenFilter.js";
+import { useT } from "./messages.js";
 import { FilterMenu } from "./ui.js";
 
 export function MachineFilter({
@@ -27,16 +28,17 @@ export function MachineFilter({
   readonly onChange: (next: ScreenFilter) => void;
   readonly onOpenModelPrices: () => void;
 }) {
+  const { t } = useT();
   const serverIds = hosts.map((host) => host.serverId);
   const all = allShown(filter, "machines", serverIds);
   const labelOf = (_: string, value: string) => valueLabel("machines", value, hosts, undefined);
   return (
     <FilterMenu
       theme={theme}
-      label={filterLabel("machines", serverIds, filter.machines, labelOf)}
-      accessibilityLabel="Filter machines"
+      label={filterLabel("machines", serverIds, filter.machines, labelOf, t)}
+      accessibilityLabel={t("filters.machines")}
       all={{
-        label: "All machines",
+        label: t("common.allMachines"),
         checked: all,
         onPress: () => onChange(showAll(filter, "machines", serverIds, !all)),
       }}
@@ -47,10 +49,10 @@ export function MachineFilter({
           label: host.label,
           checked: shown,
           onPress: () => onChange(showValue(filter, "machines", host.serverId, !shown)),
-          detail: hostStatusText(host, timeZone),
+          detail: hostStatusText(host, timeZone, t),
         };
       })}
-      footer={{ label: "Model prices", icon: "SlidersHorizontal", onPress: onOpenModelPrices }}
+      footer={{ label: t("filters.prices"), icon: "SlidersHorizontal", onPress: onOpenModelPrices }}
     />
   );
 }

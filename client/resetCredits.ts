@@ -9,6 +9,7 @@ import type {
 import { knownProvider } from "./aggregate.js";
 import type { LimitAccount } from "./limits.js";
 import { formatDuration } from "./limitsCopy.js";
+import { english, type Translate } from "./translations.js";
 
 /** Paseo names an account "Claude (me@example.com)"; the email is how credits find their account. */
 export function accountEmail(displayName: string): string | undefined {
@@ -53,30 +54,44 @@ export interface ResetCreditChoice {
   readonly confirmDescription: string;
 }
 
-export function resetCreditChoices(credits: AccountResetCredits, now: number): ResetCreditChoice[] {
+export function resetCreditChoices(
+  credits: AccountResetCredits,
+  now: number,
+  t: Translate = english,
+): ResetCreditChoice[] {
   return credits.options.map((option) => {
-    const expires = option.expiresAt ? formatDuration(Date.parse(option.expiresAt) - now) : null;
-    const summary = `${option.label} · ${option.availableCount} left`;
+    const expires = option.expiresAt
+      ? formatDuration(Date.parse(option.expiresAt) - now, t)
+      : null;
     return {
       key: option.creditId ?? "next",
       provider: credits.provider,
       email: credits.email,
       creditId: option.creditId,
-      summary: expires ? `${summary} · expires in ${expires}` : summary,
-      confirmDescription: `${option.label}: ${option.description} This cannot be undone.`,
+      summary: expires
+        ? t("limits.creditSummaryExpires", {
+            label: option.label,
+            count: option.availableCount,
+            expires,
+          })
+        : t("limits.creditSummary", { label: option.label, count: option.availableCount }),
+      confirmDescription: t("limits.creditConfirm", {
+        label: option.label,
+        description: option.description,
+      }),
     };
   });
 }
 
-const OUTCOME_TEXT: Record<ResetCreditOutcome, string> = {
-  reset: "Reset applied. Your windows have cleared.",
-  nothingToReset: "Nothing to reset right now.",
-  noCredit: "No reset credit left.",
-  alreadyRedeemed: "That credit was already redeemed.",
-};
+const OUTCOME_KEYS = {
+  reset: "limits.outcomeReset",
+  nothingToReset: "limits.outcomeNothing",
+  noCredit: "limits.outcomeNoCredit",
+  alreadyRedeemed: "limits.outcomeRedeemed",
+} as const satisfies Record<ResetCreditOutcome, string>;
 
-export function outcomeText(outcome: ResetCreditOutcome): string {
-  return OUTCOME_TEXT[outcome];
+export function outcomeText(outcome: ResetCreditOutcome, t: Translate = english): string {
+  return t(OUTCOME_KEYS[outcome]);
 }
 
 function failureReason(failure: unknown): unknown {
@@ -88,11 +103,11 @@ function failureReason(failure: unknown): unknown {
 }
 
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */
-export function resetCreditFailureText(failure: unknown): string {
+export function resetCreditFailureText(failure: unknown, t: Translate = english): string {
   const reason = failureReason(failure);
   return typeof reason === "string" && reason.trim() !== ""
     ? reason
-    : "Could not use the reset credit.";
+    : t("limits.outcomeFailed");
 }
 
 function clockTime(date: Date): string {
@@ -105,14 +120,14 @@ const dayIndex = (date: Date) =>
   Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
 
 /** "7:59 PM" today, "tomorrow at 7:59 PM", else "12/3 7:59 PM" (with the year when it differs). */
-export function formatUpcoming(iso: string, now: number): string {
+export function formatUpcoming(iso: string, now: number, t: Translate = english): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   const today = new Date(now);
   const time = clockTime(date);
   const days = dayIndex(date) - dayIndex(today);
   if (days === 0) return time;
-  if (days === 1) return `tomorrow at ${time}`;
+  if (days === 1) return t("limits.tomorrowAt", { time });
   const year = date.getFullYear() === today.getFullYear() ? "" : `/${date.getFullYear()}`;
   return `${date.getMonth() + 1}/${date.getDate()}${year} ${time}`;
 }

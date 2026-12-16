@@ -1,4 +1,5 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): packages/shared/src/usageFormat.ts
+import { english, type Translate } from "./translations.js";
 
 const CURRENCY = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -40,8 +41,8 @@ export function formatTokens(value: number): string {
 }
 
 /** "1 token", "2 tokens": a count that rounds to one reads singular. */
-export function formatTokenCount(value: number): string {
-  return `${formatTokens(value)} ${Math.round(value) === 1 ? "token" : "tokens"}`;
+export function formatTokenCount(value: number, t: Translate = english): string {
+  return t("format.tokenCount", { value: formatTokens(value), count: Math.round(value) });
 }
 
 export function formatPercent(share: number, digits = 1): string {
@@ -54,31 +55,44 @@ export function formatPercent(share: number, digits = 1): string {
   return `${percent.toFixed(digits)}%`;
 }
 
-/** `YYYY-MM-DD` → `Nov 20`. */
-export function formatDayShort(day: string): string {
-  const [, month, dayOfMonth] = day.split("-").map(Number);
-  if (month === undefined || dayOfMonth === undefined) return day;
-  return `${MONTHS[month - 1] ?? ""} ${dayOfMonth}`;
+function isChinese(locale: string): boolean {
+  return locale.toLowerCase().startsWith("zh");
 }
 
-/** `YYYY-MM-DDTHH` → `3 PM`. */
-export function formatHourShort(bucket: string): string {
+/** `YYYY-MM-DD` → `Nov 20`, or `11月20日` in Chinese. */
+export function formatDayShort(day: string, locale = "en"): string {
+  const [, month, dayOfMonth] = day.split("-").map(Number);
+  if (month === undefined || dayOfMonth === undefined) return day;
+  return isChinese(locale)
+    ? `${month}月${dayOfMonth}日`
+    : `${MONTHS[month - 1] ?? ""} ${dayOfMonth}`;
+}
+
+/** `YYYY-MM-DDTHH` → `3 PM`, or `15:00` in Chinese. */
+export function formatHourShort(bucket: string, locale = "en"): string {
   const hour = Number(bucket.slice(11, 13));
   if (Number.isNaN(hour)) return bucket;
+  if (isChinese(locale)) return `${String(hour).padStart(2, "0")}:00`;
   const suffix = hour < 12 ? "AM" : "PM";
   return `${hour % 12 === 0 ? 12 : hour % 12} ${suffix}`;
 }
 
 // A 24-hour window across spring-forward opens and closes on the same wall hour; date those two rows.
-export function breakdownHourLabel(bucket: string, hours: readonly string[]): string {
+export function breakdownHourLabel(
+  bucket: string,
+  hours: readonly string[],
+  locale = "en",
+): string {
   const first = hours[0];
   const last = hours.at(-1);
-  if (first === undefined || last === undefined) return formatHourShort(bucket);
-  const endsCollide = first !== last && formatHourShort(first) === formatHourShort(last);
+  if (first === undefined || last === undefined) return formatHourShort(bucket, locale);
+  const endsCollide =
+    first !== last && formatHourShort(first, locale) === formatHourShort(last, locale);
   const isEnd = bucket === first || bucket === last;
-  return endsCollide && isEnd
-    ? `${formatDayShort(bucket.slice(0, 10))}, ${formatHourShort(bucket)}`
-    : formatHourShort(bucket);
+  if (!endsCollide || !isEnd) return formatHourShort(bucket, locale);
+  const day = formatDayShort(bucket.slice(0, 10), locale);
+  const hour = formatHourShort(bucket, locale);
+  return isChinese(locale) ? `${day} ${hour}` : `${day}, ${hour}`;
 }
 
 export function formatMetric(metric: "cost" | "tokens", value: number): string {
@@ -90,8 +104,9 @@ export function formatPeriod(
   resolution: "hour" | "day",
   period: string,
   windowPeriods: readonly string[] = [],
+  locale = "en",
 ): string {
   return resolution === "hour"
-    ? breakdownHourLabel(period, windowPeriods)
-    : formatDayShort(period);
+    ? breakdownHourLabel(period, windowPeriods, locale)
+    : formatDayShort(period, locale);
 }

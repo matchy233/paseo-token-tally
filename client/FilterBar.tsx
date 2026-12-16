@@ -12,7 +12,14 @@ import {
   showAll,
   showValue,
 } from "./screenFilter.js";
+import { useT } from "./messages.js";
 import { space } from "./scale.js";
+import type { MessageKey } from "./translations.js";
+
+const DIMENSION_KEYS: Readonly<Record<"models" | "projects", MessageKey>> = {
+  models: "dimensions.models",
+  projects: "dimensions.projects",
+};
 import { FilterMenu } from "./ui.js";
 
 type Labelled = Pick<MergedUsageSummary, "buckets" | "projects">;
@@ -35,17 +42,18 @@ export function DimensionMenu({
   readonly labelOf: (dimension: FilterDimension, value: string) => string;
   readonly onChange: (next: ScreenFilter) => void;
 }) {
-  const options = filterOptions(summary ?? NOTHING_YET, dimension, filter);
+  const { t } = useT();
+  const options = filterOptions(summary ?? NOTHING_YET, dimension, filter, t);
   const universe = options.map((option) => option.value);
   const all = allShown(filter, dimension, universe);
   return (
     <FilterMenu
       theme={theme}
-      searchable={`Search ${dimension}`}
-      label={filterLabel(dimension, universe, filter[dimension], labelOf)}
-      accessibilityLabel={`Filter ${dimension}`}
+      searchable={t("filters.search", { dimension: t(DIMENSION_KEYS[dimension]) })}
+      label={filterLabel(dimension, universe, filter[dimension], labelOf, t)}
+      accessibilityLabel={t("filters.filter", { dimension: t(DIMENSION_KEYS[dimension]) })}
       all={{
-        label: `All ${dimension}`,
+        label: t("filters.all", { dimension: t(DIMENSION_KEYS[dimension]) }),
         checked: all,
         onPress: () => onChange(showAll(filter, dimension, universe, !all)),
       }}

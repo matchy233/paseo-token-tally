@@ -13,6 +13,7 @@ import {
   resetCreditChoices,
   type ResetCreditChoice,
 } from "./resetCredits.js";
+import { english, type Translate } from "./translations.js";
 
 export interface DetailRow {
   readonly label: string;
@@ -35,28 +36,34 @@ export function segmentDetails(
   member: LimitPoolMember,
   reset: LimitPoolReset | undefined,
   now: number,
+  t: Translate = english,
 ): SegmentDetailModel {
   const { account, window } = member;
   const timeLeft = paceRemainingPercent(window, now);
-  const resetsIn = formatResetsIn(window, now, "in");
+  const resetsIn = formatResetsIn(window, now, "in", t);
   const resets = window.resetsAt
-    ? [formatUpcoming(window.resetsAt, now), resetsIn].filter(Boolean).join(" · ")
+    ? [formatUpcoming(window.resetsAt, now, t), resetsIn].filter(Boolean).join(" · ")
     : null;
   return {
     // The email gets its own line, so the title is the provider alone.
     title: account.email ? account.providerLabel : account.displayName,
     email: account.email,
-    account: [...row("Plan", account.planLabel), ...row("Via", account.source)],
+    account: [...row(t("limits.plan"), account.planLabel), ...row(t("limits.via"), account.source)],
     window: [
-      { label: "Left", value: `${remainingPercent(window)}%` },
-      ...row("Resets", resets),
-      ...row("Even pace", timeLeft === null ? null : `${timeLeft}% left by now`),
+      { label: t("limits.leftLabel"), value: `${remainingPercent(window)}%` },
+      ...row(t("limits.resetsLabel"), resets),
       ...row(
-        "Restores",
-        reset && reset.restoresPercent > 0 ? `+${reset.restoresPercent}% of pool` : null,
+        t("limits.evenPace"),
+        timeLeft === null ? null : t("limits.evenPaceLeft", { percent: timeLeft }),
+      ),
+      ...row(
+        t("limits.restores"),
+        reset && reset.restoresPercent > 0
+          ? t("limits.restoresPool", { percent: reset.restoresPercent })
+          : null,
       ),
     ],
-    choices: account.resetCredits ? resetCreditChoices(account.resetCredits, now) : [],
+    choices: account.resetCredits ? resetCreditChoices(account.resetCredits, now, t) : [],
   };
 }
 

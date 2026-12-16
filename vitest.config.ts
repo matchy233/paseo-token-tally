@@ -12,5 +12,6 @@ export default defineConfig({
   },
   test: {
     exclude: [...configDefaults.exclude, "e2e/**"],
+    setupFiles: ["./client/testing/englishTranslations.ts"],
   },
 });

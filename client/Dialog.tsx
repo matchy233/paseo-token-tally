@@ -15,6 +15,7 @@ import {
 } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { glassStyle, withAlpha } from "./glass.js";
+import { useT } from "./messages.js";
 import { webDocument, webElement } from "./dom.js";
 import { ICON, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
 
@@ -111,6 +112,7 @@ function DialogLayer({
   onClose,
   children,
 }: DialogProps) {
+  const { t } = useT();
   const role = roles(theme);
   const close = useRef(onClose);
   close.current = onClose;
@@ -118,7 +120,7 @@ function DialogLayer({
   return (
     <OverlayContext.Provider value>
       <Pressable
-        accessibilityLabel="Close dialog"
+        accessibilityLabel={t("common.closeDialog")}
         tabIndex={-1}
         onPress={() => close.current()}
         style={[
@@ -242,12 +244,13 @@ function CloseButton({
   readonly theme: PluginTheme;
   readonly onPress: () => void;
 }) {
+  const { t } = useT();
   const role = roles(theme);
   const [hovered, setHovered] = useState(false);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Close"
+      accessibilityLabel={t("common.close")}
       onPress={onPress}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}

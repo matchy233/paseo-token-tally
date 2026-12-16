@@ -1,13 +1,22 @@
 import type { UsageSummaryInput } from "../shared/usage.js";
+import { english, type MessageKey, type Translate } from "./translations.js";
 
 export type UsageRange = "24h" | "7d" | "30d" | "90d";
 
-export const RANGE_OPTIONS: readonly { readonly value: UsageRange; readonly label: string }[] = [
-  { value: "24h", label: "Past 24h" },
-  { value: "7d", label: "7 days" },
-  { value: "30d", label: "30 days" },
-  { value: "90d", label: "90 days" },
-];
+const RANGE_LABEL_KEYS: Readonly<Record<UsageRange, MessageKey>> = {
+  "24h": "range.24h",
+  "7d": "range.7d",
+  "30d": "range.30d",
+  "90d": "range.90d",
+};
+
+export const RANGE_VALUES: readonly UsageRange[] = ["24h", "7d", "30d", "90d"];
+
+export function rangeOptions(
+  t: Translate = english,
+): readonly { readonly value: UsageRange; readonly label: string }[] {
+  return RANGE_VALUES.map((value) => ({ value, label: t(RANGE_LABEL_KEYS[value]) }));
+}
 
 const RANGE_DAYS: Record<Exclude<UsageRange, "24h">, number> = { "7d": 7, "30d": 30, "90d": 90 };
 

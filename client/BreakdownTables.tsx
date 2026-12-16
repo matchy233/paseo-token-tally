@@ -10,7 +10,9 @@ import {
   rankRows,
 } from "./breakdown.js";
 import { type ComparedChange, type Comparison, modelChange, rowChange } from "./comparison.js";
-import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js";
+import { formatPercent, formatTokens, formatUsd } from "./format.js";
+import { useT } from "./messages.js";
+import type { Translate } from "./translations.js";
 import { Pager } from "./Pager.js";
 import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.js";
 import { ProviderMark, providerColors } from "./providers.js";
@@ -55,8 +57,7 @@ function useTableColumns(compact: boolean): [TableColumns, (event: LayoutChangeE
   ];
 }
 
-const countLabel = (count: number, one: string, many: string) =>
-  `${formatCount(count)} ${count === 1 ? one : many}`;
+
 
 function detailLine(parts: readonly (string | null)[]): string {
   return parts.filter(Boolean).join(" · ");
@@ -129,7 +130,8 @@ function Figures({
   readonly amount: BreakdownAmount | MachineAmount;
   readonly unpriced?: boolean;
 }) {
-  const costText = unpriced ? "Unpriced" : formatUsd(amount.costUsd);
+  const { t } = useT();
+  const costText = unpriced ? t("common.unpriced") : formatUsd(amount.costUsd);
   const tokensText = formatTokens(amount.totalTokens);
   if (columns.mode === "narrow") {
     return (
@@ -174,6 +176,7 @@ function TableHeader({
   readonly name: string;
   readonly interactive?: boolean;
 }) {
+  const { t } = useT();
   const cell = (width: number | undefined, align: "left" | "right"): TextStyle => ({
     ...textStyles(theme).label,
     width,
@@ -194,12 +197,16 @@ function TableHeader({
       <Text style={cell(columns.index, "left")}>#</Text>
       <Text style={{ ...cell(undefined, "left"), flex: 1, minWidth: 0 }}>{name}</Text>
       {columns.mode === "narrow" ? (
-        <Text style={cell(columns.figure, "right")}>{metric === "tokens" ? "Tokens" : "Cost"}</Text>
+        <Text style={cell(columns.figure, "right")}>
+          {metric === "tokens" ? t("common.tokens") : t("common.cost")}
+        </Text>
       ) : (
         <>
-          <Text style={cell(columns.cost, "right")}>Cost</Text>
-          {columns.mode === "wide" ? <Text style={cell(columns.share, "right")}>Share</Text> : null}
-          <Text style={cell(columns.tokens, "right")}>Tokens</Text>
+          <Text style={cell(columns.cost, "right")}>{t("common.cost")}</Text>
+          {columns.mode === "wide" ? (
+            <Text style={cell(columns.share, "right")}>{t("common.share")}</Text>
+          ) : null}
+          <Text style={cell(columns.tokens, "right")}>{t("common.tokens")}</Text>
         </>
       )}
       {interactive ? <View aria-hidden style={{ width: columns.cue, flexShrink: 0 }} /> : null}
@@ -468,13 +475,10 @@ function MachineRows({
   );
 }
 
-const sessionsPart = (sessions: number | null) =>
-  sessions === null ? null : countLabel(sessions, "session", "sessions");
-
-const projectDetail = (project: ProjectRow) =>
+const projectDetail = (project: ProjectRow, t: Translate) =>
   detailLine([
-    project.agents > 0 ? countLabel(project.agents, "agent", "agents") : null,
-    sessionsPart(project.sessions),
+    project.agents > 0 ? t("format.agents", { count: project.agents }) : null,
+    project.sessions === null ? null : t("format.sessions", { count: project.sessions }),
   ]);
 
 /** A chip per machine; `open` is null when the project has no per-machine split to show. */
@@ -490,6 +494,7 @@ function Machines({
   readonly open: boolean | null;
   readonly onExpand: () => void;
 }) {
+  const { t } = useT();
   return (
     <>
       {project.machines.map((machine) => (
@@ -498,7 +503,11 @@ function Machines({
       {open === null ? null : (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${open ? "Hide" : "Show"} machines for ${project.name}`}
+          accessibilityLabel={
+            open
+              ? t("breakdown.hideMachines", { project: project.name })
+              : t("breakdown.showMachines", { project: project.name })
+          }
           aria-expanded={open}
           hitSlop={6}
           onPress={(event) => {
@@ -537,9 +546,10 @@ function useToggleSet(): [ReadonlySet<string>, (key: string) => void] {
 }
 
 function NoRows({ theme }: Pick<ProjectTableProps, "theme">) {
+  const { t } = useT();
   return (
     <Text style={[textStyles(theme).muted, { textAlign: "center", paddingVertical: 24 }]}>
-      No activity in this window.
+      {t("overview.noActivity")}
     </Text>
   );
 }
@@ -639,6 +649,7 @@ function ProjectItem({
   readonly onToggle: () => void;
   readonly onHoverChange?: (hovered: boolean) => void;
 }) {
+  const { t } = useT();
   const split = showMachines && project.machines.length > 1;
   return (
     <View>
@@ -658,7 +669,7 @@ function ProjectItem({
               onExpand={onToggle}
             />
           ) : null,
-          detail: projectDetail(project),
+          detail: projectDetail(project, t),
           change: rowChange(comparison, "projects", project.key, project, metric),
           amount: project,
           barColor: theme.colors.accent,

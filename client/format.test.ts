@@ -80,7 +80,9 @@ describe("breakdownHourLabel", () => {
 
   it("keeps hour-only labels when the window's ends differ", () => {
     const hours = usageWindow("24h", new Date("2026-03-10T14:30:00Z"), "America/New_York").periods;
-    expect(hours.map((hour) => breakdownHourLabel(hour, hours))).toEqual(hours.map(formatHourShort));
+    expect(hours.map((hour) => breakdownHourLabel(hour, hours))).toEqual(
+      hours.map((hour) => formatHourShort(hour)),
+    );
   });
 });
 

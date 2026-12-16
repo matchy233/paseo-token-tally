@@ -21,6 +21,7 @@ import { redeemResetCredit } from "../shared/resetCredits.js";
 import { glassStyle, withAlpha } from "./glass.js";
 import { RedactedText } from "./RedactedText.js";
 import type { LimitPoolMember, LimitPoolReset } from "./limits.js";
+import { useT } from "./messages.js";
 import { knownProvider, ProviderMark } from "./providers.js";
 import {
   outcomeText,
@@ -111,6 +112,7 @@ export function SegmentPopoverRoot({
   readonly onRedeemed: () => void;
   readonly children: ReactNode;
 }) {
+  const { t } = useT();
   const rootRef = useRef<View>(null);
   const [width, setWidth] = useState(0);
   const { active, controls, close } = usePopover(rootRef);
@@ -118,7 +120,7 @@ export function SegmentPopoverRoot({
   const details = active ? (
     <SegmentDetails
       theme={theme}
-      details={segmentDetails(active.payload.member, active.payload.reset, now)}
+      details={segmentDetails(active.payload.member, active.payload.reset, now, t)}
       driver={active.payload.member.account.driver}
       onRedeem={(choice) => {
         close();
@@ -362,6 +364,7 @@ function SegmentDetails({
   readonly driver: string;
   readonly onRedeem: (choice: ResetCreditChoice) => void;
 }) {
+  const { t } = useT();
   const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
   return (
     <View style={{ gap: 10 }}>
@@ -402,7 +405,12 @@ function SegmentDetails({
           {details.choices.map((choice) => (
             <View key={choice.key} style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
               <Text style={[muted, { flexShrink: 1, fontVariant: TABULAR }]}>{choice.summary}</Text>
-              <SmallButton theme={theme} push label="Use" onPress={() => onRedeem(choice)} />
+              <SmallButton
+                theme={theme}
+                push
+                label={t("limits.use")}
+                onPress={() => onRedeem(choice)}
+              />
             </View>
           ))}
         </Section>
@@ -423,6 +431,7 @@ function ResetCreditConfirm({
   readonly onClose: () => void;
   readonly onRedeemed: () => void;
 }) {
+  const { t } = useT();
   const redeem = useRpc(redeemResetCredit);
   const toast = useToast();
   const attempt = useRef<RedeemAttempt | null>(null);
@@ -438,15 +447,17 @@ function ResetCreditConfirm({
     },
     onSuccess: ({ outcome }) => {
       attempt.current = null;
-      toast.show(outcomeText(outcome), { variant: outcome === "reset" ? "success" : "info" });
+      toast.show(outcomeText(outcome, t), {
+        variant: outcome === "reset" ? "success" : "info",
+      });
       onClose();
       onRedeemed();
     },
-    onError: (error) => toast.error(resetCreditFailureText(error)),
+    onError: (error) => toast.error(resetCreditFailureText(error, t)),
   });
   return (
     <Modal
-      title="Use a reset credit?"
+      title={t("limits.useResetCredit")}
       open={choice !== null}
       onOpenChange={(open) => !open && !mutation.isPending && onClose()}
     >
@@ -457,14 +468,14 @@ function ResetCreditConfirm({
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
           <SmallButton
             theme={theme}
-            label="Cancel"
+            label={t("common.cancel")}
             disabled={mutation.isPending}
             onPress={onClose}
           />
           <SmallButton
             theme={theme}
             primary
-            label={mutation.isPending ? "Using…" : "Use reset"}
+            label={mutation.isPending ? t("limits.using") : t("limits.useReset")}
             disabled={mutation.isPending || choice === null}
             onPress={() => choice && mutation.mutate(choice)}
           />

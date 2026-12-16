@@ -17,6 +17,7 @@ import {
 } from "./chart.js";
 import { formatMetric, formatPeriod } from "./format.js";
 import { glassStyle, withAlpha } from "./glass.js";
+import { useT } from "./messages.js";
 import { drawsSvgImages } from "./platform.js";
 import { pressOffset } from "./pointer.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
@@ -89,6 +90,7 @@ function Tooltip({
   readonly pointer: Pointer;
   readonly plot: { readonly width: number; readonly height: number };
 }) {
+  const { t } = useT();
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const place = tooltipPlacement(pointer, size ?? { width: 0, height: 0 }, plot);
   const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
@@ -151,7 +153,7 @@ function Tooltip({
           { borderTopWidth: 1, borderTopColor: theme.colors.border, paddingTop: 4, marginTop: 4 },
         ]}
       >
-        <Text style={muted}>Total</Text>
+        <Text style={muted}>{t("common.total")}</Text>
         <Text style={figure}>{formatMetric(metric, metricValue(period, metric))}</Text>
       </View>
     </View>
@@ -380,6 +382,7 @@ function useChartPointer(width: number, count: number, layout: "points" | "slots
 }
 
 export function UsageChart(props: ChartProps) {
+  const { t } = useT();
   const { theme, periods } = props;
   const [width, setWidth] = useState(0);
   const mode: ChartStyle = !drawsSvgImages || props.chartStyle === "bar" ? "bar" : "line";
@@ -399,7 +402,7 @@ export function UsageChart(props: ChartProps) {
         <Pressable
           ref={pointer.plotRef}
           accessibilityRole="image"
-          accessibilityLabel="Usage chart. Point at or tap a day to see its values."
+          accessibilityLabel={t("chart.usageChart")}
           onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}
           {...pointer.handlers}
           style={{ flex: 1, height: PLOT_HEIGHT, cursor: "auto" }}

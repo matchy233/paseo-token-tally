@@ -19,7 +19,9 @@ import {
   retentionText,
   saveHistory,
 } from "./historyEditor.js";
+import { useT } from "./messages.js";
 import { RADIUS, space, TEXT } from "./scale.js";
+import type { Translate } from "./translations.js";
 import {
   type MachineWrite,
   type SettingsApi,
@@ -31,15 +33,7 @@ import { Segmented } from "./ui.js";
 import { useMachineList, usageSummaryKey } from "./useMachineUsage.js";
 import { useSettingsApis } from "./useSettingsApis.js";
 
-const KEEP_OPTIONS = [
-  { value: "days", label: "Days" },
-  { value: "unlimited", label: "Unlimited" },
-] as const;
-
-const HISTORY_INFO =
-  "Each machine keeps the usage it has read, so totals stay right after Claude Code deletes old " +
-  "transcripts (after 30 days by default). Lowering the limit deletes older history on the next " +
-  "refresh; raising it does not bring deleted history back.";
+const KEEP_VALUES = ["days", "unlimited"] as const;
 
 function DaysForm({
   theme,
@@ -58,19 +52,23 @@ function DaysForm({
   readonly onChange: (form: HistoryForm) => void;
   readonly onSave: () => void;
 }) {
+  const { t } = useT();
   const { colors } = theme;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), flexWrap: "wrap" }}>
       <Segmented
         theme={theme}
-        label={`Keep history on ${target.label}`}
-        options={KEEP_OPTIONS}
+        label={t("history.keepOn", { machine: target.label })}
+        options={KEEP_VALUES.map((value) => ({
+          value,
+          label: value === "days" ? t("history.days") : t("history.unlimited"),
+        }))}
         value={form.unlimited ? "unlimited" : "days"}
         onChange={(keep) => onChange({ ...form, unlimited: keep === "unlimited" })}
       />
       {form.unlimited ? null : (
         <TextInput
-          accessibilityLabel={`Days of history on ${target.label}`}
+          accessibilityLabel={t("history.daysOn", { machine: target.label })}
           value={form.days}
           inputMode="numeric"
           onChangeText={(days) => onChange({ ...form, days })}
@@ -90,8 +88,8 @@ function DaysForm({
       )}
       <Button
         theme={theme}
-        label="Save"
-        accessibilityLabel={`Save history on ${target.label}`}
+        label={t("common.save")}
+        accessibilityLabel={t("history.saveOn", { machine: target.label })}
         disabled={disabled}
         onPress={onSave}
       />
@@ -110,13 +108,19 @@ function historyRowStatus(
   stored: HistorySettings,
   result: MachineWrite | null | undefined,
   error: string | null,
+  t: Translate,
 ) {
-  const keeps = `Keeps ${retentionText(stored.retentionDays).toLowerCase()}`;
+  const keeps =
+    stored.retentionDays === null
+      ? t("history.keepsUnlimited")
+      : t("history.keepsFor", { retention: retentionText(stored.retentionDays, t) });
   const writeFailed = result !== undefined && result !== null && result.status !== "saved";
   return {
     hint:
-      result === null || result?.status === "saved" ? `${keeps} · ${writeResultText(result)}` : keeps,
-    error: error ?? (writeFailed ? writeResultText(result) : null),
+      result === null || result?.status === "saved"
+        ? `${keeps} · ${writeResultText(result, t)}`
+        : keeps,
+    error: error ?? (writeFailed ? writeResultText(result, t) : null),
   };
 }
 
@@ -127,6 +131,7 @@ function ReadyHistory({
   onSaved,
   stored,
 }: MachineProps & { readonly stored: HistorySettings }) {
+  const { t } = useT();
   // Until the user edits, the form follows the stored value.
   const [typed, setTyped] = useState<HistoryForm | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -134,18 +139,18 @@ function ReadyHistory({
   const [result, setResult] = useState<MachineWrite | null | undefined>(undefined);
   const form = typed ?? historyForm(stored);
   const save = async () => {
-    const parsed = parseHistoryForm(form);
+    const parsed = parseHistoryForm(form, t);
     if (!parsed.ok) {
       setError(parsed.error);
       return;
     }
     setResult(null);
-    const written = await saveHistory(api, parsed.values);
+    const written = await saveHistory(api, parsed.values, t);
     setResult(written);
     if (written.status === "saved") setTyped(null);
     onSaved(target.serverId);
   };
-  const status = historyRowStatus(stored, result, error);
+  const status = historyRowStatus(stored, result, error, t);
   return (
     <SettingsRow label={target.label} hint={status.hint} error={status.error}>
       <DaysForm
@@ -174,21 +179,25 @@ function UnreadHistory({
 }: MachineProps & {
   readonly answer: Exclude<SettingsReadResult<HistorySettings>, { status: "ready" }>;
 }) {
+  const { t } = useT();
   return (
     <SettingsRow
       label={target.label}
       error={
         answer.status === "error"
-          ? `Could not read the setting · ${answer.error}`
-          : `Stored setting is invalid · ${answer.error}`
+          ? t("history.couldNotRead", { error: answer.error })
+          : t("history.invalidSetting", { error: answer.error })
       }
     >
       {answer.status === "invalid" ? (
         <ResetInvalid
           theme={theme}
           machine={{ serverId: target.serverId, label: target.label, revision: answer.revision }}
-          label={`Reset history on ${target.label}`}
-          warning={`This puts ${target.label} back to the default of ${DEFAULT_RETENTION_DAYS} days.`}
+          label={t("history.resetOn", { machine: target.label })}
+          warning={t("history.resetWarning", {
+            machine: target.label,
+            days: DEFAULT_RETENTION_DAYS,
+          })}
           api={api}
           disabled={false}
           onReset={onSaved}
@@ -234,6 +243,7 @@ export function HistorySettingsView({
   readonly machines: readonly HistoryTarget[];
   readonly localServerId: string;
 }) {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const apis = useSettingsApis(
     historySettingsRpc,
@@ -247,10 +257,10 @@ export function HistorySettingsView({
   };
   const reachable = machines.filter((machine) => apis.has(machine.serverId));
   return (
-    <SettingsSection title="Usage history" info={HISTORY_INFO}>
+    <SettingsSection title={t("history.title")} info={t("history.info")}>
       <SettingsCard>
         {reachable.length === 0 ? (
-          <SettingsRow label="No machine here can change its history setting." />
+          <SettingsRow label={t("history.noMachine")} />
         ) : (
           reachable.map((target) => (
             <MachineHistory

@@ -17,7 +17,14 @@ const { summarizeHere, listCredits, listLogins, usePaseo } = vi.hoisted(() => ({
   usePaseo: vi.fn<() => Partial<PluginPaseoApi> & { usage?: UsageReportsApi }>(),
 }));
 
-vi.mock("@getpaseo/plugin/client", () => ({
+vi.mock("@getpaseo/plugin/client", async () => {
+  const { english } = await import("./translations.js");
+  return {
+  defineTranslations: (definition: { resources: Record<string, never> }) => ({
+    resources: definition.resources,
+    message: (key: string) => key,
+  }),
+  useTranslation: () => ({ locale: "en", t: english }),
   getPluginRpc: undefined,
   useHosts: () => [
     { serverId: "selected", label: "Selected host", status: "online" },
@@ -40,7 +47,8 @@ vi.mock("@getpaseo/plugin/client", () => ({
       return () => Promise.reject(new Error("Unexpected redemption"));
     throw new Error(`Unexpected RPC: ${name}`);
   },
-}));
+  };
+});
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   DraggableList: undefined,

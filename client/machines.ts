@@ -1,5 +1,6 @@
 import type { UsageSummary } from "../shared/usage.js";
 import { PROVIDER_LABELS } from "./aggregate.js";
+import { english, type MessageKey, type Translate } from "./translations.js";
 import {
   type HostState,
   type HostUsage,
@@ -52,11 +53,11 @@ export function hostUsage(query: HostQuery): HostUsage {
   return { serverId, label, state: "loading" };
 }
 
-export const HOST_STATE_TEXT: Record<Exclude<HostState, "ok" | "failed">, string> = {
-  offline: "offline",
-  loading: "loading",
-  "not-installed": "has no Token Tally plugin",
-  incompatible: "needs a plugin update",
+const HOST_STATE_KEYS: Record<Exclude<HostState, "ok" | "failed">, MessageKey> = {
+  offline: "machines.offline",
+  loading: "machines.loading",
+  "not-installed": "machines.noPlugin",
+  incompatible: "machines.incompatible",
 };
 
 function readTime(iso: string, timeZone: string): string {
@@ -68,14 +69,20 @@ function readTime(iso: string, timeZone: string): string {
 }
 
 /** What a host's row says about it, or null when it counts with fresh data. */
-export function hostStatusText(host: HostUsage, timeZone: string): string | null {
+export function hostStatusText(
+  host: HostUsage,
+  timeZone: string,
+  t: Translate = english,
+): string | null {
   if (host.state === "ok") {
     if (!host.stale || !host.summary) return null;
     const reason = host.message ? `${host.message}, ` : "";
-    return `${reason}from ${readTime(host.summary.readAt, timeZone)}`;
+    return t("machines.staleFrom", { reason, time: readTime(host.summary.readAt, timeZone) });
   }
-  if (host.state === "failed") return `failed: ${host.message ?? "unknown error"}`;
-  return HOST_STATE_TEXT[host.state];
+  if (host.state === "failed") {
+    return t("machines.failed", { message: host.message ?? t("machines.unknownError") });
+  }
+  return t(HOST_STATE_KEYS[host.state]);
 }
 
 /** The lines under the header; `hosts` are the selected machines in display order. */
@@ -83,17 +90,22 @@ export function machineNotice(
   hosts: readonly HostUsage[],
   merged: MergedUsage,
   timeZone: string,
+  t: Translate = english,
 ): readonly string[] | null {
   if (hosts.length < 2) return null;
   const labels = new Map(hosts.map((host) => [host.serverId, host.label]));
-  const parts = [`${merged.counted.length} of ${hosts.length} machines counted`];
+  const parts = [t("machines.counted", { counted: merged.counted.length, total: hosts.length })];
   for (const host of hosts) {
-    const status = hostStatusText(host, timeZone);
+    const status = hostStatusText(host, timeZone, t);
     if (status) parts.push(`${host.label} ${status}`);
   }
   for (const { serverId, provider, duplicateOf } of merged.skipped) {
     parts.push(
-      `${PROVIDER_LABELS[provider]} on ${labels.get(serverId)} skipped, same files as ${labels.get(duplicateOf)}`,
+      t("machines.skipped", {
+        provider: PROVIDER_LABELS[provider],
+        machine: labels.get(serverId) ?? serverId,
+        duplicate: labels.get(duplicateOf) ?? duplicateOf,
+      }),
     );
   }
   return parts;
@@ -123,9 +135,13 @@ export interface MachineView<Answer extends { readonly summary: UsageSummary }> 
   readonly live: readonly string[];
 }
 
-function pageError(shown: readonly HostUsage[], merged: MergedUsage): Error | null {
+function pageError(
+  shown: readonly HostUsage[],
+  merged: MergedUsage,
+  t: Translate = english,
+): Error | null {
   if (merged.summary || shown.some((host) => host.state === "loading")) return null;
-  return new Error(shown.find((host) => host.message)?.message ?? "No machine could be read.");
+  return new Error(shown.find((host) => host.message)?.message ?? t("machines.none"));
 }
 
 function dropStalePlaceholders<Answer extends { readonly summary: UsageSummary }>(
@@ -144,6 +160,7 @@ export function combineMachines<Answer extends { readonly summary: UsageSummary 
   queries: readonly MachineQuery<Answer>[],
   localServerId: string,
   hidden: ReadonlySet<string>,
+  t: Translate = english,
 ): MachineView<Answer> {
   // Never mix another range's placeholder buckets with fresh answers from the active range.
   const effective = dropStalePlaceholders(queries, hidden);
@@ -162,7 +179,7 @@ export function combineMachines<Answer extends { readonly summary: UsageSummary 
     usage: first && merged.summary ? { ...first, summary: merged.summary } : undefined,
     stale: merged.counted.some((id) => byId.get(id)?.placeholder),
     refreshing: live.some((id) => byId.get(id)?.fetching),
-    error: pageError(shown, merged),
+    error: pageError(shown, merged, t),
     live,
   };
 }

@@ -6,6 +6,7 @@ import type {
   UsageWindowReading,
 } from "./forkSdk.js";
 import { formatAgo } from "./limitsCopy.js";
+import { english, type Translate } from "./translations.js";
 
 export type { UsageReportEntry };
 
@@ -27,24 +28,34 @@ export interface ProviderUsage {
 function problemText(
   problem: Extract<UsageReport, { status: "unavailable" }>["problem"],
   now: number,
+  t: Translate,
 ): string {
   if (problem.kind === "no_quota") return problem.detail;
   const remedy = problem.refreshedBy
-    ? `Run ${problem.refreshedBy} to refresh it.`
-    : "Sign in again.";
-  if (problem.kind === "rejected") return `Login rejected (HTTP ${problem.status}). ${remedy}`;
-  return `Login expired ${formatAgo(Math.max(0, now - Date.parse(problem.expiresAt)))}. ${remedy}`;
+    ? t("limits.remedyRun", { command: problem.refreshedBy })
+    : t("limits.remedySignIn");
+  if (problem.kind === "rejected") {
+    return t("limits.loginRejected", { status: problem.status, remedy });
+  }
+  return t("limits.loginExpired", {
+    ago: formatAgo(Math.max(0, now - Date.parse(problem.expiresAt)), t),
+    remedy,
+  });
 }
 
 /** Why a report has no windows, in words; null for one that read fine. */
-function errorText(report: UsageReport, now: number): string | null {
+function errorText(report: UsageReport, now: number, t: Translate): string | null {
   if (report.status === "error") return report.error;
-  if (report.status === "unavailable") return problemText(report.problem, now);
+  if (report.status === "unavailable") return problemText(report.problem, now, t);
   return null;
 }
 
 /** The latest failure owns the error; only a successful read owns the figures and their date. */
-export function reportToProviderUsage(entry: UsageReportEntry, now: number): ProviderUsage {
+export function reportToProviderUsage(
+  entry: UsageReportEntry,
+  now: number,
+  t: Translate = english,
+): ProviderUsage {
   const label = entry.account.label;
   const kept = entry.report.status === "available" ? undefined : entry.lastSuccessful;
   const { report, fetchedAt } = kept ?? entry;
@@ -57,7 +68,7 @@ export function reportToProviderUsage(entry: UsageReportEntry, now: number): Pro
     fetchedAt,
     windows: report.status === "available" ? report.windows : [],
     details: report.status === "available" ? (report.details ?? []) : [],
-    error: errorText(entry.report, now),
+    error: errorText(entry.report, now, t),
   };
 }
 

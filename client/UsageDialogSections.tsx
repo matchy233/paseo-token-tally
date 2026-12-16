@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Text, View } from "react-native";
 import { costTypeSegments, tokenTypeSegments, type UsageOverview } from "./aggregate.js";
 import { formatTokens, formatUsd } from "./format.js";
+import { useT } from "./messages.js";
 import type { ModelStat } from "./modelDetails.js";
 import { space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { ShareBar } from "./ShareBar.js";
@@ -49,6 +50,7 @@ export function UsageTypeBars({
   readonly usage: UsageOverview;
   readonly unpriced: boolean;
 }) {
+  const { t } = useT();
   const half = { width: compact ? "100%" : "50%", paddingRight: compact ? 0 : space(5) } as const;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space(8) }}>
@@ -56,8 +58,8 @@ export function UsageTypeBars({
         <View style={half}>
           <ShareBar
             theme={theme}
-            title="Cost by type"
-            segments={costTypeSegments(usage.categoryCost)}
+            title={t("overview.costByType")}
+            segments={costTypeSegments(usage.categoryCost, t)}
             format={formatUsd}
           />
         </View>
@@ -65,8 +67,8 @@ export function UsageTypeBars({
       <View style={half}>
         <ShareBar
           theme={theme}
-          title="Tokens by type"
-          segments={tokenTypeSegments(usage)}
+          title={t("overview.tokensByType")}
+          segments={tokenTypeSegments(usage, t)}
           format={formatTokens}
         />
       </View>

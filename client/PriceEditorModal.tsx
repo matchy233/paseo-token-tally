@@ -9,6 +9,7 @@ import { Dialog, DialogFooter, DialogPanel } from "./Dialog.js";
 import type { HostUsage } from "./hosts.js";
 import { machineReads, type PriceTarget, priceTargets } from "./priceEditor.js";
 import type { PriceSettingsApi } from "./priceSettings.js";
+import { useT } from "./messages.js";
 import { PriceRows, TableHeader } from "./PriceTableRows.js";
 import {
   type Attempt,
@@ -49,9 +50,6 @@ function useMachineSettings(
   });
 }
 
-const DESCRIPTION =
-  "Prices and mappings apply to all past and future usage on the machines you select.";
-
 export function PriceEditor({
   theme,
   hosts,
@@ -69,6 +67,7 @@ export function PriceEditor({
   readonly initialModel: string | undefined;
   readonly onClose: () => void;
 }) {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const apis = useSettingsApis(
     priceSettingsRpc,
@@ -88,8 +87,8 @@ export function PriceEditor({
       key={machine.serverId}
       theme={theme}
       machine={machine}
-      label={`Reset prices on ${machine.label}`}
-      warning={`This deletes every custom price and mapping stored on ${machine.label}.`}
+      label={t("prices.resetOn", { machine: machine.label })}
+      warning={t("prices.resetWarning", { machine: machine.label })}
       api={apis.get(machine.serverId)!}
       disabled={pending}
       onReset={reload}
@@ -109,8 +108,8 @@ export function PriceEditor({
   return (
     <Dialog
       theme={theme}
-      title="Custom model prices"
-      description={DESCRIPTION}
+      title={t("prices.title")}
+      description={t("prices.appliesToAll")}
       maxWidth={896}
       overlayFrom={TABLE_MIN_WIDTH + 2 * (space(4) + space(6)) + 2}
       onClose={() => {
@@ -120,12 +119,12 @@ export function PriceEditor({
       {settings.loading ? (
         <DialogPanel>
           {notices}
-          <ActivityIndicator accessibilityLabel="Loading prices" color={role.muted} />
+          <ActivityIndicator accessibilityLabel={t("prices.loading")} color={role.muted} />
         </DialogPanel>
       ) : (
         <PriceTable
           theme={theme}
-          targets={tableTargets(targets, settings.machines)}
+          targets={tableTargets(targets, settings.machines, t)}
           initialSelected={initialSelected}
           initialModel={initialModel}
           apis={apis}
@@ -145,6 +144,7 @@ function useTableSave(
   onSaved: (serverId: string) => void,
   onAllSaved: () => void,
 ) {
+  const { t } = useT();
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const save = async (
     retry: boolean,
@@ -158,6 +158,7 @@ function useTableSave(
       destinations.map((target) => ({ ...target, api: apis.get(target.serverId)! })),
       edits,
       (serverId, result) => setAttempt((previous) => withResult(previous, serverId, result)),
+      t,
     );
     onPendingChange(false);
     for (const target of destinations) onSaved(target.serverId);
@@ -188,6 +189,7 @@ function PriceTable({
   readonly onPendingChange: (pending: boolean) => void;
   readonly onSaved: (serverId: string) => void;
 }) {
+  const { t } = useT();
   const [selectedIds, setSelectedIds] = useState(initialSelected);
   const selected = targets.filter(
     (target) => selectedIds === null || selectedIds.has(target.serverId),
@@ -202,7 +204,7 @@ function PriceTable({
   const models = customModels(selected);
   const staged = drafts.filter((draft) => !isEmptyDraft(draft));
   const { errors, awaitingPrice } = draftErrors(
-    tableErrors(selected, staged),
+    tableErrors(selected, staged, t),
     drafts,
     models,
     attempt !== null,
@@ -271,11 +273,10 @@ function PriceTable({
 }
 
 function NoSelection({ theme, hasMachines }: { theme: PluginTheme; hasMachines: boolean }) {
+  const { t } = useT();
   return (
     <Text style={{ color: roles(theme).muted, ...TEXT.sm }}>
-      {hasMachines
-        ? "Select a machine to see and change its model prices."
-        : "Connect a machine to set model prices."}
+      {hasMachines ? t("prices.selectMachine") : t("prices.connectMachine")}
     </Text>
   );
 }
@@ -295,8 +296,9 @@ function ApplyTo({
   readonly disabled: boolean;
   readonly onChange: (ids: ReadonlySet<string> | null) => void;
 }) {
+  const { t } = useT();
   const role = roles(theme);
-  const label = selectionLabel(selectedIds, selected);
+  const label = selectionLabel(selectedIds, selected, t);
   const toggle = (serverId: string) => {
     const next = new Set(selected.map((target) => target.serverId));
     if (next.has(serverId)) next.delete(serverId);
@@ -316,16 +318,16 @@ function ApplyTo({
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), minWidth: 0 }}>
         <Text style={{ color: role.foreground, ...TEXT.sm, fontWeight: WEIGHT.medium }}>
-          Apply to
+          {t("prices.applyTo")}
         </Text>
         <FilterMenu
           theme={theme}
           label={label}
-          accessibilityLabel={`Apply to: ${label}`}
+          accessibilityLabel={t("prices.applyToLabel", { label })}
           outline
           disabled={disabled}
           all={{
-            label: "All machines",
+            label: t("common.allMachines"),
             checked: selectedIds === null,
             onPress: () => onChange(selectedIds === null ? new Set() : null),
           }}
@@ -338,7 +340,7 @@ function ApplyTo({
           }))}
         />
       </View>
-      <Text style={{ color: role.muted, ...TEXT.xs }}>USD / million tokens</Text>
+      <Text style={{ color: role.muted, ...TEXT.xs }}>{t("prices.perMillion")}</Text>
     </View>
   );
 }
@@ -378,9 +380,10 @@ function TableBody({
       ),
     ...drafts.filter((draft) => draft.isNew),
   ];
+  const { t } = useT();
   const empty = selected.some((target) => target.settings === null)
-    ? "Some machine prices are unavailable."
-    : "No custom prices or mappings. Add a row to set one.";
+    ? t("prices.someUnavailable")
+    : t("prices.empty");
   return (
     <>
       <TableFrame theme={theme}>
@@ -394,11 +397,8 @@ function TableBody({
         )}
       </TableFrame>
       <Text style={{ color: role.muted, ...TEXT.xs }}>
-        Blank cache rates use the input price. Enter 0 for free tokens. A mapped model’s usage
-        counts as the model it maps to.
-        {selected.length > 1
-          ? " Mixed cells keep each machine’s rate until you edit them."
-          : ""}
+        {t("prices.hint")}
+        {selected.length > 1 ? t("prices.mixedHint") : ""}
       </Text>
     </>
   );
@@ -484,17 +484,22 @@ function Footer({
   readonly onDiscard: () => void;
   readonly onSave: () => void;
 }) {
-  const saveLabel = pending ? "Saving…" : failed ? "Retry failed saves" : "Save changes";
+  const { t } = useT();
+  const saveLabel = pending
+    ? t("prices.saving")
+    : failed
+      ? t("prices.retrySaves")
+      : t("prices.save");
   return (
     <DialogFooter>
       <Text style={{ color: roles(theme).muted, ...TEXT.xs, flex: 1 }}>
-        {hasChanges ? `Changes apply to ${destination}` : ""}
+        {hasChanges ? t("prices.changesApply", { destination }) : ""}
       </Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
         {hasChanges ? (
           <Button
             theme={theme}
-            label={failed ? "Discard pending changes" : "Discard changes"}
+            label={failed ? t("prices.discardPending") : t("prices.discard")}
             variant="ghost"
             disabled={pending}
             onPress={onDiscard}

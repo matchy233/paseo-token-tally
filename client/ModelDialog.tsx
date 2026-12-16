@@ -6,6 +6,7 @@ import type { UsageResolution } from "../shared/usage.js";
 import { Dialog, DialogFooter, DialogPanel } from "./Dialog.js";
 import { type ModelTotals, type UsageMetric, type UsageOverview } from "./aggregate.js";
 import { formatPercent, formatTokenCount } from "./format.js";
+import { useT } from "./messages.js";
 import { modelStats } from "./modelDetails.js";
 import { PROVIDER_LABELS, ProviderMark } from "./providers.js";
 import { space } from "./scale.js";
@@ -33,6 +34,7 @@ export function ModelDialog({
   readonly onSetPrice?: () => void;
   readonly onClose: () => void;
 }) {
+  const { t } = useT();
   const { theme, compact, model, usage } = props;
   const label = PROVIDER_LABELS[model.provider];
   const footer = model.unpricedTokens > 0;
@@ -41,14 +43,21 @@ export function ModelDialog({
       theme={theme}
       title={model.model}
       icon={<ProviderMark provider={model.provider} size={20} theme={theme} />}
-      description={model.unpriced ? label : `${label} · ${formatPercent(model.costShare)} of cost`}
+      description={
+        model.unpriced
+          ? label
+          : t("dialog.modelCostShare", {
+              label,
+              share: formatPercent(model.costShare),
+            })
+      }
       maxWidth={768}
       overlayFrom={640}
       onClose={onClose}
     >
       <DialogPanel beforeFooter={footer}>
         <View style={{ gap: space(8) }}>
-          <UsageStats theme={theme} compact={compact} stats={modelStats(model, usage)} />
+          <UsageStats theme={theme} compact={compact} stats={modelStats(model, usage, t)} />
           {/* Unpriced cost is unknown, not zero, so its trend shows tokens. */}
           <UsageChart
             theme={theme}
@@ -76,14 +85,17 @@ function UnpricedFooter({
   model,
   onSetPrice,
 }: DialogProps & { readonly onSetPrice?: () => void }) {
-  const verb = Math.round(model.unpricedTokens) === 1 ? "has" : "have";
+  const { t } = useT();
   return (
     <DialogFooter>
       <Text style={textStyles(theme).label}>
-        {`${formatTokenCount(model.unpricedTokens)} ${verb} no known price`}
+        {t("dialog.unpricedTokens", {
+          tokens: formatTokenCount(model.unpricedTokens, t),
+          count: Math.round(model.unpricedTokens),
+        })}
       </Text>
       {onSetPrice ? (
-        <Button theme={theme} label="Set price" onPress={onSetPrice} />
+        <Button theme={theme} label={t("dialog.setPrice")} onPress={onSetPrice} />
       ) : null}
     </DialogFooter>
   );

@@ -3,6 +3,7 @@
 // UsagePriceOverrides.tsx, and usagePriceTargets.ts. Each machine is written whole against the
 // revision it was read at, so its changes are worked out again from what it holds at save time.
 import type { ModelPriceOverride, PriceSettings } from "../shared/priceSettings.js";
+import { english, type MessageKey, type Translate } from "./translations.js";
 import { parsePriceForm, PRICE_FIELDS, type PriceForm, priceForm } from "./priceForm.js";
 import {
   type PriceSettingsApi,
@@ -93,14 +94,23 @@ export function customModels(targets: readonly TableTarget[]): string[] {
   return [...new Set(models)].sort();
 }
 
-const MODEL_REQUIRED = "Enter a model ID.";
-
-function priceError(form: PriceForm, label: string): string {
-  if (form.model.trim() === "") return MODEL_REQUIRED;
+function priceError(form: PriceForm, label: string, t: Translate): string {
+  if (form.model.trim() === "") return t("prices.enterModelId");
   const missing = PRICE_FIELDS.find((field) => !field.optional && blank(form[field.key]));
   return missing
-    ? `${missing.label} is required on ${label}.`
-    : "Use non-negative numbers for prices.";
+    ? t("prices.fieldRequired", { field: fieldLabel(missing.key, t), machine: label })
+    : t("prices.nonNegative");
+}
+
+const FIELD_LABEL_KEYS = {
+  inputCostPerMillionTokens: "types.input",
+  outputCostPerMillionTokens: "types.output",
+  cacheReadCostPerMillionTokens: "types.cacheRead",
+  cacheWriteCostPerMillionTokens: "types.cacheWrite",
+} as const satisfies Record<PriceField, MessageKey>;
+
+export function fieldLabel(field: PriceField, t: Translate = english): string {
+  return t(FIELD_LABEL_KEYS[field]);
 }
 
 type Plan = { readonly changes: TableChange[]; readonly errors: Map<string, string> };
@@ -111,22 +121,26 @@ function aliasRow(
   draft: PriceDraft,
   alias: string,
   plan: Plan,
+  t: Translate,
 ) {
   const model = draft.model.trim();
   if (draft.alias === undefined && Object.keys(draft.values).length > 0) {
-    plan.errors.set(
-      draft.id,
-      `${label} maps this model. Remove it from "Apply to" or clear its mapping first.`,
-    );
-  } else if (model === "") plan.errors.set(draft.id, MODEL_REQUIRED);
-  else if (alias === model) plan.errors.set(draft.id, "Map to a different model.");
+    plan.errors.set(draft.id, t("prices.mappedElsewhere", { machine: label }));
+  } else if (model === "") plan.errors.set(draft.id, t("prices.enterModelId"));
+  else if (alias === model) plan.errors.set(draft.id, t("prices.mapDifferent"));
   else {
     if (alias !== modelAlias(settings, model)) plan.changes.push({ model, alias });
     if (modelPrice(settings, model)) plan.changes.push({ model, price: null });
   }
 }
 
-function priceRow(settings: PriceSettings, label: string, draft: PriceDraft, plan: Plan) {
+function priceRow(
+  settings: PriceSettings,
+  label: string,
+  draft: PriceDraft,
+  plan: Plan,
+  t: Translate,
+) {
   const model = draft.model.trim();
   if (modelAlias(settings, model) !== undefined) {
     plan.changes.push({ model, alias: null });
@@ -136,7 +150,7 @@ function priceRow(settings: PriceSettings, label: string, draft: PriceDraft, pla
   const form = { ...original, ...draft.values };
   const parsed = parsePriceForm(form);
   if (!parsed.ok) {
-    plan.errors.set(draft.id, priceError(form, label));
+    plan.errors.set(draft.id, priceError(form, label, t));
     return;
   }
   const next = priceForm(model, parsed.price);
@@ -145,7 +159,13 @@ function priceRow(settings: PriceSettings, label: string, draft: PriceDraft, pla
   }
 }
 
-function draftChanges(settings: PriceSettings, label: string, draft: PriceDraft, plan: Plan) {
+function draftChanges(
+  settings: PriceSettings,
+  label: string,
+  draft: PriceDraft,
+  plan: Plan,
+  t: Translate,
+) {
   const model = draft.model.trim();
   if (draft.removed) {
     if (modelPrice(settings, model)) plan.changes.push({ model, price: null });
@@ -153,8 +173,8 @@ function draftChanges(settings: PriceSettings, label: string, draft: PriceDraft,
     return;
   }
   const alias = (draft.alias ?? modelAlias(settings, model) ?? "").trim();
-  if (alias !== "") aliasRow(settings, label, draft, alias, plan);
-  else priceRow(settings, label, draft, plan);
+  if (alias !== "") aliasRow(settings, label, draft, alias, plan, t);
+  else priceRow(settings, label, draft, plan, t);
 }
 
 /** Checks the final batch, so clearing a mapping and reversing it in one save stays valid. */
@@ -163,6 +183,7 @@ function cycleErrors(
   label: string,
   drafts: readonly PriceDraft[],
   plan: Plan,
+  t: Translate,
 ) {
   const aliases = new Map(Object.entries(applyTableChanges(settings, plan.changes).modelAliases));
   for (const draft of drafts) {
@@ -171,7 +192,7 @@ function cycleErrors(
     const seen = new Set<string>();
     while (aliases.has(model)) {
       if (seen.has(model)) {
-        plan.errors.set(draft.id, `Model mappings cannot form a cycle on ${label}.`);
+        plan.errors.set(draft.id, t("prices.cycle", { machine: label }));
         break;
       }
       seen.add(model);
@@ -183,24 +204,26 @@ function cycleErrors(
 export function tableChanges(
   target: { readonly label: string; readonly settings: PriceSettings | null },
   drafts: readonly PriceDraft[],
+  t: Translate = english,
 ): Plan {
   const plan: Plan = { changes: [], errors: new Map() };
   const settings = target.settings!;
   for (const draft of drafts) {
-    if (!isEmptyDraft(draft)) draftChanges(settings, target.label, draft, plan);
+    if (!isEmptyDraft(draft)) draftChanges(settings, target.label, draft, plan, t);
   }
-  cycleErrors(settings, target.label, drafts, plan);
+  cycleErrors(settings, target.label, drafts, plan, t);
   return plan;
 }
 
 export function tableErrors(
   targets: readonly TableTarget[],
   drafts: readonly PriceDraft[],
+  t: Translate = english,
 ): Map<string, string> {
   return new Map(
     targets
       .filter((target) => target.unavailable === null && target.settings !== null)
-      .flatMap((target) => [...tableChanges(target, drafts).errors]),
+      .flatMap((target) => [...tableChanges(target, drafts, t).errors]),
   );
 }
 
@@ -238,6 +261,7 @@ export function draftErrors(
   drafts: readonly PriceDraft[],
   models: readonly string[],
   attempted: boolean,
+  t: Translate = english,
 ): { errors: Map<string, string>; awaitingPrice: Set<string> } {
   const next = new Map(errors);
   const awaitingPrice = new Set<string>();
@@ -247,9 +271,9 @@ export function draftErrors(
     const duplicate =
       models.includes(model) ||
       drafts.some((other) => other.id !== draft.id && other.model.trim() === model);
-    if (model === "") next.set(draft.id, MODEL_REQUIRED);
+    if (model === "") next.set(draft.id, t("prices.enterModelId"));
     else if (!attempted && duplicate) {
-      next.set(draft.id, "This model already has a row. Edit its prices there.");
+      next.set(draft.id, t("prices.duplicateRow"));
     } else if (blank(draft.alias) && Object.values(draft.values).every(blank)) {
       awaitingPrice.add(draft.id);
     }
@@ -268,14 +292,18 @@ interface Destination {
 async function writeMachine(
   { label, api, unavailable }: Destination,
   drafts: readonly PriceDraft[],
+  t: Translate,
 ): Promise<MachineWrite> {
   if (unavailable) return { status: "failed", error: unavailable };
   const read = await api.read();
   if (read.status === "error") return { status: "failed", error: read.error };
   if (read.status === "invalid") {
-    return { status: "failed", error: `its stored prices are invalid: ${read.error}` };
+    return {
+      status: "failed",
+      error: t("prices.storedInvalidShort", { error: read.error }),
+    };
   }
-  const plan = tableChanges({ label, settings: read.values }, drafts);
+  const plan = tableChanges({ label, settings: read.values }, drafts, t);
   const [error] = plan.errors.values();
   if (error !== undefined) return { status: "failed", error };
   // Every planned change differs from what the machine holds, so no change means nothing to write.
@@ -288,11 +316,12 @@ export async function writeTable(
   destinations: readonly Destination[],
   drafts: readonly PriceDraft[],
   onResult?: (serverId: string, result: MachineWrite) => void,
+  t: Translate = english,
 ): Promise<Map<string, MachineWrite>> {
   const results = new Map<string, MachineWrite>();
   await Promise.all(
     destinations.map(async (destination) => {
-      const result = await writeMachine(destination, drafts);
+      const result = await writeMachine(destination, drafts, t);
       results.set(destination.serverId, result);
       onResult?.(destination.serverId, result);
     }),
@@ -407,23 +436,27 @@ export function destinationLabel(selected: readonly TableTarget[]): string {
 export function selectionLabel(
   selectedIds: ReadonlySet<string> | null,
   selected: readonly TableTarget[],
+  t: Translate = english,
 ): string {
-  return selectedIds === null ? "All machines" : destinationLabel(selected);
+  return selectedIds === null ? t("common.allMachines") : destinationLabel(selected);
 }
 
 /** The machines the table offers, each with the prices it holds once they are read. */
 export function tableTargets(
   targets: readonly { serverId: string; label: string; unavailable: string | null }[],
   machines: readonly { serverId: string; settings: PriceSettings }[],
+  t: Translate = english,
 ): TableTarget[] {
   return targets.map((target) => {
     const settings = machines.find((entry) => entry.serverId === target.serverId)?.settings ?? null;
-    const unavailable = target.unavailable ?? (settings === null ? "Prices not loaded" : null);
+    const unavailable = target.unavailable ?? (settings === null ? t("prices.notLoaded") : null);
     return { ...target, settings, unavailable };
   });
 }
 
-export function rowActionLabel(row: PriceDraft): string {
-  if (row.removed) return `Undo reset for ${row.model}`;
-  return row.isNew ? "Remove new model" : `Reset price for ${row.model} to automatic`;
+export function rowActionLabel(row: PriceDraft, t: Translate = english): string {
+  if (row.removed) return t("prices.undoReset", { model: row.model });
+  return row.isNew
+    ? t("prices.removeNew")
+    : t("prices.resetToAutomatic", { model: row.model });
 }

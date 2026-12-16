@@ -1,3 +1,4 @@
+import { english, type Translate } from "./translations.js";
 import type { HistorySettings } from "../shared/historySettings.js";
 import { type MachineWrite, machineWrite, type SettingsApi } from "./settingsApi.js";
 
@@ -17,18 +18,18 @@ export type ParsedHistory =
   | { readonly ok: true; readonly values: HistorySettings }
   | { readonly ok: false; readonly error: string };
 
-export function parseHistoryForm(form: HistoryForm): ParsedHistory {
+export function parseHistoryForm(form: HistoryForm, t: Translate = english): ParsedHistory {
   if (form.unlimited) return { ok: true, values: { retentionDays: null } };
   const days = form.days.trim();
   if (!/^\d+$/.test(days) || Number(days) < 1) {
-    return { ok: false, error: "Enter a whole number of days, 1 or more." };
+    return { ok: false, error: t("history.wholeDays") };
   }
   return { ok: true, values: { retentionDays: Number(days) } };
 }
 
-export function retentionText(retentionDays: number | null): string {
-  if (retentionDays === null) return "Unlimited";
-  return retentionDays === 1 ? "1 day" : `${retentionDays} days`;
+export function retentionText(retentionDays: number | null, t: Translate = english): string {
+  if (retentionDays === null) return t("history.unlimited");
+  return t("history.daysCount", { count: retentionDays });
 }
 
 export interface HistoryTarget {
@@ -53,11 +54,15 @@ export function historyTargets(
 export async function saveHistory(
   api: SettingsApi<HistorySettings>,
   values: HistorySettings,
+  t: Translate = english,
 ): Promise<MachineWrite> {
   const current = await api.read();
   if (current.status === "error") return { status: "failed", error: current.error };
   if (current.status === "invalid") {
-    return { status: "failed", error: `its stored setting is invalid: ${current.error}` };
+    return {
+      status: "failed",
+      error: t("history.storedInvalidShort", { error: current.error }),
+    };
   }
   return machineWrite(await api.write(current.revision, values));
 }

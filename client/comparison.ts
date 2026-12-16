@@ -8,6 +8,7 @@ import {
 } from "./aggregate.js";
 import type { ScreenFigures } from "./figures.js";
 import { formatPercent } from "./format.js";
+import { english, type Translate } from "./translations.js";
 
 export type Change = { readonly kind: "new" } | { readonly kind: "ratio"; readonly ratio: number };
 
@@ -81,27 +82,36 @@ export function overviewChange(
   return change && { ...change, span: compared.span };
 }
 
-export function earlierSpan(window: {
-  readonly resolution: "hour" | "day";
-  readonly periods: number;
-}): string {
-  if (window.resolution === "hour") return `the previous ${window.periods} hours`;
-  return window.periods === 1 ? "the previous day" : `the previous ${window.periods} days`;
+export function earlierSpan(
+  window: {
+    readonly resolution: "hour" | "day";
+    readonly periods: number;
+  },
+  t: Translate = english,
+): string {
+  if (window.resolution === "hour") {
+    return t("comparison.previousHours", { periods: window.periods });
+  }
+  return window.periods === 1
+    ? t("comparison.previousDay")
+    : t("comparison.previousDays", { periods: window.periods });
 }
 
-export function formatChange(change: Change): string {
-  if (change.kind === "new") return "new";
+export function formatChange(change: Change, t: Translate = english): string {
+  if (change.kind === "new") return t("comparison.new");
   const size = formatPercent(Math.abs(change.ratio));
   if (change.ratio > 0) return `+${size}`;
   return change.ratio < 0 ? `−${size}` : size;
 }
 
-export function changeLabel(change: ComparedChange): string {
+export function changeLabel(change: ComparedChange, t: Translate = english): string {
   const { span } = change;
-  if (change.kind === "new") return `New since ${span}`;
+  if (change.kind === "new") return t("comparison.newSince", { span });
   const size = formatPercent(Math.abs(change.ratio));
-  if (change.ratio > 0) return `Up ${size} from ${span}`;
-  return change.ratio < 0 ? `Down ${size} from ${span}` : `No change from ${span}`;
+  if (change.ratio > 0) return t("comparison.upFrom", { size, span });
+  return change.ratio < 0
+    ? t("comparison.downFrom", { size, span })
+    : t("comparison.noChange", { span });
 }
 
 const DAY_MS = 86_400_000;
@@ -127,6 +137,6 @@ export function retentionShortfall(
   return short ? needed : null;
 }
 
-export function retentionNote(days: number, span: string): string {
-  return `Keep at least ${days} days of history to compare with ${span}`;
+export function retentionNote(days: number, span: string, t: Translate = english): string {
+  return t("comparison.retention", { days, span });
 }

@@ -114,6 +114,15 @@ Open **Usage** from the sidebar footer, or press `Cmd/Ctrl+K` and run **Open usa
 - **Model prices** (opened from the Usage screen): Set per-model custom USD per-1M-token rates (input, output, cache read, cache write) or map model aliases. Overrides apply retroactively to historical usage.
 - **Usage history** (**Settings → Plugins → Token Tally → Usage history**): Choose how many days of cached transcript parses to retain under `$PASEO_HOME/plugin-data/token-tally` (default `90` days, or unlimited).
 
+## Languages
+
+The interface follows the language of the Paseo app. English and Chinese (Simplified) ship in
+`client/locales`; a language with no resource falls back to English.
+
+To add one, copy `client/locales/en.json`, translate its values without touching the `{{values}}`,
+and register the file in `client/messages.ts`. `client/messages.test.ts` fails when a resource
+misses a key or changes a placeholder.
+
 ## Data access & limits
 
 - **Local only by default**: Reads local transcript directories and Git remote configs (read-only), and writes incremental scan & rate caches under `$PASEO_HOME/plugin-data/token-tally`. Prompt text and session contents are never uploaded.

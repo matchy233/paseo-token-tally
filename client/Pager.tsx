@@ -10,6 +10,7 @@ import {
   resolvePageSize,
   shouldShowPager,
 } from "./pagination.js";
+import { useT } from "./messages.js";
 import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { Segmented, type SegmentOption } from "./ui.js";
 
@@ -20,7 +21,7 @@ const SIZE_OPTIONS: readonly SegmentOption<PageSizeKey>[] = [
   { value: "10", label: "10" },
   { value: "20", label: "20" },
   { value: "50", label: "50" },
-  { value: "all", label: "All" },
+  { value: "all", label: "all" },
 ];
 
 const PAGE_SIZE_BY_KEY: Record<PageSizeKey, PageSize> = {
@@ -110,6 +111,7 @@ export function Pager({
   readonly onPageChange: (page: number) => void;
   readonly onPageSizeChange: (pageSize: PageSize) => void;
 }) {
+  const { t } = useT();
   useEffect(() => {
     if (page !== undefined && slice.page !== page) onPageChange(slice.page);
   }, [page, slice.page, onPageChange]);
@@ -117,7 +119,7 @@ export function Pager({
   const role = roles(theme);
   const sizeOptions = SIZE_OPTIONS.filter((option) =>
     options.includes(PAGE_SIZE_BY_KEY[option.value]),
-  );
+  ).map((option) => (option.value === "all" ? { ...option, label: t("common.all") } : option));
   const activeSize = resolvePageSize(pageSize, options);
   return (
     <View
@@ -132,7 +134,11 @@ export function Pager({
       }}
     >
       <Text style={{ color: role.muted, ...TEXT.xs, fontVariant: TABULAR }}>
-        {`Showing ${formatCount(slice.start)}\u2013${formatCount(slice.end)} of ${formatCount(slice.total)}`}
+        {t("common.showing", {
+          start: formatCount(slice.start),
+          end: formatCount(slice.end),
+          total: formatCount(slice.total),
+        })}
       </Text>
       <View
         style={{
@@ -146,7 +152,7 @@ export function Pager({
       >
         <Segmented
           theme={theme}
-          label="Rows per page"
+          label={t("common.rowsPerPage")}
           options={sizeOptions}
           value={KEY_BY_PAGE_SIZE[activeSize]}
           onChange={(key) => onPageSizeChange(PAGE_SIZE_BY_KEY[key])}
@@ -154,8 +160,8 @@ export function Pager({
         <View style={{ flexDirection: "row", alignItems: "center", gap: space(1.5) }}>
           <PageButton
             theme={theme}
-            label="Prev"
-            accessibilityLabel="Previous page"
+            label={t("common.prev")}
+            accessibilityLabel={t("common.previousPage")}
             icon="ChevronLeft"
             iconSide="left"
             disabled={slice.page <= 1}
@@ -163,8 +169,8 @@ export function Pager({
           />
           <PageButton
             theme={theme}
-            label="Next"
-            accessibilityLabel="Next page"
+            label={t("common.next")}
+            accessibilityLabel={t("common.nextPage")}
             icon="ChevronRight"
             iconSide="right"
             disabled={slice.page >= slice.pageCount}

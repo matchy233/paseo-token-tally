@@ -10,6 +10,7 @@ import {
   resetResultText,
   type SettingsApi,
 } from "./settingsApi.js";
+import { useT } from "./messages.js";
 import { textStyles } from "./ui.js";
 
 /** Ported from T3 Code's `Button` (`apps/web/src/components/ui/button.tsx`), default size. */
@@ -94,6 +95,7 @@ export function ResetInvalid({
   readonly disabled: boolean;
   readonly onReset: (serverId: string) => void;
 }) {
+  const { t } = useT();
   const text = textStyles(theme);
   const [step, setStep] = useState<"idle" | "confirm" | "pending">("idle");
   const [failure, setFailure] = useState<MachineWrite | null>(null);
@@ -121,7 +123,7 @@ export function ResetInvalid({
         </View>
         {failure ? (
           <Text style={[text.label, { color: theme.colors.statusDanger }]}>
-            {resetResultText(failure)}
+            {resetResultText(failure, t)}
           </Text>
         ) : null}
       </View>
@@ -129,20 +131,20 @@ export function ResetInvalid({
   }
   return (
     <View accessibilityLiveRegion="polite" style={{ gap: space(1) }}>
-      <Text style={text.label}>{step === "pending" ? resetResultText(null) : warning}</Text>
+      <Text style={text.label}>{step === "pending" ? resetResultText(null, t) : warning}</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
         <Button
           theme={theme}
-          label="Cancel"
+          label={t("common.cancel")}
           variant="ghost"
           disabled={step === "pending"}
           onPress={() => setStep("idle")}
         />
         <Button
           theme={theme}
-          label="Reset"
+          label={t("common.reset")}
           variant="default"
-          accessibilityLabel={`Confirm reset on ${machine.label}`}
+          accessibilityLabel={t("common.confirmReset", { machine: machine.label })}
           disabled={step === "pending"}
           onPress={() => void reset()}
         />

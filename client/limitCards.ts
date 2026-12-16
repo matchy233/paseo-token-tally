@@ -17,6 +17,7 @@ import {
 } from "./limits.js";
 import { formatAgo, formatResetsIn } from "./limitsCopy.js";
 import { withResetCredits } from "./resetCredits.js";
+import { english, type Translate } from "./translations.js";
 
 /** Tailwind `@2xl` container width, where segments grow and show names. */
 const ROOMY_POOL_WIDTH = 672;
@@ -45,17 +46,20 @@ export function poolBarLayout(pool: LimitPoolWindow, width: number) {
 export const creditCount = (member: LimitPoolMember) =>
   member.account.resetCredits?.availableCount ?? 0;
 
-export function segmentLabel(member: LimitPoolMember, now: number): string {
+export function segmentLabel(member: LimitPoolMember, now: number, t: Translate = english): string {
   const timeLeft = paceRemainingPercent(member.window, now);
   const credits = creditCount(member);
   return [
-    `${member.account.displayName}: ${remainingPercent(member.window)}% left`,
-    formatResetsIn(member.window, now),
-    timeLeft === null ? null : `${timeLeft}% of the window left`,
-    credits ? `${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : null,
+    t("limits.segmentPercentLeft", {
+      name: member.account.displayName,
+      percent: remainingPercent(member.window),
+    }),
+    formatResetsIn(member.window, now, "full", t),
+    timeLeft === null ? null : t("limits.segmentWindowLeft", { percent: timeLeft }),
+    credits ? t("limits.segmentCredits", { count: credits }) : null,
   ]
     .filter(Boolean)
-    .join(", ");
+    .join(t("common.listSeparator"));
 }
 
 /** T3's `md:grid-cols-[11rem_minmax(0,1fr)]`: figures beside the bar, stacked when compact. */
@@ -79,11 +83,18 @@ export function cardLayout(compact: boolean): typeof STACKED | typeof SIDE_BY_SI
 export type ResetCreditList = RpcOutput<typeof listResetCredits>;
 
 /** Says why a card shows an earlier read, and how old it is; null for a fresh card. */
-function staleNotice({ status, displayName, error, fetchedAt }: ProviderUsage, now: number) {
+function staleNotice(
+  { status, displayName, error, fetchedAt }: ProviderUsage,
+  now: number,
+  t: Translate,
+) {
   if (status !== "available" || !error) return null;
-  const failure = `${displayName}: ${error.replace(/\.$/, "")}`;
+  const failure = t("limits.failure", { name: displayName, error: error.replace(/[.。]$/, "") });
   if (!fetchedAt) return failure;
-  return `${failure} — showing limits read ${formatAgo(Math.max(0, now - Date.parse(fetchedAt)))}`;
+  return t("limits.stale", {
+    failure,
+    ago: formatAgo(Math.max(0, now - Date.parse(fetchedAt)), t),
+  });
 }
 
 /**
@@ -98,16 +109,17 @@ export function limitsModel(
   now: number,
   credits: ResetCreditList = { accounts: [], errors: [] },
   logins: readonly ClaudeLoginLimits[] = [],
+  t: Translate = english,
 ) {
   const shown = withClaudeLogins(providers, logins).filter((usage) => {
     const provider = knownProvider(usage.providerId);
     return provider === null || visible.has(provider);
   });
-  const read = limitAccounts(shown);
+  const read = limitAccounts(shown, t);
   const pools = collectLimitPools(withResetCredits(read.accounts, credits.accounts), now);
   const { balances, problems } = read;
   // Windows kept from an earlier read hide the failure unless it is said here.
-  const notices = [...credits.errors, ...shown.flatMap((usage) => staleNotice(usage, now) ?? [])];
+  const notices = [...credits.errors, ...shown.flatMap((usage) => staleNotice(usage, now, t) ?? [])];
   return {
     pools,
     balances,

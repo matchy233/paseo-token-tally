@@ -1,6 +1,7 @@
 import type { settingsRpc } from "@getpaseo/plugin";
 import type { ZodType, input, output } from "zod";
 import type { HostRpc } from "./forkSdk.js";
+import { english, type MessageKey, type Translate } from "./translations.js";
 
 /** The daemon's read, write and reset calls for one registered settings document. */
 export type SettingsRpcs = ReturnType<typeof settingsRpc>;
@@ -119,22 +120,30 @@ export async function resetMachine(
   return machineWrite(await api.reset(revision));
 }
 
-export function writeResultText(result: MachineWrite | null): string {
-  return resultText(result, { pending: "Saving…", done: "Saved", failed: "Not saved" });
+export function writeResultText(result: MachineWrite | null, t: Translate = english): string {
+  return resultText(result, t, {
+    pending: "history.saving",
+    done: "history.saved",
+    failed: "history.notSaved",
+  });
 }
 
-export function resetResultText(result: MachineWrite | null): string {
-  return resultText(result, { pending: "Resetting…", done: "Reset.", failed: "Not reset" });
+export function resetResultText(result: MachineWrite | null, t: Translate = english): string {
+  return resultText(result, t, {
+    pending: "history.resetting",
+    done: "history.reset",
+    failed: "history.notReset",
+  });
 }
 
 function resultText(
   result: MachineWrite | null,
-  words: { readonly pending: string; readonly done: string; readonly failed: string },
+  t: Translate,
+  keys: { readonly pending: MessageKey; readonly done: MessageKey; readonly failed: MessageKey },
 ): string {
-  if (result === null) return words.pending;
-  if (result.status === "saved") return words.done;
-  if (result.status === "conflict") {
-    return `${words.failed} · changed elsewhere at the same time, try again`;
-  }
-  return `${words.failed} · ${result.error}`;
+  if (result === null) return t(keys.pending);
+  if (result.status === "saved") return t(keys.done);
+  const failed = t(keys.failed);
+  if (result.status === "conflict") return t("history.conflict", { failed });
+  return t("history.failedWith", { failed, error: result.error });
 }
