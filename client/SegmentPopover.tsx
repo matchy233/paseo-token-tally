@@ -103,11 +103,13 @@ function usePopover(rootRef: RefObject<View | null>) {
 export function SegmentPopoverRoot({
   theme,
   now,
+  showUsed = false,
   onRedeemed,
   children,
 }: {
   readonly theme: PluginTheme;
   readonly now: number;
+  readonly showUsed?: boolean;
   readonly onRedeemed: () => void;
   readonly children: ReactNode;
 }) {
@@ -118,7 +120,7 @@ export function SegmentPopoverRoot({
   const details = active ? (
     <SegmentDetails
       theme={theme}
-      details={segmentDetails(active.payload.member, active.payload.reset, now)}
+      details={segmentDetails(active.payload.member, active.payload.reset, now, showUsed)}
       driver={active.payload.member.account.driver}
       onRedeem={(choice) => {
         close();
@@ -434,6 +436,8 @@ function ResetCreditConfirm({
         email: target.email,
         creditId: target.creditId,
         requestId: attempt.current.requestId,
+        ...(target.sourceId ? { sourceId: target.sourceId } : {}),
+        ...(target.accountId ? { accountId: target.accountId } : {}),
       });
     },
     onSuccess: ({ outcome }) => {

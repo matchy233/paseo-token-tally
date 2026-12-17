@@ -261,4 +261,56 @@ describe("UsageAggregator", () => {
       ["2026-11-20", "codex", "b"],
     ]);
   });
+
+  it("applies model include and exclude rules to original IDs before aliases", () => {
+    const filtered = new UsageAggregator({
+      timeZone: "Asia/Shanghai",
+      resolution: "day",
+      sinceMs: Date.parse("2026-11-19T16:00:00Z"),
+      untilMs: Date.parse("2026-11-21T16:00:00Z"),
+      rates,
+      modelAliases: new Map([["preview-model", "claude-opus-5-5"]]),
+      modelFilter: { exclude: [{ model: "preview-model" }] },
+    });
+    expect(filtered.add(record({ at: "2026-11-20T00:00:00Z", model: "preview-model" }))).toBe(
+      false,
+    );
+    expect(filtered.finish()).toEqual([]);
+
+    const included = new UsageAggregator({
+      timeZone: "Asia/Shanghai",
+      resolution: "day",
+      sinceMs: Date.parse("2026-11-19T16:00:00Z"),
+      untilMs: Date.parse("2026-11-21T16:00:00Z"),
+      rates,
+      modelFilter: { include: [{ provider: "claude", model: "claude-opus-5-5" }] },
+    });
+    expect(
+      included.add(record({ at: "2026-11-20T00:00:00Z", provider: "codex", model: "gpt-6.2-sol" })),
+    ).toBe(false);
+    expect(included.add(record({ at: "2026-11-20T00:00:00Z" }))).toBe(true);
+    expect(included.finish()[0]).toMatchObject({ model: "claude-opus-5-5", records: 1 });
+
+    const excludedWins = new UsageAggregator({
+      timeZone: "Asia/Shanghai",
+      resolution: "day",
+      sinceMs: Date.parse("2026-11-19T16:00:00Z"),
+      untilMs: Date.parse("2026-11-21T16:00:00Z"),
+      rates,
+      modelFilter: {
+        include: [{ model: "claude-opus-5-5" }],
+        exclude: [{ provider: "claude", model: "claude-opus-5-5" }],
+      },
+    });
+    expect(excludedWins.add(record({ at: "2026-11-20T00:00:00Z" }))).toBe(false);
+  });
+
+  it("records fast, ultrafast and Premium cost fields on buckets", () => {
+    const usage = aggregator("day");
+    usage.add(record({ at: "2026-11-20T00:00:00Z", speed: "fast" }));
+    const [bucket] = usage.finish();
+    expect(bucket).toMatchObject({ costUsd: 5, fastCostUsd: 5 });
+    expect(bucket?.speedPremiumUsd).toBeUndefined();
+    expect(bucket?.ultrafastCostUsd).toBeUndefined();
+  });
 });

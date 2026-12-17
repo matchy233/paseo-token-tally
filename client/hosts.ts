@@ -53,12 +53,22 @@ function addBucket(buckets: Map<string, UsageBucket>, entry: UsageBucket) {
   for (const field of Object.keys(categoryCostUsd) as (keyof typeof categoryCostUsd)[]) {
     categoryCostUsd[field] += entry.categoryCostUsd[field];
   }
+  const speedCost = (left: number | undefined, right: number | undefined) =>
+    left === undefined && right === undefined ? {} : { value: (left ?? 0) + (right ?? 0) };
+  const fastCostUsd = speedCost(prior.fastCostUsd, entry.fastCostUsd);
+  const ultrafastCostUsd = speedCost(prior.ultrafastCostUsd, entry.ultrafastCostUsd);
+  const speedPremiumUsd = speedCost(prior.speedPremiumUsd, entry.speedPremiumUsd);
   buckets.set(key, {
     ...prior,
     totals,
     categoryCostUsd,
     costUsd: prior.costUsd + entry.costUsd,
     cacheSavingsUsd: prior.cacheSavingsUsd + entry.cacheSavingsUsd,
+    ...(fastCostUsd.value === undefined ? {} : { fastCostUsd: fastCostUsd.value }),
+    ...(ultrafastCostUsd.value === undefined
+      ? {}
+      : { ultrafastCostUsd: ultrafastCostUsd.value }),
+    ...(speedPremiumUsd.value === undefined ? {} : { speedPremiumUsd: speedPremiumUsd.value }),
     records: prior.records + entry.records,
     unpricedRecords: prior.unpricedRecords + entry.unpricedRecords,
   });

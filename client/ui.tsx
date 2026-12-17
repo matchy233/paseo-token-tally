@@ -455,7 +455,10 @@ export function SelectMenu<Value extends string>({
   const current = options.find((option) => option.value === value)?.label ?? value;
   const lit = hovered || open;
   return (
-    <View ref={containerRef} style={{ zIndex: 30, flexShrink: 0 }}>
+    <View
+      ref={containerRef}
+      style={{ position: "relative", zIndex: open ? 100 : 30, flexShrink: 0 }}
+    >
       <Pressable
         ref={triggerRef}
         accessibilityRole="button"

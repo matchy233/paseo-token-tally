@@ -35,6 +35,7 @@ export function segmentDetails(
   member: LimitPoolMember,
   reset: LimitPoolReset | undefined,
   now: number,
+  showUsed = false,
 ): SegmentDetailModel {
   const { account, window } = member;
   const timeLeft = paceRemainingPercent(window, now);
@@ -42,15 +43,30 @@ export function segmentDetails(
   const resets = window.resetsAt
     ? [formatUpcoming(window.resetsAt, now), resetsIn].filter(Boolean).join(" · ")
     : null;
+  const remaining = remainingPercent(window);
   return {
     // The email gets its own line, so the title is the provider alone.
     title: account.email ? account.providerLabel : account.displayName,
     email: account.email,
-    account: [...row("Plan", account.planLabel), ...row("Via", account.source)],
+    account: [
+      ...row("Plan", account.planLabel),
+      ...row("Signed in", account.hosts?.join(", ")),
+      ...row("Via", account.source),
+    ],
     window: [
-      { label: "Left", value: `${remainingPercent(window)}%` },
+      {
+        label: showUsed ? "Used" : "Left",
+        value: `${showUsed ? 100 - remaining : remaining}%`,
+      },
       ...row("Resets", resets),
-      ...row("Even pace", timeLeft === null ? null : `${timeLeft}% left by now`),
+      ...row(
+        "Even pace",
+        timeLeft === null
+          ? null
+          : showUsed
+            ? `${100 - timeLeft}% used by now`
+            : `${timeLeft}% left by now`,
+      ),
       ...row(
         "Restores",
         reset && reset.restoresPercent > 0 ? `+${reset.restoresPercent}% of pool` : null,
@@ -74,6 +90,7 @@ export function redeemAttempt(
   choice: ResetCreditChoice,
   random: () => number,
 ): RedeemAttempt {
-  const key = `${choice.provider}:${choice.email ?? ""}:${choice.key}`;
+  const source = choice.sourceId ?? choice.accountId;
+  const key = `${choice.provider}:${choice.email ?? ""}${source ? `:${choice.sourceId ?? ""}:${choice.accountId ?? ""}` : ""}:${choice.key}`;
   return previous?.key === key ? previous : { key, requestId: newRequestId(random) };
 }

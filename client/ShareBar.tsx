@@ -1,6 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/web/src/components/usage/UsageShareBar.tsx.
 import type { PluginTheme } from "@getpaseo/plugin";
+import type { ReactNode } from "react";
 import { Text, View } from "react-native";
 import type { ShareSegment } from "./aggregate.js";
 import { formatPercent } from "./format.js";
@@ -12,18 +13,20 @@ export function ShareBar({
   title,
   segments,
   format,
+  aside,
 }: {
   readonly theme: PluginTheme;
   readonly title: string;
   readonly segments: readonly ShareSegment[];
   readonly format: (value: number) => string;
+  readonly aside?: ReactNode;
 }) {
   const text = textStyles(theme);
   const visible = segments.filter((segment) => segment.value > 0);
   const total = visible.reduce((sum, segment) => sum + segment.value, 0);
   if (total <= 0) return null;
   return (
-    <Section theme={theme} title={title} gap={10}>
+    <Section theme={theme} title={title} gap={10} aside={aside}>
       <View aria-hidden style={{ flexDirection: "row", height: 8, gap: 2 }}>
         {visible.map((segment, index) => (
           <View

@@ -38,7 +38,10 @@ export function withResetCredits(
     if (owner) owned.set(owner.key, entry);
   }
   return accounts.map((account) => {
-    const resetCredits = owned.get(account.key);
+    const existing = account.resetCredits;
+    // A hub credit clears the hub's routing cooldown too, so prefer it over a local CLI reading.
+    if (existing?.sourceId) return account;
+    const resetCredits = owned.get(account.key) ?? existing;
     return resetCredits ? { ...account, resetCredits } : account;
   });
 }
@@ -49,6 +52,8 @@ export interface ResetCreditChoice {
   /** The account the credit belongs to, so redeeming spends from that account. */
   readonly email: string | null;
   readonly creditId: string | null;
+  readonly sourceId?: string;
+  readonly accountId?: string;
   readonly summary: string;
   readonly confirmDescription: string;
 }
@@ -62,6 +67,8 @@ export function resetCreditChoices(credits: AccountResetCredits, now: number): R
       provider: credits.provider,
       email: credits.email,
       creditId: option.creditId,
+      ...(credits.sourceId ? { sourceId: credits.sourceId } : {}),
+      ...(credits.accountId ? { accountId: credits.accountId } : {}),
       summary: expires ? `${summary} · expires in ${expires}` : summary,
       confirmDescription: `${option.label}: ${option.description} This cannot be undone.`,
     };

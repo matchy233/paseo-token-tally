@@ -182,6 +182,8 @@ export function useMachineUsage(
   enabled: boolean,
   /** The machines the screen filter hides. */
   hidden: readonly string[],
+  /** Allowed providers; summaries from different access answers must not share cached data. */
+  accessKey = "",
 ): MachineUsage {
   const summarizeHere = useRpc(getUsageSummary);
   const machines = useMachineList(host);
@@ -190,7 +192,12 @@ export function useMachineUsage(
   const answeredRanges = useRef(new Map<string, UsageRange>());
   const lastAnswer = (serverId: string) => {
     const answered = answeredRanges.current.get(serverId);
-    return client.getQueryData<HostAnswer>([...usageSummaryKey(serverId), answered, timeZone]);
+    return client.getQueryData<HostAnswer>([
+      ...usageSummaryKey(serverId),
+      answered,
+      timeZone,
+      accessKey,
+    ]);
   };
   const ask = (serverId: string, input: UsageWindow["input"]) =>
     serverId === host.id ? summarizeHere(input) : askOtherHost(serverId, input);
@@ -200,7 +207,7 @@ export function useMachineUsage(
   );
   const current = useQueries({
     queries: machines.map((machine) => ({
-      queryKey: [...usageSummaryKey(machine.serverId), range, timeZone] as const,
+      queryKey: [...usageSummaryKey(machine.serverId), range, timeZone, accessKey] as const,
       queryFn: async (): Promise<HostAnswer> => {
         const request = usageWindow(range, new Date(), timeZone);
         return { request, summary: await ask(machine.serverId, request.input) };
@@ -221,7 +228,13 @@ export function useMachineUsage(
   );
   const earlier = useQueries({
     queries: machines.map((machine) => ({
-      queryKey: [...usageSummaryKey(machine.serverId), "earlier", range, timeZone] as const,
+      queryKey: [
+        ...usageSummaryKey(machine.serverId),
+        "earlier",
+        range,
+        timeZone,
+        accessKey,
+      ] as const,
       queryFn: async () => {
         const input = earlierWindow(usageWindow(range, new Date(), timeZone).input);
         return { summary: await ask(machine.serverId, input) };

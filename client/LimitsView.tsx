@@ -2,11 +2,12 @@
 // apps/web/src/components/usage/UsageLimitsPooled.tsx and UsageLimits.tsx (pooled limit cards).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { createContext, use, useCallback, useMemo, useState, type ReactNode } from "react";
 import { Text, View, type LayoutChangeEvent } from "react-native";
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { UsageProvider } from "../shared/usage.js";
 import { ArrangedCards } from "./ArrangedCards.js";
+import type { ExternalQuotaSource } from "./externalUsage.js";
 import type { LimitBalance, LimitProblem, ProviderUsage } from "./limitAccounts.js";
 import {
   cardLayout,
@@ -49,6 +50,7 @@ const PACE: Record<LimitPace, { readonly icon: string; readonly label: string }>
 const SEGMENT_RADIUS = 6;
 const FILL_OPACITY = 0.35;
 const HATCH_OPACITY = 0.2;
+const ShowUsedContext = createContext(false);
 
 function useWidth(): [number, (event: LayoutChangeEvent) => void] {
   const [width, setWidth] = useState(0);
@@ -68,18 +70,20 @@ function Hatch({
   width,
   height,
   percent,
+  left,
 }: {
   color: string;
   width: number;
   height: number;
   percent: number;
+  left?: number;
 }) {
   const side = hatchCanvasSide((percent / 100) * width, height);
   return (
     <View
       style={{
         position: "absolute",
-        right: 0,
+        ...(left === undefined ? { right: 0 } : { left: `${left}%` }),
         top: 0,
         bottom: 0,
         width: `${percent}%`,
@@ -104,6 +108,11 @@ function SegmentLayers(props: {
   readonly hatchPercent: number;
 }) {
   const { theme, color, width, height, remaining, hatchPercent } = props;
+  const showUsed = use(ShowUsedContext);
+  const fillPercent = showUsed ? 100 - remaining : remaining;
+  const hatchWidth = showUsed ? Math.min(hatchPercent, fillPercent) : hatchPercent;
+  const hatchLeft =
+    showUsed && hatchWidth > 0 ? Math.max(0, fillPercent - hatchWidth) : undefined;
   return (
     <View
       style={{
@@ -121,14 +130,20 @@ function SegmentLayers(props: {
           left: 0,
           top: 0,
           bottom: 0,
-          width: `${remaining}%`,
+          width: `${fillPercent}%`,
           borderRadius: SEGMENT_RADIUS,
           backgroundColor: color,
           opacity: FILL_OPACITY,
         }}
       />
-      {hatchPercent > 0 ? (
-        <Hatch color={color} width={width} height={height} percent={hatchPercent} />
+      {hatchWidth > 0 ? (
+        <Hatch
+          color={color}
+          width={width}
+          height={height}
+          percent={hatchWidth}
+          left={hatchLeft}
+        />
       ) : null}
     </View>
   );
@@ -267,6 +282,8 @@ function AccountShare({
   readonly theme: PluginTheme;
   readonly member: LimitPoolMember;
 }) {
+  const showUsed = use(ShowUsedContext);
+  const remaining = remainingPercent(member.window);
   const strong = { color: theme.colors.foreground, ...TEXT.xs } as const;
   return (
     <>
@@ -274,7 +291,7 @@ function AccountShare({
         <SensitiveText text={member.account.displayName} />
       </Text>
       <Text style={[strong, { fontWeight: WEIGHT.semibold, fontVariant: TABULAR }]}>
-        {remainingPercent(member.window)}%
+        {showUsed ? 100 - remaining : remaining}%
       </Text>
     </>
   );
@@ -359,9 +376,11 @@ function PoolSegment(props: {
 }) {
   const { theme, payload, color, now, roomy, height } = props;
   const { member } = payload;
+  const showUsed = use(ShowUsedContext);
   const [width, onLayout] = useWidth();
   const remaining = remainingPercent(member.window);
-  const mark = paceMark(paceRemainingPercent(member.window, now), width);
+  const pace = paceRemainingPercent(member.window, now);
+  const mark = paceMark(pace === null ? null : showUsed ? 100 - pace : pace, width);
   const hatchPercent = hatchWidthPercent(
     remaining,
     member.refillPercent,
@@ -370,7 +389,7 @@ function PoolSegment(props: {
   return (
     <SegmentTrigger
       payload={payload}
-      label={segmentLabel(member, now)}
+      label={segmentLabel(member, now, showUsed)}
       style={{
         flex: 1,
         minWidth: 0,
@@ -429,11 +448,12 @@ function LegendRow(props: {
 }) {
   const { theme, payload, color, now, index } = props;
   const { member } = payload;
+  const showUsed = use(ShowUsedContext);
   const refillIn = formatResetsIn(member.window, now, "refill");
   return (
     <SegmentTrigger
       payload={payload}
-      label={segmentLabel(member, now)}
+      label={segmentLabel(member, now, showUsed)}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -576,7 +596,9 @@ function PoolWindowCard(props: {
   readonly now: number;
 }) {
   const { theme, compact, pool, color, now } = props;
+  const showUsed = use(ShowUsedContext);
   const layout = cardLayout(compact);
+  const shownPercent = showUsed ? 100 - pool.remainingPercent : pool.remainingPercent;
   return (
     <View
       style={[
@@ -608,10 +630,10 @@ function PoolWindowCard(props: {
               fontVariant: TABULAR,
             }}
           >
-            {pool.remainingPercent}%
+            {shownPercent}%
           </Text>
           <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>
-            left
+            {showUsed ? "used" : "left"}
           </Text>
           {pool.pace ? <PaceIcon theme={theme} pace={pool.pace} /> : null}
         </View>
@@ -749,8 +771,8 @@ function WarningBox({
     >
       <Icon name="TriangleAlert" size={16} color={amber} />
       <View style={{ flex: 1, gap: 2 }}>
-        {messages.map((message) => (
-          <Text key={message} style={{ color: amber, ...TEXT.sm }}>
+        {messages.map((message, index) => (
+          <Text key={`${index}:${message}`} style={{ color: amber, ...TEXT.sm }}>
             <SensitiveText text={message} />
           </Text>
         ))}
@@ -855,6 +877,67 @@ function ProblemCard({
   );
 }
 
+/** T3's HTTP quota source card: each account's named windows, without pooling bars. */
+function QuotaSourceCard({
+  theme,
+  source,
+  now,
+}: {
+  readonly theme: PluginTheme;
+  readonly source: ExternalQuotaSource;
+  readonly now: number;
+}) {
+  const showUsed = use(ShowUsedContext);
+  return (
+    <CardFrame theme={theme}>
+      <CardHeader
+        theme={theme}
+        driver="http"
+        handle={null}
+      >
+        {source.label}
+      </CardHeader>
+      {source.accounts.map((account) => (
+        <View key={account.id} style={[innerCard(theme), { gap: 6 }]}>
+          <Text
+            style={{
+              color: theme.colors.foreground,
+              ...TEXT.sm,
+              fontWeight: WEIGHT.medium,
+            }}
+          >
+            {account.label}
+          </Text>
+          {account.windows.map((window) => {
+            const remaining = Math.max(0, Math.min(100, Math.round(100 - window.usedPercent)));
+            const reset = formatResetsIn(window, now);
+            return (
+              <View
+                key={window.id}
+                style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}
+              >
+                <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>
+                  {window.label}
+                </Text>
+                <Text
+                  style={{
+                    color: theme.colors.foregroundMuted,
+                    ...TEXT.sm,
+                    fontVariant: TABULAR,
+                  }}
+                >
+                  {showUsed ? 100 - remaining : remaining}% {showUsed ? "used" : "left"}
+                  {reset ? ` · ${reset}` : ""}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+      ))}
+    </CardFrame>
+  );
+}
+
 const CARD_GAP = 16;
 
 /** One draggable card: a provider's pooled limits, one login's balance, or a login it could not read. */
@@ -897,6 +980,9 @@ export function LimitsView({
   logins,
   visible,
   now,
+  notices: extraNotices = [],
+  quotaSources = [],
+  showUsed = false,
   onRedeemed,
 }: {
   readonly theme: PluginTheme;
@@ -906,12 +992,18 @@ export function LimitsView({
   readonly logins: readonly ClaudeLoginLimits[] | undefined;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly now: number;
+  readonly notices?: readonly string[];
+  readonly quotaSources?: readonly ExternalQuotaSource[];
+  readonly showUsed?: boolean;
   readonly onRedeemed: () => void;
 }) {
-  const { pools, balances, problems, notices, empty } = useMemo(
+  const model = useMemo(
     () => limitsModel(providers, visible, now, credits, logins),
     [providers, visible, now, credits, logins],
   );
+  const { pools, balances, problems } = model;
+  const notices = [...model.notices, ...extraNotices];
+  const empty = model.empty && notices.length === 0;
   const cards = useMemo(() => limitCards(pools, balances, problems), [pools, balances, problems]);
   const renderCard = useCallback(
     (card: LimitCard, handle: ReactNode) => {
@@ -926,8 +1018,9 @@ export function LimitsView({
     [theme, compact, now],
   );
   return (
-    <SegmentPopoverRoot theme={theme} now={now} onRedeemed={onRedeemed}>
-      <View style={{ gap: CARD_GAP }}>
+    <ShowUsedContext value={showUsed}>
+      <SegmentPopoverRoot theme={theme} now={now} showUsed={showUsed} onRedeemed={onRedeemed}>
+        <View style={{ gap: CARD_GAP }}>
         {empty ? (
           <Text style={textStyles(theme).muted}>No provider reports subscription limits.</Text>
         ) : null}
@@ -939,8 +1032,12 @@ export function LimitsView({
           label={cardLabel}
           renderCard={renderCard}
         />
+        {quotaSources.map((source) => (
+          <QuotaSourceCard key={source.id} theme={theme} source={source} now={now} />
+        ))}
         {notices.length > 0 ? <WarningBox theme={theme} messages={notices} /> : null}
-      </View>
-    </SegmentPopoverRoot>
+        </View>
+      </SegmentPopoverRoot>
+    </ShowUsedContext>
   );
 }

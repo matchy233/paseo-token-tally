@@ -19,14 +19,30 @@ const { summarizeHere, listCredits, listLogins, usePaseo } = vi.hoisted(() => ({
 
 vi.mock("@getpaseo/plugin/client", () => ({
   getPluginRpc: undefined,
+  getPaseoClient: undefined,
   useHosts: () => [
     { serverId: "selected", label: "Selected host", status: "online" },
     { serverId: "other", label: "Other host", status: "online" },
   ],
   usePaseo,
-  useSettings: () => ({
+  useSettings: (definition: { id?: string }) => ({
     status: "ready",
-    values: { cardOrder: [] },
+    values:
+      definition.id === "usage-access"
+        ? {
+            answered: true,
+            allowed: {
+              codex: true,
+              claude: true,
+              grok: true,
+              cursor: true,
+              opencode: true,
+              antigravity: true,
+              pi: true,
+              muse: true,
+            },
+          }
+        : { cardOrder: [] },
     revision: "missing",
     save: async () => true,
   }),
@@ -38,6 +54,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
       return async () => ({ status: "ready", revision: "missing", values: { retentionDays: 90 } });
     if (name === redeemResetCredit.name)
       return () => Promise.reject(new Error("Unexpected redemption"));
+    if (name === "usage.external") return async () => ({ sources: [] });
     throw new Error(`Unexpected RPC: ${name}`);
   },
 }));
@@ -67,6 +84,7 @@ function renderUsage(
     host: { id: "selected", label: "Selected host" },
     layout: { compact, platform: compact ? "ios" : "web" },
     params: {},
+    openScreen: () => {},
     theme: {
       colors: {
         surface0: "#fff",

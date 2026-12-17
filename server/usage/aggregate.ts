@@ -2,6 +2,10 @@
 // Source: apps/server/src/usage/usageAggregation.ts. Buckets here are local days or local hours
 // in the requested zone, cut from one exact [since, until) window.
 import type { CategoryCost, UsageBucket, UsageResolution } from "../../shared/usage.js";
+import {
+  keepsUsageRecord,
+  type UsageModelFilter,
+} from "../../shared/usageFilterSettings.js";
 import { cacheSavingsUsd, lookupRate, priceUsage, type RateTable } from "./pricing.js";
 import { EMPTY_TOTALS, type UsageRecord } from "./records.js";
 
@@ -48,6 +52,9 @@ interface MutableBucket {
   costUsd: number;
   cacheSavingsUsd: number;
   categoryCostUsd: { -readonly [K in keyof CategoryCost]: number };
+  fastCostUsd: number;
+  ultrafastCostUsd: number;
+  speedPremiumUsd: number;
   records: number;
   unpricedRecords: number;
   unpricedTokens: number;
@@ -72,6 +79,8 @@ export interface AggregateOptions {
   /** From `resolveModelAliases`. Mapped records bucket and price as their target. */
   readonly modelAliases?: ReadonlyMap<string, string>;
   readonly rateModel?: (provider: UsageRecord["provider"], model: string) => string | undefined;
+  /** Applied to original model IDs before aliases map them. */
+  readonly modelFilter?: UsageModelFilter;
 }
 
 function covers(held: UsageRecord, copy: UsageRecord): boolean {
@@ -154,6 +163,7 @@ export class UsageAggregator {
 
   /** True when the record counts inside the window; keyed copies merge into the first one. */
   add(input: UsageRecord): boolean {
+    if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
       const held = this.#seen.get(record.dedupeKey);
@@ -201,6 +211,9 @@ export class UsageAggregator {
         costUsd: 0,
         cacheSavingsUsd: 0,
         categoryCostUsd: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+        fastCostUsd: 0,
+        ultrafastCostUsd: 0,
+        speedPremiumUsd: 0,
         records: 0,
         unpricedRecords: 0,
         unpricedTokens: 0,
@@ -216,6 +229,9 @@ export class UsageAggregator {
       bucket.totals[key] += record.totals[key];
     }
     bucket.costUsd += priced.costUsd;
+    if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
+    else if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
+    bucket.speedPremiumUsd += priced.speedPremiumUsd;
     if (priced.categoryCostUsd !== null) {
       for (const key of Object.keys(bucket.categoryCostUsd) as (keyof CategoryCost)[]) {
         bucket.categoryCostUsd[key] += priced.categoryCostUsd[key];
@@ -270,6 +286,13 @@ function finishedBucket(key: string, bucket: MutableBucket): UsageBucket {
       output: roundUsd(category.output),
     },
     cacheSavingsUsd: bucket.cacheSavingsUsd,
+    ...(bucket.fastCostUsd === 0 ? {} : { fastCostUsd: roundUsd(bucket.fastCostUsd) }),
+    ...(bucket.ultrafastCostUsd === 0
+      ? {}
+      : { ultrafastCostUsd: roundUsd(bucket.ultrafastCostUsd) }),
+    ...(bucket.speedPremiumUsd === 0
+      ? {}
+      : { speedPremiumUsd: roundUsd(bucket.speedPremiumUsd) }),
     records: bucket.records,
     unpricedRecords: bucket.unpricedRecords,
     unpricedTokens: bucket.unpricedTokens,

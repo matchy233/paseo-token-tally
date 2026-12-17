@@ -53,6 +53,12 @@ export const UsageBucket = z.object({
   categoryCostUsd: CategoryCost,
   /** What the cached input would have cost at the uncached input price, minus what it did cost. */
   cacheSavingsUsd: Usd,
+  /** Cost of fast-speed records; absent from older servers. */
+  fastCostUsd: Usd.optional(),
+  /** Cost of ultrafast-speed records; absent from older servers. */
+  ultrafastCostUsd: Usd.optional(),
+  /** Surcharge paid for fast or ultrafast over standard rates; absent from older servers. */
+  speedPremiumUsd: Usd.optional(),
   records: Count,
   /** Records whose model has no known price; their cost counts as 0. */
   unpricedRecords: Count,

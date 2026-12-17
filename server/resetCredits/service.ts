@@ -60,10 +60,16 @@ export function createResetCreditService(deps: {
     }
   }
 
-  async function list(paseo?: ProviderConfigClient): Promise<RpcOutput<typeof listResetCredits>> {
-    const errors = await Promise.all(providers.map((provider) => readProvider(provider, paseo)));
+  async function list(
+    paseo?: ProviderConfigClient,
+    allowed?: ReadonlySet<string>,
+  ): Promise<RpcOutput<typeof listResetCredits>> {
+    const visible = providers.filter((provider) => allowed === undefined || allowed.has(provider));
+    const errors = await Promise.all(
+      visible.map((provider) => readProvider(provider, paseo)),
+    );
     return {
-      accounts: providers.flatMap((provider) => readings.get(provider)?.accounts ?? []),
+      accounts: visible.flatMap((provider) => readings.get(provider)?.accounts ?? []),
       errors: errors.filter((error): error is string => error !== null),
     };
   }
@@ -71,7 +77,11 @@ export function createResetCreditService(deps: {
   function use(
     input: RpcInput<typeof redeemResetCredit>,
     paseo?: ProviderConfigClient,
+    allowed?: ReadonlySet<string>,
   ): Promise<RpcOutput<typeof redeemResetCredit>> {
+    if (allowed !== undefined && !allowed.has(input.provider)) {
+      throw new Error(`${PROVIDER_NAMES[input.provider]} usage access is not allowed.`);
+    }
     const previous = redemptions.get(input.provider) ?? Promise.resolve();
     const run = previous
       .catch(() => {})

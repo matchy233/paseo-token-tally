@@ -1,14 +1,14 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/web/src/components/usage/UsagePage.tsx (header, filters and page layout).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
+import { type PluginScreenProps, useSettings } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
-import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
-import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
-import { listResetCredits } from "../shared/resetCredits.js";
+import { displaySettings } from "../shared/displaySettings.js";
+import { usageAccessSettings } from "../shared/usageAccessSettings.js";
 import type { UsageProvider } from "../shared/usage.js";
+import { UsageAccessGate } from "./UsageAccessPrompt.js";
 import {
   type MergedUsageSummary,
   PROVIDER_LABELS,
@@ -21,8 +21,8 @@ import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
 import { modelUsage, projectUsage, screenFigures } from "./figures.js";
-import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
+import { useLimitsData } from "./useLimitsData.js";
 import type { HostUsage } from "./hosts.js";
 import { OverlayHost } from "./Dialog.js";
 import { MachineFilter } from "./MachineFilter.js";
@@ -55,7 +55,7 @@ import {
 } from "./responsive.js";
 import { FilterMenu, Segmented, SelectMenu, textStyles } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
-import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
+import { useMachineUsage } from "./useMachineUsage.js";
 import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
 import { useUsagePreferences } from "./useUsagePreferences.js";
 import { useRetentionShortfall } from "./useRetentionShortfall.js";
@@ -167,71 +167,25 @@ function PricesButton({
   );
 }
 
-function useLimitsData(onLimits: boolean) {
-  const readLimits = limitsReader(usePaseo());
-  const queryClient = useQueryClient();
-  // Read the reports Paseo has already captured, as its own app does: from the host's cache, and
-  // each report as it arrives where the app streams them.
-  const limitsKey = ["usage-reports"] as const;
-  const fetchLimits = (read: LimitsReader, forceRefresh: boolean) =>
-    read(forceRefresh, (partial) => queryClient.setQueryData(limitsKey, partial));
-  const limits = useQuery({
-    queryKey: limitsKey,
-    queryFn: readLimits ? () => fetchLimits(readLimits, false) : skipToken,
-    staleTime: 60_000,
-    gcTime: KEEP_MS,
-    enabled: onLimits,
-  });
-  const refreshLimits = useMutation({
-    mutationFn: (read: LimitsReader) => fetchLimits(read, true),
-    onSuccess: (data) => queryClient.setQueryData(limitsKey, data),
-  });
-  // Banked resets come from this plugin's daemon; the limits show without them while they load.
-  const listCredits = useRpc(listResetCredits);
-  const credits = useQuery({
-    queryKey: ["reset-credits"],
-    queryFn: () => listCredits({}),
-    staleTime: 60_000,
-    gcTime: KEEP_MS,
-    enabled: onLimits && Boolean(readLimits),
-  });
-  // Accounts Paseo does not read. A host on an older plugin has no such RPC and shows none.
-  const listLogins = useRpc(listClaudeLoginLimits);
-  const logins = useQuery({
-    queryKey: ["claude-logins"],
-    queryFn: () => listLogins({}),
-    staleTime: 60_000,
-    gcTime: KEEP_MS,
-    enabled: onLimits && Boolean(readLimits),
-    retry: false,
-  });
-  return {
-    unavailable: !readLimits,
-    limits: limits.data,
-    credits: credits.data,
-    logins: logins.data?.accounts,
-    refreshing:
-      limits.isFetching || refreshLimits.isPending || credits.isFetching || logins.isFetching,
-    error: limits.error ?? refreshLimits.error,
-    refresh: () => {
-      if (!readLimits) return;
-      refreshLimits.mutate(readLimits);
-      void credits.refetch();
-      void logins.refetch();
-    },
-  };
-}
-
 function useUsageData(
   host: PluginScreenProps["host"],
   tab: UsageTab,
   range: UsageRange,
   timeZone: string,
   hiddenMachines: readonly string[],
+  accessAnswered: boolean,
+  accessKey: string,
 ) {
   const onLimits = tab === "limits";
-  const usage = useMachineUsage(host, range, timeZone, !onLimits, hiddenMachines);
-  const limits = useLimitsData(onLimits);
+  const usage = useMachineUsage(
+    host,
+    range,
+    timeZone,
+    accessAnswered && !onLimits,
+    hiddenMachines,
+    accessKey,
+  );
+  const limits = useLimitsData(host, onLimits, accessAnswered, accessKey);
   return {
     usage: usage.usage,
     machines: usage,
@@ -239,6 +193,8 @@ function useUsageData(
     limits: limits.limits,
     credits: limits.credits,
     logins: limits.logins,
+    notices: limits.notices,
+    quotas: limits.quotas,
     stale: usage.stale,
     refreshing: onLimits ? limits.refreshing : usage.refreshing,
     error: onLimits ? limits.error : usage.error,
@@ -290,6 +246,7 @@ interface ContentProps {
   readonly dayparts: DaypartBoundaries;
   readonly onDaypartsChange: (dayparts: DaypartBoundaries) => void;
   readonly data: UsageData;
+  readonly showUsed: boolean;
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
   readonly onSetPrice: (model?: string) => void;
@@ -399,6 +356,9 @@ function ScreenContent(props: ContentProps) {
         logins={data.logins}
         visible={visible}
         now={data.limits.now}
+        notices={data.notices}
+        quotaSources={data.quotas}
+        showUsed={props.showUsed}
         onRedeemed={data.refresh}
       />
     ) : (
@@ -724,7 +684,7 @@ function screenMenus(
   };
 }
 
-export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
+export function UsageScreen({ theme, layout, host, params }: PluginScreenProps) {
   const compact = layout.compact;
   const [screenWidth, setScreenWidth] = useState(0);
   const headerMode = resolveHeaderMode(screenWidth, compact);
@@ -739,10 +699,48 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const setChartStyle = (next: ChartStyle) => update({ chartStyle: next });
   const setDayparts = (next: DaypartBoundaries) => update({ dayparts: next });
   const setFilter = (next: ScreenFilter) => update({ filter: next });
-  const visible = useMemo(() => visibleProviders(filter), [filter]);
+  const access = useSettings(usageAccessSettings);
+  const display = useSettings(displaySettings);
+  const showUsed = display.status === "ready" && display.values.showUsedPercentages === true;
+  const accessReady = access.status === "ready";
+  const accessAnswered = accessReady && access.values.answered;
+  const accessKey =
+    accessReady && access.values.answered
+      ? PROVIDER_ORDER.filter((provider) => access.values.allowed[provider]).join(",")
+      : "";
+  const accessAllowed = useMemo(
+    () => new Set((accessKey ? accessKey.split(",") : []) as UsageProvider[]),
+    [accessKey],
+  );
+  const [paramProvider, setParamProvider] = useState<UsageProvider | null>(
+    () => PROVIDER_ORDER.find((provider) => provider === params["provider"]) ?? null,
+  );
+  const requested = useRef<string | null>(null);
+  const paramsKey = JSON.stringify(params);
+  useEffect(() => {
+    if (requested.current === paramsKey) return;
+    requested.current = paramsKey;
+    setParamProvider(PROVIDER_ORDER.find((provider) => provider === params["provider"]) ?? null);
+    const requestedTab = params["tab"];
+    if (requestedTab !== "cost" && requestedTab !== "tokens" && requestedTab !== "limits") return;
+    update({ metric: requestedTab });
+    // Applies one opened screen's params once; preferences changes must not re-apply them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paramsKey]);
+  const filterVisible = useMemo(() => visibleProviders(filter), [filter]);
+  const visible = useMemo(
+    () =>
+      new Set(
+        [...filterVisible].filter(
+          (provider) =>
+            accessAllowed.has(provider) && (paramProvider === null || provider === paramProvider),
+        ),
+      ),
+    [filterVisible, accessAllowed, paramProvider],
+  );
   const [dialog, setDialog] = useState<ScreenDialogKind | null>(null);
   const timeZone = useMemo(localTimeZone, []);
-  const data = useUsageData(host, tab, range, timeZone, filter.machines);
+  const data = useUsageData(host, tab, range, timeZone, filter.machines, accessAnswered, accessKey);
   const { hosts, merged } = data.machines;
   const shown = hosts.filter((entry) => isShown(filter, "machines", entry.serverId));
   const onLimits = tab === "limits";
@@ -752,8 +750,38 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   useUsageShortcuts(root, onLimits, (shortcut) =>
     shortcut.kind === "tab" ? setTab(shortcut.tab) : setRange(shortcut.range),
   );
+  if (access.status !== "ready" || !access.values.answered) {
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ alignItems: "center" }}>
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 460,
+              paddingHorizontal: compact ? 16 : 24,
+              paddingTop: compact ? 20 : 32,
+              paddingBottom: 48,
+            }}
+          >
+            <UsageAccessGate theme={theme} settings={access} />
+          </View>
+        </ScrollView>
+      </View>
+    );
+  }
+  const paramModel = params["model"]?.trim() || null;
+  const limitsParamCaption =
+    onLimits && paramProvider
+      ? `Usage limits for ${PROVIDER_LABELS[paramProvider]}${paramModel ? ` · ${paramModel}` : ""}`
+      : null;
+  const limitsHostCaption = limitsCaption(hosts, host.label);
   const caption = onLimits
-    ? limitsCaption(hosts, host.label)
+    ? [limitsParamCaption, ...(limitsHostCaption ?? [])].filter((line): line is string => Boolean(line))
+        .length > 0
+      ? [limitsParamCaption, ...(limitsHostCaption ?? [])].filter(
+          (line): line is string => Boolean(line),
+        )
+      : null
     : machineNotice(shown, merged, timeZone);
   const openPrices = () => setDialog({ kind: "prices" });
   const menus = screenMenus(
@@ -836,6 +864,7 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
               onDaypartsChange={setDayparts}
               data={data}
               caption={caption}
+              showUsed={showUsed}
               shown={shown}
               onSetPrice={(model) => setDialog({ kind: "prices", model })}
               historyShortfall={historyShortfall}
