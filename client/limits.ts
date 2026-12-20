@@ -7,6 +7,22 @@ const MINUTE = 60_000;
 
 export type LimitWindowKind = "session" | "weekly" | "monthly" | "other";
 
+export type LimitBalanceUnit = "usd" | "credits" | "requests" | "tokens";
+export type LimitTone = "default" | "ok" | "warning" | "danger";
+
+/** One structured metered balance, such as credits or extra usage. */
+export interface LimitBalanceEntry {
+  readonly id: string;
+  readonly label: string;
+  readonly shortLabel?: string | undefined;
+  readonly used?: number | null | undefined;
+  readonly remaining?: number | null | undefined;
+  readonly limit?: number | null | undefined;
+  readonly unit: LimitBalanceUnit;
+  readonly resetsAt?: string | null | undefined;
+  readonly tone?: LimitTone | undefined;
+}
+
 /** One usage window, as T3's `ServerProviderUsageWindow`. */
 export interface LimitWindow {
   readonly id: string;
@@ -35,6 +51,8 @@ export interface LimitAccount {
   readonly source: string | undefined;
   /** Banked resets, when this daemon is signed in to the account. */
   readonly resetCredits?: AccountResetCredits | undefined;
+  /** Structured metered balances reported alongside this account's windows. */
+  readonly balances?: readonly LimitBalanceEntry[] | undefined;
   readonly checkedAt: string;
   readonly windows: readonly LimitWindow[];
 }

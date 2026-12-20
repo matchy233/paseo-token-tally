@@ -47,7 +47,12 @@ export function withAntigravityLogins(
     if (!entry) return usage;
     own.delete(email);
     if (isNewerReading(entry.card, usage)) {
-      return { ...entry.card, providerId: usage.providerId, displayName: usage.displayName };
+      return {
+        ...entry.card,
+        providerId: usage.providerId,
+        displayName: usage.displayName,
+        ...(usage.balances?.length ? { balances: usage.balances } : {}),
+      };
     }
     return entry.card.planLabel && !usage.planLabel
       ? { ...usage, planLabel: entry.card.planLabel }
@@ -67,6 +72,7 @@ export function withAntigravityLogins(
         ...defaultEntry.card,
         providerId: usage.providerId,
         displayName: defaultEntry.card.displayName,
+        ...(usage.balances?.length ? { balances: usage.balances } : {}),
       };
     }
     return {

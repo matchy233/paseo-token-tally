@@ -2,9 +2,14 @@
 // limit probes produce (apps/server/src/provider/{codex,claude}UsageLimits.ts, the Antigravity
 // quota summary) and its notices (packages/shared/src/usageLimitsCopy.ts), applied to the usage
 // reports Paseo has read.
-import type { LimitAccount, LimitWindow, LimitWindowKind } from "./limits.js";
+import type {
+  LimitAccount,
+  LimitBalanceEntry,
+  LimitWindow,
+  LimitWindowKind,
+} from "./limits.js";
 import { accountEmail } from "./resetCredits.js";
-import type { ProviderUsage } from "./usageReports.js";
+import type { ProviderUsage, UsageBalanceReading } from "./usageReports.js";
 
 export type { ProviderUsage } from "./usageReports.js";
 type ProviderUsageWindow = ProviderUsage["windows"][number];
@@ -126,12 +131,32 @@ function planOf(driver: string, planLabel: string | null): string | undefined {
 const providerLabelOf = (displayName: string) =>
   displayName.replace(/\s*\([^)]*\)\s*$/, "") || displayName;
 
+/** Finite numeric reading, or null when missing or non-finite. */
+function finiteBalanceValue(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function limitBalance(balance: UsageBalanceReading): LimitBalanceEntry {
+  return {
+    id: balance.id,
+    label: balance.label,
+    ...(balance.shortLabel === undefined ? {} : { shortLabel: balance.shortLabel }),
+    used: finiteBalanceValue(balance.used),
+    remaining: finiteBalanceValue(balance.remaining),
+    limit: finiteBalanceValue(balance.limit),
+    unit: balance.unit,
+    resetsAt: resetTime(balance.resetsAt) ?? null,
+    ...(balance.tone === undefined ? {} : { tone: balance.tone }),
+  };
+}
+
 /** A login that reports a balance instead of limit windows, such as a prepaid API key. */
 export interface LimitBalance {
   readonly key: string;
   readonly driver: string;
   readonly providerLabel: string;
   readonly displayName: string;
+  readonly balances?: readonly LimitBalanceEntry[];
   readonly details: NonNullable<ProviderUsage["details"]>;
 }
 
@@ -152,6 +177,7 @@ function limitAccount(
   usage: ProviderUsage,
   key: string,
   windows: readonly LimitWindow[],
+  accountBalances: readonly LimitBalanceEntry[],
 ): LimitAccount {
   return {
     key,
@@ -162,6 +188,7 @@ function limitAccount(
     plan: planOf(usage.providerId, usage.planLabel),
     planLabel: usage.planLabel?.trim() || undefined,
     source: usage.sourceLabel?.trim() || undefined,
+    ...(accountBalances.length > 0 ? { balances: accountBalances } : {}),
     checkedAt: usage.fetchedAt ?? new Date(0).toISOString(),
     windows,
   };
@@ -178,13 +205,19 @@ export function limitAccounts(providers: readonly ProviderUsage[]): {
   providers.forEach((usage, index) => {
     const driver = usage.providerId;
     const windows = usage.windows.flatMap((window) => limitWindow(driver, window) ?? []);
+    const accountBalances = (usage.balances ?? []).map(limitBalance);
     const details = usage.details ?? [];
-    if (usage.status === "available" && windows.length === 0 && details.length > 0) {
+    if (
+      usage.status === "available" &&
+      windows.length === 0 &&
+      (accountBalances.length > 0 || details.length > 0)
+    ) {
       balances.push({
         key: `${driver}:${index}`,
         driver,
         providerLabel: providerLabelOf(usage.displayName),
         displayName: usage.displayName,
+        ...(accountBalances.length > 0 ? { balances: accountBalances } : {}),
         details,
       });
       return;
@@ -194,7 +227,7 @@ export function limitAccounts(providers: readonly ProviderUsage[]): {
       problems.push({ driver, displayName: usage.displayName, status: usage.status, message });
       return;
     }
-    accounts.push(limitAccount(usage, `${driver}:${index}`, windows));
+    accounts.push(limitAccount(usage, `${driver}:${index}`, windows, accountBalances));
   });
   accounts.sort((left, right) => providerRank(left.driver) - providerRank(right.driver));
   return { accounts, balances, problems };

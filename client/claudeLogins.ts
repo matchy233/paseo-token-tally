@@ -35,7 +35,12 @@ export function withClaudeLogins(
       // Prefer our `.claude.json`-aware plan label when Paseo's report is missing or stale.
       return mine.planLabel ? { ...usage, planLabel: mine.planLabel } : usage;
     }
-    return { ...mine, providerId: usage.providerId, displayName: usage.displayName };
+    return {
+      ...mine,
+      providerId: usage.providerId,
+      displayName: usage.displayName,
+      ...(usage.balances?.length ? { balances: usage.balances } : {}),
+    };
   });
   return [...merged, ...own.values()];
 }

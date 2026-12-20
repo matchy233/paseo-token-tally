@@ -31,6 +31,7 @@ import {
   displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
+  type LimitBalanceEntry,
   type LimitPace,
   type LimitPool,
   type LimitPoolMember,
@@ -38,7 +39,7 @@ import {
 } from "./limits.js";
 import { SensitiveText } from "./RedactedText.js";
 import { SegmentPopoverRoot, SegmentTrigger, type SegmentPayload } from "./SegmentPopover.js";
-import { formatDuration, formatResetsIn } from "./limitsCopy.js";
+import { formatBalanceSummary, formatDuration, formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
 import { TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { textStyles, useMeasuredWidth } from "./ui.js";
@@ -764,6 +765,138 @@ function WarningBox({
   );
 }
 
+function balanceToneColor(theme: PluginTheme, tone: LimitBalanceEntry["tone"], fallback: string) {
+  if (tone === "danger") return theme.colors.statusDanger;
+  if (tone === "warning") return theme.colors.statusWarning;
+  return fallback;
+}
+
+function BalanceEntryRow({
+  theme,
+  balance,
+  accountLabel,
+  accentColor,
+  now,
+}: {
+  readonly theme: PluginTheme;
+  readonly balance: LimitBalanceEntry;
+  readonly accountLabel?: string;
+  readonly accentColor: string;
+  readonly now: number;
+}) {
+  const summary = formatBalanceSummary(balance);
+  const resets = formatResetsIn({ resetsAt: balance.resetsAt ?? undefined }, now);
+  const meta = [summary.secondary, resets].filter(Boolean).join(" · ");
+  const valueColor = balanceToneColor(theme, balance.tone, theme.colors.foreground);
+  const barColor = balanceToneColor(theme, balance.tone, accentColor);
+  return (
+    <View style={{ gap: 6, minWidth: 0 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "baseline",
+          justifyContent: "space-between",
+          columnGap: 16,
+          rowGap: 2,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, ...TEXT.sm, flexShrink: 1 }}>
+            {balance.label}
+          </Text>
+          {accountLabel ? (
+            <Text
+              numberOfLines={1}
+              style={{ color: theme.colors.foregroundMuted, ...TEXT.xs, flexShrink: 1 }}
+            >
+              · <SensitiveText text={accountLabel} />
+            </Text>
+          ) : null}
+        </View>
+        <Text
+          style={{
+            color: valueColor,
+            ...TEXT.sm,
+            fontWeight: WEIGHT.semibold,
+            fontVariant: TABULAR,
+          }}
+        >
+          {summary.primary}
+        </Text>
+      </View>
+      {summary.usedFraction !== null ? (
+        <View
+          accessibilityRole="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(summary.usedFraction * 100)}
+          style={{
+            height: 4,
+            borderRadius: 2,
+            backgroundColor: theme.colors.surface2,
+            overflow: "hidden",
+          }}
+        >
+          <View
+            style={{
+              height: "100%",
+              width: `${Math.round(summary.usedFraction * 1000) / 10}%`,
+              borderRadius: 2,
+              backgroundColor: barColor,
+              opacity: balance.tone === "danger" || balance.tone === "warning" ? 0.9 : 0.65,
+            }}
+          />
+        </View>
+      ) : null}
+      {meta ? (
+        <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.xs, fontVariant: TABULAR }}>
+          {meta}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function PoolBalancesCard({
+  theme,
+  pool,
+  color,
+  now,
+}: {
+  readonly theme: PluginTheme;
+  readonly pool: LimitPool;
+  readonly color: string;
+  readonly now: number;
+}) {
+  const accountsWithBalances = pool.accounts.filter(
+    (account) => account.balances !== undefined && account.balances.length > 0,
+  );
+  if (accountsWithBalances.length === 0) return null;
+  const showAccount = accountsWithBalances.length > 1;
+  return (
+    <View style={[innerCard(theme), { gap: 12 }]}>
+      <Text style={{ color: theme.colors.foreground, ...TEXT.sm, fontWeight: WEIGHT.medium }}>
+        Balances
+      </Text>
+      <View style={{ gap: 12 }}>
+        {accountsWithBalances.flatMap((account) =>
+          (account.balances ?? []).map((balance) => (
+            <BalanceEntryRow
+              key={`${account.key}:${balance.id}`}
+              theme={theme}
+              balance={balance}
+              accountLabel={showAccount ? account.displayName : undefined}
+              accentColor={color}
+              now={now}
+            />
+          )),
+        )}
+      </View>
+    </View>
+  );
+}
+
 function PoolSection({
   theme,
   compact,
@@ -792,6 +925,7 @@ function PoolSection({
           now={now}
         />
       ))}
+      <PoolBalancesCard theme={theme} pool={pool} color={color} now={now} />
     </CardFrame>
   );
 }
@@ -799,40 +933,60 @@ function PoolSection({
 function BalanceCard({
   theme,
   balance,
+  now,
 }: {
   readonly theme: PluginTheme;
   readonly balance: LimitBalance;
+  readonly now: number;
 }) {
+  const provider = knownProvider(balance.driver);
+  const color = provider ? providerColors(theme)[provider] : theme.colors.foreground;
+  const entries = balance.balances ?? [];
   return (
     <CardFrame theme={theme}>
       <CardHeader theme={theme} driver={balance.driver}>
         <SensitiveText text={balance.displayName} />
       </CardHeader>
-      <View
-        style={[
-          innerCard(theme),
-          { flexDirection: "row", flexWrap: "wrap", columnGap: 32, rowGap: 12 },
-        ]}
-      >
-        {balance.details.map((detail) => (
-          <View key={detail.id} style={{ gap: 4 }}>
-            <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>
-              {detail.label}
-            </Text>
-            <Text
-              style={{
-                color:
-                  detail.tone === "danger" ? theme.colors.statusDanger : theme.colors.foreground,
-                ...TEXT["3xl"],
-                fontWeight: WEIGHT.semibold,
-                fontVariant: TABULAR,
-              }}
-            >
-              {detail.value}
-            </Text>
-          </View>
-        ))}
-      </View>
+      {entries.length > 0 ? (
+        <View style={[innerCard(theme), { gap: 12 }]}>
+          {entries.map((entry) => (
+            <BalanceEntryRow
+              key={entry.id}
+              theme={theme}
+              balance={entry}
+              accentColor={color}
+              now={now}
+            />
+          ))}
+        </View>
+      ) : null}
+      {balance.details.length > 0 ? (
+        <View
+          style={[
+            innerCard(theme),
+            { flexDirection: "row", flexWrap: "wrap", columnGap: 32, rowGap: 12 },
+          ]}
+        >
+          {balance.details.map((detail) => (
+            <View key={detail.id} style={{ gap: 4 }}>
+              <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>
+                {detail.label}
+              </Text>
+              <Text
+                style={{
+                  color:
+                    detail.tone === "danger" ? theme.colors.statusDanger : theme.colors.foreground,
+                  ...TEXT["3xl"],
+                  fontWeight: WEIGHT.semibold,
+                  fontVariant: TABULAR,
+                }}
+              >
+                {detail.value}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
     </CardFrame>
   );
 }
@@ -1033,7 +1187,9 @@ export function LimitsView({
                 );
               }
               if (card.kind === "balance") {
-                return <BalanceCard key={card.key} theme={theme} balance={card.balance} />;
+                return (
+                  <BalanceCard key={card.key} theme={theme} balance={card.balance} now={now} />
+                );
               }
               return <ProblemCard key={card.key} theme={theme} problem={card.problem} />;
             })}

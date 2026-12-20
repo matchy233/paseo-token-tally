@@ -256,4 +256,85 @@ describe("limitAccounts", () => {
     const { accounts } = limitAccounts([usage({ fetchedAt: null, windows: [weekly] })]);
     expect(accounts[0]!.checkedAt).toBe("1970-01-01T00:00:00.000Z");
   });
+
+  it("emits a balance-only card when structured balances are reported without windows", () => {
+    const balance = {
+      id: "credits",
+      label: "Prepaid credits",
+      used: 12.5,
+      remaining: 37.5,
+      limit: 50,
+      unit: "usd" as const,
+      resetsAt: "2026-12-01T00:00:00Z",
+      tone: "ok" as const,
+    };
+    const read = limitAccounts([
+      usage({ providerId: "pi", displayName: "Pi (API)", windows: [], balances: [balance] }),
+    ]);
+    expect(read.problems).toEqual([]);
+    expect(read.accounts).toEqual([]);
+    expect(read.balances).toEqual([
+      {
+        key: "pi:0",
+        driver: "pi",
+        providerLabel: "Pi",
+        displayName: "Pi (API)",
+        balances: [balance],
+        details: [],
+      },
+    ]);
+  });
+
+  it("keeps structured balances on pooled accounts that also report windows", () => {
+    const balance = {
+      id: "extra_usage",
+      label: "Extra usage",
+      used: 8,
+      remaining: 12,
+      limit: 20,
+      unit: "usd" as const,
+      resetsAt: "1970-01-01T00:00:00Z",
+      tone: "warning" as const,
+    };
+    const read = limitAccounts([usage({ windows: [weekly], balances: [balance] })]);
+    expect(read.problems).toEqual([]);
+    expect(read.balances).toEqual([]);
+    expect(read.accounts[0]!.balances).toEqual([
+      {
+        ...balance,
+        resetsAt: null,
+      },
+    ]);
+  });
+
+  it("sanitizes non-finite balance numbers to null", () => {
+    const read = limitAccounts([
+      usage({
+        providerId: "codex",
+        displayName: "Codex",
+        windows: [],
+        balances: [
+          {
+            id: "credits",
+            label: "Credits",
+            used: Number.NaN,
+            remaining: Number.POSITIVE_INFINITY,
+            limit: 100,
+            unit: "credits",
+          },
+        ],
+      }),
+    ]);
+    expect(read.balances[0]!.balances).toEqual([
+      {
+        id: "credits",
+        label: "Credits",
+        used: null,
+        remaining: null,
+        limit: 100,
+        unit: "credits",
+        resetsAt: null,
+      },
+    ]);
+  });
 });
