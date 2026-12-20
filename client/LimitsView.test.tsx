@@ -352,86 +352,153 @@ describe("LimitsView balances", () => {
     ];
 
     const queryClient = new QueryClient();
-    render(
+    const { rerender } = render(
       <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          quotaHistoryByDays={{
-            7: {
-              loading: false,
-              data: {
-                generatedAt: "2026-12-20T12:00:00Z",
-                days: 7,
-                bucketHours: 4,
-                series: [
-                  {
-                    provider: "claude",
-                    accountKey: "alpha@example.com",
-                    accountLabel: "alpha@example.com",
-                    planLabel: "Max 5x",
-                    windowId: "seven_day",
-                    windowLabel: "Weekly",
-                    durationSeconds: 7 * 24 * 3600,
-                    currentRemainingPct: 70,
-                    historyThroughMs: Date.parse("2026-12-19T16:00:00Z"),
-                    mostRecentResetAtMs: null,
-                    mostRecentResetReason: null,
-                    mostRecentResetObserved: false,
-                    nextResetAtMs: Date.parse("2026-12-24T12:00:00Z"),
-                    bars,
-                    resets: [],
-                  },
-                  {
-                    provider: "claude",
-                    accountKey: "beta@example.com",
-                    accountLabel: "beta@example.com",
-                    planLabel: "Max 5x",
-                    windowId: "seven_day",
-                    windowLabel: "Weekly",
-                    durationSeconds: 7 * 24 * 3600,
-                    currentRemainingPct: 45,
-                    historyThroughMs: Date.parse("2026-12-19T16:00:00Z"),
-                    mostRecentResetAtMs: null,
-                    mostRecentResetReason: null,
-                    mostRecentResetObserved: false,
-                    nextResetAtMs: Date.parse("2026-12-25T12:00:00Z"),
-                    bars: bars.map((b) => ({ ...b, remainingPct: 45 })),
-                    resets: [],
-                  },
-                ],
+        <RedactionProvider masked={false}>
+          <LimitsView
+            theme={theme}
+            compact={false}
+            providers={providers}
+            credits={{ accounts: [], errors: [] }}
+            logins={[]}
+            quotaHistoryByDays={{
+              7: {
+                loading: false,
+                data: {
+                  generatedAt: "2026-12-20T12:00:00Z",
+                  days: 7,
+                  bucketHours: 4,
+                  series: [
+                    {
+                      provider: "claude",
+                      accountKey: "alpha@example.com",
+                      accountLabel: "alpha@example.com",
+                      planLabel: "Max 5x",
+                      windowId: "seven_day",
+                      windowLabel: "Weekly",
+                      durationSeconds: 7 * 24 * 3600,
+                      currentRemainingPct: 70,
+                      historyThroughMs: Date.parse("2026-12-19T16:00:00Z"),
+                      mostRecentResetAtMs: null,
+                      mostRecentResetReason: null,
+                      mostRecentResetObserved: false,
+                      nextResetAtMs: Date.parse("2026-12-24T12:00:00Z"),
+                      bars,
+                      resets: [],
+                    },
+                    {
+                      provider: "claude",
+                      accountKey: "beta@example.com",
+                      accountLabel: "beta@example.com",
+                      planLabel: "Max 5x",
+                      windowId: "seven_day",
+                      windowLabel: "Weekly",
+                      durationSeconds: 7 * 24 * 3600,
+                      currentRemainingPct: 45,
+                      historyThroughMs: Date.parse("2026-12-19T16:00:00Z"),
+                      mostRecentResetAtMs: null,
+                      mostRecentResetReason: null,
+                      mostRecentResetObserved: false,
+                      nextResetAtMs: Date.parse("2026-12-25T12:00:00Z"),
+                      bars: bars.map((b) => ({ ...b, remainingPct: 45 })),
+                      resets: [],
+                    },
+                  ],
+                },
               },
-            },
-          }}
-          onRequestHistoryDays={onRequestHistoryDays}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
+            }}
+            onRequestHistoryDays={onRequestHistoryDays}
+            visible={ALL_PROVIDERS}
+            now={now}
+            onRedeemed={() => {}}
+          />
+        </RedactionProvider>
       </QueryClientProvider>,
     );
 
-    // Switch Weekly card to Line mode -> requests 7d, focuses Profile 1 (no All overlay), and preserves selection across Line/Bar.
+    // Switch Weekly card to Line mode -> requests 7d, shows short account labels (no All overlay), and preserves selection across Line/Bar.
     fireEvent.click(screen.getByRole("tab", { name: "Line" }));
     expect(onRequestHistoryDays).toHaveBeenCalledWith(7);
     expect(screen.queryByRole("tab", { name: "All" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "Profile 1" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("tab", { name: "Profile 2" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "alpha" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "beta" })).toBeTruthy();
 
-    // Never expose raw emails in the inline history UI.
-    expect(screen.queryByText(/alpha@example\.com/)).toBeNull();
-    expect(screen.queryByText(/beta@example\.com/)).toBeNull();
-
-    // Selecting Profile 2 persists when switching from Line to Bar.
-    fireEvent.click(screen.getByRole("tab", { name: "Profile 2" }));
-    expect(screen.getByRole("tab", { name: "Profile 2" }).getAttribute("aria-selected")).toBe("true");
+    // Selecting the second account persists when switching from Line to Bar.
+    fireEvent.click(screen.getByRole("tab", { name: "beta" }));
+    expect(screen.getByRole("tab", { name: "beta" }).getAttribute("aria-selected")).toBe("true");
 
     fireEvent.click(screen.getByRole("tab", { name: "Bar" }));
     expect(screen.queryByRole("tab", { name: "All" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "beta" }).getAttribute("aria-selected")).toBe("true");
+
+    // When email masking is enabled, chips fall back to Profile 1 / Profile 2 with zero email leakage.
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <RedactionProvider masked={true}>
+          <LimitsView
+            theme={theme}
+            compact={false}
+            providers={providers}
+            credits={{ accounts: [], errors: [] }}
+            logins={[]}
+            quotaHistoryByDays={{
+              7: {
+                loading: false,
+                data: {
+                  generatedAt: "2026-12-20T12:00:00Z",
+                  days: 7,
+                  bucketHours: 4,
+                  series: [
+                    {
+                      provider: "claude",
+                      accountKey: "alpha@example.com",
+                      accountLabel: "alpha@example.com",
+                      planLabel: "Max 5x",
+                      windowId: "seven_day",
+                      windowLabel: "Weekly",
+                      durationSeconds: 7 * 24 * 3600,
+                      currentRemainingPct: 70,
+                      historyThroughMs: Date.parse("2026-12-19T16:00:00Z"),
+                      mostRecentResetAtMs: null,
+                      mostRecentResetReason: null,
+                      mostRecentResetObserved: false,
+                      nextResetAtMs: Date.parse("2026-12-24T12:00:00Z"),
+                      bars,
+                      resets: [],
+                    },
+                    {
+                      provider: "claude",
+                      accountKey: "beta@example.com",
+                      accountLabel: "beta@example.com",
+                      planLabel: "Max 5x",
+                      windowId: "seven_day",
+                      windowLabel: "Weekly",
+                      durationSeconds: 7 * 24 * 3600,
+                      currentRemainingPct: 45,
+                      historyThroughMs: Date.parse("2026-12-19T16:00:00Z"),
+                      mostRecentResetAtMs: null,
+                      mostRecentResetReason: null,
+                      mostRecentResetObserved: false,
+                      nextResetAtMs: Date.parse("2026-12-25T12:00:00Z"),
+                      bars: bars.map((b) => ({ ...b, remainingPct: 45 })),
+                      resets: [],
+                    },
+                  ],
+                },
+              },
+            }}
+            onRequestHistoryDays={onRequestHistoryDays}
+            visible={ALL_PROVIDERS}
+            now={now}
+            onRedeemed={() => {}}
+          />
+        </RedactionProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("tab", { name: "Profile 1" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Profile 2" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByText(/alpha@example\.com/)).toBeNull();
+    expect(screen.queryByText(/beta@example\.com/)).toBeNull();
   });
 
   it("renders Reset label only once in compact mode even with many resets", () => {

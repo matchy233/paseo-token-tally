@@ -24,10 +24,12 @@ import {
   type QuotaSlot,
 } from "./quotaChart.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
+import { useMaskEmails } from "./RedactedText.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 import { type Pointer, useChartPointer } from "./UsageChart.js";
 import {
+  accountChipLabel,
   matchWindowHistory,
   windowHistoryRangeOptions,
   type MatchedAccountHistory,
@@ -94,27 +96,33 @@ function ProfileChips({
   readonly selected: number;
   readonly onSelect: (next: number) => void;
 }) {
+  const maskEmails = useMaskEmails();
+  const allAccounts = useMemo(() => accounts.map((entry) => entry.account), [accounts]);
   return (
     <View
       accessibilityRole="tablist"
       aria-label="Account history filter"
       style={{
         flexDirection: "row",
+        flexWrap: "wrap",
         alignItems: "center",
         padding: 2,
         borderRadius: RADIUS.md,
         backgroundColor: theme.colors.surface2,
         gap: 2,
+        flexShrink: 1,
+        minWidth: 0,
       }}
     >
       {accounts.map((entry) => {
         const active = selected === entry.profileNumber;
         const hasData = entry.series !== null && entry.series.bars.length > 0;
+        const label = accountChipLabel(entry, allAccounts, maskEmails);
         return (
           <Pressable
             key={entry.account.key}
             accessibilityRole="tab"
-            accessibilityLabel={`Profile ${entry.profileNumber}`}
+            accessibilityLabel={label}
             aria-selected={active}
             accessibilityState={{ selected: active }}
             onPress={() => onSelect(entry.profileNumber)}
@@ -122,10 +130,11 @@ function ProfileChips({
               {
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 4,
+                gap: 5,
                 paddingHorizontal: 8,
                 paddingVertical: 3,
                 minHeight: 22,
+                maxWidth: 160,
                 borderRadius: RADIUS.sm,
                 borderWidth: 1,
                 borderColor: active ? theme.colors.border : "transparent",
@@ -142,17 +151,21 @@ function ProfileChips({
                 borderRadius: 3,
                 backgroundColor: color,
                 opacity: active ? 1 : 0.45,
+                flexShrink: 0,
               }}
             />
             <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
               style={{
                 color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
                 ...TEXT["2xs"],
                 fontWeight: active ? WEIGHT.semibold : WEIGHT.medium,
                 fontVariant: TABULAR,
+                flexShrink: 1,
               }}
             >
-              {entry.profileNumber}
+              {label}
             </Text>
           </Pressable>
         );

@@ -278,3 +278,42 @@ export function matchWindowHistory(
     };
   });
 }
+
+function emailLocalPart(email: string): string {
+  const at = email.indexOf("@");
+  return at > 0 ? email.slice(0, at) : email;
+}
+
+function accountEffectiveEmail(account: LimitAccount): string | undefined {
+  const direct = account.email?.trim();
+  if (direct) return direct;
+  return accountEmail(account.displayName);
+}
+
+/**
+ * Concise account label for history chart selector chips.
+ * Shows the email local-part (disambiguating with full email on collisions) when unmasked,
+ * and falls back to `Profile N` when email masking is enabled.
+ */
+export function accountChipLabel(
+  entry: Pick<MatchedAccountHistory, "account" | "profileNumber">,
+  allAccounts: readonly LimitAccount[],
+  maskEmails: boolean,
+): string {
+  if (maskEmails) return `Profile ${entry.profileNumber}`;
+  const email = accountEffectiveEmail(entry.account);
+  if (email) {
+    const local = emailLocalPart(email);
+    const lowerLocal = local.toLowerCase();
+    const duplicateLocal =
+      allAccounts.filter((item) => {
+        const other = accountEffectiveEmail(item);
+        return other ? emailLocalPart(other).toLowerCase() === lowerLocal : false;
+      }).length > 1;
+    return duplicateLocal ? email : local;
+  }
+  const name = entry.account.displayName.trim();
+  const provider = entry.account.providerLabel.trim();
+  if (name && name.toLowerCase() !== provider.toLowerCase()) return name;
+  return `Profile ${entry.profileNumber}`;
+}
