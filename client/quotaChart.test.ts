@@ -179,6 +179,106 @@ describe("quotaChartGeometry", () => {
     expect(pt.y + 2.5).toBeLessThanOrEqual(QUOTA_PLOT_HEIGHT);
     expect(pt.y - 2.5).toBeGreaterThanOrEqual(0);
   });
+
+  it("carries forward quiet gaps within the same cycle as dashed + hatched estimated runs", () => {
+    const geom = quotaChartGeometry(
+      [
+        bar(0, null),
+        bar(1, 65),
+        bar(2, null),
+        bar(3, null),
+        bar(4, 15),
+        bar(5, null),
+        bar(6, null),
+      ],
+      [],
+      600,
+    );
+
+    expect(geom.slots.map((s) => s.kind)).toEqual([
+      "empty",
+      "observed",
+      "estimated",
+      "estimated",
+      "observed",
+      "estimated",
+      "estimated",
+    ]);
+    expect(
+      geom.slots.map((s) => (s.kind === "empty" ? null : s.remainingPct)),
+    ).toEqual([null, 65, 65, 65, 15, 15, 15]);
+
+    expect(geom.estimatedRuns).toHaveLength(2);
+    expect(geom.estimatedRuns[0]?.points.map((p) => [p.index, p.remainingPct])).toEqual([
+      [1, 65],
+      [2, 65],
+      [3, 65],
+      [4, 15],
+    ]);
+    expect(geom.estimatedRuns[0]?.hatchPath.length).toBeGreaterThan(0);
+    expect(geom.estimatedRuns[1]?.points.map((p) => [p.index, p.remainingPct])).toEqual([
+      [4, 15],
+      [5, 15],
+      [6, 15],
+    ]);
+
+    const svg = quotaChartSvg(geom, "#111111");
+    expect(findSvgIconProblem(svg)).toBeNull();
+    expect(svg).toContain('stroke-dasharray="4 4"');
+    expect(svg).toContain('stroke-opacity="0.22"');
+    expect(svg).not.toContain("<defs");
+    expect(svg).not.toContain("NaN");
+  });
+
+  it("never bridges an estimated gap across a reset boundary or past a past nextResetAtMs", () => {
+    const bars = [
+      bar(0, 10),
+      bar(1, null),
+      bar(2, null),
+      bar(3, 100, { hasReset: true }),
+      bar(4, 96),
+      bar(5, null),
+      bar(6, null),
+    ];
+    // nextResetAtMs falls at the start of bucket 6: bucket 5 is before reset (estimated), bucket 6 is past reset (empty).
+    const nextResetAtMs = BASE + 6 * 12 * HOUR;
+    const geom = quotaChartGeometry(bars, [], 600, QUOTA_PLOT_HEIGHT, nextResetAtMs);
+
+    expect(geom.slots.map((s) => s.kind)).toEqual([
+      "observed",
+      "estimated",
+      "estimated",
+      "observed",
+      "observed",
+      "estimated",
+      "empty",
+    ]);
+    // Gap before reset stops at bucket 2 and never connects diagonally to bucket 3 (100%).
+    expect(geom.estimatedRuns[0]?.points.map((p) => p.index)).toEqual([0, 1, 2]);
+    // Trailing gap stops before past nextResetAtMs.
+    expect(geom.estimatedRuns[1]?.points.map((p) => p.index)).toEqual([4, 5]);
+  });
+
+  it("clears carry-forward when a reset event falls inside a missing bucket", () => {
+    const bars = [bar(0, 20), bar(1, null), bar(2, null), bar(3, 95)];
+    const resetInBucket1 = BASE + 1 * 12 * HOUR + 3 * HOUR;
+    const geom = quotaChartGeometry(bars, [resetAt(resetInBucket1)], 400);
+
+    expect(geom.slots.map((s) => s.kind)).toEqual(["observed", "empty", "empty", "observed"]);
+    expect(geom.estimatedRuns).toEqual([]);
+  });
+
+  it("handles zero-remaining estimated stretches and steep upward bridges cleanly", () => {
+    const geom = quotaChartGeometry(
+      [bar(0, 0), bar(1, null), bar(2, 95)],
+      [],
+      200,
+    );
+    expect(geom.estimatedRuns).toHaveLength(1);
+    const svg = quotaChartSvg(geom, "#d97757");
+    expect(findSvgIconProblem(svg)).toBeNull();
+    expect(svg).not.toContain("NaN");
+  });
 });
 
 describe("ensureChartContrast", () => {

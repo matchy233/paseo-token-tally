@@ -11,6 +11,7 @@ import {
   tooltipPlacement,
 } from "./chart.js";
 import { glassStyle, withAlpha } from "./glass.js";
+import { hatchCanvasSide, hatchSvg } from "./limitBar.js";
 import { drawsSvgImages } from "./platform.js";
 import { ProviderMark, providerColors } from "./providers.js";
 import {
@@ -19,6 +20,7 @@ import {
   quotaChartGeometry,
   quotaChartSvg,
   resetMarkerIndices,
+  type QuotaSlot,
 } from "./quotaChart.js";
 import {
   formatRelativeTime,
@@ -193,12 +195,14 @@ function formatSeriesLabel(
 function QuotaTooltip({
   theme,
   bar,
+  slot,
   color,
   pointer,
   plotWidth,
 }: {
   readonly theme: PluginTheme;
   readonly bar: QuotaBarPoint;
+  readonly slot: QuotaSlot | null;
   readonly color: string;
   readonly pointer: Pointer;
   readonly plotWidth: number;
@@ -210,9 +214,12 @@ function QuotaTooltip({
     { width: plotWidth, height: QUOTA_PLOT_HEIGHT },
   );
   const pct =
-    typeof bar.remainingPct === "number" && Number.isFinite(bar.remainingPct)
-      ? Math.round(Math.max(0, Math.min(100, bar.remainingPct)))
-      : null;
+    slot && slot.kind !== "empty"
+      ? Math.round(slot.remainingPct)
+      : typeof bar.remainingPct === "number" && Number.isFinite(bar.remainingPct)
+        ? Math.round(Math.max(0, Math.min(100, bar.remainingPct)))
+        : null;
+  const isEstimated = slot?.kind === "estimated";
   const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
   return (
     <View
@@ -246,13 +253,25 @@ function QuotaTooltip({
       </Text>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />
+          <View
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: 4,
+              backgroundColor: isEstimated ? theme.colors.surface0 : color,
+              borderWidth: isEstimated ? 1.5 : 0,
+              borderColor: color,
+            }}
+          />
           <Text style={muted}>Remaining</Text>
         </View>
         <Text style={{ color: theme.colors.foreground, ...TEXT.xs, fontWeight: WEIGHT.semibold, fontVariant: TABULAR }}>
-          {pct === null ? "No data" : `${pct}%`}
+          {pct === null ? "No data" : isEstimated ? `~${pct}%` : `${pct}%`}
         </Text>
       </View>
+      {isEstimated ? (
+        <Text style={[muted, { ...TEXT["2xs"] }]}>Estimated · no snapshots in period</Text>
+      ) : null}
       {bar.hasReset ? <Text style={[muted, { ...TEXT["2xs"] }]}>Reset detected</Text> : null}
     </View>
   );
@@ -528,7 +547,13 @@ export function PlanUsageHistoryChart({
     theme.colors.foreground,
     3,
   );
-  const geometry = quotaChartGeometry(bars, active.resets, plotWidth, QUOTA_PLOT_HEIGHT);
+  const geometry = quotaChartGeometry(
+    bars,
+    active.resets,
+    plotWidth,
+    QUOTA_PLOT_HEIGHT,
+    active.nextResetAtMs,
+  );
   const resetIndices = resetMarkerIndices(bars, active.resets);
   const activeLabel = formatSeriesLabel(active, duplicateWindows, profileNumbers);
   const safePlanLabel = active.planLabel ? redactText(active.planLabel) : null;
@@ -565,7 +590,13 @@ export function PlanUsageHistoryChart({
       : mode === "line"
         ? geometry.xs[hoveredIndex] ?? 0
         : (plotWidth / bars.length) * hoveredIndex + plotWidth / bars.length / 2;
-  const hoveredY = hoveredIndex === null ? null : geometry.ys[hoveredIndex] ?? null;
+  const hoveredSlot =
+    hoveredIndex !== null && hoveredIndex >= 0 && hoveredIndex < geometry.slots.length
+      ? geometry.slots[hoveredIndex]!
+      : null;
+  const hoveredY = hoveredSlot && hoveredSlot.kind !== "empty" ? hoveredSlot.y : null;
+  const hoveredEstimated = hoveredSlot?.kind === "estimated";
+  const barSlotWidth = Math.max(6, Math.ceil((plotWidth || 320) / Math.max(1, bars.length)));
 
   return (
     <HistoryCardFrame
@@ -738,16 +769,19 @@ export function PlanUsageHistoryChart({
                   }}
                 >
                   {bars.map((bar, index) => {
-                    const raw = bar.remainingPct;
-                    const valid = typeof raw === "number" && Number.isFinite(raw);
-                    const pct = valid ? Math.max(0, Math.min(100, raw)) : null;
+                    const slot = geometry.slots[index];
+                    const pct = slot && slot.kind !== "empty" ? slot.remainingPct : null;
+                    const isEstimated = slot?.kind === "estimated";
                     const barHeight =
                       pct === null
                         ? 0
                         : pct <= 0
-                          ? 2
-                          : Math.max(3, Math.round((pct / 100) * QUOTA_PLOT_HEIGHT));
+                          ? isEstimated
+                            ? 3
+                            : 2
+                          : Math.max(isEstimated ? 4 : 3, Math.round((pct / 100) * QUOTA_PLOT_HEIGHT));
                     const isHovered = hoveredIndex === index;
+                    const hatchSide = isEstimated ? hatchCanvasSide(barSlotWidth, barHeight) : 0;
                     return (
                       <View
                         key={bar.bucketStartMs}
@@ -759,16 +793,54 @@ export function PlanUsageHistoryChart({
                         }}
                       >
                         {pct !== null ? (
-                          <View
-                            style={{
-                              width: "100%",
-                              height: barHeight,
-                              borderTopLeftRadius: 3,
-                              borderTopRightRadius: 3,
-                              backgroundColor: seriesColor,
-                              opacity: hoveredIndex === null || isHovered ? 1 : 0.5,
-                            }}
-                          />
+                          isEstimated ? (
+                            <View
+                              testID="quota-estimated-bar"
+                              style={{
+                                width: "100%",
+                                height: barHeight,
+                                borderTopLeftRadius: 3,
+                                borderTopRightRadius: 3,
+                                overflow: "hidden",
+                                borderWidth: 1,
+                                borderStyle: "dashed",
+                                borderColor: withAlpha(seriesColor, 0.7),
+                                backgroundColor: withAlpha(seriesColor, 0.08),
+                                opacity: hoveredIndex === null || isHovered ? 1 : 0.5,
+                              }}
+                            >
+                              {barHeight >= 4 ? (
+                                <View
+                                  pointerEvents="none"
+                                  style={{
+                                    position: "absolute",
+                                    left: 0,
+                                    top: 0,
+                                    width: hatchSide,
+                                    height: hatchSide,
+                                    opacity: 0.25,
+                                  }}
+                                >
+                                  <Icon
+                                    icon={{ svg: hatchSvg(hatchSide, barHeight, seriesColor) }}
+                                    size={hatchSide}
+                                    color={seriesColor}
+                                  />
+                                </View>
+                              ) : null}
+                            </View>
+                          ) : (
+                            <View
+                              style={{
+                                width: "100%",
+                                height: barHeight,
+                                borderTopLeftRadius: 3,
+                                borderTopRightRadius: 3,
+                                backgroundColor: seriesColor,
+                                opacity: hoveredIndex === null || isHovered ? 1 : 0.5,
+                              }}
+                            />
+                          )
                         ) : null}
                       </View>
                     );
@@ -799,15 +871,16 @@ export function PlanUsageHistoryChart({
                         width: 8,
                         height: 8,
                         borderRadius: 4,
-                        backgroundColor: seriesColor,
-                        borderWidth: 1.5,
-                        borderColor: theme.colors.surface0,
+                        backgroundColor: hoveredEstimated ? theme.colors.surface0 : seriesColor,
+                        borderWidth: hoveredEstimated ? 2 : 1.5,
+                        borderColor: hoveredEstimated ? seriesColor : theme.colors.surface0,
                       }}
                     />
                   ) : null}
                   <QuotaTooltip
                     theme={theme}
                     bar={hoveredBar}
+                    slot={hoveredSlot}
                     color={seriesColor}
                     pointer={shownPointer}
                     plotWidth={plotWidth}

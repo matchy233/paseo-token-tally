@@ -9,6 +9,7 @@ export const QUOTA_PLOT_HEIGHT = 156;
 export const QUOTA_PLOT_TOP = 6;
 export const QUOTA_PLOT_BOTTOM = 4;
 export const QUOTA_PLOT_INSET_X = 4;
+const ESTIMATED_HATCH_PERIOD = 7;
 
 export interface QuotaPoint {
   readonly index: number;
@@ -17,10 +18,24 @@ export interface QuotaPoint {
   readonly remainingPct: number;
 }
 
+export type QuotaSlot =
+  | { readonly kind: "empty"; readonly index: number; readonly x: number }
+  | {
+      readonly kind: "observed" | "estimated";
+      readonly index: number;
+      readonly x: number;
+      readonly y: number;
+      readonly remainingPct: number;
+    };
+
 export interface QuotaLineRun {
   readonly points: readonly QuotaPoint[];
   readonly linePath: string;
   readonly areaPath: string;
+}
+
+export interface QuotaEstimatedRun extends QuotaLineRun {
+  readonly hatchPath: string;
 }
 
 export interface QuotaChartGeometry {
@@ -29,7 +44,9 @@ export interface QuotaChartGeometry {
   readonly xs: readonly number[];
   readonly values: readonly (number | null)[];
   readonly ys: readonly (number | null)[];
+  readonly slots: readonly QuotaSlot[];
   readonly runs: readonly QuotaLineRun[];
+  readonly estimatedRuns: readonly QuotaEstimatedRun[];
   readonly isolatedPoints: readonly QuotaPoint[];
   readonly resetIndices: readonly number[];
 }
@@ -105,34 +122,181 @@ function areaPathOf(points: readonly QuotaPoint[], baselineY: number): string {
   return `${linePathOf(points)} L${last.x.toFixed(2)},${baselineY.toFixed(2)} L${first.x.toFixed(2)},${baselineY.toFixed(2)} Z`;
 }
 
-/**
- * Computes line/area geometry for a 0–100% quota history series.
- * Lines break across missing/non-finite buckets and across reset boundaries so a
- * reset rebound never draws a misleading diagonal jump across samples.
- */
-export function quotaChartGeometry(
+/** Clips 45° rising hatch stripes (`x + y = c`) to the trapezoid under segment `p0 -> p1`. */
+function appendTrapezoidHatch(
+  out: string[],
+  p0: QuotaPoint,
+  p1: QuotaPoint,
+  baselineY: number,
+): void {
+  const dx = p1.x - p0.x;
+  if (dx <= 1e-6) return;
+  const slope = (p1.y - p0.y) / dx;
+  const denom = 1 + slope;
+  const minC = p0.x + Math.min(p0.y, p1.y);
+  const maxC = p1.x + baselineY;
+  const firstC = Math.ceil(minC / ESTIMATED_HATCH_PERIOD) * ESTIMATED_HATCH_PERIOD;
+
+  for (let c = firstC; c <= maxC; c += ESTIMATED_HATCH_PERIOD) {
+    let xLow = Math.max(p0.x, c - baselineY);
+    let xHigh = p1.x;
+    if (denom > 1e-6) {
+      xHigh = Math.min(xHigh, (c - p0.y + slope * p0.x) / denom);
+    } else if (denom < -1e-6) {
+      xLow = Math.max(xLow, (c - p0.y + slope * p0.x) / denom);
+    } else if (c < p0.x + p0.y) {
+      continue;
+    }
+    if (xHigh - xLow > 0.25) {
+      const yLow = c - xLow;
+      const yHigh = c - xHigh;
+      out.push(`M${xLow.toFixed(2)},${yLow.toFixed(2)} L${xHigh.toFixed(2)},${yHigh.toFixed(2)}`);
+    }
+  }
+}
+
+function diagonalHatchPathOf(points: readonly QuotaPoint[], baselineY: number): string {
+  if (points.length < 2) return "";
+  const segments: string[] = [];
+  for (let i = 0; i < points.length - 1; i += 1) {
+    appendTrapezoidHatch(segments, points[i]!, points[i + 1]!, baselineY);
+  }
+  return segments.join(" ");
+}
+
+function lastObservedIndexOf(values: readonly (number | null)[]): number {
+  for (let i = values.length - 1; i >= 0; i -= 1) {
+    if (values[i] !== null) return i;
+  }
+  return -1;
+}
+
+function isPastScheduledReset(
+  bar: QuotaBarPoint,
+  index: number,
+  lastObservedIndex: number,
+  nextResetAtMs: number | null,
+): boolean {
+  if (lastObservedIndex < 0 || index <= lastObservedIndex || nextResetAtMs === null) return false;
+  const startMs = finiteMs(bar.bucketStartMs);
+  return startMs !== null && startMs >= nextResetAtMs;
+}
+
+function buildQuotaSlots(
   bars: readonly QuotaBarPoint[],
-  resets: readonly QuotaResetEvent[],
-  width: number,
-  height: number = QUOTA_PLOT_HEIGHT,
-): QuotaChartGeometry {
-  const safeWidth = Number.isFinite(width) && width > 0 ? width : 0;
-  const safeHeight = Number.isFinite(height) && height > 0 ? height : QUOTA_PLOT_HEIGHT;
-  const drawableHeight = Math.max(1, safeHeight - QUOTA_PLOT_TOP - QUOTA_PLOT_BOTTOM);
-  const baselineY = safeHeight - QUOTA_PLOT_BOTTOM;
-  const toY = (pct: number) => QUOTA_PLOT_TOP + (1 - pct / 100) * drawableHeight;
+  values: readonly (number | null)[],
+  xs: readonly number[],
+  toY: (pct: number) => number,
+  resetTimes: readonly number[],
+  nextResetAtMs: number | null,
+): QuotaSlot[] {
+  const lastObservedIndex = lastObservedIndexOf(values);
+  const safeNextReset = finiteMs(nextResetAtMs);
+  const slots: QuotaSlot[] = [];
+  let carriedPct: number | null = null;
 
-  const resetTimes = collectResetTimes(resets);
-  const resetIndices = resetMarkerIndices(bars, resets);
+  for (let i = 0; i < bars.length; i += 1) {
+    if (i > 0 && hasResetBoundaryBetween(bars[i - 1]!, bars[i]!, resetTimes)) {
+      carriedPct = null;
+    }
+    const raw = values[i]!;
+    if (raw !== null) {
+      carriedPct = raw;
+      slots.push({ kind: "observed", index: i, x: xs[i]!, y: toY(raw), remainingPct: raw });
+      continue;
+    }
+    if (
+      carriedPct !== null &&
+      !isPastScheduledReset(bars[i]!, i, lastObservedIndex, safeNextReset)
+    ) {
+      slots.push({
+        kind: "estimated",
+        index: i,
+        x: xs[i]!,
+        y: toY(carriedPct),
+        remainingPct: carriedPct,
+      });
+      continue;
+    }
+    carriedPct = null;
+    slots.push({ kind: "empty", index: i, x: xs[i]! });
+  }
+  return slots;
+}
 
-  const count = bars.length;
-  const insetX = safeWidth > QUOTA_PLOT_INSET_X * 2 ? QUOTA_PLOT_INSET_X : 0;
-  const drawableWidth = Math.max(0, safeWidth - insetX * 2);
-  const stepX = count < 2 ? 0 : drawableWidth / (count - 1);
-  const xs = bars.map((_, index) => (count === 1 ? safeWidth / 2 : insetX + index * stepX));
-  const values = bars.map((bar) => finitePct(bar.remainingPct));
-  const ys = values.map((val) => (val === null ? null : toY(val)));
+function observedAnchor(
+  bars: readonly QuotaBarPoint[],
+  slots: readonly QuotaSlot[],
+  anchorIndex: number,
+  adjacentIndex: number,
+  resetTimes: readonly number[],
+): QuotaPoint | null {
+  const slot = slots[anchorIndex];
+  if (!slot || slot.kind !== "observed") return null;
+  const from = Math.min(anchorIndex, adjacentIndex);
+  const to = Math.max(anchorIndex, adjacentIndex);
+  if (hasResetBoundaryBetween(bars[from]!, bars[to]!, resetTimes)) return null;
+  return { index: slot.index, x: slot.x, y: slot.y, remainingPct: slot.remainingPct };
+}
 
+function buildEstimatedRun(
+  bars: readonly QuotaBarPoint[],
+  slots: readonly QuotaSlot[],
+  start: number,
+  end: number,
+  resetTimes: readonly number[],
+  baselineY: number,
+): QuotaEstimatedRun | null {
+  const points: QuotaPoint[] = [];
+  const left = observedAnchor(bars, slots, start - 1, start, resetTimes);
+  if (left) points.push(left);
+  for (let k = start; k <= end; k += 1) {
+    const slot = slots[k]!;
+    if (slot.kind !== "empty") {
+      points.push({ index: slot.index, x: slot.x, y: slot.y, remainingPct: slot.remainingPct });
+    }
+  }
+  const right = observedAnchor(bars, slots, end + 1, end, resetTimes);
+  if (right) points.push(right);
+  if (points.length < 2) return null;
+  return {
+    points,
+    linePath: linePathOf(points),
+    areaPath: areaPathOf(points, baselineY),
+    hatchPath: diagonalHatchPathOf(points, baselineY),
+  };
+}
+
+function collectEstimatedRuns(
+  bars: readonly QuotaBarPoint[],
+  slots: readonly QuotaSlot[],
+  resetTimes: readonly number[],
+  baselineY: number,
+): QuotaEstimatedRun[] {
+  const runs: QuotaEstimatedRun[] = [];
+  let i = 0;
+  while (i < slots.length) {
+    if (slots[i]!.kind !== "estimated") {
+      i += 1;
+      continue;
+    }
+    const start = i;
+    while (i + 1 < slots.length && slots[i + 1]!.kind === "estimated") i += 1;
+    const run = buildEstimatedRun(bars, slots, start, i, resetTimes, baselineY);
+    if (run) runs.push(run);
+    i += 1;
+  }
+  return runs;
+}
+
+function collectObservedRuns(
+  bars: readonly QuotaBarPoint[],
+  values: readonly (number | null)[],
+  xs: readonly number[],
+  ys: readonly (number | null)[],
+  resetTimes: readonly number[],
+  baselineY: number,
+): { readonly runs: readonly QuotaLineRun[]; readonly isolatedPoints: readonly QuotaPoint[] } {
   const runs: QuotaLineRun[] = [];
   const isolatedPoints: QuotaPoint[] = [];
   let current: QuotaPoint[] = [];
@@ -150,7 +314,7 @@ export function quotaChartGeometry(
     current = [];
   };
 
-  for (let i = 0; i < count; i += 1) {
+  for (let i = 0; i < bars.length; i += 1) {
     const val = values[i]!;
     if (val === null) {
       flush();
@@ -162,6 +326,48 @@ export function quotaChartGeometry(
     current.push({ index: i, x: xs[i]!, y: ys[i]!, remainingPct: val });
   }
   flush();
+  return { runs, isolatedPoints };
+}
+
+/**
+ * Computes line/area geometry for a 0–100% quota history series.
+ * Solid runs cover consecutive observed buckets; quiet gaps within the same reset cycle
+ * are carried forward into `slots` and `estimatedRuns` (dashed + diagonal hatch), while
+ * reset boundaries always break both observed and estimated runs.
+ */
+export function quotaChartGeometry(
+  bars: readonly QuotaBarPoint[],
+  resets: readonly QuotaResetEvent[],
+  width: number,
+  height: number = QUOTA_PLOT_HEIGHT,
+  nextResetAtMs: number | null = null,
+): QuotaChartGeometry {
+  const safeWidth = Number.isFinite(width) && width > 0 ? width : 0;
+  const safeHeight = Number.isFinite(height) && height > 0 ? height : QUOTA_PLOT_HEIGHT;
+  const drawableHeight = Math.max(1, safeHeight - QUOTA_PLOT_TOP - QUOTA_PLOT_BOTTOM);
+  const baselineY = safeHeight - QUOTA_PLOT_BOTTOM;
+  const toY = (pct: number) => QUOTA_PLOT_TOP + (1 - pct / 100) * drawableHeight;
+
+  const resetTimes = collectResetTimes(resets);
+  const resetIndices = resetMarkerIndices(bars, resets);
+
+  const count = bars.length;
+  const insetX = safeWidth > QUOTA_PLOT_INSET_X * 2 ? QUOTA_PLOT_INSET_X : 0;
+  const drawableWidth = Math.max(0, safeWidth - insetX * 2);
+  const stepX = count < 2 ? 0 : drawableWidth / (count - 1);
+  const xs = bars.map((_, index) => (count === 1 ? safeWidth / 2 : insetX + index * stepX));
+  const values = bars.map((bar) => finitePct(bar.remainingPct));
+  const ys = values.map((val) => (val === null ? null : toY(val)));
+  const slots = buildQuotaSlots(bars, values, xs, toY, resetTimes, nextResetAtMs);
+  const { runs, isolatedPoints } = collectObservedRuns(
+    bars,
+    values,
+    xs,
+    ys,
+    resetTimes,
+    baselineY,
+  );
+  const estimatedRuns = collectEstimatedRuns(bars, slots, resetTimes, baselineY);
 
   return {
     width: safeWidth,
@@ -169,7 +375,9 @@ export function quotaChartGeometry(
     xs,
     values,
     ys,
+    slots,
     runs,
+    estimatedRuns,
     isolatedPoints,
     resetIndices,
   };
@@ -181,6 +389,19 @@ export function quotaChartSvg(geometry: QuotaChartGeometry, strokeColor: string)
   const areas = geometry.runs.map(
     (run) => `<path d="${run.areaPath}" fill="${strokeColor}" fill-opacity="0.12"/>`,
   );
+  const estimatedAreas = geometry.estimatedRuns.map(
+    (run) => `<path d="${run.areaPath}" fill="${strokeColor}" fill-opacity="0.05"/>`,
+  );
+  const estimatedHatches = geometry.estimatedRuns
+    .filter((run) => run.hatchPath.length > 0)
+    .map(
+      (run) =>
+        `<path d="${run.hatchPath}" fill="none" stroke="${strokeColor}" stroke-width="1" stroke-opacity="0.22"/>`,
+    );
+  const estimatedLines = geometry.estimatedRuns.map(
+    (run) =>
+      `<path d="${run.linePath}" fill="none" stroke="${strokeColor}" stroke-width="1.75" stroke-dasharray="4 4" stroke-opacity="0.7" stroke-linejoin="round" stroke-linecap="round"/>`,
+  );
   const lines = geometry.runs.map(
     (run) =>
       `<path d="${run.linePath}" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`,
@@ -188,7 +409,14 @@ export function quotaChartSvg(geometry: QuotaChartGeometry, strokeColor: string)
   const dots = geometry.isolatedPoints.map(
     (pt) => `<circle cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="2.5" fill="${strokeColor}"/>`,
   );
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${[...areas, ...lines, ...dots].join("")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${[
+    ...areas,
+    ...estimatedAreas,
+    ...estimatedHatches,
+    ...estimatedLines,
+    ...lines,
+    ...dots,
+  ].join("")}</svg>`;
 }
 
 function relativeLuminance([r, g, b]: Rgb): number {

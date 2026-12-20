@@ -416,4 +416,80 @@ describe("PlanUsageHistoryChart", () => {
     expect(alert.textContent).not.toContain("dave@internal.net");
     expect(alert.textContent).toContain("@");
   });
+
+  it("renders dashed hatched estimated bars for quiet gaps in Bar mode while leaving leading nulls empty", () => {
+    const gappedSeries: QuotaWindowSeries[] = [
+      {
+        ...sampleSeries[0]!,
+        nextResetAtMs: Date.parse("2026-12-26T07:00:00Z"),
+        bars: [
+          {
+            bucketStartMs: Date.parse("2026-12-11T00:00:00Z"),
+            bucketEndMs: Date.parse("2026-12-11T12:00:00Z"),
+            remainingPct: null,
+            minRemainingPct: null,
+            maxRemainingPct: null,
+            sampleCount: 0,
+            hasReset: false,
+            resetReasons: [],
+          },
+          {
+            bucketStartMs: Date.parse("2026-12-11T12:00:00Z"),
+            bucketEndMs: Date.parse("2026-12-12T00:00:00Z"),
+            remainingPct: 65,
+            minRemainingPct: 65,
+            maxRemainingPct: 65,
+            sampleCount: 1,
+            hasReset: false,
+            resetReasons: [],
+          },
+          {
+            bucketStartMs: Date.parse("2026-12-12T00:00:00Z"),
+            bucketEndMs: Date.parse("2026-12-12T12:00:00Z"),
+            remainingPct: null,
+            minRemainingPct: null,
+            maxRemainingPct: null,
+            sampleCount: 0,
+            hasReset: false,
+            resetReasons: [],
+          },
+          {
+            bucketStartMs: Date.parse("2026-12-12T12:00:00Z"),
+            bucketEndMs: Date.parse("2026-12-13T00:00:00Z"),
+            remainingPct: 60,
+            minRemainingPct: 60,
+            maxRemainingPct: 60,
+            sampleCount: 1,
+            hasReset: false,
+            resetReasons: [],
+          },
+          {
+            bucketStartMs: Date.parse("2026-12-13T00:00:00Z"),
+            bucketEndMs: Date.parse("2026-12-13T12:00:00Z"),
+            remainingPct: null,
+            minRemainingPct: null,
+            maxRemainingPct: null,
+            sampleCount: 0,
+            hasReset: false,
+            resetReasons: [],
+          },
+        ],
+      },
+    ];
+
+    render(
+      <PlanUsageHistoryChart
+        theme={theme}
+        compact={false}
+        series={gappedSeries}
+        visible={ALL_PROVIDERS}
+        days={7}
+        chartStyle="bar"
+        now={now}
+      />,
+    );
+
+    // Leading null stays empty; both the mid-cycle gap and trailing quiet bucket render as estimated bars.
+    expect(screen.getAllByTestId("quota-estimated-bar")).toHaveLength(2);
+  });
 });
