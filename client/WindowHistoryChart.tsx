@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import { chartCanvasSide, tooltipPlacement } from "./chart.js";
-import { cycleChartGeometry, multiCyclePaceOverlay } from "./cycleChart.js";
+import { cycleChartGeometry, multiCycleResetSummaries } from "./cycleChart.js";
 import {
   CHART_BODY_HEIGHT,
   CHART_GAP,
@@ -456,30 +456,19 @@ export function WindowHistoryChart({
     [resetIndices, barCount, effectiveMode, activeLayer, plotWidth, compact],
   );
 
-  const multiPace = useMemo(() => {
-    if (!activeLayer) return { pacePaths: [], resetSummaries: new Map<number, string>() };
-    const fallbackMins =
-      selectedMember?.window.windowDurationMins ??
-      limitWindow.members[0]?.window.windowDurationMins;
-    const fallbackDuration = typeof fallbackMins === "number" ? fallbackMins * 60 : null;
-    return multiCyclePaceOverlay({
-      bars: activeLayer.series.bars,
-      resets: activeLayer.series.resets,
-      durationSeconds: activeLayer.series.durationSeconds ?? fallbackDuration,
-      nextResetAtMs: activeLayer.series.nextResetAtMs,
-      width: plotWidth,
-      height: INLINE_PLOT_HEIGHT,
+  const resetSummaries = useMemo(() => {
+    if (!activeLayer) return new Map<number, string>();
+    return multiCycleResetSummaries(
+      activeLayer.series.bars,
+      activeLayer.series.resets,
       displayMode,
-    });
-  }, [activeLayer, selectedMember, limitWindow.members, plotWidth, displayMode]);
+    );
+  }, [activeLayer, displayMode]);
 
   const svgMarkup = useMemo(() => {
     if (effectiveMode !== "line" || plotWidth <= 0 || !activeLayer) return null;
-    return quotaChartSvg(activeLayer.geometry, activeLayer.color, {
-      paths: multiPace.pacePaths,
-      color: theme.colors.foreground,
-    });
-  }, [effectiveMode, plotWidth, activeLayer, multiPace.pacePaths, theme.colors.foreground]);
+    return quotaChartSvg(activeLayer.geometry, activeLayer.color);
+  }, [effectiveMode, plotWidth, activeLayer]);
 
   const svgSide = Math.max(1, chartCanvasSide({ width: plotWidth, height: INLINE_PLOT_HEIGHT }));
 
@@ -643,7 +632,7 @@ export function WindowHistoryChart({
           <View style={{ flexDirection: "row", height: RESET_STRIP_HEIGHT }}>
             <View style={{ flex: 1, position: "relative" }}>
               {resetLabels.map((item, i) => {
-                const summary = multiPace.resetSummaries.get(item.index);
+                const summary = resetSummaries.get(item.index);
                 const nextItem = resetLabels[i + 1];
                 const roomPx =
                   !compact && item.leftPx !== undefined
@@ -821,7 +810,7 @@ export function WindowHistoryChart({
                   displayMode={displayMode}
                   index={activeIndex}
                   bar={referenceHoveredBar}
-                  resetSummary={multiPace.resetSummaries.get(activeIndex)}
+                  resetSummary={resetSummaries.get(activeIndex)}
                   pointer={pointer}
                   plotWidth={plotWidth}
                 />

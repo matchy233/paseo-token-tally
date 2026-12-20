@@ -4,7 +4,7 @@ import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimi
 import type { QuotaBarPoint, QuotaResetEvent, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import type { AccountResetCredits } from "../shared/resetCredits.js";
 import { withAntigravityLogins } from "./antigravityLogins.js";
-import { cycleChartGeometry, cycleChartSvg, multiCyclePaceOverlay } from "./cycleChart.js";
+import { cycleChartGeometry, cycleChartSvg, multiCycleResetSummaries } from "./cycleChart.js";
 import { limitAccounts } from "./limitAccounts.js";
 import { hatchSvg, hatchWidthPercent, paceMark } from "./limitBar.js";
 import { poolBarLayout } from "./limitCards.js";
@@ -615,8 +615,7 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     }
     expect(findSvgIconProblem(cycleChartSvg(slowGeom!, colors))).toBeNull();
 
-    // Multi-cycle sawtooth: Weekly 30d (14 buckets/cycle >= 6) draws pace diagonals + reset summary;
-    // 5h 24h (5 buckets/cycle < 6) omits sawtooth diagonals.
+    // Multi-cycle reset summaries (without sawtooth Pace diagonals)
     const weeklyBars = Array.from({ length: 28 }, (_, i) => {
       if (i === 12 || i === 13) return makeBar(i, 0);
       return makeBar(i, i < 14 ? 40 : 90);
@@ -632,39 +631,15 @@ describe("pace, projections, bar geometry, and window history matching", () => {
       previousResetsAtMs: BASE + 14 * 12 * HOUR,
       newResetsAtMs: BASE + 28 * 12 * HOUR,
     };
-    const weeklyOverlay = multiCyclePaceOverlay({
-      bars: weeklyBars,
-      resets: [weeklyReset],
-      durationSeconds: 7 * 24 * 3600,
-      nextResetAtMs: BASE + 28 * 12 * HOUR,
-      width: 400,
-      height: 136,
-      displayMode: "remaining",
-    });
-    expect(weeklyOverlay.pacePaths.length).toBeGreaterThanOrEqual(2);
-    expect(weeklyOverlay.resetSummaries.get(14)).toBe("31% unused");
-
-    const exhaustedOverlay = multiCyclePaceOverlay({
-      bars: weeklyBars,
-      resets: [{ ...weeklyReset, beforeRemainingPct: 0 }],
-      durationSeconds: 7 * 24 * 3600,
-      nextResetAtMs: BASE + 28 * 12 * HOUR,
-      width: 400,
-      height: 136,
-      displayMode: "used",
-    });
-    expect(exhaustedOverlay.resetSummaries.get(14)).toBe("hit 0 · 1d 1h early");
-
-    const usedUnusedOverlay = multiCyclePaceOverlay({
-      bars: weeklyBars,
-      resets: [weeklyReset],
-      durationSeconds: 7 * 24 * 3600,
-      nextResetAtMs: BASE + 28 * 12 * HOUR,
-      width: 400,
-      height: 136,
-      displayMode: "used",
-    });
-    expect(usedUnusedOverlay.resetSummaries.get(14)).toBe("69% used");
+    expect(multiCycleResetSummaries(weeklyBars, [weeklyReset], "remaining").get(14)).toBe(
+      "31% unused",
+    );
+    expect(
+      multiCycleResetSummaries(weeklyBars, [{ ...weeklyReset, beforeRemainingPct: 0 }], "used").get(
+        14,
+      ),
+    ).toBe("hit 0 · 1d 1h early");
+    expect(multiCycleResetSummaries(weeklyBars, [weeklyReset], "used").get(14)).toBe("69% used");
 
     // Account chip label disambiguation & masking
     const acctA = { ...member.account, key: "a", email: "dev@work.io", displayName: "Claude (dev@work.io)" };
@@ -674,26 +649,5 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     expect(accountChipLabel({ profileNumber: 1, account: acctA }, all, false)).toBe("dev@work.io");
     expect(accountChipLabel({ profileNumber: 3, account: acctC }, all, false)).toBe("solo");
     expect(accountChipLabel({ profileNumber: 1, account: acctA }, all, true)).toBe("Profile 1");
-
-    const fiveHourBars = Array.from({ length: 24 }, (_, i) => ({
-      bucketStartMs: BASE + i * HOUR,
-      bucketEndMs: BASE + (i + 1) * HOUR,
-      remainingPct: 80,
-      minRemainingPct: 80,
-      maxRemainingPct: 80,
-      sampleCount: 1,
-      hasReset: false,
-      resetReasons: [],
-    }));
-    const fiveHourOverlay = multiCyclePaceOverlay({
-      bars: fiveHourBars,
-      resets: [],
-      durationSeconds: 5 * 3600,
-      nextResetAtMs: BASE + 26 * HOUR,
-      width: 400,
-      height: 136,
-      displayMode: "remaining",
-    });
-    expect(fiveHourOverlay.pacePaths).toEqual([]);
   });
 });

@@ -27,7 +27,6 @@ const SHORT_CYCLE_MAX_MS = 12 * HOUR_MS;
 const SHORT_GAP_THRESHOLD_MS = 35 * MINUTE_MS;
 const LONG_GAP_THRESHOLD_MS = 6.5 * HOUR_MS;
 const PACE_WARNING_DELTA_PCT = 5;
-const MIN_BUCKETS_FOR_SAWTOOTH = 6;
 
 export interface CyclePoint {
   readonly timeMs: number;
@@ -559,46 +558,6 @@ export function cycleChartSvg(geometry: CycleChartGeometry, colors: CycleSvgColo
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${parts.join("")}</svg>`;
 }
 
-export interface MultiCyclePaceOverlay {
-  /** Sawtooth Pace diagonal paths (empty when cycles have fewer than 6 buckets). */
-  readonly pacePaths: readonly string[];
-  /** Human-readable cycle-end summary keyed by reset bucket index. */
-  readonly resetSummaries: ReadonlyMap<number, string>;
-}
-
-function collectCycleEnds(
-  resets: readonly QuotaResetEvent[],
-  nextResetAtMs: number | null,
-  durationMs: number,
-  rangeStartMs: number,
-  rangeEndMs: number,
-): number[] {
-  const rawEnds = new Set<number>();
-  for (const event of resets) {
-    if (event.previousResetsAtMs !== null && event.previousResetsAtMs > rangeStartMs) {
-      rawEnds.add(event.previousResetsAtMs);
-    } else if (event.reason === "scheduled") {
-      rawEnds.add(event.detectedAtMs);
-    }
-    if (event.newResetsAtMs !== null) rawEnds.add(event.newResetsAtMs);
-  }
-  if (nextResetAtMs !== null) {
-    let cursor = nextResetAtMs;
-    while (cursor > rangeStartMs) {
-      rawEnds.add(cursor);
-      cursor -= durationMs;
-    }
-  }
-  const sorted = [...rawEnds].sort((a, b) => a - b);
-  const deduped: number[] = [];
-  for (const endMs of sorted) {
-    const prev = deduped[deduped.length - 1];
-    if (prev !== undefined && endMs - prev < durationMs * 0.25) continue;
-    if (endMs > rangeStartMs && endMs - durationMs < rangeEndMs) deduped.push(endMs);
-  }
-  return deduped;
-}
-
 function formatShortEarlyDuration(ms: number): string {
   const hours = Math.round(ms / HOUR_MS);
   if (hours >= 24) {
@@ -634,22 +593,14 @@ function summarizeCycleEnd(
   return displayMode === "used" ? `${pct}% used` : `${pct}% unused`;
 }
 
-/**
- * Computes optional multi-cycle Pace sawtooth diagonals (only when each cycle spans ≥6 buckets,
- * e.g. Weekly 7d/30d) and per-reset cycle-end summaries for tooltips/labels.
- */
-export function multiCyclePaceOverlay(args: {
-  readonly bars: readonly QuotaBarPoint[];
-  readonly resets: readonly QuotaResetEvent[];
-  readonly durationSeconds: number | null;
-  readonly nextResetAtMs: number | null;
-  readonly width: number;
-  readonly height: number;
-  readonly displayMode: LimitDisplayMode;
-}): MultiCyclePaceOverlay {
-  const { bars, resets, durationSeconds, nextResetAtMs, width, height, displayMode } = args;
+/** Computes human-readable cycle-end summaries keyed by reset bucket index for multi-cycle views. */
+export function multiCycleResetSummaries(
+  bars: readonly QuotaBarPoint[],
+  resets: readonly QuotaResetEvent[],
+  displayMode: LimitDisplayMode,
+): ReadonlyMap<number, string> {
   const resetSummaries = new Map<number, string>();
-  if (bars.length < 2) return { pacePaths: [], resetSummaries };
+  if (bars.length < 2) return resetSummaries;
 
   for (const reset of resets) {
     const idx = bars.findIndex(
@@ -659,41 +610,5 @@ export function multiCyclePaceOverlay(args: {
       resetSummaries.set(idx, summarizeCycleEnd(reset, idx, bars, displayMode));
     }
   }
-
-  if (durationSeconds === null || durationSeconds <= 0 || width <= 0) {
-    return { pacePaths: [], resetSummaries };
-  }
-  const durationMs = durationSeconds * 1000;
-  const bucketMs = Math.max(1, bars[0]!.bucketEndMs - bars[0]!.bucketStartMs);
-  if (durationMs / bucketMs < MIN_BUCKETS_FOR_SAWTOOTH) {
-    return { pacePaths: [], resetSummaries };
-  }
-
-  const rangeStartMs = bars[0]!.bucketStartMs;
-  const rangeEndMs = bars[bars.length - 1]!.bucketEndMs;
-  const rangeSpanMs = Math.max(1, rangeEndMs - rangeStartMs);
-  const insetX = width > QUOTA_PLOT_INSET_X * 2 ? QUOTA_PLOT_INSET_X : 0;
-  const drawableWidth = Math.max(0, width - insetX * 2);
-  const drawableHeight = Math.max(1, height - QUOTA_PLOT_TOP - QUOTA_PLOT_BOTTOM);
-
-  const toX = (ms: number) =>
-    insetX + Math.max(0, Math.min(1, (ms - rangeStartMs) / rangeSpanMs)) * drawableWidth;
-  const toY = (remainingPct: number) => {
-    const shown = displayMode === "used" ? 100 - remainingPct : remainingPct;
-    return QUOTA_PLOT_TOP + (1 - shown / 100) * drawableHeight;
-  };
-
-  const cycleEnds = collectCycleEnds(resets, nextResetAtMs, durationMs, rangeStartMs, rangeEndMs);
-  const pacePaths: string[] = [];
-  for (const endMs of cycleEnds) {
-    const startMs = endMs - durationMs;
-    const visStart = Math.max(startMs, rangeStartMs);
-    const visEnd = Math.min(endMs, rangeEndMs);
-    if (visEnd <= visStart) continue;
-    const startRem = clampPct(((endMs - visStart) / durationMs) * 100);
-    const endRem = clampPct(((endMs - visEnd) / durationMs) * 100);
-    pacePaths.push(`M${coord(toX(visStart), toY(startRem))} L${coord(toX(visEnd), toY(endRem))}`);
-  }
-
-  return { pacePaths, resetSummaries };
+  return resetSummaries;
 }

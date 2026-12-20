@@ -531,23 +531,9 @@ function layerPrimitives(layer: QuotaSvgLayer): string[] {
 }
 
 /** Builds a square-viewBox SVG containing only straight `<path>` and `<circle>` primitives. */
-export function quotaChartSvg(
-  geometry: QuotaChartGeometry,
-  strokeColor: string,
-  paceOverlay?: { readonly paths: readonly string[]; readonly color: string },
-): string {
+export function quotaChartSvg(geometry: QuotaChartGeometry, strokeColor: string): string {
   const side = Math.max(1, chartCanvasSide(geometry));
-  const pacePaths =
-    paceOverlay && paceOverlay.paths.length > 0
-      ? paceOverlay.paths.map(
-          (d) =>
-            `<path d="${d}" fill="none" stroke="${paceOverlay.color}" stroke-width="1" stroke-dasharray="2 3" stroke-opacity="0.35" stroke-linecap="round"/>`,
-        )
-      : [];
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${[
-    ...pacePaths,
-    ...layerPrimitives({ geometry, strokeColor }),
-  ].join("")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${layerPrimitives({ geometry, strokeColor }).join("")}</svg>`;
 }
 
 /** Composes multiple quota line series onto one shared square-viewBox SVG. */
