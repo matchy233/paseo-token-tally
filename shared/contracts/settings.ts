@@ -29,3 +29,28 @@ export const HistorySettings = z.object({
   retentionDays: z.number().int().min(1).nullable().default(DEFAULT_RETENTION_DAYS),
 });
 export type HistorySettings = z.infer<typeof HistorySettings>;
+
+export const DEFAULT_LIMITS_SETTINGS = {
+  piBalances: false,
+  claudeExtraLogins: true,
+  antigravityExtraLogins: true,
+  codexResetCredits: true,
+  quotaHistoryEnabled: true,
+  passiveCodexScan: true,
+} as const;
+
+export const LimitsSettings = z.object({
+  /** Register Pi API-key balance source (DeepSeek / Moonshot from ~/.pi/agent/auth.json). */
+  piBalances: z.boolean().default(DEFAULT_LIMITS_SETTINGS.piBalances),
+  /** Probe extra Claude config directories / ZeroSub accounts beyond Paseo's built-in source. */
+  claudeExtraLogins: z.boolean().default(DEFAULT_LIMITS_SETTINGS.claudeExtraLogins),
+  /** Probe extra Antigravity --gemini_dir profiles via `agy usage --json`. */
+  antigravityExtraLogins: z.boolean().default(DEFAULT_LIMITS_SETTINGS.antigravityExtraLogins),
+  /** Query banked Codex reset credits via `codex app-server`. */
+  codexResetCredits: z.boolean().default(DEFAULT_LIMITS_SETTINGS.codexResetCredits),
+  /** Record local SQLite quota history snapshots and passive turn updates. */
+  quotaHistoryEnabled: z.boolean().default(DEFAULT_LIMITS_SETTINGS.quotaHistoryEnabled),
+  /** Backfill Codex quota history from local ~/.codex/sessions rollout logs. */
+  passiveCodexScan: z.boolean().default(DEFAULT_LIMITS_SETTINGS.passiveCodexScan),
+});
+export type LimitsSettings = z.infer<typeof LimitsSettings>;

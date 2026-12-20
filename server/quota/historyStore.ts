@@ -514,8 +514,10 @@ export class QuotaHistoryStore {
     return count;
   }
 
-  prune(nowMs: number): void {
-    const cutoffMs = nowMs - this.retentionDays * DAY_MS;
+  prune(nowMs: number, retentionDays?: number | null): void {
+    const effective = retentionDays === undefined ? this.retentionDays : retentionDays;
+    if (effective === null) return;
+    const cutoffMs = nowMs - Math.max(1, effective) * DAY_MS;
     this.db.prepare(`DELETE FROM quota_snapshots WHERE captured_at_ms < ?`).run(cutoffMs);
     this.db.prepare(`DELETE FROM quota_resets WHERE detected_at_ms < ?`).run(cutoffMs);
     this.db.prepare(`DELETE FROM quota_credit_redemptions WHERE at_ms < ?`).run(cutoffMs);

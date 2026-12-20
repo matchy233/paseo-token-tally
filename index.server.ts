@@ -1,7 +1,13 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { listAntigravityLoginLimits } from "./shared/antigravityLimits.js";
 import { listClaudeLoginLimits } from "./shared/claudeLimits.js";
-import { historySettings } from "./shared/historySettings.js";
+import type { ResetCreditProvider } from "./shared/contracts/resetCredits.js";
+import { DEFAULT_RETENTION_DAYS, historySettings } from "./shared/historySettings.js";
+import {
+  DEFAULT_LIMITS_SETTINGS,
+  type LimitsSettings,
+  limitsSettings,
+} from "./shared/limitsSettings.js";
 import { priceSettings } from "./shared/priceSettings.js";
 import { getQuotaHistory, recordQuotaSnapshots } from "./shared/quotaHistory.js";
 import { listResetCredits, redeemResetCredit } from "./shared/resetCredits.js";
@@ -13,19 +19,52 @@ import { createDaemonAccountServices } from "./server/resetCredits/daemon.js";
 import { createDaemonUsageService } from "./server/usageSummary.js";
 
 export default function contribute(server: PluginServerContext) {
-  server.registerUsageSource(createPiUsageSource());
   const prices = server.registerSettings(priceSettings);
   const history = server.registerSettings(historySettings);
+  const limitsConfig = server.registerSettings(limitsSettings);
+
+  let currentLimits: LimitsSettings = { ...DEFAULT_LIMITS_SETTINGS };
+  let currentRetentionDays: number | null = DEFAULT_RETENTION_DAYS;
+
+  const stopHistorySub = history.subscribe((state) => {
+    currentRetentionDays = state.status === "ready" ? state.values.retentionDays : DEFAULT_RETENTION_DAYS;
+  });
+  const stopLimitsSub = limitsConfig.subscribe((state) => {
+    currentLimits = state.status === "ready" ? state.values : { ...DEFAULT_LIMITS_SETTINGS };
+  });
+  void history.read().then((state) => {
+    if (state.status === "ready") currentRetentionDays = state.values.retentionDays;
+  });
+  void limitsConfig.read().then((state) => {
+    if (state.status === "ready") currentLimits = state.values;
+  });
+
+  async function readLimitsConfig(): Promise<LimitsSettings> {
+    const state = await limitsConfig.read();
+    currentLimits = state.status === "ready" ? state.values : { ...DEFAULT_LIMITS_SETTINGS };
+    return currentLimits;
+  }
+
+  server.registerUsageSource(
+    createPiUsageSource({
+      isEnabled: async () => (await readLimitsConfig()).piBalances,
+    }),
+  );
+
   const usage = createDaemonUsageService(
     () => prices.read(),
     () => history.read(),
   );
-  const quotaHistory = createQuotaHistoryService();
+  const quotaHistory = createQuotaHistoryService({
+    isEnabled: () => currentLimits.quotaHistoryEnabled,
+    isPassiveCodexScanEnabled: () => currentLimits.passiveCodexScan,
+    getRetentionDays: () => currentRetentionDays,
+  });
   const passiveSampler = createPassiveQuotaSampler({
     recordSnapshots: (snapshots) => quotaHistory.recordSnapshots(snapshots),
   });
   const stopTurnSampling = server.addHook("agent.turn.after", async (_payload, ctx) => {
-    passiveSampler.attach(ctx.paseo);
+    if (currentLimits.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
   });
   const { resetCredits, claudeLimits, antigravityLimits } = createDaemonAccountServices({
     onQuotaSnapshots: (snapshots) => {
@@ -33,15 +72,19 @@ export default function contribute(server: PluginServerContext) {
     },
   });
   server.handle(getUsageSummary, (input, ctx) => {
-    passiveSampler.attach(ctx.paseo);
+    if (currentLimits.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
     return usage.readSummary(input, ctx.paseo);
   });
-  server.handle(listResetCredits, (_input, ctx) => {
-    passiveSampler.attach(ctx.paseo);
-    return resetCredits.list(ctx.paseo);
+  server.handle(listResetCredits, async (_input, ctx) => {
+    const cfg = await readLimitsConfig();
+    if (cfg.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
+    const enabled = new Set<ResetCreditProvider>(["claude"]);
+    if (cfg.codexResetCredits) enabled.add("codex");
+    return resetCredits.list(ctx.paseo, { enabledProviders: enabled });
   });
   server.handle(redeemResetCredit, async (input, ctx) => {
-    passiveSampler.attach(ctx.paseo);
+    const cfg = await readLimitsConfig();
+    if (cfg.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
     const result = await resetCredits.use(input, ctx.paseo);
     if (result.outcome === "reset") {
       quotaHistory.recordCreditRedemption({
@@ -53,22 +96,33 @@ export default function contribute(server: PluginServerContext) {
     return result;
   });
   server.handle(listClaudeLoginLimits, async (_input, ctx) => {
-    passiveSampler.attach(ctx.paseo);
+    const cfg = await readLimitsConfig();
+    if (cfg.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
+    if (!cfg.claudeExtraLogins) return { accounts: [] };
     const result = await claudeLimits(ctx.paseo);
     quotaHistory.recordClaudeLimits(result.accounts);
     return result;
   });
   server.handle(listAntigravityLoginLimits, async (_input, ctx) => {
-    passiveSampler.attach(ctx.paseo);
+    const cfg = await readLimitsConfig();
+    if (cfg.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
+    if (!cfg.antigravityExtraLogins) return { accounts: [] };
     const result = await antigravityLimits(ctx.paseo);
     quotaHistory.recordAntigravityLimits(result.accounts);
     return result;
   });
-  server.handle(recordQuotaSnapshots, (input) =>
-    quotaHistory.recordSnapshots(input.snapshots, input.creditRedeemed),
-  );
-  server.handle(getQuotaHistory, (input) => quotaHistory.getHistory(input));
+  server.handle(recordQuotaSnapshots, async (input) => {
+    const cfg = await readLimitsConfig();
+    if (!cfg.quotaHistoryEnabled) return { recorded: 0, resetsDetected: 0 };
+    return quotaHistory.recordSnapshots(input.snapshots, input.creditRedeemed);
+  });
+  server.handle(getQuotaHistory, async (input) => {
+    await readLimitsConfig();
+    return quotaHistory.getHistory(input);
+  });
   return () => {
+    stopHistorySub();
+    stopLimitsSub();
     stopTurnSampling();
     passiveSampler.dispose();
     quotaHistory.close();

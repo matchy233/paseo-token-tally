@@ -60,10 +60,16 @@ export function createResetCreditService(deps: {
     }
   }
 
-  async function list(paseo?: ProviderConfigClient): Promise<RpcOutput<typeof listResetCredits>> {
-    const errors = await Promise.all(providers.map((provider) => readProvider(provider, paseo)));
+  async function list(
+    paseo?: ProviderConfigClient,
+    options?: { readonly enabledProviders?: ReadonlySet<ResetCreditProvider> },
+  ): Promise<RpcOutput<typeof listResetCredits>> {
+    const active = options?.enabledProviders
+      ? providers.filter((provider) => options.enabledProviders!.has(provider))
+      : providers;
+    const errors = await Promise.all(active.map((provider) => readProvider(provider, paseo)));
     return {
-      accounts: providers.flatMap((provider) => readings.get(provider)?.accounts ?? []),
+      accounts: active.flatMap((provider) => readings.get(provider)?.accounts ?? []),
       errors: errors.filter((error): error is string => error !== null),
     };
   }

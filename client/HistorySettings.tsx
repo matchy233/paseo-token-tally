@@ -10,6 +10,11 @@ import {
   historySettingsRpc,
 } from "../shared/historySettings.js";
 import {
+  DEFAULT_LIMITS_SETTINGS,
+  LimitsSettings,
+  limitsSettingsRpc,
+} from "../shared/limitsSettings.js";
+import {
   type HistoryForm,
   historyForm,
   historySettingsKey,
@@ -22,6 +27,7 @@ import {
 import { RADIUS, space, TEXT } from "./scale.js";
 import {
   type MachineWrite,
+  machineWrite,
   type SettingsApi,
   type SettingsReadResult,
   writeResultText,
@@ -268,11 +274,243 @@ export function HistorySettingsView({
   );
 }
 
+const ON_OFF_OPTIONS = [
+  { value: "on", label: "On" },
+  { value: "off", label: "Off" },
+] as const;
+
+interface LimitsToggleSpec {
+  readonly key: keyof LimitsSettings;
+  readonly label: string;
+  readonly hint: string;
+}
+
+const LIMITS_TOGGLES: readonly LimitsToggleSpec[] = [
+  {
+    key: "piBalances",
+    label: "Pi API-key balances",
+    hint: "Read DeepSeek and Moonshot balances from ~/.pi/agent/auth.json. Leave off if another plugin already provides them.",
+  },
+  {
+    key: "claudeExtraLogins",
+    label: "Extra Claude logins",
+    hint: "Probe additional CLAUDE_CONFIG_DIR and ZeroSub accounts beyond Paseo's built-in source.",
+  },
+  {
+    key: "antigravityExtraLogins",
+    label: "Extra Antigravity profiles",
+    hint: "Probe additional --gemini_dir profiles via agy usage --json.",
+  },
+  {
+    key: "codexResetCredits",
+    label: "Codex reset credits",
+    hint: "Query banked Codex reset credits via codex app-server.",
+  },
+  {
+    key: "quotaHistoryEnabled",
+    label: "Quota history",
+    hint: "Record local SQLite quota snapshots for per-window history charts (uses Usage history retention).",
+  },
+  {
+    key: "passiveCodexScan",
+    label: "Backfill Codex local history",
+    hint: "Scan ~/.codex/sessions rollout logs to backfill Codex quota history.",
+  },
+];
+
+function limitsSettingsKey(serverId: string) {
+  return ["limits-settings", serverId] as const;
+}
+
+async function saveLimitsSettings(
+  api: SettingsApi<LimitsSettings>,
+  patch: Partial<LimitsSettings>,
+): Promise<MachineWrite> {
+  const current = await api.read();
+  if (current.status === "error") return { status: "failed", error: current.error };
+  if (current.status === "invalid") {
+    return { status: "failed", error: `its stored setting is invalid: ${current.error}` };
+  }
+  return machineWrite(await api.write(current.revision, { ...current.values, ...patch }));
+}
+
+function ReadyLimitsSettings({
+  theme,
+  target,
+  api,
+  stored,
+  onSaved,
+}: {
+  readonly theme: PluginTheme;
+  readonly target: HistoryTarget;
+  readonly api: SettingsApi<LimitsSettings>;
+  readonly stored: LimitsSettings;
+  readonly onSaved: (serverId: string) => void;
+}) {
+  const [busyKey, setBusyKey] = useState<keyof LimitsSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const toggle = async (key: keyof LimitsSettings, next: boolean) => {
+    setBusyKey(key);
+    setError(null);
+    const written = await saveLimitsSettings(api, { [key]: next });
+    setBusyKey(null);
+    if (written.status !== "saved") {
+      setError(writeResultText(written));
+    }
+    onSaved(target.serverId);
+  };
+
+  return (
+    <>
+      {LIMITS_TOGGLES.map((item) => {
+        const disabled =
+          busyKey !== null ||
+          (item.key === "passiveCodexScan" && !stored.quotaHistoryEnabled);
+        return (
+          <SettingsRow
+            key={item.key}
+            label={item.label}
+            hint={item.hint}
+            error={item.key === LIMITS_TOGGLES[0]!.key ? error : null}
+          >
+            <Segmented
+              theme={theme}
+              label={item.label}
+              options={ON_OFF_OPTIONS}
+              value={stored[item.key] ? "on" : "off"}
+              onChange={(value) => {
+                if (disabled) return;
+                void toggle(item.key, value === "on");
+              }}
+            />
+          </SettingsRow>
+        );
+      })}
+    </>
+  );
+}
+
+function MachineLimitsSettings({
+  theme,
+  target,
+  api,
+  onSaved,
+}: {
+  readonly theme: PluginTheme;
+  readonly target: HistoryTarget;
+  readonly api: SettingsApi<LimitsSettings>;
+  readonly onSaved: (serverId: string) => void;
+}) {
+  const read = useQuery({
+    queryKey: limitsSettingsKey(target.serverId),
+    queryFn: () => api.read(),
+    enabled: target.unavailable === null,
+    staleTime: 0,
+  });
+  if (target.unavailable !== null) {
+    return <SettingsRow label={target.label} hint={target.unavailable} />;
+  }
+  const answer = read.data;
+  if (answer === undefined) {
+    return (
+      <SettingsRow label="Limits & quota sources">
+        <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
+      </SettingsRow>
+    );
+  }
+  if (answer.status !== "ready") {
+    return (
+      <SettingsRow
+        label={target.label}
+        error={
+          answer.status === "error"
+            ? `Could not read the setting · ${answer.error}`
+            : `Stored setting is invalid · ${answer.error}`
+        }
+      >
+        {answer.status === "invalid" ? (
+          <ResetInvalid
+            theme={theme}
+            machine={{ serverId: target.serverId, label: target.label, revision: answer.revision }}
+            label={`Reset limits settings on ${target.label}`}
+            warning={`This restores the default limits settings (Pi balances ${DEFAULT_LIMITS_SETTINGS.piBalances ? "on" : "off"}, extra probes on).`}
+            api={api}
+            disabled={false}
+            onReset={onSaved}
+          />
+        ) : null}
+      </SettingsRow>
+    );
+  }
+  return (
+    <ReadyLimitsSettings
+      theme={theme}
+      target={target}
+      api={api}
+      stored={answer.values}
+      onSaved={onSaved}
+    />
+  );
+}
+
+export function LimitsSettingsView({
+  theme,
+  machines,
+  localServerId,
+}: {
+  readonly theme: PluginTheme;
+  readonly machines: readonly HistoryTarget[];
+  readonly localServerId: string;
+}) {
+  const queryClient = useQueryClient();
+  const apis = useSettingsApis(
+    limitsSettingsRpc,
+    LimitsSettings,
+    machines.map((machine) => machine.serverId),
+    localServerId,
+  );
+  const reload = (serverId: string) => {
+    void queryClient.invalidateQueries({ queryKey: limitsSettingsKey(serverId) });
+    void queryClient.invalidateQueries({ queryKey: ["usage-reports"] });
+    void queryClient.invalidateQueries({ queryKey: ["reset-credits"] });
+    void queryClient.invalidateQueries({ queryKey: ["claude-logins"] });
+    void queryClient.invalidateQueries({ queryKey: ["antigravity-logins"] });
+    void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
+  };
+  const reachable = machines.filter((machine) => apis.has(machine.serverId));
+  return (
+    <SettingsSection
+      title="Limits & quota sources"
+      info="Configure optional balance sources, extra local account probes, and SQLite quota history on this machine."
+    >
+      <SettingsCard>
+        {reachable.length === 0 ? (
+          <SettingsRow label="No machine here can change limits settings." />
+        ) : (
+          reachable.map((target) => (
+            <MachineLimitsSettings
+              key={target.serverId}
+              theme={theme}
+              target={target}
+              api={apis.get(target.serverId)!}
+              onSaved={reload}
+            />
+          ))
+        )}
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
 export function HistorySettingsScreen({ theme, host }: PluginSurfaceProps) {
   const machines = historyTargets(useMachineList(host));
   return (
     <ScrollView>
-      <HistorySettingsView theme={theme} machines={machines} localServerId={host.id} />
+      <View style={{ gap: space(6) }}>
+        <HistorySettingsView theme={theme} machines={machines} localServerId={host.id} />
+        <LimitsSettingsView theme={theme} machines={machines} localServerId={host.id} />
+      </View>
     </ScrollView>
   );
 }

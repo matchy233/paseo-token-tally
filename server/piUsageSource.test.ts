@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { discoverPiBalances, fetchPiBalance } from "./piUsageSource.js";
+import { createPiUsageSource, discoverPiBalances, fetchPiBalance } from "./piUsageSource.js";
 
 const tempDirs: string[] = [];
 
@@ -159,5 +159,18 @@ test("skips command-backed keys and marks rejected keys unavailable", async () =
   expect(rejected).toEqual({
     status: "unavailable",
     problem: { kind: "rejected", status: 401 },
+  });
+});
+
+test("createPiUsageSource skips discovery and fetch when disabled", async () => {
+  const source = createPiUsageSource({ isEnabled: () => false });
+  expect(source.id).toBe("token-tally-pi");
+  expect(await source.discover(globalScope)).toEqual([]);
+  expect(await source.fetch({ provider: "deepseek" })).toEqual({
+    status: "unavailable",
+    problem: {
+      kind: "no_quota",
+      detail: "Pi API-key balance checking is disabled in Token Tally settings.",
+    },
   });
 });

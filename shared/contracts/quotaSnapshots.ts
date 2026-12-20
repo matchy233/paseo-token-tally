@@ -15,7 +15,7 @@ const PROVIDER_MARKERS = [
 /** Maps a Paseo provider ID (e.g. from `listUsage`) onto a known usage provider. */
 export function knownProvider(providerId: string): UsageProvider | null {
   const id = providerId.toLowerCase();
-  if (id === "pi") return "pi";
+  if (id === "pi" || id === "token-tally-pi") return "pi";
   return (
     PROVIDER_MARKERS.find(([, markers]) =>
       markers.some((marker) => id.includes(marker)),

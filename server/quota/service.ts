@@ -29,6 +29,9 @@ export interface QuotaHistoryServiceOptions {
   readonly home?: string;
   readonly now?: () => number;
   readonly enablePassiveCodexScan?: boolean;
+  readonly isEnabled?: () => boolean;
+  readonly isPassiveCodexScanEnabled?: () => boolean;
+  readonly getRetentionDays?: () => number | null;
   readonly onStorageError?: (error: unknown) => void;
   readonly loadSqlite?: () => SqliteDatabaseSyncCtor | null;
 }
@@ -77,6 +80,10 @@ export function createQuotaHistoryService(
   const now = options.now ?? Date.now;
   const dbPath = options.dbPath ?? defaultQuotaHistoryDbPath(environment, home);
   const enablePassiveCodexScan = options.enablePassiveCodexScan ?? true;
+  const isEnabled = options.isEnabled ?? (() => true);
+  const isPassiveCodexScanEnabled =
+    options.isPassiveCodexScanEnabled ?? (() => enablePassiveCodexScan);
+  const getRetentionDays = options.getRetentionDays;
   const onStorageError = options.onStorageError;
 
   let store: QuotaHistoryStore | null = null;
@@ -92,7 +99,7 @@ export function createQuotaHistoryService(
   let lastPassiveScanAt = 0;
 
   async function maybeScanPassiveCodex(days: number): Promise<void> {
-    if (!enablePassiveCodexScan || store === null) return;
+    if (!isEnabled() || !isPassiveCodexScanEnabled() || store === null) return;
     const currentMs = now();
     if (currentMs - lastPassiveScanAt < PASSIVE_SCAN_COOLDOWN_MS) return;
     lastPassiveScanAt = currentMs;
@@ -110,7 +117,7 @@ export function createQuotaHistoryService(
       return store !== null;
     },
     recordSnapshots(snapshots, creditRedeemed) {
-      if (store === null) return { recorded: 0, resetsDetected: 0 };
+      if (store === null || !isEnabled()) return { recorded: 0, resetsDetected: 0 };
       try {
         return store.recordSnapshots(snapshots, creditRedeemed);
       } catch (error) {
@@ -119,7 +126,7 @@ export function createQuotaHistoryService(
       }
     },
     recordClaudeLimits(accounts) {
-      if (store === null) return;
+      if (store === null || !isEnabled()) return;
       const snapshots = claudeLimitsToSnapshots(accounts, now());
       if (snapshots.length === 0) return;
       try {
@@ -129,7 +136,7 @@ export function createQuotaHistoryService(
       }
     },
     recordAntigravityLimits(accounts) {
-      if (store === null) return;
+      if (store === null || !isEnabled()) return;
       const snapshots = antigravityLimitsToSnapshots(accounts, now());
       if (snapshots.length === 0) return;
       try {
@@ -139,7 +146,7 @@ export function createQuotaHistoryService(
       }
     },
     recordCreditRedemption(marker) {
-      if (store === null) return;
+      if (store === null || !isEnabled()) return;
       try {
         store.recordCreditRedemption(marker);
       } catch (error) {
@@ -147,11 +154,11 @@ export function createQuotaHistoryService(
       }
     },
     async getHistory(input = {}) {
-      if (store === null) return emptyHistory(now(), input);
+      if (store === null || !isEnabled()) return emptyHistory(now(), input);
       const days = input.days ?? 30;
       await maybeScanPassiveCodex(days);
       try {
-        store.prune(now());
+        store.prune(now(), getRetentionDays?.());
         return store.queryHistory({
           nowMs: now(),
           days,

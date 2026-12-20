@@ -166,14 +166,25 @@ export async function fetchPiBalance(
   return { status: "available", windows: [], details: endpoint.details(await response.json()) };
 }
 
-export function createPiUsageSource(): UsageSourceRegistration {
+export function createPiUsageSource(options?: {
+  readonly isEnabled?: () => boolean | Promise<boolean>;
+}): UsageSourceRegistration {
+  const isEnabled = options?.isEnabled ?? (() => true);
   return {
-    id: "pi",
+    id: "token-tally-pi",
     label: "Pi",
     icon: "assets/pi-usage-icon.svg",
     providers: ["pi"],
     input: piUsageInputSchema,
-    discover: (scope) => discoverPiBalances(scope),
-    fetch: (input) => fetchPiBalance(input),
+    discover: async (scope) => ((await isEnabled()) ? discoverPiBalances(scope) : []),
+    fetch: async (input) => {
+      if (!(await isEnabled())) {
+        return unavailable({
+          kind: "no_quota",
+          detail: "Pi API-key balance checking is disabled in Token Tally settings.",
+        });
+      }
+      return fetchPiBalance(input);
+    },
   };
 }
