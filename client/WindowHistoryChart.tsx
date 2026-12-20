@@ -8,11 +8,11 @@ import { glassStyle, withAlpha } from "./glass.js";
 import { hatchCanvasSide, hatchSvg } from "./limitBar.js";
 import type { LimitPool, LimitPoolWindow } from "./limits.js";
 import { drawsSvgImages } from "./platform.js";
-import { knownProvider } from "./providers.js";
+import { knownProvider, providerColors } from "./providers.js";
 import {
+  ensureChartContrast,
   quotaChartGeometry,
   quotaChartSvg,
-  quotaMultiChartSvg,
   resetLabelPlacements,
   resetMarkerIndices,
   type QuotaChartGeometry,
@@ -23,7 +23,6 @@ import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 import { type Pointer, useChartPointer } from "./UsageChart.js";
 import {
-  accountLineColors,
   matchWindowHistory,
   windowHistoryRangeOptions,
   type MatchedAccountHistory,
@@ -79,59 +78,31 @@ function slotRemainingPct(bar: QuotaBarPoint | undefined, slot: QuotaSlot | unde
 function ProfileChips({
   theme,
   accounts,
-  colors,
-  showAll,
+  color,
   selected,
   onSelect,
 }: {
   readonly theme: PluginTheme;
   readonly accounts: readonly MatchedAccountHistory[];
-  readonly colors: readonly string[];
-  readonly showAll: boolean;
-  readonly selected: "all" | number;
-  readonly onSelect: (next: "all" | number) => void;
+  readonly color: string;
+  readonly selected: number;
+  readonly onSelect: (next: number) => void;
 }) {
-  const chipStyle = (active: boolean) => ({
-    flexDirection: "row" as const,
-    alignItems: "center" as const,
-    gap: 4,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    borderColor: active ? theme.colors.border : "transparent",
-    backgroundColor: active ? theme.colors.surface1 : "transparent",
-    cursor: "pointer" as const,
-  });
-
   return (
     <View
       accessibilityRole="tablist"
       aria-label="Account history filter"
-      style={{ flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" }}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        padding: 2,
+        borderRadius: RADIUS.md,
+        backgroundColor: theme.colors.surface2,
+        gap: 2,
+      }}
     >
-      {showAll ? (
-        <Pressable
-          accessibilityRole="tab"
-          aria-selected={selected === "all"}
-          accessibilityState={{ selected: selected === "all" }}
-          onPress={() => onSelect("all")}
-          style={chipStyle(selected === "all")}
-        >
-          <Text
-            style={{
-              color: selected === "all" ? theme.colors.foreground : theme.colors.foregroundMuted,
-              ...TEXT["2xs"],
-              fontWeight: selected === "all" ? WEIGHT.semibold : WEIGHT.normal,
-            }}
-          >
-            All
-          </Text>
-        </Pressable>
-      ) : null}
-      {accounts.map((entry, idx) => {
+      {accounts.map((entry) => {
         const active = selected === entry.profileNumber;
-        const color = colors[idx] ?? theme.colors.foreground;
         const hasData = entry.series !== null && entry.series.bars.length > 0;
         return (
           <Pressable
@@ -141,21 +112,37 @@ function ProfileChips({
             aria-selected={active}
             accessibilityState={{ selected: active }}
             onPress={() => onSelect(entry.profileNumber)}
-            style={[chipStyle(active), !hasData && !active ? { opacity: 0.55 } : null]}
+            style={[
+              {
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                paddingHorizontal: 8,
+                paddingVertical: 3,
+                minHeight: 22,
+                borderRadius: RADIUS.sm,
+                borderWidth: 1,
+                borderColor: active ? theme.colors.border : "transparent",
+                backgroundColor: active ? theme.colors.surface0 : "transparent",
+              },
+              Platform.OS === "web" ? { cursor: "pointer" } : null,
+              !hasData && !active ? { opacity: 0.5 } : null,
+            ]}
           >
             <View
               style={{
-                width: 7,
-                height: 7,
-                borderRadius: 4,
+                width: 6,
+                height: 6,
+                borderRadius: 3,
                 backgroundColor: color,
+                opacity: active ? 1 : 0.45,
               }}
             />
             <Text
               style={{
                 color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
                 ...TEXT["2xs"],
-                fontWeight: active ? WEIGHT.semibold : WEIGHT.normal,
+                fontWeight: active ? WEIGHT.semibold : WEIGHT.medium,
                 fontVariant: TABULAR,
               }}
             >
@@ -240,18 +227,16 @@ function ResetLines({
 
 function InlineTooltip({
   theme,
-  layers,
+  layer,
   index,
-  referenceBar,
-  multiAccount,
+  bar,
   pointer,
   plotWidth,
 }: {
   readonly theme: PluginTheme;
-  readonly layers: readonly ActiveAccountLayer[];
+  readonly layer: ActiveAccountLayer;
   readonly index: number;
-  readonly referenceBar: QuotaBarPoint;
-  readonly multiAccount: boolean;
+  readonly bar: QuotaBarPoint;
   readonly pointer: Pointer;
   readonly plotWidth: number;
 }) {
@@ -262,8 +247,10 @@ function InlineTooltip({
     { width: plotWidth, height: INLINE_PLOT_HEIGHT },
   );
   const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
-  const anyEstimated =
-    !multiAccount && layers[0]?.geometry.slots[index]?.kind === "estimated";
+  const slot = layer.geometry.slots[index];
+  const pct = slotRemainingPct(bar, slot);
+  const estimated = slot?.kind === "estimated";
+  const resetHere = bar.hasReset;
 
   return (
     <View
@@ -293,57 +280,46 @@ function InlineTooltip({
       }}
     >
       <Text style={[muted, { ...TEXT["2xs"] }]}>
-        {`${formatShortDateTime(referenceBar.bucketStartMs)} – ${formatShortDateTime(referenceBar.bucketEndMs)}`}
+        {`${formatShortDateTime(bar.bucketStartMs)} – ${formatShortDateTime(bar.bucketEndMs)}`}
       </Text>
-      {layers.map((layer) => {
-        const bar = layer.series.bars[index];
-        const slot = layer.geometry.slots[index];
-        const pct = slotRemainingPct(bar, slot);
-        const estimated = slot?.kind === "estimated";
-        const resetHere = bar?.hasReset ?? false;
-        const label = multiAccount ? `Profile ${layer.matched.profileNumber}` : "Remaining";
-        return (
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <View
-            key={layer.matched.account.key}
             style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
+              width: 8,
+              height: 8,
+              borderRadius: 4,
+              backgroundColor: estimated ? theme.colors.surface0 : layer.color,
+              borderWidth: estimated ? 1.5 : 0,
+              borderColor: layer.color,
+            }}
+          />
+          <Text style={muted}>Remaining</Text>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+          {resetHere ? (
+            <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>Reset</Text>
+          ) : null}
+          <Text
+            style={{
+              color: theme.colors.foreground,
+              ...TEXT.xs,
+              fontWeight: WEIGHT.semibold,
+              fontVariant: TABULAR,
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <View
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: 4,
-                  backgroundColor: estimated ? theme.colors.surface0 : layer.color,
-                  borderWidth: estimated ? 1.5 : 0,
-                  borderColor: layer.color,
-                }}
-              />
-              <Text style={muted}>{label}</Text>
-            </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-              {resetHere ? (
-                <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>Reset</Text>
-              ) : null}
-              <Text
-                style={{
-                  color: theme.colors.foreground,
-                  ...TEXT.xs,
-                  fontWeight: WEIGHT.semibold,
-                  fontVariant: TABULAR,
-                }}
-              >
-                {pct === null ? "—" : estimated ? `~${pct}%` : `${pct}%`}
-              </Text>
-            </View>
-          </View>
-        );
-      })}
-      {anyEstimated ? (
+            {pct === null ? "—" : estimated ? `~${pct}%` : `${pct}%`}
+          </Text>
+        </View>
+      </View>
+      {estimated ? (
         <Text style={[muted, { ...TEXT["2xs"] }]}>Estimated · no snapshots in period</Text>
       ) : null}
     </View>
@@ -404,96 +380,67 @@ export function WindowHistoryChart({
     () => matchWindowHistory(pool, limitWindow, series),
     [pool, limitWindow, series],
   );
-  const colors = useMemo(
-    () => accountLineColors(provider, matched.length, theme),
-    [provider, matched.length, theme],
-  );
+  const seriesColor = useMemo(() => {
+    const raw = provider ? providerColors(theme)[provider] : theme.colors.foreground;
+    return ensureChartContrast(raw, theme.colors.surface0, theme.colors.foreground);
+  }, [provider, theme]);
   const isMultiAccount = matched.length > 1;
   const effectiveMode: "line" | "bar" = !drawsSvgImages || mode === "bar" ? "bar" : "line";
 
-  const [selectedProfile, setSelectedProfile] = useState<"all" | number>("all");
+  const [selectedProfile, setSelectedProfile] = useState<number | null>(null);
   const [plotWidth, onPlotLayout] = useMeasuredWidth(`window-history:${pool.driver}:${limitWindow.id}`);
 
-  // In Bar mode or single-account cards, resolve "all" to the first profile with data (or Profile 1).
   const firstWithData =
     matched.find((entry) => entry.series !== null && entry.series.bars.length > 0)?.profileNumber ??
     matched[0]?.profileNumber ??
     1;
-  const resolvedSelection: "all" | number =
-    !isMultiAccount || effectiveMode === "bar"
-      ? selectedProfile === "all"
-        ? firstWithData
-        : selectedProfile
-      : selectedProfile;
+  const resolvedSelection: number =
+    selectedProfile !== null && matched.some((entry) => entry.profileNumber === selectedProfile)
+      ? selectedProfile
+      : firstWithData;
 
-  const visibleEntries = useMemo(() => {
-    const entriesWithIndex = matched.map((entry, idx) => ({
+  const activeLayer = useMemo<ActiveAccountLayer | null>(() => {
+    const entry = matched.find((item) => item.profileNumber === resolvedSelection);
+    if (!entry?.series || entry.series.bars.length === 0) return null;
+    return {
       matched: entry,
-      color: colors[idx] ?? theme.colors.foreground,
-    }));
-    if (resolvedSelection === "all") return entriesWithIndex;
-    return entriesWithIndex.filter((e) => e.matched.profileNumber === resolvedSelection);
-  }, [matched, colors, theme.colors.foreground, resolvedSelection]);
+      series: entry.series,
+      color: seriesColor,
+      geometry: quotaChartGeometry(
+        entry.series.bars,
+        entry.series.resets,
+        plotWidth,
+        INLINE_PLOT_HEIGHT,
+        entry.series.nextResetAtMs,
+      ),
+    };
+  }, [matched, resolvedSelection, seriesColor, plotWidth]);
 
-  const activeLayers = useMemo<readonly ActiveAccountLayer[]>(() => {
-    return visibleEntries.flatMap(({ matched: entry, color }) => {
-      if (!entry.series || entry.series.bars.length === 0) return [];
-      return [
-        {
-          matched: entry,
-          series: entry.series,
-          color,
-          geometry: quotaChartGeometry(
-            entry.series.bars,
-            entry.series.resets,
-            plotWidth,
-            INLINE_PLOT_HEIGHT,
-            entry.series.nextResetAtMs,
-          ),
-        },
-      ];
-    });
-  }, [visibleEntries, plotWidth]);
-
-  const primaryLayer = activeLayers[0] ?? null;
-  const referenceBars = primaryLayer?.series.bars ?? [];
+  const referenceBars = activeLayer?.series.bars ?? [];
   const barCount = referenceBars.length;
-  const isOverlay = effectiveMode === "line" && activeLayers.length > 1;
 
-  const singleResetIndices = useMemo(() => {
-    if (!primaryLayer || isOverlay) return [];
-    return resetMarkerIndices(primaryLayer.series.bars, primaryLayer.series.resets);
-  }, [primaryLayer, isOverlay]);
+  const resetIndices = useMemo(() => {
+    if (!activeLayer) return [];
+    return resetMarkerIndices(activeLayer.series.bars, activeLayer.series.resets);
+  }, [activeLayer]);
 
   const resetLabels = useMemo(
     () =>
       resetLabelPlacements({
-        resetIndices: singleResetIndices,
+        resetIndices,
         count: barCount,
         mode: effectiveMode,
-        xs: primaryLayer?.geometry.xs ?? [],
+        xs: activeLayer?.geometry.xs ?? [],
         plotWidth,
         compact,
       }),
-    [singleResetIndices, barCount, effectiveMode, primaryLayer, plotWidth, compact],
+    [resetIndices, barCount, effectiveMode, activeLayer, plotWidth, compact],
   );
 
   const svgMarkup = useMemo(() => {
-    if (effectiveMode !== "line" || plotWidth <= 0 || activeLayers.length === 0) return null;
-    if (activeLayers.length === 1) {
-      const only = activeLayers[0]!;
-      return quotaChartSvg(only.geometry, only.color);
-    }
-    return quotaMultiChartSvg(
-      activeLayers.map((layer) => ({
-        geometry: layer.geometry,
-        strokeColor: layer.color,
-        showArea: false,
-      })),
-      plotWidth,
-      INLINE_PLOT_HEIGHT,
-    );
-  }, [effectiveMode, plotWidth, activeLayers]);
+    if (effectiveMode !== "line" || plotWidth <= 0 || !activeLayer) return null;
+    return quotaChartSvg(activeLayer.geometry, activeLayer.color);
+  }, [effectiveMode, plotWidth, activeLayer]);
 
   const svgSide = Math.max(1, chartCanvasSide({ width: plotWidth, height: INLINE_PLOT_HEIGHT }));
 
@@ -523,12 +470,10 @@ export function WindowHistoryChart({
   );
 
   const historyThroughText = useMemo(() => {
-    const timestamps = activeLayers
-      .map((l) => l.series.historyThroughMs)
-      .filter((ms): ms is number => typeof ms === "number" && Number.isFinite(ms));
-    if (timestamps.length === 0) return null;
-    return `Through ${formatShortDateTime(Math.max(...timestamps))}`;
-  }, [activeLayers]);
+    const ms = activeLayer?.series.historyThroughMs;
+    if (typeof ms !== "number" || !Number.isFinite(ms)) return null;
+    return `Through ${formatShortDateTime(ms)}`;
+  }, [activeLayer]);
 
   return (
     <View style={{ gap: 8, minWidth: 0 }}>
@@ -547,8 +492,7 @@ export function WindowHistoryChart({
           <ProfileChips
             theme={theme}
             accounts={matched}
-            colors={colors}
-            showAll={effectiveMode === "line"}
+            color={seriesColor}
             selected={resolvedSelection}
             onSelect={setSelectedProfile}
           />
@@ -570,7 +514,7 @@ export function WindowHistoryChart({
       </View>
 
       {/* Fixed-height plot area across loading / error / empty / ready states */}
-      {loading && activeLayers.length === 0 ? (
+      {loading && !activeLayer ? (
         <View
           style={{
             height: CHART_BODY_HEIGHT,
@@ -582,7 +526,7 @@ export function WindowHistoryChart({
           <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
           <Text style={[text.label, { ...TEXT.xs }]}>Loading history…</Text>
         </View>
-      ) : error && activeLayers.length === 0 ? (
+      ) : error && !activeLayer ? (
         <View
           style={{
             height: CHART_BODY_HEIGHT,
@@ -595,7 +539,7 @@ export function WindowHistoryChart({
             Unable to load quota history for this window.
           </Text>
         </View>
-      ) : activeLayers.length === 0 ? (
+      ) : !activeLayer ? (
         <View
           style={{
             height: CHART_BODY_HEIGHT,
@@ -645,16 +589,14 @@ export function WindowHistoryChart({
               style={{ flex: 1, position: "relative", overflow: "visible" }}
             >
               <GridLines theme={theme} />
-              {!isOverlay && primaryLayer ? (
-                <ResetLines
-                  theme={theme}
-                  resetIndices={singleResetIndices}
-                  count={barCount}
-                  mode={effectiveMode}
-                  xs={primaryLayer.geometry.xs}
-                  plotWidth={plotWidth}
-                />
-              ) : null}
+              <ResetLines
+                theme={theme}
+                resetIndices={resetIndices}
+                count={barCount}
+                mode={effectiveMode}
+                xs={activeLayer.geometry.xs}
+                plotWidth={plotWidth}
+              />
 
               {effectiveMode === "line" ? (
                 <View pointerEvents="none" style={{ flex: 1, overflow: "hidden" }}>
@@ -671,12 +613,12 @@ export function WindowHistoryChart({
                       <Icon
                         icon={{ svg: svgMarkup }}
                         size={svgSide}
-                        color={primaryLayer?.color ?? theme.colors.foreground}
+                        color={activeLayer.color}
                       />
                     </View>
                   ) : null}
                 </View>
-              ) : primaryLayer ? (
+              ) : (
                 <View
                   pointerEvents="none"
                   style={{
@@ -687,7 +629,7 @@ export function WindowHistoryChart({
                     paddingHorizontal: 1,
                   }}
                 >
-                  {primaryLayer.geometry.slots.map((slot, idx) => {
+                  {activeLayer.geometry.slots.map((slot, idx) => {
                     const hovered = activeIndex === idx;
                     if (slot.kind === "empty") {
                       return <View key={`bar-${idx}`} style={{ flex: 1, height: "100%" }} />;
@@ -704,7 +646,7 @@ export function WindowHistoryChart({
                         }}
                       >
                         {slot.kind === "estimated" ? (
-                          <EstimatedBarFill color={primaryLayer.color} height={heightPx} />
+                          <EstimatedBarFill color={activeLayer.color} height={heightPx} />
                         ) : (
                           <View
                             style={{
@@ -712,7 +654,7 @@ export function WindowHistoryChart({
                               height: heightPx,
                               borderTopLeftRadius: 3,
                               borderTopRightRadius: 3,
-                              backgroundColor: primaryLayer.color,
+                              backgroundColor: activeLayer.color,
                               opacity: hovered ? 1 : 0.85,
                             }}
                           />
@@ -721,10 +663,10 @@ export function WindowHistoryChart({
                     );
                   })}
                 </View>
-              ) : null}
+              )}
 
-              {/* Hover crosshair + active dots in Line mode */}
-              {effectiveMode === "line" && activeIndex !== null && plotWidth > 0 && primaryLayer ? (
+              {/* Hover crosshair + active dot in Line mode */}
+              {effectiveMode === "line" && activeIndex !== null && plotWidth > 0 ? (
                 <>
                   <View
                     pointerEvents="none"
@@ -732,18 +674,17 @@ export function WindowHistoryChart({
                       position: "absolute",
                       top: 0,
                       bottom: 0,
-                      left: primaryLayer.geometry.xs[activeIndex] ?? 0,
+                      left: activeLayer.geometry.xs[activeIndex] ?? 0,
                       width: 1,
                       backgroundColor: withAlpha(theme.colors.foregroundMuted, 0.45),
                     }}
                   />
-                  {activeLayers.map((layer) => {
-                    const slot = layer.geometry.slots[activeIndex];
+                  {(() => {
+                    const slot = activeLayer.geometry.slots[activeIndex];
                     if (!slot || slot.kind === "empty") return null;
                     const estimated = slot.kind === "estimated";
                     return (
                       <View
-                        key={`dot-${layer.matched.account.key}`}
                         pointerEvents="none"
                         style={{
                           position: "absolute",
@@ -752,13 +693,13 @@ export function WindowHistoryChart({
                           width: 8,
                           height: 8,
                           borderRadius: 4,
-                          backgroundColor: estimated ? theme.colors.surface0 : layer.color,
+                          backgroundColor: estimated ? theme.colors.surface0 : activeLayer.color,
                           borderWidth: 2,
-                          borderColor: estimated ? layer.color : theme.colors.surface0,
+                          borderColor: estimated ? activeLayer.color : theme.colors.surface0,
                         }}
                       />
                     );
-                  })}
+                  })()}
                 </>
               ) : null}
 
@@ -783,10 +724,9 @@ export function WindowHistoryChart({
               {pointer && activeIndex !== null && referenceHoveredBar && plotWidth > 0 ? (
                 <InlineTooltip
                   theme={theme}
-                  layers={activeLayers}
+                  layer={activeLayer}
                   index={activeIndex}
-                  referenceBar={referenceHoveredBar}
-                  multiAccount={isOverlay}
+                  bar={referenceHoveredBar}
                   pointer={pointer}
                   plotWidth={plotWidth}
                 />

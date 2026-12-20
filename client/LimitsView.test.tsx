@@ -413,21 +413,24 @@ describe("LimitsView balances", () => {
       </QueryClientProvider>,
     );
 
-    // Switch Weekly card to Line mode -> requests 7d and shows All | Profile 1 | Profile 2 chips.
+    // Switch Weekly card to Line mode -> requests 7d, focuses Profile 1 (no All overlay), and preserves selection across Line/Bar.
     fireEvent.click(screen.getByRole("tab", { name: "Line" }));
     expect(onRequestHistoryDays).toHaveBeenCalledWith(7);
-    expect(screen.getByRole("tab", { name: "All" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("tab", { name: "Profile 1" })).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "All" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Profile 1" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: "Profile 2" })).toBeTruthy();
 
     // Never expose raw emails in the inline history UI.
     expect(screen.queryByText(/alpha@example\.com/)).toBeNull();
     expect(screen.queryByText(/beta@example\.com/)).toBeNull();
 
-    // Switch to Bar mode -> hides All chip and focuses Profile 1.
+    // Selecting Profile 2 persists when switching from Line to Bar.
+    fireEvent.click(screen.getByRole("tab", { name: "Profile 2" }));
+    expect(screen.getByRole("tab", { name: "Profile 2" }).getAttribute("aria-selected")).toBe("true");
+
     fireEvent.click(screen.getByRole("tab", { name: "Bar" }));
     expect(screen.queryByRole("tab", { name: "All" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "Profile 1" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Profile 2" }).getAttribute("aria-selected")).toBe("true");
   });
 
   it("renders Reset label only once in compact mode even with many resets", () => {
