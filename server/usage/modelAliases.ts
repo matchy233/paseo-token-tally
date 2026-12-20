@@ -42,8 +42,10 @@ function walkAliases(
   for (const alias of path) memo.set(alias, terminal);
 }
 
+const slicePiModel = (model: string) => model.slice(model.indexOf("/") + 1);
 const RATE_MODELS: Partial<Record<UsageProvider, (model: string) => string>> = {
-  pi: (model) => model.slice(model.indexOf("/") + 1),
+  pi: slicePiModel,
+  omp: slicePiModel,
   cursor: cursorRateModel,
   antigravity: antigravityRateModel,
 };

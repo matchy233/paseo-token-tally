@@ -4,6 +4,7 @@ import * as NodeFSSync from "node:fs";
 import * as NodePath from "node:path";
 import { performance } from "node:perf_hooks";
 
+import { canonicalModel } from "../../shared/modelNames.js";
 import type { PriceSettings } from "../../shared/priceSettings.js";
 import type { UsageProvider, UsageSummary, UsageSummaryInput } from "../../shared/usage.js";
 import {
@@ -21,7 +22,8 @@ import { createAntigravityReader, type DatabaseEntry } from "./antigravity.js";
 import { ANTIGRAVITY_CACHE_FILE_NAME, ANTIGRAVITY_CODEC } from "./antigravityCache.js";
 import { CacheFile, sameEntries, type CacheCodec } from "./cacheFile.js";
 import { claudeUsageFormat } from "./claude.js";
-import { codexUsageFormat } from "./codex.js";
+import { codexUsageFormat, recoverOrphanCodexForks } from "./codex.js";
+import { copilotUsageFormat } from "./copilot.js";
 import { createRatesLoader, type FetchJson } from "./rates.js";
 import type { TranscriptFormat } from "./records.js";
 import {
@@ -35,7 +37,7 @@ import type { FetchApi } from "./cursor.js";
 import { grokUsageFormat } from "./grok.js";
 import { providerRateModel, resolveModelAliases } from "./modelAliases.js";
 import { museUsageFormat } from "./muse.js";
-import { piUsageFormat } from "./pi.js";
+import { ompUsageFormat, piUsageFormat } from "./pi.js";
 import { createOverrideRateTable, type RateTable } from "./pricing.js";
 import { holdFor } from "./hold.js";
 import {
@@ -50,6 +52,9 @@ import { retainSinceMs, type HistorySettingsRead } from "./retention.js";
 import {
   createCursorScanner,
   scanAntigravity,
+  scanHermes,
+  scanKilo,
+  scanLmStudio,
   scanOpenCode,
   transcriptSources,
 } from "./sources.js";
@@ -72,13 +77,20 @@ const PROVIDERS: readonly UsageProvider[] = [
   "muse",
   "opencode",
   "cursor",
+  "copilot",
+  "omp",
+  "kilo",
+  "hermes",
+  "lmstudio",
 ];
 const TRANSCRIPT_FORMATS = [
   claudeUsageFormat,
   codexUsageFormat,
   piUsageFormat,
+  ompUsageFormat,
   grokUsageFormat,
   museUsageFormat,
+  copilotUsageFormat,
 ] as readonly TranscriptFormat<unknown>[];
 const FORMATS = new Map(TRANSCRIPT_FORMATS.map((format) => [format.provider, format]));
 const HOLD_MS = 10_000;
@@ -270,7 +282,15 @@ function rateModels(
       (dir.files ?? []).flatMap((file) =>
         file.records
           .filter((record) => !overrides.has(record.model.trim()))
-          .map((record) => aliases.get(record.model) ?? record.rateModel ?? record.model),
+          .map((record) => {
+            const canonical = canonicalModel(record.provider, record.model);
+            return (
+              aliases.get(record.model) ??
+              aliases.get(canonical) ??
+              record.rateModel ??
+              canonical
+            );
+          }),
       ),
     ),
   );
@@ -316,8 +336,28 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     if (allowed.has("cursor")) {
       extras.push(scanCursor(options.environment, options.home, windowStartMs, refresh));
     }
+    if (allowed.has("kilo")) {
+      extras.push(scanKilo(options.environment, options.home, windowStartMs));
+    }
+    if (allowed.has("hermes")) {
+      extras.push(scanHermes(options.environment, options.home, windowStartMs));
+    }
+    if (allowed.has("lmstudio")) {
+      extras.push(scanLmStudio(options.environment, options.home, windowStartMs));
+    }
     for (const group of await Promise.all(extras)) scanned.push(...group);
-    return scanned;
+    const recovered = await recoverOrphanCodexForks(scanned, cache);
+    if (recovered.size === 0) return scanned;
+    return scanned.map((dir) => {
+      if (dir.provider !== "codex" || dir.files === null) return dir;
+      return {
+        ...dir,
+        files: dir.files.map((file) => {
+          const records = recovered.get(file.path);
+          return records === undefined ? file : { ...file, records: [...records, ...file.records] };
+        }),
+      };
+    });
   }
 
   async function scan(

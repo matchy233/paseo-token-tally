@@ -19,6 +19,11 @@ export function providerColors(theme: PluginTheme): Record<UsageProvider, string
     antigravity: "#8c7bd1",
     pi: "#4d9f8a",
     muse: "#0866ff",
+    copilot: "#6e7781",
+    omp: "#2f9e8f",
+    kilo: "#e8a33d",
+    hermes: "#c084fc",
+    lmstudio: "#0ea5e9",
   };
 }
 

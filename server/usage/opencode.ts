@@ -15,9 +15,12 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 const LITELLM_PREFIXES = new Map([["opencode-go", "opencode_go"]]);
 const OPENCODE_GATEWAYS = new Set(["opencode", "opencode-go"]);
 
+type OpenCodeCompatible = "opencode" | "kilo";
+
 export function parseOpenCodeMessage(
   source: string,
   fallback: { id?: string; sessionId?: string; timestampMs?: number } = {},
+  provider: OpenCodeCompatible = "opencode",
 ): UsageRecord | null {
   let parsed: unknown;
   try {
@@ -48,7 +51,7 @@ export function parseOpenCodeMessage(
   const prefix = LITELLM_PREFIXES.get(providerId);
   const free = OPENCODE_GATEWAYS.has(providerId) && model.endsWith("-free");
   return {
-    provider: "opencode",
+    provider,
     timestampMs,
     model,
     ...(prefix !== undefined && !model.includes("/") ? { rateModel: `${prefix}/${model}` } : {}),
@@ -61,7 +64,7 @@ export function parseOpenCodeMessage(
         ? cost
         : null,
     speed: "standard",
-    dedupeKey: id ? `opencode:${id}` : null,
+    dedupeKey: id ? `${provider}:${id}` : null,
   };
 }
 
@@ -158,7 +161,12 @@ function forkLineage(db: Database, tables: ReadonlySet<string>) {
   return forks;
 }
 
-function readDatabase(sqlite: Sqlite, path: string, sinceMs: number): UsageRecord[] {
+function readDatabase(
+  sqlite: Sqlite,
+  path: string,
+  sinceMs: number,
+  provider: OpenCodeCompatible = "opencode",
+): UsageRecord[] {
   const db = new sqlite.DatabaseSync(path, { readOnly: true });
   try {
     db.exec("PRAGMA busy_timeout = 100");
@@ -215,11 +223,15 @@ function readDatabase(sqlite: Sqlite, path: string, sinceMs: number): UsageRecor
         )
         .all(...(timestamp === "NULL" ? [] : [sinceMs])) as Row[];
       for (const row of rows) {
-        const record = parseOpenCodeMessage(text(row["data"]), {
-          id: text(row["id"]),
-          sessionId: text(row["session_id"]),
-          ...(typeof row["created"] === "number" ? { timestampMs: row["created"] } : {}),
-        });
+        const record = parseOpenCodeMessage(
+          text(row["data"]),
+          {
+            id: text(row["id"]),
+            sessionId: text(row["session_id"]),
+            ...(typeof row["created"] === "number" ? { timestampMs: row["created"] } : {}),
+          },
+          provider,
+        );
         if (record === null) continue;
         if (typeof row["seq"] === "number") {
           const copyOf = original(record.sessionId, row["seq"], record.timestampMs);
@@ -318,6 +330,49 @@ export async function readOpenCodeUsage(root: string, sinceMs: number): Promise<
     ),
   );
   return { files, missing: !state.found && !state.error, error: state.error };
+}
+
+/** Kilo Code (an OpenCode fork) keeps the same message schema in `kilo.db`. */
+export async function readKiloUsage(root: string, sinceMs: number): Promise<OpenCodeRead> {
+  const files: OpenCodeFile[] = [];
+  let missing = true;
+  let error = false;
+  const path = NodePath.join(root, "kilo.db");
+  if (
+    await NodeFS.stat(path).then(
+      (stat) => stat.isFile(),
+      () => false,
+    )
+  ) {
+    missing = false;
+    const file: OpenCodeFile = { path, records: [] };
+    files.push(file);
+    try {
+      const sqlite = await import("node:sqlite").catch(() => null);
+      if (sqlite === null) throw new Error("node:sqlite is unavailable");
+      file.records.push(...readDatabase(sqlite, path, sinceMs, "kilo"));
+    } catch {
+      error = true;
+    }
+  }
+  return { files, missing, error };
+}
+
+export function kiloRoots(environment: NodeJS.ProcessEnv, home: string): string[] {
+  const configured = environment["KILO_DATA_DIR"]
+    ?.split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const dataHome = environment["XDG_DATA_HOME"]?.trim();
+  const defaults = [
+    NodePath.join(
+      dataHome && NodePath.isAbsolute(dataHome) ? dataHome : NodePath.join(home, ".local", "share"),
+      "kilo",
+    ),
+  ];
+  return [
+    ...new Set((configured?.length ? configured : defaults).map((root) => NodePath.resolve(root))),
+  ];
 }
 
 export function opencodeRoots(environment: NodeJS.ProcessEnv, home: string): string[] {

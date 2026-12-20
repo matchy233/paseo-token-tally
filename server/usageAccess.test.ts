@@ -10,11 +10,16 @@ const allowed = {
   antigravity: true,
   pi: true,
   muse: true,
+  copilot: true,
+  omp: true,
+  kilo: true,
+  hermes: true,
+  lmstudio: true,
 };
 
 describe("allowedProvidersFor", () => {
   it("allows everything when no settings source is wired (unit tests and old hosts)", async () => {
-    expect((await allowedProvidersFor(undefined)).size).toBe(8);
+    expect((await allowedProvidersFor(undefined)).size).toBe(13);
   });
 
   it("reads nothing before the first-open question is answered", async () => {
@@ -33,8 +38,13 @@ describe("allowedProvidersFor", () => {
     expect([...providers].sort()).toEqual([
       "antigravity",
       "codex",
+      "copilot",
       "cursor",
+      "hermes",
+      "kilo",
+      "lmstudio",
       "muse",
+      "omp",
       "opencode",
       "pi",
     ]);

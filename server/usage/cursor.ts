@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 import { asObject, tokenCount, type UsageRecord } from "./records.js";
 
 const API = "https://api2.cursor.sh/aiserver.v1.DashboardService";
+const COOKIE_API = "https://cursor.com/api/dashboard/get-filtered-usage-events";
 const PAGE_SIZE = 1000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -28,6 +29,11 @@ export type CursorRead =
   | { readonly status: "ok"; readonly accountKey: string; readonly records: UsageRecord[] }
   | { readonly status: "signed-out" }
   | { readonly status: "failed" };
+
+/** Cursor's own login can be an API bearer token or a cursor.com session cookie. */
+export type CursorCredential =
+  | { readonly kind: "access-token"; readonly token: string }
+  | { readonly kind: "session-cookie"; readonly cookie: string };
 
 class Unreadable extends Error {}
 const unreadable = (reason: string) => new Unreadable(reason);
@@ -60,23 +66,19 @@ export function boundaryOverlap(previous: readonly string[], current: readonly s
 
 class SignedOut extends Error {}
 
-async function post(
+async function requestJson(
   fetchApi: FetchApi,
-  token: string,
-  method: string,
+  url: string,
+  headers: Record<string, string>,
   body: string,
 ): Promise<Record<string, unknown>> {
   let response: Response;
   try {
-    response = await fetchApi(`${API}/${method}`, {
+    response = await fetchApi(url, {
       method: "POST",
-      // Never forward the access token through a redirect.
+      // Never forward credentials through a redirect.
       redirect: "error",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-        "connect-protocol-version": "1",
-      },
+      headers,
       body,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
@@ -95,6 +97,44 @@ async function post(
   return fields;
 }
 
+async function post(
+  fetchApi: FetchApi,
+  token: string,
+  method: string,
+  body: string,
+): Promise<Record<string, unknown>> {
+  return requestJson(
+    fetchApi,
+    `${API}/${method}`,
+    {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      "connect-protocol-version": "1",
+    },
+    body,
+  );
+}
+
+async function postSessionCookie(
+  fetchApi: FetchApi,
+  cookie: string,
+  body: string,
+): Promise<Record<string, unknown>> {
+  return requestJson(
+    fetchApi,
+    COOKIE_API,
+    {
+      cookie,
+      "content-type": "application/json",
+      accept: "application/json",
+      origin: "https://cursor.com",
+      referer: "https://cursor.com/dashboard?tab=usage",
+      "connect-protocol-version": "1",
+    },
+    body,
+  );
+}
+
 function accountOf(token: string): string {
   const subject = asObject(
     (() => {
@@ -107,6 +147,18 @@ function accountOf(token: string): string {
   )?.["sub"];
   if (typeof subject !== "string" || !subject) throw unreadable("invalid token");
   return sha256(subject);
+}
+
+function accountOfCookie(cookie: string): string {
+  const match = /(?:^|;\s*)WorkosCursorSessionToken=([^;]*)/.exec(cookie);
+  let value = match?.[1] ?? cookie;
+  try {
+    value = decodeURIComponent(value);
+  } catch {
+    // Keep the raw value when it is not URL-encoded.
+  }
+  const user = value.split("::")[0] ?? "";
+  return sha256(user.length > 0 ? `cursor-session:${user}` : `cursor-session-cookie:${cookie}`);
 }
 
 const positiveId = (value: unknown): number => {
@@ -186,10 +238,15 @@ function normalizeEvent(
   };
 }
 
+type PageFetcher = (
+  page: number,
+  window: { sinceMs: number; untilMs: number },
+  team?: { teamId: number; userId: number },
+) => Promise<Record<string, unknown>>;
+
 /** Omitting `teamId` returns personal history; team history also needs the current user. */
 async function readScope(
-  fetchApi: FetchApi,
-  token: string,
+  fetchPage: PageFetcher,
   accountKey: string,
   window: { sinceMs: number; untilMs: number },
   team: { teamId: number; userId: number } | undefined,
@@ -203,18 +260,7 @@ async function readScope(
     if (page > (total === undefined ? 1000 : Math.ceil(total / PAGE_SIZE) * 2 + 1)) {
       throw unreadable("page limit exceeded");
     }
-    const body = await post(
-      fetchApi,
-      token,
-      "GetFilteredUsageEvents",
-      JSON.stringify({
-        page,
-        pageSize: PAGE_SIZE,
-        startDate: String(window.sinceMs),
-        endDate: String(window.untilMs),
-        ...(team === undefined ? {} : team),
-      }),
-    );
+    const body = await fetchPage(page, window, team);
     const keys = Object.keys(body);
     const count = keys.length === 0 ? 0 : body["totalUsageEventsCount"];
     const events =
@@ -277,11 +323,13 @@ async function readScope(
 }
 
 export async function readCursorUsage(
-  token: string,
+  auth: string | CursorCredential,
   sinceMs: number,
   untilMs: number,
   fetchApi: FetchApi = fetch,
 ): Promise<CursorRead> {
+  const credential: CursorCredential =
+    typeof auth === "string" ? { kind: "access-token", token: auth } : auth;
   try {
     if (
       !Number.isFinite(sinceMs) ||
@@ -291,6 +339,25 @@ export async function readCursorUsage(
     ) {
       throw unreadable("invalid window");
     }
+    const window = { sinceMs, untilMs };
+    if (credential.kind === "session-cookie") {
+      const cookie = credential.cookie;
+      const accountKey = accountOfCookie(cookie);
+      const fetchPage: PageFetcher = (page, scopeWindow) =>
+        postSessionCookie(
+          fetchApi,
+          cookie,
+          JSON.stringify({
+            page,
+            pageSize: PAGE_SIZE,
+            startDate: String(scopeWindow.sinceMs),
+            endDate: String(scopeWindow.untilMs),
+          }),
+        );
+      const records = await readScope(fetchPage, accountKey, window, undefined);
+      return { status: "ok", accountKey, records };
+    }
+    const token = credential.token;
     const accountKey = accountOf(token);
     const [teams, me] = await Promise.all([
       post(fetchApi, token, "GetTeams", "{}"),
@@ -304,11 +371,23 @@ export async function readCursorUsage(
       ),
     ];
     const userId = positiveId(me["userId"]);
-    const window = { sinceMs, untilMs };
+    const fetchPage: PageFetcher = (page, scopeWindow, team) =>
+      post(
+        fetchApi,
+        token,
+        "GetFilteredUsageEvents",
+        JSON.stringify({
+          page,
+          pageSize: PAGE_SIZE,
+          startDate: String(scopeWindow.sinceMs),
+          endDate: String(scopeWindow.untilMs),
+          ...(team === undefined ? {} : team),
+        }),
+      );
     const scopes = [
-      readScope(fetchApi, token, accountKey, window, undefined),
+      readScope(fetchPage, accountKey, window, undefined),
       ...teamIds.map((teamId) =>
-        readScope(fetchApi, token, accountKey, window, { teamId, userId }),
+        readScope(fetchPage, accountKey, window, { teamId, userId }),
       ),
     ];
     const records = (await Promise.all(scopes)).flat();
@@ -330,6 +409,15 @@ interface SqliteModule {
 
 const ACCESS_TOKEN_KEY = "cursorAuth/accessToken";
 const LEGACY_AUTH_KEY = "cursorAuthStatus";
+// Cursor 3.x can encrypt stored auth tokens with Electron safeStorage. The daemon cannot
+// decrypt them in the background, and ciphertext is not a usable bearer token.
+const ENCRYPTED_TOKEN_PREFIX = "cursor-safe-storage:";
+
+function usableToken(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const token = value.trim();
+  return token !== "" && !token.startsWith(ENCRYPTED_TOKEN_PREFIX) ? token : null;
+}
 
 async function tokenFromDatabase(path: string): Promise<string | null> {
   const specifier: string = "node:sqlite";
@@ -345,11 +433,11 @@ async function tokenFromDatabase(path: string): Promise<string | null> {
       if (typeof value === "string") return value;
       return value instanceof Uint8Array ? Buffer.from(value).toString("utf8") : null;
     };
-    const modern = read(ACCESS_TOKEN_KEY)?.trim();
+    const modern = usableToken(read(ACCESS_TOKEN_KEY));
     if (modern) return modern;
     const legacy = read(LEGACY_AUTH_KEY);
-    const token = legacy === null ? null : asObject(JSON.parse(legacy))?.["accessToken"];
-    return typeof token === "string" && token.trim() ? token.trim() : null;
+    if (legacy === null) return null;
+    return usableToken(asObject(JSON.parse(legacy))?.["accessToken"]);
   } catch {
     return null;
   } finally {
@@ -360,20 +448,95 @@ async function tokenFromDatabase(path: string): Promise<string | null> {
 async function tokenFromAuthFile(path: string): Promise<string | null> {
   try {
     const token = asObject(JSON.parse(await NodeFS.readFile(path, "utf8")))?.["accessToken"];
-    return typeof token === "string" && token.trim() ? token.trim() : null;
+    return usableToken(token);
   } catch {
     return null;
   }
 }
 
-/** The access token of the Cursor login on this machine, from the places Cursor keeps it. */
-export async function readCursorToken(
+function usableCookie(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const raw = value.trim();
+  if (raw.length === 0 || raw.startsWith(ENCRYPTED_TOKEN_PREFIX)) return null;
+  return raw.includes("WorkosCursorSessionToken=") ? raw : `WorkosCursorSessionToken=${raw}`;
+}
+
+async function cookieFromSessionCache(path: string, nowMs: number): Promise<string | null> {
+  try {
+    const entries: unknown = JSON.parse(await NodeFS.readFile(path, "utf8"));
+    if (!Array.isArray(entries)) return null;
+    for (const raw of entries) {
+      const entry = asObject(raw);
+      if (entry?.["Name"] !== "WorkosCursorSessionToken") continue;
+      const value = entry["Value"];
+      if (typeof value !== "string" || value.trim() === "" || value.startsWith(ENCRYPTED_TOKEN_PREFIX)) {
+        continue;
+      }
+      const domain = typeof entry["Domain"] === "string" ? entry["Domain"].toLowerCase() : "";
+      if (domain !== "cursor.com" && !domain.endsWith(".cursor.com")) continue;
+      const expires = entry["Expires"];
+      if (
+        typeof expires === "number" &&
+        Number.isFinite(expires) &&
+        expires > 0 &&
+        expires * 1000 <= nowMs
+      ) {
+        continue;
+      }
+      return `WorkosCursorSessionToken=${value.trim()}`;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+// Cursor 3.x encrypts its own tokens, but CodexBar keeps a validated cursor.com session cookie
+// from Cursor's local login that the dashboard API accepts directly.
+async function cookieFromCodexBar(
   environment: NodeJS.ProcessEnv,
   home: string,
+  nowMs: number,
 ): Promise<string | null> {
+  const appData = environment["APPDATA"];
+  const paths = [
+    ...(appData
+      ? [
+          NodePath.join(appData, "CodexBar", "cursor-session.json"),
+          NodePath.join(appData, "com.steipete.codexbar", "cursor-session.json"),
+        ]
+      : []),
+    NodePath.join(home, "Library", "Application Support", "CodexBar", "cursor-session.json"),
+    NodePath.join(
+      home,
+      "Library",
+      "Application Support",
+      "com.steipete.codexbar",
+      "cursor-session.json",
+    ),
+    NodePath.join(home, ".config", "CodexBar", "cursor-session.json"),
+    NodePath.join(home, ".config", "com.steipete.codexbar", "cursor-session.json"),
+  ];
+  for (const path of paths) {
+    const cookie = await cookieFromSessionCache(path, nowMs);
+    if (cookie) return cookie;
+  }
+  return null;
+}
+
+/** The Cursor login on this machine: an access token, or a cursor.com session cookie. */
+export async function readCursorCredential(
+  environment: NodeJS.ProcessEnv,
+  home: string,
+  nowMs: number = Date.now(),
+): Promise<CursorCredential | null> {
   for (const name of ["CURSOR_ACCESS_TOKEN", "CURSOR_TOKEN"]) {
-    const value = environment[name]?.trim();
-    if (value) return value;
+    const value = usableToken(environment[name]);
+    if (value) return { kind: "access-token", token: value };
+  }
+  for (const name of ["CURSOR_COOKIE", "CURSOR_SESSION_TOKEN"]) {
+    const value = usableCookie(environment[name]);
+    if (value) return { kind: "session-cookie", cookie: value };
   }
   const appData = environment["APPDATA"];
   const databases = [
@@ -391,7 +554,19 @@ export async function readCursorToken(
   ];
   for (const path of databases) {
     const token = await tokenFromDatabase(path);
-    if (token) return token;
+    if (token) return { kind: "access-token", token };
   }
-  return tokenFromAuthFile(NodePath.join(home, ".config", "cursor", "auth.json"));
+  const fileToken = await tokenFromAuthFile(NodePath.join(home, ".config", "cursor", "auth.json"));
+  if (fileToken) return { kind: "access-token", token: fileToken };
+  const cookie = await cookieFromCodexBar(environment, home, nowMs);
+  return cookie ? { kind: "session-cookie", cookie } : null;
+}
+
+/** The plaintext access token of the Cursor login on this machine, when one is stored. */
+export async function readCursorToken(
+  environment: NodeJS.ProcessEnv,
+  home: string,
+): Promise<string | null> {
+  const credential = await readCursorCredential(environment, home);
+  return credential?.kind === "access-token" ? credential.token : null;
 }

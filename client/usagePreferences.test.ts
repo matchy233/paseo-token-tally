@@ -66,6 +66,18 @@ describe("readPreferences", () => {
     });
   });
 
+  it("canonicalizes legacy hidden model slugs from saved preferences", () => {
+    const parsed = readPreferences({
+      filter: {
+        providers: [],
+        machines: [],
+        models: ["mistral-vibe/zai-glm-5-3", "cursor-grok-4.6-medium"],
+        projects: [],
+      },
+    });
+    expect(parsed.filter.models).toEqual(["glm-5.3", "grok-4.6"]);
+  });
+
   it("falls back cleanly when the whole payload is non-object garbage", () => {
     const parsed = readPreferences(null);
     expect(parsed.metric).toBe("cost");

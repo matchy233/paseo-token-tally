@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePiLines, piDirectories, piUsageFormat } from "./pi.js";
+import { ompDirectories, parseOmpLines, parsePiLines, piDirectories, piUsageFormat } from "./pi.js";
 
 const session = JSON.stringify({
   type: "session",
@@ -112,6 +112,61 @@ describe("Pi usage", () => {
     ]);
     expect(piDirectories({}, "/home/u")).toEqual([
       expect.stringMatching(/[\\/]home[\\/]u[\\/]\.pi[\\/]agent[\\/]sessions$/),
+    ]);
+  });
+});
+
+describe("OMP usage", () => {
+  it("reads OMP messages with Pi's format and its reasoningTokens field", () => {
+    const records = parseOmpLines([
+      session,
+      assistant(
+        {
+          input: 15680,
+          output: 244,
+          cacheRead: 0,
+          cacheWrite: 0,
+          reasoningTokens: 138,
+          cost: { total: 0.005 },
+        },
+        { provider: "mistral-vibe", model: "deepseek-v4-1-flash-1017" },
+      ),
+    ]);
+    expect(records).toEqual([
+      {
+        provider: "omp",
+        timestampMs: Date.parse("2026-11-27T10:01:00.000Z"),
+        model: "mistral-vibe/deepseek-v4-1-flash-1017",
+        rateModel: "deepseek-v4-1-flash-1017",
+        sessionId: "s1",
+        totals: {
+          uncachedInputTokens: 15680,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 244,
+          reasoningTokens: 138,
+        },
+        reportedCostUsd: 0.005,
+        speed: "standard",
+        dedupeKey: JSON.stringify([
+          "omp",
+          "m1",
+          "2026-11-27T10:01:00.000Z",
+          "mistral-vibe/deepseek-v4-1-flash-1017",
+        ]),
+      },
+    ]);
+  });
+
+  it("looks in OMP's agent sessions directory", () => {
+    expect(ompDirectories({ OMP_CODING_AGENT_SESSION_DIR: "/s" }, "/home/u")).toEqual([
+      expect.stringMatching(/[\\/]s$/),
+    ]);
+    expect(ompDirectories({ OMP_CODING_AGENT_DIR: "/a" }, "/home/u")).toEqual([
+      expect.stringMatching(/[\\/]a[\\/]sessions$/),
+    ]);
+    expect(ompDirectories({}, "/home/u")).toEqual([
+      expect.stringMatching(/[\\/]home[\\/]u[\\/]\.omp[\\/]agent[\\/]sessions$/),
     ]);
   });
 });

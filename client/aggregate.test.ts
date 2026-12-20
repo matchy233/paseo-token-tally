@@ -132,6 +132,45 @@ describe("summarizeUsage", () => {
   });
 });
 
+describe("canonical model grouping", () => {
+  const mixed = summary([
+    bucket("2026-11-26", "opencode", "deepseek-v4.1-flash-free", 10, 1000),
+    bucket("2026-11-26", "omp", "mistral-vibe/deepseek-v4-1-flash-1017", 20, 3000),
+    bucket("2026-11-26", "omp", "gemini-3.8-flash-high", 5, 600),
+    bucket("2026-11-26", "opencode", "gemini-3.8-flash", 5, 400),
+  ]);
+
+  it("combines similar names across providers into one row with each provider kept", () => {
+    const overview = summarizeUsage(mixed, ["2026-11-26"], ALL_PROVIDERS);
+    expect(overview.models.map((model) => model.model)).toEqual([
+      "deepseek-v4.1-flash",
+      "gemini-3.8-flash",
+    ]);
+    expect(overview.models[0]).toMatchObject({
+      model: "deepseek-v4.1-flash",
+      provider: "omp",
+      providers: ["omp", "opencode"],
+      costUsd: 30,
+      totalTokens: 4000,
+    });
+    expect(overview.models[1]).toMatchObject({
+      model: "gemini-3.8-flash",
+      provider: "omp",
+      providers: ["omp", "opencode"],
+      costUsd: 10,
+      totalTokens: 1000,
+    });
+  });
+
+  it("keeps the provider totals unchanged while merging model rows", () => {
+    const overview = summarizeUsage(mixed, ["2026-11-26"], ALL_PROVIDERS);
+    expect(overview.providers.map((provider) => [provider.provider, provider.totalTokens])).toEqual([
+      ["opencode", 1400],
+      ["omp", 3600],
+    ]);
+  });
+});
+
 describe("rankProviders and sortModels", () => {
   const overview = summarizeUsage(data, periods, ALL_PROVIDERS);
 
@@ -208,7 +247,12 @@ describe("knownProvider", () => {
     expect(knownProvider("grok")).toBe("grok");
     expect(knownProvider("muse")).toBe("muse");
     expect(knownProvider("pi")).toBe("pi");
-    expect(knownProvider("copilot")).toBeNull();
+    expect(knownProvider("copilot")).toBe("copilot");
+    expect(knownProvider("omp")).toBe("omp");
+    expect(knownProvider("kilo")).toBe("kilo");
+    expect(knownProvider("hermes")).toBe("hermes");
+    expect(knownProvider("lmstudio")).toBe("lmstudio");
+    expect(knownProvider("lm studio")).toBe("lmstudio");
     expect(knownProvider("openrouter-host")).toBeNull();
   });
 });

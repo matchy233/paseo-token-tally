@@ -1,6 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/server/src/usage/usageAggregation.ts. Buckets here are local days or local hours
 // in the requested zone, cut from one exact [since, until) window.
+import { canonicalModel } from "../../shared/modelNames.js";
 import type { CategoryCost, UsageBucket, UsageResolution } from "../../shared/usage.js";
 import {
   keepsUsageRecord,
@@ -183,10 +184,26 @@ export class UsageAggregator {
     return true;
   }
 
-  // Aliases use the target's rate. Only an unpriced target goes through the provider's own rate naming.
+  // Built-in normalization combines provider-prefixed and effort/variant slugs; explicit aliases
+  // still win and use the target's rate. Only an unpriced alias target goes through the
+  // provider's own rate naming.
   #mapModel(record: UsageRecord): UsageRecord {
-    const model = this.#options.modelAliases?.get(record.model);
-    if (model === undefined) return record;
+    const canonical = canonicalModel(record.provider, record.model);
+    const aliased =
+      this.#options.modelAliases?.get(record.model) ??
+      this.#options.modelAliases?.get(canonical);
+    if (aliased === undefined || aliased === canonical) {
+      if (canonical === record.model) return record;
+      // Keep the raw slug as a rate fallback: preview and snapshot names can be listed while
+      // their canonical family name is not (or vice versa).
+      const rateModel =
+        record.rateModel ??
+        (lookupRate(this.#options.rates, record.model) === null ? undefined : record.model);
+      const mapped = { ...record, model: canonical, sourceModel: record.model };
+      return rateModel === undefined ? mapped : { ...mapped, rateModel };
+    }
+    const model = aliased;
+    if (model === record.model) return record;
     const { rateModel: _rateModel, ...rest } = record;
     const rateModel =
       lookupRate(this.#options.rates, model) === null

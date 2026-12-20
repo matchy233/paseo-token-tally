@@ -11,6 +11,11 @@ export const UsageProvider = z.enum([
   "antigravity",
   "pi",
   "muse",
+  "copilot",
+  "omp",
+  "kilo",
+  "hermes",
+  "lmstudio",
 ]);
 export type UsageProvider = z.infer<typeof UsageProvider>;
 

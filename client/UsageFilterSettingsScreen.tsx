@@ -253,7 +253,7 @@ export function UsageFilterSettingsScreen({ theme }: PluginSurfaceProps) {
           hint={
             settings.status === "invalid"
               ? `Stored settings are invalid: ${settings.error}`
-              : `Could not read settings: ${settings.error}`
+              : `Couldn't read settings: ${settings.error}`
           }
           actionLabel={settings.status === "invalid" ? "Reset" : "Retry"}
           onPress={() => void (settings.status === "invalid" ? settings.reset() : settings.reload())}

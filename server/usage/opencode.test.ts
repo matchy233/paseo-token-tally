@@ -2,7 +2,13 @@ import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { opencodeRoots, parseOpenCodeMessage, readOpenCodeUsage } from "./opencode.js";
+import {
+  kiloRoots,
+  opencodeRoots,
+  parseOpenCodeMessage,
+  readKiloUsage,
+  readOpenCodeUsage,
+} from "./opencode.js";
 
 const sqlite = await import("node:sqlite").catch(() => null);
 
@@ -56,6 +62,14 @@ describe("parseOpenCodeMessage", () => {
     expect(parseOpenCodeMessage(assistant({ role: "user" }))).toBeNull();
     expect(parseOpenCodeMessage("{")).toBeNull();
     expect(parseOpenCodeMessage(assistant({ tokens: {} }))).toBeNull();
+  });
+
+  it("attributes Kilo Code's OpenCode-schema messages to Kilo", () => {
+    expect(parseOpenCodeMessage(assistant(), { id: "m1", sessionId: "s1" }, "kilo")).toMatchObject({
+      provider: "kilo",
+      model: "glm-5",
+      dedupeKey: "kilo:m1",
+    });
   });
 });
 
@@ -124,6 +138,49 @@ describe("opencodeRoots", () => {
     ]);
     expect(opencodeRoots({}, "/h")).toEqual([
       expect.stringMatching(/[\\/]h[\\/]\.local[\\/]share[\\/]opencode$/),
+    ]);
+  });
+});
+
+describe("Kilo Code usage", () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "kilo-usage-"));
+  });
+  afterEach(() => NodeFS.rm(root, { recursive: true, force: true }));
+
+  it("reports a directory without kilo.db as missing", async () => {
+    expect(await readKiloUsage(root, 0)).toEqual({ files: [], missing: true, error: false });
+  });
+
+  it.skipIf(sqlite === null)("reads assistant usage from kilo.db", async () => {
+    const path = NodePath.join(root, "kilo.db");
+    const db = new sqlite!.DatabaseSync(path);
+    db.exec(
+      "CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);" +
+        "CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT);",
+    );
+    db.prepare("INSERT INTO session VALUES (?, ?, ?)").run("s1", "/work", null);
+    const insert = db.prepare("INSERT INTO message VALUES (?, ?, ?, ?)");
+    insert.run("m1", "s1", 1_795_000_000_000, assistant({ role: "assistant", tokens: { input: 100, output: 20, cache: { read: 30, write: 10 } } }));
+    insert.run("m2", "s1", 1_795_000_000_001, assistant({ role: "user" }));
+    db.close();
+
+    const read = await readKiloUsage(root, 0);
+
+    expect(read).toMatchObject({ missing: false, error: false });
+    expect(read.files[0]?.records).toMatchObject([
+      { provider: "kilo", model: "glm-5", sessionId: "s1", cwd: "/work", dedupeKey: "kilo:m1" },
+    ]);
+  });
+
+  it("honours KILO_DATA_DIR, then XDG_DATA_HOME, then ~/.local/share", () => {
+    expect(kiloRoots({ KILO_DATA_DIR: "/a, /b" }, "/h")).toEqual([
+      expect.stringMatching(/[\\/]a$/),
+      expect.stringMatching(/[\\/]b$/),
+    ]);
+    expect(kiloRoots({}, "/h")).toEqual([
+      expect.stringMatching(/[\\/]h[\\/]\.local[\\/]share[\\/]kilo$/),
     ]);
   });
 });

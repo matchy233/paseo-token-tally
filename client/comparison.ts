@@ -24,8 +24,7 @@ export interface Comparison {
   readonly projects: ReadonlyMap<string, Amount>;
 }
 
-export const modelKey = (model: { readonly provider: string; readonly model: string }) =>
-  `${model.provider}:${model.model}`;
+export const modelKey = (model: { readonly model: string }) => model.model;
 
 export function changeBetween(current: number, earlier: number): Change | null {
   if (earlier > 0) return { kind: "ratio", ratio: (current - earlier) / earlier };

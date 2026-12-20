@@ -54,7 +54,18 @@ import {
 import { ProjectDialog } from "./ProjectDialog.js";
 import { type Comparison, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
-import { overviewLayout, pageIsCompact } from "./responsive.js";
+import {
+  BREAKDOWN_ROWS_MAX_HEIGHT,
+  CHART_COLUMN_WIDTH,
+  DONUT_COLUMN_WIDTH,
+  DONUT_ROW_SIDE_BY_SIDE_MIN_WIDTH,
+  LIST_SCROLLBAR_GUTTER,
+  overviewLayout,
+  pageIsCompact,
+  PROVIDER_LIST_MAX_HEIGHT,
+  SPACIOUS_CHART_COLUMN_WIDTH,
+  SPACIOUS_DONUT_COLUMN_WIDTH,
+} from "./responsive.js";
 import { UsageChart } from "./UsageChart.js";
 import { ICON, RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import type { ScreenFilter } from "./screenFilter.js";
@@ -238,58 +249,60 @@ function ProviderRows({
   const text = textStyles(theme);
   const colors = providerColors(theme);
   return (
-    <>
-      {rankProviders(overview.providers, metric).map((entry) => (
-        <View key={entry.provider} style={{ gap: 4 }}>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 16,
-            }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}>
-              <View
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: 4,
-                  backgroundColor: colors[entry.provider],
-                }}
-              />
-              <ProviderMark provider={entry.provider} size={16} theme={theme} />
-              <Text numberOfLines={1} style={[text.body, { flexShrink: 1 }]}>
-                {PROVIDER_LABELS[entry.provider]}
-                <Text
+    <ScrollView style={{ maxHeight: PROVIDER_LIST_MAX_HEIGHT }}>
+      <View style={{ gap: 20, paddingRight: LIST_SCROLLBAR_GUTTER }}>
+        {rankProviders(overview.providers, metric).map((entry) => (
+          <View key={entry.provider} style={{ gap: 4 }}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 16,
+              }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}>
+                <View
                   style={{
-                    color: theme.colors.foregroundMuted,
-                    ...TEXT["2xs"],
-                    fontVariant: TABULAR,
+                    width: 8,
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor: colors[entry.provider],
                   }}
-                >
-                  {entry.sessions === null ? "" : `  ${sessionsLabel(entry.sessions)}`}
+                />
+                <ProviderMark provider={entry.provider} size={16} theme={theme} />
+                <Text numberOfLines={1} style={[text.body, { flexShrink: 1 }]}>
+                  {PROVIDER_LABELS[entry.provider]}
+                  <Text
+                    style={{
+                      color: theme.colors.foregroundMuted,
+                      ...TEXT["2xs"],
+                      fontVariant: TABULAR,
+                    }}
+                  >
+                    {entry.sessions === null ? "" : `  ${sessionsLabel(entry.sessions)}`}
+                  </Text>
                 </Text>
+              </View>
+              <Text style={[text.body, { fontWeight: "500", fontVariant: TABULAR }]}>
+                {formatMetric(metric, metricValue(entry, metric))}
               </Text>
             </View>
-            <Text style={[text.body, { fontWeight: "500", fontVariant: TABULAR }]}>
-              {formatMetric(metric, metricValue(entry, metric))}
-            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <Text style={text.label}>
+                {metric === "cost"
+                  ? `${formatPercent(entry.costShare)} of cost · ${formatTokenCount(entry.totalTokens)}`
+                  : `${formatPercent(entry.tokenShare)} of tokens · ${formatUsd(entry.costUsd)}`}
+              </Text>
+              <ChangeNote
+                theme={theme}
+                change={rowChange(comparison, "providers", entry.provider, entry, metric)}
+              />
+            </View>
           </View>
-          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-            <Text style={text.label}>
-              {metric === "cost"
-                ? `${formatPercent(entry.costShare)} of cost · ${formatTokenCount(entry.totalTokens)}`
-                : `${formatPercent(entry.tokenShare)} of tokens · ${formatUsd(entry.costUsd)}`}
-            </Text>
-            <ChangeNote
-              theme={theme}
-              change={rowChange(comparison, "providers", entry.provider, entry, metric)}
-            />
-          </View>
-        </View>
-      ))}
-    </>
+        ))}
+      </View>
+    </ScrollView>
   );
 }
 
@@ -354,10 +367,12 @@ function PeriodTable({
   paging,
   highlightedKeys,
   onHoverKeyChange,
+  rowsMaxHeight,
 }: Pick<OverviewProps, "theme" | "overview" | "resolution" | "range"> & {
   readonly paging: BreakdownPaging;
   readonly highlightedKeys: ReadonlySet<string>;
   readonly onHoverKeyChange: (key: string, hovered: boolean) => void;
+  readonly rowsMaxHeight?: number;
 }) {
   const [tableWidth, setTableWidth] = useState(0);
   const cols =
@@ -379,6 +394,31 @@ function PeriodTable({
     fontVariant: TABULAR,
   });
   const firstColumn = { minWidth: cols.firstMin, flexGrow: 1 } as const;
+  const gutter = rowsMaxHeight === undefined ? 0 : LIST_SCROLLBAR_GUTTER;
+  const renderRow = (row: (typeof rows)[number]) => (
+    <HoverRow
+      key={row.period}
+      theme={theme}
+      highlighted={highlightedKeys.has(row.period)}
+      onHoverChange={(hovered) => onHoverKeyChange(row.period, hovered)}
+      style={{
+        flexDirection: "row",
+        paddingHorizontal: 8,
+        paddingVertical: 8,
+        borderBottomWidth: 1,
+        borderBottomColor: theme.colors.border,
+      }}
+    >
+      <Text style={[text.body, firstColumn]}>{formatPeriod(resolution, row.period, windowPeriods)}</Text>
+      {providers.map((provider) => (
+        <Text key={provider} style={cell(cols.provider)}>
+          {formatUsd(row.byProvider[provider]?.costUsd ?? 0)}
+        </Text>
+      ))}
+      <Text style={cell(cols.cost, theme.colors.foreground)}>{formatUsd(row.costUsd)}</Text>
+      <Text style={cell(cols.tokens)}>{formatTokens(row.totalTokens)}</Text>
+    </HoverRow>
+  );
   return (
     <View onLayout={(event) => setTableWidth(Math.floor(event.nativeEvent.layout.width))}>
       <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }} style={{ flexGrow: 0 }}>
@@ -388,7 +428,8 @@ function PeriodTable({
               flexDirection: "row",
               borderBottomWidth: 1,
               borderBottomColor: theme.colors.border,
-              paddingHorizontal: 8,
+              paddingLeft: 8,
+              paddingRight: 8 + gutter,
             }}
           >
             <Text style={{ ...headerCell(theme, undefined, "left"), ...firstColumn }}>
@@ -410,35 +451,12 @@ function PeriodTable({
             <Text style={[text.muted, { textAlign: "center", paddingVertical: 24 }]}>
               No activity in this window.
             </Text>
+          ) : rowsMaxHeight === undefined ? (
+            slice.rows.map(renderRow)
           ) : (
-            slice.rows.map((row) => (
-              <HoverRow
-                key={row.period}
-                theme={theme}
-                highlighted={highlightedKeys.has(row.period)}
-                onHoverChange={(hovered) => onHoverKeyChange(row.period, hovered)}
-                style={{
-                  flexDirection: "row",
-                  paddingHorizontal: 8,
-                  paddingVertical: 8,
-                  borderBottomWidth: 1,
-                  borderBottomColor: theme.colors.border,
-                }}
-              >
-                <Text style={[text.body, firstColumn]}>
-                  {formatPeriod(resolution, row.period, windowPeriods)}
-                </Text>
-                {providers.map((provider) => (
-                  <Text key={provider} style={cell(cols.provider)}>
-                    {formatUsd(row.byProvider[provider]?.costUsd ?? 0)}
-                  </Text>
-                ))}
-                <Text style={cell(cols.cost, theme.colors.foreground)}>
-                  {formatUsd(row.costUsd)}
-                </Text>
-                <Text style={cell(cols.tokens)}>{formatTokens(row.totalTokens)}</Text>
-              </HoverRow>
-            ))
+            <ScrollView style={{ maxHeight: rowsMaxHeight }}>
+              <View style={{ paddingRight: gutter }}>{slice.rows.map(renderRow)}</View>
+            </ScrollView>
           )}
         </View>
       </ScrollView>
@@ -459,8 +477,6 @@ function PeriodTable({
 
 type CompactDisplay = "table" | "chart";
 
-const DONUT_COLUMN_WIDTH = 248;
-const SPACIOUS_DONUT_COLUMN_WIDTH = 276;
 type ContentProps = OverviewProps & {
   readonly view: BreakdownView;
   readonly paging: BreakdownPaging;
@@ -470,6 +486,7 @@ type ContentProps = OverviewProps & {
   readonly onToggleProject: (key: string) => void;
   readonly onOpenModel: (key: string) => void;
   readonly onOpenProject: (key: string) => void;
+  readonly rowsMaxHeight?: number;
 };
 
 function BreakdownTableView({ view, ...props }: ContentProps) {
@@ -485,6 +502,7 @@ function BreakdownTableView({ view, ...props }: ContentProps) {
         highlightedKeys={props.highlightedKeys}
         onHoverKeyChange={props.onHoverKeyChange}
         onOpenModel={props.onOpenModel}
+        rowsMaxHeight={props.rowsMaxHeight}
       />
     );
   }
@@ -503,6 +521,7 @@ function BreakdownTableView({ view, ...props }: ContentProps) {
       expandedProjects={props.expandedProjects}
       onToggleProject={props.onToggleProject}
       onOpenProject={props.onOpenProject}
+      rowsMaxHeight={props.rowsMaxHeight}
     />
   );
 }
@@ -774,6 +793,7 @@ function BreakdownBody({
   sideBySide,
   spacious,
   compactDisplay,
+  donutChart,
   chart,
   table,
 }: {
@@ -781,20 +801,30 @@ function BreakdownBody({
   readonly sideBySide: boolean;
   readonly spacious: boolean;
   readonly compactDisplay: CompactDisplay;
+  /** Donut charts need a wide column so the legend beside the ring can show full model names. */
+  readonly donutChart: boolean;
   readonly chart: ReactNode;
   readonly table: ReactNode;
 }) {
+  const [width, setWidth] = useState(0);
   if (compact) return chart && compactDisplay === "chart" ? chart : table;
-  const rowLayout = chart !== null && sideBySide;
+  const enoughForDonutRow =
+    width === 0 || width >= DONUT_ROW_SIDE_BY_SIDE_MIN_WIDTH;
+  const rowLayout =
+    chart !== null && sideBySide && (!donutChart || enoughForDonutRow);
+  const chartWidth = donutChart
+    ? spacious
+      ? SPACIOUS_DONUT_COLUMN_WIDTH
+      : DONUT_COLUMN_WIDTH
+    : spacious
+      ? SPACIOUS_CHART_COLUMN_WIDTH
+      : CHART_COLUMN_WIDTH;
   const chartStyle = rowLayout
-    ? ({
-        width: spacious ? SPACIOUS_DONUT_COLUMN_WIDTH : DONUT_COLUMN_WIDTH,
-        flexShrink: 0,
-        paddingTop: 4,
-      } as const)
+    ? ({ width: chartWidth, flexShrink: 0, paddingTop: 4 } as const)
     : ({ width: "100%" } as const);
   return (
     <View
+      onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}
       style={{
         flexDirection: rowLayout ? "row" : "column",
         alignItems: rowLayout ? "flex-start" : "stretch",
@@ -864,6 +894,7 @@ function Breakdown({
       onToggleProject={toggleProject}
       onOpenModel={setModelKey}
       onOpenProject={setProjectKey}
+      rowsMaxHeight={sideBySide ? BREAKDOWN_ROWS_MAX_HEIGHT : undefined}
     />
   );
   const chart = renderBreakdownChart({
@@ -902,6 +933,7 @@ function Breakdown({
         sideBySide={sideBySide}
         spacious={spacious}
         compactDisplay={compactDisplay}
+        donutChart={visual.kind === "donut"}
         chart={chart}
         table={table}
       />

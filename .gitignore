@@ -2,3 +2,7 @@ node_modules/
 *.tgz
 playwright-report/
 test-results/
+.rstack/
+test-evidence/
+.DS_Store
+.tmp-*

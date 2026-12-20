@@ -4,7 +4,12 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Text, View } from "react-native";
 import type { UsageResolution } from "../shared/usage.js";
 import { Dialog, DialogFooter, DialogPanel } from "./Dialog.js";
-import { type ModelTotals, type UsageMetric, type UsageOverview } from "./aggregate.js";
+import {
+  modelProviders,
+  type ModelTotals,
+  type UsageMetric,
+  type UsageOverview,
+} from "./aggregate.js";
 import { formatPercent, formatTokenCount } from "./format.js";
 import { modelStats } from "./modelDetails.js";
 import { PROVIDER_LABELS, ProviderMark } from "./providers.js";
@@ -34,13 +39,20 @@ export function ModelDialog({
   readonly onClose: () => void;
 }) {
   const { theme, compact, model, usage } = props;
-  const label = PROVIDER_LABELS[model.provider];
+  const providers = modelProviders(model);
+  const label = providers.map((provider) => PROVIDER_LABELS[provider]).join(" · ");
   const footer = model.unpricedTokens > 0;
   return (
     <Dialog
       theme={theme}
       title={model.model}
-      icon={<ProviderMark provider={model.provider} size={20} theme={theme} />}
+      icon={
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+          {providers.map((provider) => (
+            <ProviderMark key={provider} provider={provider} size={20} theme={theme} />
+          ))}
+        </View>
+      }
       description={model.unpriced ? label : `${label} · ${formatPercent(model.costShare)} of cost`}
       maxWidth={768}
       overlayFrom={640}
@@ -53,7 +65,7 @@ export function ModelDialog({
           <UsageChart
             theme={theme}
             periods={usage.periods}
-            providers={[model.provider]}
+            providers={providers}
             metric={model.unpriced ? "tokens" : props.metric}
             resolution={props.resolution}
             chartStyle={props.chartStyle}

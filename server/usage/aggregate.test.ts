@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { UsageAggregator } from "./aggregate.js";
-import { parseRateTable } from "./pricing.js";
+import { createOverrideRateTable, parseRateTable } from "./pricing.js";
 import type { UsageRecord } from "./records.js";
 
 const rates = parseRateTable({
@@ -303,6 +303,98 @@ describe("UsageAggregator", () => {
       },
     });
     expect(excludedWins.add(record({ at: "2026-11-20T00:00:00Z" }))).toBe(false);
+  });
+
+  it("canonicalizes provider-prefixed and variant slugs while explicit aliases still win", () => {
+    const usage = new UsageAggregator({
+      timeZone: "Asia/Shanghai",
+      resolution: "day",
+      sinceMs: Date.parse("2026-11-19T16:00:00Z"),
+      untilMs: Date.parse("2026-11-21T16:00:00Z"),
+      rates,
+      modelAliases: new Map([["mistral-vibe/claude-v4", "claude-opus-5-5"]]),
+    });
+    usage.add(
+      record({
+        at: "2026-11-20T00:00:00Z",
+        provider: "antigravity",
+        model: "claude-opus-4-6-thinking",
+      }),
+    );
+    usage.add(
+      record({
+        at: "2026-11-20T00:00:00Z",
+        provider: "omp",
+        model: "mistral-vibe/claude-v4",
+      }),
+    );
+    usage.add(
+      record({
+        at: "2026-11-20T00:00:00Z",
+        provider: "omp",
+        model: "mistral-vibe/deepseek-v4-1-flash-1017",
+      }),
+    );
+    expect(usage.finish().map((bucket) => bucket.model).sort()).toEqual([
+      "claude-opus-4-6",
+      "claude-opus-5-5",
+      "deepseek-v4.1-flash",
+    ]);
+  });
+
+  it("keeps the raw slug as the rate fallback when its canonical family name is unlisted", () => {
+    const usage = new UsageAggregator({
+      timeZone: "Asia/Shanghai",
+      resolution: "day",
+      sinceMs: Date.parse("2026-11-19T16:00:00Z"),
+      untilMs: Date.parse("2026-11-21T16:00:00Z"),
+      rates: parseRateTable({
+        "gemini-3.1-pro-preview": {
+          input_cost_per_token: 2e-6,
+          output_cost_per_token: 12e-6,
+        },
+      }),
+    });
+    usage.add(
+      record({
+        at: "2026-11-20T00:00:00Z",
+        provider: "opencode",
+        model: "gemini-3.1-pro-preview",
+      }),
+    );
+    expect(usage.finish()[0]).toMatchObject({
+      model: "gemini-3.1-pro",
+      costUsd: 2,
+      unpricedRecords: 0,
+    });
+  });
+
+  it("applies a custom price saved under a pre-canonical raw model slug", () => {
+    const usage = new UsageAggregator({
+      timeZone: "Asia/Shanghai",
+      resolution: "day",
+      sinceMs: Date.parse("2026-11-19T16:00:00Z"),
+      untilMs: Date.parse("2026-11-21T16:00:00Z"),
+      rates,
+      priceOverrides: createOverrideRateTable({
+        "mistral-vibe/zai-glm-5-3": {
+          inputCostPerMillionTokens: 3,
+          outputCostPerMillionTokens: 0,
+        },
+      }),
+    });
+    usage.add(
+      record({
+        at: "2026-11-20T00:00:00Z",
+        provider: "omp",
+        model: "mistral-vibe/zai-glm-5-3",
+      }),
+    );
+    expect(usage.finish()[0]).toMatchObject({
+      model: "glm-5.3",
+      costUsd: 3,
+      unpricedRecords: 0,
+    });
   });
 
   it("records fast, ultrafast and Premium cost fields on buckets", () => {

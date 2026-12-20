@@ -179,7 +179,7 @@ function UnreadHistory({
       label={target.label}
       error={
         answer.status === "error"
-          ? `Could not read the setting · ${answer.error}`
+          ? `Couldn't read the setting · ${answer.error}`
           : `Stored setting is invalid · ${answer.error}`
       }
     >

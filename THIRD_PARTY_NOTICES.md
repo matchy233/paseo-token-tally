@@ -1,6 +1,6 @@
 # Third-party notices
 
-Parts of `client/`, `server/usage/` and `server/resetCredits/` are ported from T3 Code (https://github.com/pingdotgg/t3code). Each such file carries a header naming the T3 Code source it came from. T3 Code is distributed under the MIT License:
+Parts of `client/` and `server/usage/` are ported from T3 Code (https://github.com/pingdotgg/t3code). Each such file carries a header naming the T3 Code source it came from. T3 Code is distributed under the MIT License:
 
 ```
 MIT License

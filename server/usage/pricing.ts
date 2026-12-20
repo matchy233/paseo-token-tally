@@ -368,6 +368,7 @@ export type PricedRecord = Pick<
   UsageRecord,
   | "model"
   | "rateModel"
+  | "sourceModel"
   | "totals"
   | "cacheCreation1hTokens"
   | "speed"
@@ -375,12 +376,31 @@ export type PricedRecord = Pick<
   | "reportedCostUsd"
 >;
 
+function overrideRate(
+  record: PricedRecord,
+  overrides?: RateTable,
+): ModelRate | undefined {
+  if (overrides === undefined) return undefined;
+  return (
+    overrides.get(record.model.trim()) ??
+    (record.sourceModel === undefined ? undefined : overrides.get(record.sourceModel.trim()))
+  );
+}
+
+function hasOverride(record: PricedRecord, overrides?: RateTable): boolean {
+  return (
+    overrides !== undefined &&
+    (overrides.has(record.model.trim()) ||
+      (record.sourceModel !== undefined && overrides.has(record.sourceModel.trim())))
+  );
+}
+
 function recordRate(
   table: RateTable,
   record: PricedRecord,
   overrides?: RateTable,
 ): ModelRate | null {
-  const override = overrides?.get(record.model.trim());
+  const override = overrideRate(record, overrides);
   if (override !== undefined) return override;
   const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
   return rate ?? lookupRate(table, record.model);
@@ -433,7 +453,7 @@ function finiteCost(value: number | null): number | null {
 
 // A custom price replaces the provider's cost too.
 function reportedCost(record: PricedRecord, overrides?: RateTable): number | null {
-  return overrides?.has(record.model.trim()) ? null : finiteCost(record.reportedCostUsd);
+  return hasOverride(record, overrides) ? null : finiteCost(record.reportedCostUsd);
 }
 
 /** Reasoning tokens are already included in outputTokens; do not charge twice. */

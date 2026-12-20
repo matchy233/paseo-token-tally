@@ -14,6 +14,7 @@ import {
 import type { FetchApi } from "./cursor.js";
 import { createUsageService as createService } from "./service.js";
 
+const sqlite = await import("node:sqlite").catch(() => null);
 const started: { flush(): Promise<void> }[] = [];
 const createUsageService: typeof createService = (options) => {
   const made = createService(options);
@@ -111,6 +112,11 @@ describe("usage access", () => {
     antigravity: true,
     pi: true,
     muse: true,
+    copilot: true,
+    omp: true,
+    kilo: true,
+    hermes: true,
+    lmstudio: true,
   };
   it("does not scan denied providers and reads nothing before an answer", async () => {
     await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
@@ -188,6 +194,11 @@ describe("usage service", () => {
       expect.objectContaining({ provider: "muse", status: "missing", sessions: 0 }),
       expect.objectContaining({ provider: "opencode", status: "missing", sessions: 0 }),
       expect.objectContaining({ provider: "cursor", status: "missing", sessions: 0 }),
+      expect.objectContaining({ provider: "copilot", status: "missing", sessions: 0 }),
+      expect.objectContaining({ provider: "omp", status: "missing", sessions: 0 }),
+      expect.objectContaining({ provider: "kilo", status: "missing", sessions: 0 }),
+      expect.objectContaining({ provider: "hermes", status: "missing", sessions: 0 }),
+      expect.objectContaining({ provider: "lmstudio", status: "missing", sessions: 0 }),
     ]);
     expect(summary.pricing).toMatchObject({ status: "fresh", knownModels: 4 });
     expect(summary).toMatchObject({ resolution: "day", timeZone: "Asia/Shanghai" });
@@ -254,6 +265,11 @@ describe("usage service", () => {
       expect.objectContaining({ provider: "muse", status: "missing" }),
       expect.objectContaining({ provider: "opencode", status: "missing" }),
       expect.objectContaining({ provider: "cursor", status: "missing" }),
+      expect.objectContaining({ provider: "copilot", status: "missing" }),
+      expect.objectContaining({ provider: "omp", status: "missing" }),
+      expect.objectContaining({ provider: "kilo", status: "missing" }),
+      expect.objectContaining({ provider: "hermes", status: "missing" }),
+      expect.objectContaining({ provider: "lmstudio", status: "missing" }),
     ]);
   });
 
@@ -369,7 +385,7 @@ describe("usage service", () => {
     expect(summary.buckets).toEqual([
       expect.objectContaining({
         provider: "cursor",
-        model: "gpt-5.2-high",
+        model: "gpt-5.2",
         records: 1,
         costUsd: 2.5,
       }),
@@ -407,7 +423,7 @@ describe("usage service", () => {
       expect.objectContaining({
         bucket: "2026-11-20",
         provider: "pi",
-        model: "deepseek/deepseek-v4-pro",
+        model: "deepseek-v4-pro",
         records: 1,
         costUsd: 0.25,
       }),
@@ -422,6 +438,171 @@ describe("usage service", () => {
       }),
     );
   });
+
+  it("counts Copilot CLI events and OMP sessions, with their own provider attribution", async () => {
+    await write(NodePath.join(home, ".copilot", "session-state", "cs1", "events.jsonl"), [
+      {
+        type: "session.start",
+        timestamp: "2026-11-20T00:30:00Z",
+        data: { sessionId: "cs1", context: { cwd: "/work" } },
+      },
+      {
+        type: "session.usage_record",
+        id: "evt-copilot-1",
+        timestamp: "2026-11-20T01:00:00Z",
+        data: {
+          usage: {
+            model: "gpt-6-luna",
+            inputTokens: 1000,
+            outputTokens: 100,
+            cacheReadTokens: 200,
+            cacheWriteTokens: 300,
+            reasoningTokens: 20,
+            accounting: { sourceSessionId: "cs1" },
+          },
+        },
+      },
+    ]);
+    await write(NodePath.join(home, ".omp", "agent", "sessions", "proj", "s.jsonl"), [
+      { type: "session", id: "omp-1", timestamp: "2026-11-20T01:00:00Z", cwd: "/work" },
+      {
+        type: "message",
+        id: "m-omp-1",
+        timestamp: "2026-11-20T01:01:00Z",
+        message: {
+          role: "assistant",
+          provider: "mistral-vibe",
+          model: "deepseek-v4-1-flash-1017",
+          usage: {
+            input: 1000,
+            output: 100,
+            reasoningTokens: 20,
+            cost: { total: 0.25 },
+          },
+        },
+      },
+    ]);
+
+    const summary = await service().readSummary(input);
+
+    expect(summary.buckets).toEqual([
+      expect.objectContaining({
+        bucket: "2026-11-20",
+        provider: "copilot",
+        model: "gpt-6-luna",
+        records: 1,
+      }),
+      expect.objectContaining({
+        bucket: "2026-11-20",
+        provider: "omp",
+        model: "deepseek-v4.1-flash",
+        records: 1,
+        costUsd: 0.25,
+      }),
+    ]);
+    expect(summary.buckets[0]?.totals).toMatchObject({
+      uncachedInputTokens: 500,
+      cachedInputTokens: 200,
+      cacheCreationTokens: 300,
+      outputTokens: 100,
+      reasoningTokens: 20,
+    });
+    expect(summary.sources).toContainEqual(
+      expect.objectContaining({ provider: "copilot", status: "ok", sessions: 1, scannedFiles: 1 }),
+    );
+    expect(summary.sources).toContainEqual(
+      expect.objectContaining({ provider: "omp", status: "ok", sessions: 1, scannedFiles: 1 }),
+    );
+  });
+
+  it.skipIf(sqlite === null)(
+    "counts Kilo Code's database and Hermes Agent's usage table",
+    async () => {
+      const { DatabaseSync } = sqlite!;
+      const kiloDir = NodePath.join(home, ".local", "share", "kilo");
+      await NodeFS.mkdir(kiloDir, { recursive: true });
+      const kilo = new DatabaseSync(NodePath.join(kiloDir, "kilo.db"));
+      kilo.exec(
+        "CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);" +
+          "CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT);",
+      );
+      kilo.prepare("INSERT INTO session VALUES (?, ?, ?)").run("ks1", "/work", null);
+      kilo
+        .prepare("INSERT INTO message VALUES (?, ?, ?, ?)")
+        .run(
+          "km1",
+          "ks1",
+          Date.parse("2026-11-20T02:00:00Z"),
+          JSON.stringify({
+            role: "assistant",
+            modelID: "glm-5",
+            providerID: "kilo",
+            time: { created: Date.parse("2026-11-20T02:00:00Z") },
+            cost: 0.5,
+            tokens: { input: 10, output: 5 },
+          }),
+        );
+      kilo.close();
+
+      const hermesDir = NodePath.join(home, ".hermes");
+      await NodeFS.mkdir(hermesDir, { recursive: true });
+      const hermes = new DatabaseSync(NodePath.join(hermesDir, "state.db"));
+      hermes.exec(`
+        CREATE TABLE sessions (id TEXT, cwd TEXT, parent_session_id TEXT);
+        CREATE TABLE session_model_usage (
+          session_id TEXT, model TEXT, billing_provider TEXT, task TEXT,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+          cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+          estimated_cost_usd REAL, actual_cost_usd REAL, first_seen REAL, last_seen REAL
+        );
+      `);
+      hermes.prepare("INSERT INTO sessions VALUES (?, ?, ?)").run("hs1", "/work", null);
+      const seen = Date.parse("2026-11-20T03:00:00Z") / 1000;
+      hermes
+        .prepare("INSERT INTO session_model_usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(
+          "hs1",
+          "claude-opus-5-5",
+          "anthropic",
+          "",
+          100,
+          20,
+          0,
+          0,
+          5,
+          0,
+          0.75,
+          seen,
+          seen,
+        );
+      hermes.close();
+
+      const summary = await service().readSummary(input);
+
+      expect(summary.buckets).toEqual([
+        expect.objectContaining({
+          bucket: "2026-11-20",
+          provider: "hermes",
+          model: "claude-opus-5-5",
+          records: 1,
+          costUsd: 0.75,
+        }),
+        expect.objectContaining({
+          bucket: "2026-11-20",
+          provider: "kilo",
+          model: "glm-5",
+          records: 1,
+          costUsd: 0.5,
+        }),
+      ]);
+      expect(summary.sources).toContainEqual(
+        expect.objectContaining({ provider: "kilo", status: "ok", sessions: 1 }),
+      );
+      expect(summary.sources).toContainEqual(
+        expect.objectContaining({ provider: "hermes", status: "ok", sessions: 1 }),
+      );
+    },
+  );
 
   it("keeps counting a transcript deleted after it was read, across restarts", async () => {
     const file = NodePath.join(home, ".claude", "projects", "p", "a.jsonl");
@@ -469,7 +650,7 @@ describe("usage service", () => {
       expect.objectContaining({
         bucket: "2026-11-20",
         provider: "antigravity",
-        model: "gemini-4-neon-high",
+        model: "gemini-4-neon",
         costUsd: 2,
       }),
     ]);
@@ -613,6 +794,172 @@ describe("usage service", () => {
     expect(summary.sources[1]?.message).toBe(
       "1 malformed or inconsistent usage record was skipped; usage may be incomplete.",
     );
+  });
+
+  it("counts LM Studio local server-log responses at zero cost", async () => {
+    const log = [
+      "[2026-11-20 03:00:00][INFO][local-model] Generated prediction: " +
+        JSON.stringify({
+          id: "chatcmpl-local",
+          created: Date.parse("2026-11-20T03:00:00Z") / 1000,
+          model: "qwen4",
+          usage: {
+            prompt_tokens: 38,
+            completion_tokens: 17,
+            total_tokens: 55,
+            completion_tokens_details: { reasoning_tokens: 12 },
+          },
+        }),
+    ].join("\n");
+    await NodeFS.mkdir(NodePath.join(home, ".lmstudio", "server-logs", "2026-11"), {
+      recursive: true,
+    });
+    await NodeFS.writeFile(
+      NodePath.join(home, ".lmstudio", "server-logs", "2026-11", "2026-11-20.1.log"),
+      log,
+    );
+
+    const summary = await service().readSummary(input);
+    expect(summary.buckets).toEqual([
+      expect.objectContaining({
+        bucket: "2026-11-20",
+        provider: "lmstudio",
+        model: "qwen4",
+        costUsd: 0,
+        records: 1,
+        unpricedRecords: 0,
+        totals: {
+          uncachedInputTokens: 38,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 17,
+          reasoningTokens: 12,
+        },
+      }),
+    ]);
+    expect(summary.sources.at(-1)).toMatchObject({ provider: "lmstudio", status: "ok" });
+  });
+
+  it("recovers a missing Codex parent history once from the fork that copied the most", async () => {
+    const parentId = "parent-missing";
+    const tokenCount = (timestamp: string, input: number, cumulative: number) => ({
+      type: "event_msg",
+      timestamp,
+      payload: {
+        type: "token_count",
+        info: {
+          last_token_usage: { input_tokens: input, output_tokens: 0 },
+          total_token_usage: { input_tokens: cumulative, output_tokens: 0 },
+        },
+      },
+    });
+    const forkRollout = (
+      id: string,
+      forkTimestamp: string,
+      copies: Array<[string, number, number]>,
+      real: [string, number, number],
+    ) => [
+      {
+        type: "session_meta",
+        timestamp: forkTimestamp,
+        payload: { id, forked_from_id: parentId, cwd: "/work/project" },
+      },
+      { type: "turn_context", timestamp: forkTimestamp, payload: { model: "gpt-6.2-sol" } },
+      ...copies.map(([timestamp, input, cumulative]) =>
+        tokenCount(timestamp, input, cumulative),
+      ),
+      tokenCount(...real),
+    ];
+
+    const forkA = forkRollout(
+      "child-a",
+      "2026-11-20T03:00:00.000Z",
+      [
+        ["2026-11-20T03:00:00.001Z", 1_000_000, 1_000_000],
+        ["2026-11-20T03:00:00.002Z", 1_000_000, 2_000_000],
+      ],
+      ["2026-11-20T03:00:06.000Z", 1_000_000, 3_000_000],
+    );
+    const forkB = forkRollout(
+      "child-b",
+      "2026-11-20T04:00:00.000Z",
+      [
+        ["2026-11-20T04:00:00.001Z", 1_000_000, 1_000_000],
+        ["2026-11-20T04:00:00.002Z", 1_000_000, 2_000_000],
+        ["2026-11-20T04:00:00.003Z", 2_000_000, 4_000_000],
+      ],
+      ["2026-11-20T04:00:06.000Z", 1_000_000, 5_000_000],
+    );
+    await write(NodePath.join(home, ".codex", "sessions", "fork-a.jsonl"), forkA);
+    const forkBPath = NodePath.join(home, ".codex", "sessions", "fork-b.jsonl.zst");
+    await NodeFS.mkdir(NodePath.dirname(forkBPath), { recursive: true });
+    await NodeFS.writeFile(
+      forkBPath,
+      zstdCompressSync(Buffer.from(forkB.map((line) => `${JSON.stringify(line)}\n`).join(""))),
+    );
+
+    const summary = await service().readSummary(input);
+    expect(summary.buckets.map((bucket) => [bucket.provider, bucket.model, bucket.records])).toEqual([
+      ["codex", "gpt-6.2-sol", 5],
+    ]);
+    const totals = summary.buckets[0]!.totals;
+    expect(
+      totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens +
+        totals.outputTokens,
+    ).toBe(6_000_000);
+    expect(summary.sources[1]).toMatchObject({
+      provider: "codex",
+      status: "ok",
+      sessions: 3,
+      message: null,
+    });
+  });
+
+  it("keeps suppressing Codex fork copies when the parent rollout still exists", async () => {
+    const parentId = "parent-present";
+    const tokenCount = (timestamp: string, input: number, cumulative: number) => ({
+      type: "event_msg",
+      timestamp,
+      payload: {
+        type: "token_count",
+        info: {
+          last_token_usage: { input_tokens: input, output_tokens: 0 },
+          total_token_usage: { input_tokens: cumulative, output_tokens: 0 },
+        },
+      },
+    });
+    await write(NodePath.join(home, ".codex", "sessions", "parent.jsonl"), [
+      {
+        type: "session_meta",
+        timestamp: "2026-11-20T02:00:00.000Z",
+        payload: { id: parentId, cwd: "/work/project" },
+      },
+      {
+        type: "turn_context",
+        timestamp: "2026-11-20T02:00:00.000Z",
+        payload: { model: "gpt-6.2-sol" },
+      },
+      tokenCount("2026-11-20T02:00:01.000Z", 2_000_000, 2_000_000),
+    ]);
+    await write(NodePath.join(home, ".codex", "sessions", "child.jsonl"), [
+      {
+        type: "session_meta",
+        timestamp: "2026-11-20T03:00:00.000Z",
+        payload: { id: "child-present", forked_from_id: parentId, cwd: "/work/project" },
+      },
+      { type: "turn_context", timestamp: "2026-11-20T03:00:00.000Z", payload: { model: "gpt-6.2-sol" } },
+      tokenCount("2026-11-20T03:00:00.001Z", 2_000_000, 2_000_000),
+      tokenCount("2026-11-20T03:00:06.000Z", 1_000_000, 3_000_000),
+    ]);
+
+    const summary = await service().readSummary(input);
+    expect(summary.buckets.map((bucket) => bucket.records)).toEqual([2]);
+    const totals = summary.buckets[0]!.totals;
+    expect(
+      totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens +
+        totals.outputTokens,
+    ).toBe(3_000_000);
+    expect(summary.sources[1]).toMatchObject({ provider: "codex", sessions: 2 });
   });
 
   it("rejects a window whose end is not after its start", async () => {

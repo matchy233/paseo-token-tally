@@ -10,7 +10,20 @@ export const OVERVIEW_SPACIOUS_MIN_WIDTH = 1120;
 export const PAGE_MAX_WIDTH = 1360;
 export const TABLE_WIDE_MIN_WIDTH = 600;
 export const TABLE_MEDIUM_MIN_WIDTH = 440;
-export const DONUT_HORIZONTAL_MIN_WIDTH = 400;
+/** Enough width for the donut and a legend that shows full model names side by side. */
+export const DONUT_HORIZONTAL_MIN_WIDTH = 520;
+/** Donut column plus gap plus a readable table before the donut row goes beside the table. */
+export const DONUT_ROW_SIDE_BY_SIDE_MIN_WIDTH = 860;
+export const DONUT_COLUMN_WIDTH = 520;
+export const SPACIOUS_DONUT_COLUMN_WIDTH = 540;
+export const CHART_COLUMN_WIDTH = 248;
+export const SPACIOUS_CHART_COLUMN_WIDTH = 276;
+/** Keeps the provider/harness list beside the chart from stretching the hero with blank space. */
+export const PROVIDER_LIST_MAX_HEIGHT = 224;
+/** Caps the side-by-side breakdown table so it does not leave blank space under its chart. */
+export const BREAKDOWN_ROWS_MAX_HEIGHT = 224;
+/** Room for an overlay scrollbar so it never sits on top of right-aligned text. */
+export const LIST_SCROLLBAR_GUTTER = 20;
 
 export type HeaderMode = "compact" | "wide";
 export type PageDensity = "compact" | "wide" | "spacious";

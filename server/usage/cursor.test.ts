@@ -2,7 +2,15 @@ import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vitest";
-import { boundaryOverlap, cursorRateModel, readCursorToken, readCursorUsage } from "./cursor.js";
+import {
+  boundaryOverlap,
+  cursorRateModel,
+  readCursorCredential,
+  readCursorToken,
+  readCursorUsage,
+} from "./cursor.js";
+
+const sqlite = await import("node:sqlite").catch(() => null);
 
 const jwt = (sub: string) => `h.${Buffer.from(JSON.stringify({ sub })).toString("base64url")}.s`;
 const TOKEN = jwt("user-1");
@@ -139,6 +147,34 @@ describe("readCursorUsage", () => {
     expect(await readCursorUsage("not-a-jwt", ...WINDOW, fetchApi)).toEqual({ status: "failed" });
     expect(await readCursorUsage(TOKEN, ...WINDOW, fetchApi)).toEqual({ status: "failed" });
   });
+
+  it("reads personal usage with a cursor.com session cookie", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchApi = async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      expect(body).toEqual({
+        page: 1,
+        pageSize: 1000,
+        startDate: String(WINDOW[0]),
+        endDate: String(WINDOW[1]),
+      });
+      return Response.json({ totalUsageEventsCount: 1, usageEventsDisplay: [event(1)] });
+    };
+    const read = await readCursorUsage(
+      { kind: "session-cookie", cookie: "WorkosCursorSessionToken=user_1%3A%3Ajwt" },
+      ...WINDOW,
+      fetchApi,
+    );
+
+    expect(read).toMatchObject({ status: "ok" });
+    expect(read.status === "ok" ? read.records : []).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe("https://cursor.com/api/dashboard/get-filtered-usage-events");
+    const headers = new Headers(calls[0]?.init.headers);
+    expect(headers.get("cookie")).toBe("WorkosCursorSessionToken=user_1%3A%3Ajwt");
+    expect(headers.get("authorization")).toBeNull();
+  });
 });
 
 describe("cursorRateModel", () => {
@@ -169,5 +205,81 @@ describe("readCursorToken", () => {
     );
     expect(await readCursorToken({}, home)).toBe("file-token");
     expect(await readCursorToken({ CURSOR_TOKEN: "env-token" }, home)).toBe("env-token");
+  });
+
+  it("ignores Cursor's encrypted-at-rest token instead of treating it as a login", async () => {
+    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cursor-token-"));
+    const dir = NodePath.join(home, ".config", "cursor");
+    await NodeFS.mkdir(dir, { recursive: true });
+    await NodeFS.writeFile(
+      NodePath.join(dir, "auth.json"),
+      JSON.stringify({ accessToken: "cursor-safe-storage:v1:ZW5jcnlwdGVk" }),
+    );
+    expect(await readCursorToken({}, home)).toBeNull();
+    expect(
+      await readCursorToken({ CURSOR_TOKEN: "cursor-safe-storage:v1:ZW5jcnlwdGVk" }, home),
+    ).toBeNull();
+  });
+
+  it.skipIf(sqlite === null)(
+    "skips an encrypted state.vscdb token, falling back to a plaintext legacy token",
+    async () => {
+      const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cursor-token-"));
+      const dir = NodePath.join(
+        home,
+        "Library",
+        "Application Support",
+        "Cursor",
+        "User",
+        "globalStorage",
+      );
+      await NodeFS.mkdir(dir, { recursive: true });
+      const db = new sqlite!.DatabaseSync(NodePath.join(dir, "state.vscdb"));
+      db.exec("CREATE TABLE ItemTable (key TEXT, value TEXT);");
+      const insert = db.prepare("INSERT INTO ItemTable VALUES (?, ?)");
+      insert.run("cursorAuth/accessToken", "cursor-safe-storage:v1:ZW5jcnlwdGVk");
+      expect(await readCursorToken({}, home)).toBeNull();
+      insert.run("cursorAuthStatus", JSON.stringify({ accessToken: "legacy-token" }));
+      db.close();
+      expect(await readCursorToken({}, home)).toBe("legacy-token");
+    },
+  );
+
+  it("falls back to the CodexBar cursor.com session cookie when Cursor's own token is encrypted", async () => {
+    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cursor-token-"));
+    const dir = NodePath.join(home, "Library", "Application Support", "CodexBar");
+    await NodeFS.mkdir(dir, { recursive: true });
+    await NodeFS.writeFile(
+      NodePath.join(dir, "cursor-session.json"),
+      JSON.stringify([
+        {
+          Name: "WorkosCursorSessionToken",
+          Value: "expired",
+          Domain: "cursor.com",
+          Expires: 1_000,
+        },
+        {
+          Name: "WorkosCursorSessionToken",
+          Value: "other-site",
+          Domain: "example.com",
+          Expires: 4_000_000_000,
+        },
+        {
+          Name: "WorkosCursorSessionToken",
+          Value: "session-value",
+          Domain: "cursor.com",
+          Expires: 4_000_000_000,
+        },
+      ]),
+    );
+
+    expect(await readCursorCredential({}, home, 2_000_000)).toEqual({
+      kind: "session-cookie",
+      cookie: "WorkosCursorSessionToken=session-value",
+    });
+    expect(await readCursorCredential({ CURSOR_COOKIE: "raw-cookie" }, home, 2_000_000)).toEqual({
+      kind: "session-cookie",
+      cookie: "WorkosCursorSessionToken=raw-cookie",
+    });
   });
 });

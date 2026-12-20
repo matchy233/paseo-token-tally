@@ -56,6 +56,11 @@ const colors = {
   opencode: "#444444",
   pi: "#555555",
   muse: "#666666",
+  copilot: "#777777",
+  omp: "#888888",
+  kilo: "#999999",
+  hermes: "#aaaaaa",
+  lmstudio: "#bbbbbb",
 };
 
 describe("chartGeometry", () => {

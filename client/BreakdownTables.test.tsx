@@ -94,7 +94,7 @@ describe("ModelBreakdownTable", () => {
     expect(screen.getByText("Unpriced")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "claude-sonnet-4-5" }));
-    expect(onOpenModel).toHaveBeenCalledWith("claude:claude-sonnet-4-5");
+    expect(onOpenModel).toHaveBeenCalledWith("claude-sonnet-4-5");
   });
 
   it("renders a single stacked figure header on narrow/compact widths for both metrics", () => {

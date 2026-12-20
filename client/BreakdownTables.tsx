@@ -1,8 +1,22 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useState } from "react";
-import { type LayoutChangeEvent, Pressable, Text, type TextStyle, View } from "react-native";
-import { metricValue, modelKey, type ModelTotals, sortModels, type UsageMetric } from "./aggregate.js";
+import {
+  type LayoutChangeEvent,
+  Pressable,
+  ScrollView,
+  Text,
+  type TextStyle,
+  View,
+} from "react-native";
+import {
+  metricValue,
+  modelKey,
+  modelProviders,
+  type ModelTotals,
+  sortModels,
+  type UsageMetric,
+} from "./aggregate.js";
 import {
   type BreakdownAmount,
   type MachineAmount,
@@ -14,7 +28,12 @@ import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js
 import { Pager } from "./Pager.js";
 import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.js";
 import { ProviderMark, providerColors } from "./providers.js";
-import { type TableColumns, tableColumns, tableMode } from "./responsive.js";
+import {
+  LIST_SCROLLBAR_GUTTER,
+  type TableColumns,
+  tableColumns,
+  tableMode,
+} from "./responsive.js";
 import { ICON, roles, TABULAR, TEXT } from "./scale.js";
 import { ChangeNote, HoverRow, textStyles } from "./ui.js";
 
@@ -33,6 +52,8 @@ export interface ProjectTableProps {
   readonly expandedProjects?: ReadonlySet<string>;
   readonly onToggleProject?: (key: string) => void;
   readonly onOpenProject?: (key: string) => void;
+  /** When set, the rows scroll inside this height instead of stretching the breakdown section. */
+  readonly rowsMaxHeight?: number;
 }
 
 export interface ModelBreakdownTableProps {
@@ -45,6 +66,8 @@ export interface ModelBreakdownTableProps {
   readonly highlightedKeys?: ReadonlySet<string>;
   readonly onHoverKeyChange?: (key: string, hovered: boolean) => void;
   readonly onOpenModel?: (key: string) => void;
+  /** When set, the rows scroll inside this height instead of stretching the breakdown section. */
+  readonly rowsMaxHeight?: number;
 }
 
 function useTableColumns(compact: boolean): [TableColumns, (event: LayoutChangeEvent) => void] {
@@ -167,12 +190,14 @@ function TableHeader({
   metric,
   name,
   interactive = false,
+  gutter = 0,
 }: {
   readonly theme: PluginTheme;
   readonly columns: TableColumns;
   readonly metric: UsageMetric;
   readonly name: string;
   readonly interactive?: boolean;
+  readonly gutter?: number;
 }) {
   const cell = (width: number | undefined, align: "left" | "right"): TextStyle => ({
     ...textStyles(theme).label,
@@ -188,7 +213,8 @@ function TableHeader({
         alignItems: "center",
         borderBottomWidth: 1,
         borderBottomColor: theme.colors.border,
-        paddingHorizontal: 8,
+        paddingLeft: 8,
+        paddingRight: 8 + gutter,
       }}
     >
       <Text style={cell(columns.index, "left")}>#</Text>
@@ -544,6 +570,21 @@ function NoRows({ theme }: Pick<ProjectTableProps, "theme">) {
   );
 }
 
+function RowsScroll({
+  maxHeight,
+  children,
+}: {
+  readonly maxHeight?: number;
+  readonly children: ReactNode;
+}) {
+  if (maxHeight === undefined) return <>{children}</>;
+  return (
+    <ScrollView style={{ maxHeight }}>
+      <View style={{ paddingRight: LIST_SCROLLBAR_GUTTER }}>{children}</View>
+    </ScrollView>
+  );
+}
+
 export function ModelBreakdownTable({
   theme,
   compact,
@@ -554,6 +595,7 @@ export function ModelBreakdownTable({
   highlightedKeys,
   onHoverKeyChange,
   onOpenModel,
+  rowsMaxHeight,
 }: ModelBreakdownTableProps) {
   const [columns, onLayout] = useTableColumns(compact);
   const colors = providerColors(theme);
@@ -563,6 +605,7 @@ export function ModelBreakdownTable({
     ? paginate(sorted, paging.page, paging.pageSize)
     : paginate(sorted, 1, "all");
   const interactive = Boolean(onOpenModel);
+  const gutter = rowsMaxHeight === undefined ? 0 : LIST_SCROLLBAR_GUTTER;
   return (
     <View onLayout={onLayout}>
       <TableHeader
@@ -571,33 +614,42 @@ export function ModelBreakdownTable({
         metric={metric}
         name="Model"
         interactive={interactive}
+        gutter={gutter}
       />
       {sorted.length === 0 ? <NoRows theme={theme} /> : null}
-      {slice.rows.map((model, index) => {
-        const key = modelKey(model);
-        return (
-          <BreakdownRow
-            key={key}
-            theme={theme}
-            columns={columns}
-            metric={metric}
-            row={{
-              index: slice.start + index,
-              title: model.model,
-              leading: <ProviderMark provider={model.provider} size={14} theme={theme} />,
-              detail: "",
-              change: modelChange(comparison, model, metric),
-              amount: model,
-              unpriced: model.unpriced,
-              barColor: colors[model.provider],
-              peak,
-              highlighted: highlightedKeys?.has(key) ?? false,
-              onHoverChange: onHoverKeyChange && ((hovered) => onHoverKeyChange(key, hovered)),
-              onPress: onOpenModel && (() => onOpenModel(key)),
-            }}
-          />
-        );
-      })}
+      <RowsScroll maxHeight={rowsMaxHeight}>
+        {slice.rows.map((model, index) => {
+          const key = modelKey(model);
+          return (
+            <BreakdownRow
+              key={key}
+              theme={theme}
+              columns={columns}
+              metric={metric}
+              row={{
+                index: slice.start + index,
+                title: model.model,
+                leading: (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                    {modelProviders(model).map((provider) => (
+                      <ProviderMark key={provider} provider={provider} size={14} theme={theme} />
+                    ))}
+                  </View>
+                ),
+                detail: "",
+                change: modelChange(comparison, model, metric),
+                amount: model,
+                unpriced: model.unpriced,
+                barColor: colors[model.provider],
+                peak,
+                highlighted: highlightedKeys?.has(key) ?? false,
+                onHoverChange: onHoverKeyChange && ((hovered) => onHoverKeyChange(key, hovered)),
+                onPress: onOpenModel && (() => onOpenModel(key)),
+              }}
+            />
+          );
+        })}
+      </RowsScroll>
       {paging ? (
         <Pager
           theme={theme}
@@ -695,6 +747,7 @@ export function ProjectTable(props: ProjectTableProps) {
     expandedProjects,
     onToggleProject,
     onOpenProject,
+    rowsMaxHeight,
   } = props;
   const [columns, onLayout] = useTableColumns(compact);
   const showMachines = machines.length > 1;
@@ -707,6 +760,7 @@ export function ProjectTable(props: ProjectTableProps) {
   const slice = paging
     ? paginate(rows, paging.page, paging.pageSize)
     : paginate(rows, 1, DEFAULT_PAGE_SIZE);
+  const gutter = rowsMaxHeight === undefined ? 0 : LIST_SCROLLBAR_GUTTER;
   return (
     <View onLayout={onLayout}>
       <TableHeader
@@ -715,29 +769,32 @@ export function ProjectTable(props: ProjectTableProps) {
         metric={metric}
         name="Project"
         interactive={Boolean(onOpenProject)}
+        gutter={gutter}
       />
       {rows.length === 0 ? <NoRows theme={theme} /> : null}
-      {slice.rows.map((project, index) => (
-        <ProjectItem
-          key={project.key}
-          theme={theme}
-          columns={columns}
-          metric={metric}
-          project={project}
-          index={slice.start + index}
-          peak={peak}
-          showMachines={showMachines}
-          open={expanded.has(project.key)}
-          highlighted={highlightedKeys?.has(project.key) ?? false}
-          comparison={props.comparison}
-          machineLabel={machineLabel}
-          onToggle={() => toggleExpanded(project.key)}
-          onHoverChange={
-            onHoverKeyChange && ((hovered) => onHoverKeyChange(project.key, hovered))
-          }
-          onOpenProject={onOpenProject}
-        />
-      ))}
+      <RowsScroll maxHeight={rowsMaxHeight}>
+        {slice.rows.map((project, index) => (
+          <ProjectItem
+            key={project.key}
+            theme={theme}
+            columns={columns}
+            metric={metric}
+            project={project}
+            index={slice.start + index}
+            peak={peak}
+            showMachines={showMachines}
+            open={expanded.has(project.key)}
+            highlighted={highlightedKeys?.has(project.key) ?? false}
+            comparison={props.comparison}
+            machineLabel={machineLabel}
+            onToggle={() => toggleExpanded(project.key)}
+            onHoverChange={
+              onHoverKeyChange && ((hovered) => onHoverKeyChange(project.key, hovered))
+            }
+            onOpenProject={onOpenProject}
+          />
+        ))}
+      </RowsScroll>
       {paging ? (
         <Pager
           theme={theme}

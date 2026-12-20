@@ -25,11 +25,10 @@ const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "")
 /** T3's Usage keys on web while the screen under `root` has focus; native builds have none. */
 export function useUsageShortcuts(
   root: RefObject<unknown>,
-  onLimits: boolean,
   apply: (shortcut: UsageShortcut) => void,
 ): void {
-  const latest = useRef({ onLimits, apply });
-  latest.current = { onLimits, apply };
+  const latest = useRef({ apply });
+  latest.current = { apply };
   useEffect(() => {
     const page = webDocument()?.defaultView;
     if (!page) return;
@@ -39,7 +38,6 @@ export function useUsageShortcuts(
       const shortcut = usageShortcut(event, {
         mac,
         focus: keyFocus(event.target, node),
-        onLimits: latest.current.onLimits,
       });
       if (shortcut === null) return;
       event.preventDefault();

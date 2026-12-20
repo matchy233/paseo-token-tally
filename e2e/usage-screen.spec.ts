@@ -91,17 +91,15 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
   await page.getByRole("tab", { name: "Model" }).click();
   await expect(pricedClaudeRow).toBeVisible();
 
-  // Metric tabs: Cost -> Tokens -> Limits -> Cost.
+  // Metric tabs: Cost -> Tokens -> Cost; Limits is gone.
   await page.getByRole("tab", { name: "Tokens" }).click();
   await expect(page.getByText("Tokens by type", { exact: true })).toBeVisible();
-
-  await page.getByRole("tab", { name: "Limits" }).click();
-  await expect(page.getByRole("tablist", { name: "Usage period" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Limits" })).toHaveCount(0);
 
   await page.getByRole("tab", { name: "Cost" }).click();
   await expect(page.getByText("Cost by type", { exact: true })).toBeVisible();
 
-  // Time range switches: 7 days -> 30 days -> Past 24h.
+  // Time range switches: 7 days -> 30 days -> 1 year -> All -> Past 24h.
   await page.getByRole("tab", { name: "7 days" }).click();
   await waitForUsageLoaded(page);
   await expect(page.getByRole("tab", { name: "Day", exact: true })).toBeVisible();
@@ -110,7 +108,16 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
   await waitForUsageLoaded(page);
   await expect(pricedClaudeRow).toBeVisible();
 
-  await page.getByRole("tab", { name: "Past 24h" }).click();
+  const periodTabs = page.getByRole("tablist", { name: "Usage period" });
+  await periodTabs.getByRole("tab", { name: "1 year", exact: true }).click();
+  await waitForUsageLoaded(page);
+  await expect(pricedClaudeRow).toBeVisible();
+
+  await periodTabs.getByRole("tab", { name: "All", exact: true }).click();
+  await waitForUsageLoaded(page);
+  await expect(pricedClaudeRow).toBeVisible();
+
+  await periodTabs.getByRole("tab", { name: "Past 24h", exact: true }).click();
   await waitForUsageLoaded(page);
   await expect(page.getByRole("tab", { name: "Hour" })).toBeVisible();
 
@@ -509,7 +516,7 @@ test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes wi
     expect(costByTypeHeaderBox).not.toBeNull();
     expect(costByTypeHeaderBox!.width).toBeGreaterThan(totalsHeaderBox!.width * 0.85);
 
-    // When the donut sits stacked above the table in a 440..719px pane, its legend renders beside it on the right.
+    // In a narrow ~440px pane the legend stacks under the donut at full width so names fit.
     const modelRingBox = await page
       .getByRole("img", { name: /Model share donut chart/ })
       .boundingBox();
@@ -518,7 +525,8 @@ test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes wi
       .boundingBox();
     expect(modelRingBox).not.toBeNull();
     expect(modelLegendBox).not.toBeNull();
-    expect(modelLegendBox!.x).toBeGreaterThanOrEqual(modelRingBox!.x + modelRingBox!.width);
+    expect(modelLegendBox!.y).toBeGreaterThanOrEqual(modelRingBox!.y + modelRingBox!.height);
+    expect(modelLegendBox!.width).toBeGreaterThan(340);
 
     expect(pageErrors).toEqual([]);
   } finally {

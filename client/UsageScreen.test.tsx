@@ -1,30 +1,18 @@
 /** @vitest-environment jsdom */
-import type { PluginPaseoApi, PluginScreenProps } from "@getpaseo/plugin/client";
+import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
-import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, UsageSummary } from "../shared/usage.js";
-import type { UsageReportsApi } from "./forkSdk.js";
 import { UsageScreen } from "./UsageScreen.js";
 
-const { summarizeHere, listCredits, listLogins, usePaseo } = vi.hoisted(() => ({
+const { summarizeHere } = vi.hoisted(() => ({
   summarizeHere: vi.fn(),
-  listCredits: vi.fn(),
-  listLogins: vi.fn(),
-  usePaseo: vi.fn<() => Partial<PluginPaseoApi> & { usage?: UsageReportsApi }>(),
 }));
 
 vi.mock("@getpaseo/plugin/client", () => ({
   getPluginRpc: undefined,
-  getPaseoClient: undefined,
-  useHosts: () => [
-    { serverId: "selected", label: "Selected host", status: "online" },
-    { serverId: "other", label: "Other host", status: "online" },
-  ],
-  usePaseo,
   useSettings: (definition: { id?: string }) => ({
     status: "ready",
     values:
@@ -40,46 +28,38 @@ vi.mock("@getpaseo/plugin/client", () => ({
               antigravity: true,
               pi: true,
               muse: true,
+              copilot: true,
+              omp: true,
+              kilo: true,
+              hermes: true,
+              lmstudio: true,
             },
           }
-        : { cardOrder: [] },
+        : {},
     revision: "missing",
     save: async () => true,
   }),
   useRpc: ({ name }: { name: string }) => {
     if (name === getUsageSummary.name) return summarizeHere;
-    if (name === listResetCredits.name) return listCredits;
-    if (name === listClaudeLoginLimits.name) return listLogins;
     if (name.startsWith("settings.history."))
       return async () => ({ status: "ready", revision: "missing", values: { retentionDays: 90 } });
-    if (name === redeemResetCredit.name)
-      return () => Promise.reject(new Error("Unexpected redemption"));
-    if (name === "usage.external") return async () => ({ sources: [] });
     throw new Error(`Unexpected RPC: ${name}`);
   },
 }));
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({
-  DraggableList: undefined,
-  DraggableListHandle: undefined,
   Icon: () => null,
   Modal: () => null,
   ScrollView: ({ children }: { children: ReactNode }) => children,
   useToast: () => ({}),
 }));
 
-type Paseo = Partial<PluginPaseoApi> & { usage?: UsageReportsApi };
-
 function chooseHeaderOption(control: "Usage period" | "Usage metric", option: string) {
   fireEvent.click(screen.getByRole("button", { name: control }));
   fireEvent.click(screen.getByRole("menuitem", { name: option }));
 }
 
-function renderUsage(
-  paseo: Paseo = {},
-  compact = true,
-  buckets: UsageSummary["buckets"] = [],
-) {
+function renderUsage(compact = true, buckets: UsageSummary["buckets"] = []) {
   const props: PluginScreenProps = {
     host: { id: "selected", label: "Selected host" },
     layout: { compact, platform: compact ? "ios" : "web" },
@@ -101,9 +81,6 @@ function renderUsage(
       },
     },
   };
-  usePaseo.mockReturnValue(paseo);
-  listCredits.mockResolvedValue({ accounts: [], errors: [] });
-  listLogins.mockResolvedValue({ accounts: [] });
   summarizeHere.mockResolvedValue(
     UsageSummary.parse({
       readAt: "2026-11-28T12:00:00Z",
@@ -139,107 +116,6 @@ it("reads Cost from the screen's host when the app has no cross-host plugin RPC"
   expect(screen.queryByRole("button", { name: "Filter machines" })).toBeNull();
 });
 
-it("shows an unavailable message on Limits when the app has no usage API", () => {
-  renderUsage();
-
-  chooseHeaderOption("Usage metric", "Limits");
-
-  expect(screen.getByText("Usage limits are unavailable in this version of Paseo.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Refresh usage" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Usage period" })).toBeNull();
-  expect(listCredits).not.toHaveBeenCalled();
-});
-
-it("loads and refreshes Limits when the app supplies the usage API", async () => {
-  const listReports = vi.fn<UsageReportsApi["listReports"]>();
-  listReports.mockResolvedValue({ requestId: "limits", reports: [] });
-  renderUsage({ usage: { listReports } });
-
-  chooseHeaderOption("Usage metric", "Limits");
-
-  await screen.findByText("No provider reports subscription limits.");
-  expect(listReports).toHaveBeenCalledExactlyOnceWith(
-    { forceRefresh: false },
-    expect.any(Function),
-  );
-  expect(listCredits).toHaveBeenCalledExactlyOnceWith({});
-
-  fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
-
-  await waitFor(() => {
-    expect(listReports).toHaveBeenLastCalledWith({ forceRefresh: true }, expect.any(Function));
-    expect(listCredits).toHaveBeenCalledTimes(2);
-  });
-});
-
-it("reads Limits through the providers usage list when the app has no usage reports API", async () => {
-  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
-  listUsage.mockResolvedValue({
-    requestId: "legacy",
-    fetchedAt: "2026-11-28T12:00:00Z",
-    providers: [
-      {
-        providerId: "codex",
-        displayName: "Codex (me@example.com)",
-        status: "error",
-        planLabel: null,
-        windows: [],
-        error: "Codex exited before it answered.",
-      },
-    ],
-  });
-  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] });
-
-  chooseHeaderOption("Usage metric", "Limits");
-
-  await screen.findByText("Codex exited before it answered.");
-  expect(listUsage).toHaveBeenCalledOnce();
-  expect(listCredits).toHaveBeenCalledExactlyOnceWith({});
-
-  fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
-
-  await waitFor(() => {
-    expect(listUsage).toHaveBeenCalledTimes(2);
-    expect(listCredits).toHaveBeenCalledTimes(2);
-  });
-});
-
-function showLimitsWithoutReports() {
-  const listReports = vi.fn<UsageReportsApi["listReports"]>();
-  listReports.mockResolvedValue({ requestId: "limits", reports: [] });
-  renderUsage({ usage: { listReports } });
-  chooseHeaderOption("Usage metric", "Limits");
-}
-
-it("shows and refreshes the Claude logins only this plugin reads", async () => {
-  listLogins.mockResolvedValueOnce({
-    accounts: [
-      {
-        email: "work@example.com",
-        planLabel: null,
-        windows: [],
-        fetchedAt: null,
-        error: "Login expired. Run claude to refresh it.",
-      },
-    ],
-  });
-  showLimitsWithoutReports();
-
-  await screen.findByText("Login expired. Run claude to refresh it.");
-  fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
-
-  await waitFor(() => expect(listLogins).toHaveBeenCalledTimes(2));
-});
-
-it("shows Limits as usual on a host whose plugin cannot list Claude logins", async () => {
-  listLogins.mockRejectedValueOnce(new Error("Unknown RPC: limits.claude-logins"));
-  showLimitsWithoutReports();
-
-  await screen.findByText("No provider reports subscription limits.");
-  expect(screen.queryByText(/limits\.claude-logins/)).toBeNull();
-  expect(listLogins).toHaveBeenCalledOnce();
-});
-
 it("keeps the chosen Breakdown tab when the period or the metric changes", async () => {
   renderUsage();
   fireEvent.click(await screen.findByRole("tab", { name: "Project" }));
@@ -249,8 +125,8 @@ it("keeps the chosen Breakdown tab when the period or the metric changes", async
   chooseHeaderOption("Usage period", "7 days");
   expect(await selected("Project")).toBe("true");
 
-  chooseHeaderOption("Usage metric", "Limits");
   chooseHeaderOption("Usage metric", "Tokens");
+  chooseHeaderOption("Usage metric", "Cost");
   expect(await selected("Project")).toBe("true");
 });
 
@@ -291,7 +167,7 @@ it("renders inline segmented period and metric controls and puts All models in t
     records: 1,
     unpricedRecords: 0,
   };
-  renderUsage({}, false, [
+  renderUsage(false, [
     { ...bucketBase, bucket: "2026-11-28T10", provider: "claude", model: "claude-sonnet-4-5", costUsd: 0.1 },
     { ...bucketBase, bucket: "2026-11-28T11", provider: "codex", model: "gpt-5", costUsd: 0.05 },
   ]);
@@ -301,7 +177,35 @@ it("renders inline segmented period and metric controls and puts All models in t
   expect(screen.getByRole("tablist", { name: "Usage period" })).toBeTruthy();
   expect(screen.getByRole("tablist", { name: "Usage metric" })).toBeTruthy();
 
-  // Limits hides the model filter from the breadcrumb.
-  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
-  expect(within(breadcrumbNav).queryByRole("button", { name: "Filter models" })).toBeNull();
+  expect(within(breadcrumbNav).getByRole("button", { name: "Filter models" })).toBeTruthy();
+  expect(screen.queryByRole("tab", { name: "Limits" })).toBeNull();
+});
+
+it("offers 1 year and All periods, with All asking from the beginning of time", async () => {
+  summarizeHere.mockResolvedValue(
+    UsageSummary.parse({
+      readAt: "2026-11-28T12:00:00Z",
+      resolution: "day",
+      timeZone: "UTC",
+      buckets: [],
+      sources: [],
+      pricing: { status: "fresh", fetchedAt: null, knownModels: 0 },
+      scanDurationMs: 0,
+    }),
+  );
+  renderUsage();
+  await screen.findAllByText("No activity in this window.");
+
+  fireEvent.click(screen.getByRole("button", { name: "Usage period" }));
+  expect(screen.getByRole("menuitem", { name: "1 year" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitem", { name: "All" }));
+
+  await waitFor(() =>
+    expect(summarizeHere).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        since: "1970-01-01T00:00:00.000Z",
+        resolution: "day",
+      }),
+    ),
+  );
 });

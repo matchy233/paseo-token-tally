@@ -2,6 +2,7 @@
 // apps/web/src/components/usage/usagePagePreferences.ts, kept in device settings.
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
+import { canonicalStoredModel } from "../shared/modelNames.js";
 import { UsageProvider } from "../shared/usage.js";
 import { PROVIDER_ORDER } from "./aggregate.js";
 import {
@@ -14,6 +15,9 @@ import type { ScreenFilter } from "./screenFilter.js";
 import type { UsageRange } from "./window.js";
 
 const Kept = z.array(z.string()).catch([]);
+const ModelsKept = z.array(z.string()).catch([]).transform((values) =>
+  values.map(canonicalStoredModel),
+);
 const PageSizeSchema = z
   .union([z.literal(5), z.literal(10), z.literal(20), z.literal(50), z.literal("all")])
   .catch(DEFAULT_PAGE_SIZE);
@@ -33,8 +37,8 @@ const noFilter = () => ({ providers: [], machines: [], models: [], projects: [] 
 /** Each field falls back on its own, so one bad value never drops the rest. */
 export const UsagePreferencesSchema = z
   .object({
-    metric: z.enum(["cost", "tokens", "limits"]).catch("cost"),
-    range: z.enum(["24h", "7d", "30d", "90d"]).catch("24h"),
+    metric: z.enum(["cost", "tokens"]).catch("cost"),
+    range: z.enum(["24h", "7d", "30d", "90d", "1y", "all"]).catch("24h"),
     pageSize: PageSizeSchema,
     breakdown: z.enum(["model", "project", "time"]).catch("model"),
     chartStyle: z.enum(["line", "bar"]).catch("line"),
@@ -43,7 +47,7 @@ export const UsagePreferencesSchema = z
       .object({
         providers: z.array(UsageProvider).catch([]),
         machines: Kept,
-        models: Kept,
+        models: ModelsKept,
         projects: Kept,
       })
       .catch(noFilter),
@@ -62,7 +66,7 @@ export type BreakdownView = "model" | "project" | "time";
 export type ChartStyle = "line" | "bar";
 
 export interface UsagePreferences {
-  readonly metric: "cost" | "tokens" | "limits";
+  readonly metric: "cost" | "tokens";
   readonly range: UsageRange;
   readonly pageSize: PageSize;
   readonly breakdown: BreakdownView;

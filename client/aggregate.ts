@@ -1,5 +1,6 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/usage/
 // usageBreakdown.ts and usageProviders.ts, reshaped for this plugin's bucket contract.
+import { canonicalModel } from "../shared/modelNames.js";
 import type { CategoryCost, UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
 
 export type UsageMetric = "cost" | "tokens";
@@ -14,6 +15,11 @@ export const PROVIDER_ORDER: readonly UsageProvider[] = [
   "antigravity",
   "pi",
   "muse",
+  "copilot",
+  "omp",
+  "kilo",
+  "hermes",
+  "lmstudio",
 ];
 export const ALL_PROVIDERS: ReadonlySet<UsageProvider> = new Set(PROVIDER_ORDER);
 
@@ -26,6 +32,11 @@ export const PROVIDER_LABELS: Record<UsageProvider, string> = {
   antigravity: "Antigravity",
   pi: "Pi",
   muse: "Muse Code",
+  copilot: "GitHub Copilot",
+  omp: "OMP",
+  kilo: "Kilo Code",
+  hermes: "Hermes",
+  lmstudio: "LM Studio",
 };
 
 const PROVIDER_MARKERS = [
@@ -36,12 +47,18 @@ const PROVIDER_MARKERS = [
   ["cursor", ["cursor"]],
   ["opencode", ["opencode"]],
   ["muse", ["muse"]],
+  ["copilot", ["copilot"]],
+  ["omp", ["omp"]],
+  ["kilo", ["kilo"]],
+  ["hermes", ["hermes"]],
+  ["lmstudio", ["lmstudio", "lm studio"]],
 ] as const satisfies readonly (readonly [UsageProvider, readonly string[]])[];
 
 /** Maps a Paseo provider ID (e.g. from listUsage) onto a known usage provider. */
 export function knownProvider(providerId: string): UsageProvider | null {
   const id = providerId.toLowerCase();
   if (id === "pi") return "pi";
+  if (id === "omp") return "omp";
   return (
     PROVIDER_MARKERS.find(([, markers]) =>
       markers.some((marker) => id.includes(marker)),
@@ -220,7 +237,10 @@ export interface ProviderTotals extends Amount {
 }
 
 export interface ModelTotals extends Amount {
+  /** Provider with the largest share of this model's tokens; drives its mark and color. */
   readonly provider: UsageProvider;
+  /** Every provider that contributed to this model, largest token share first. */
+  readonly providers?: readonly UsageProvider[];
   readonly model: string;
   readonly costShare: number;
   readonly tokenShare: number;
@@ -228,6 +248,13 @@ export interface ModelTotals extends Amount {
   readonly unpriced: boolean;
   /** Tokens of the records that had no known price. */
   readonly unpricedTokens: number;
+}
+
+/** Every provider behind a model row; fixtures without `providers` fall back to its primary. */
+export function modelProviders(
+  model: Pick<ModelTotals, "provider" | "providers">,
+): readonly UsageProvider[] {
+  return model.providers && model.providers.length > 0 ? model.providers : [model.provider];
 }
 
 export interface PeriodTotals extends Amount {
@@ -278,8 +305,8 @@ interface MutableAmount {
 }
 
 interface ModelAccumulator extends MutableAmount {
-  provider: UsageProvider;
   model: string;
+  providers: Map<UsageProvider, MutableAmount>;
   records: number;
   unpricedRecords: number;
   unpricedTokens: number;
@@ -335,10 +362,10 @@ function addToRunning(running: Running, entry: UsageBucket) {
 }
 
 function addToModel(byModel: Map<string, ModelAccumulator>, entry: UsageBucket, tokens: number) {
-  const key = `${entry.provider}:${entry.model}`;
+  const key = canonicalModel(entry.provider, entry.model);
   const model = byModel.get(key) ?? {
-    provider: entry.provider,
-    model: entry.model,
+    model: key,
+    providers: new Map(),
     costUsd: 0,
     totalTokens: 0,
     records: 0,
@@ -346,10 +373,24 @@ function addToModel(byModel: Map<string, ModelAccumulator>, entry: UsageBucket, 
     unpricedTokens: 0,
   };
   addAmount(model, entry.costUsd, tokens);
+  addAmount(amountIn(model.providers, entry.provider), entry.costUsd, tokens);
   model.records += entry.records;
   model.unpricedRecords += entry.unpricedRecords;
   model.unpricedTokens += entry.unpricedTokens ?? 0;
   byModel.set(key, model);
+}
+
+function rankedModelProviders(
+  providers: ReadonlyMap<UsageProvider, MutableAmount>,
+): readonly UsageProvider[] {
+  return [...providers.entries()]
+    .sort(
+      ([leftProvider, left], [rightProvider, right]) =>
+        right.totalTokens - left.totalTokens ||
+        right.costUsd - left.costUsd ||
+        PROVIDER_ORDER.indexOf(leftProvider) - PROVIDER_ORDER.indexOf(rightProvider),
+    )
+    .map(([provider]) => provider);
 }
 
 function addToPeriod(
@@ -420,9 +461,11 @@ export function summarizeUsage(
   });
 
   const models = [...byModel.values()]
-    .map(
-      (model): ModelTotals => ({
-        provider: model.provider,
+    .map((model): ModelTotals => {
+      const modelProviderList = rankedModelProviders(model.providers);
+      return {
+        provider: modelProviderList[0]!,
+        providers: modelProviderList,
         model: model.model,
         costUsd: model.costUsd,
         totalTokens: model.totalTokens,
@@ -430,8 +473,8 @@ export function summarizeUsage(
         tokenShare: share(model.totalTokens, total.totalTokens),
         unpriced: model.records > 0 && model.unpricedRecords === model.records,
         unpricedTokens: model.unpricedTokens,
-      }),
-    )
+      };
+    })
     .sort((left, right) => right.costUsd - left.costUsd || right.totalTokens - left.totalTokens);
 
   const splitCost =
@@ -477,8 +520,8 @@ export function metricValue(amount: Amount, metric: UsageMetric): number {
   return metric === "cost" ? amount.costUsd : amount.totalTokens;
 }
 
-export function modelKey(entry: Pick<ModelTotals, "provider" | "model">): string {
-  return `${entry.provider}:${entry.model}`;
+export function modelKey(entry: Pick<ModelTotals, "model">): string {
+  return entry.model;
 }
 
 export function rankProviders(

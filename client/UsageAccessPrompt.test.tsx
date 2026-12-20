@@ -32,6 +32,11 @@ const allowed = {
   antigravity: true,
   pi: true,
   muse: true,
+  copilot: true,
+  omp: true,
+  kilo: true,
+  hermes: true,
+  lmstudio: true,
 };
 
 function readyState(save = vi.fn(async () => true)) {
@@ -56,7 +61,7 @@ describe("UsageAccessGate", () => {
     const save = vi.fn(async () => true);
     render(<UsageAccessGate theme={theme} settings={readyState(save)} />);
     expect(screen.getByText("Show agent usage?")).toBeTruthy();
-    expect(screen.getAllByRole("switch")).toHaveLength(8);
+    expect(screen.getAllByRole("switch")).toHaveLength(13);
 
     fireEvent.click(screen.getByRole("switch", { name: "Claude Code" }));
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
@@ -86,6 +91,11 @@ describe("UsageAccessGate", () => {
           antigravity: false,
           pi: false,
           muse: false,
+          copilot: false,
+          omp: false,
+          kilo: false,
+          hermes: false,
+          lmstudio: false,
         },
       },
       "r1",
@@ -114,7 +124,7 @@ describe("UsageAccessGate", () => {
         }}
       />,
     );
-    expect(screen.getByText(/Could not read usage access settings: offline/)).toBeTruthy();
+    expect(screen.getByText(/Couldn't read usage access settings: offline/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(reload).toHaveBeenCalled();
   });

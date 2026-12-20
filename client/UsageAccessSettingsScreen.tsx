@@ -14,8 +14,7 @@ import { ACCESS_READS } from "./UsageAccessPrompt.js";
 
 const INFO =
   "Token Tally reads an agent's local history only while it is allowed here. Turning an agent " +
-  "on or off also answers the first-open question; denied agents stay hidden from usage, limits, " +
-  "reset credits, and configured usage providers.";
+  "on or off also answers the first-open question; denied agents stay hidden from usage.";
 
 export function UsageAccessSettingsScreen({ theme }: PluginSurfaceProps) {
   const settings = useSettings(usageAccessSettings);
@@ -42,7 +41,7 @@ export function UsageAccessSettingsScreen({ theme }: PluginSurfaceProps) {
         {settings.saveError ? (
           <View style={{ paddingHorizontal: 4, paddingTop: 8 }}>
             <Text style={{ color: theme.colors.statusDanger, fontSize: 12 }}>
-              Could not save usage access: {settings.saveError}
+              Couldn't save usage access: {settings.saveError}
             </Text>
           </View>
         ) : null}
@@ -66,7 +65,7 @@ export function UsageAccessSettingsScreen({ theme }: PluginSurfaceProps) {
           hint={
             settings.status === "invalid"
               ? `Stored settings are invalid: ${settings.error}`
-              : `Could not read settings: ${settings.error}`
+              : `Couldn't read settings: ${settings.error}`
           }
           actionLabel={settings.status === "invalid" ? "Reset" : "Retry"}
           onPress={() =>

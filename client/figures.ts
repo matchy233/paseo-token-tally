@@ -1,3 +1,4 @@
+import { canonicalModel } from "../shared/modelNames.js";
 import type { UsageProvider } from "../shared/usage.js";
 import {
   type MergedUsageSummary,
@@ -35,9 +36,14 @@ export function modelUsage(
   model: Pick<ModelTotals, "provider" | "model">,
 ): UsageOverview {
   const buckets = filterBuckets(summary.buckets, filter).filter(
-    (bucket) => bucket.provider === model.provider && bucket.model === model.model,
+    (bucket) => canonicalModel(bucket.provider, bucket.model) === model.model,
   );
-  return summarizeUsage({ ...summary, buckets }, periods, new Set([model.provider]), false);
+  return summarizeUsage(
+    { ...summary, buckets },
+    periods,
+    new Set(buckets.map((bucket) => bucket.provider)),
+    false,
+  );
 }
 
 /** One project's share of what `screenFigures` shows, for its detail dialog. */

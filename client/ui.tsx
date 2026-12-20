@@ -24,7 +24,7 @@ export function textStyles(theme: PluginTheme) {
     body: { color: foreground, ...TEXT.sm },
     muted: { color: foregroundMuted, ...TEXT.sm },
     figure: { color: foreground, ...TEXT.base, fontWeight: WEIGHT.medium, fontVariant: TABULAR },
-    axis: { color: foregroundMuted, ...TEXT["3xs"], fontVariant: TABULAR },
+    axis: { color: foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR },
   } satisfies Record<string, TextStyle>;
 }
 

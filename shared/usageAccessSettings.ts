@@ -15,6 +15,11 @@ export const ALL_PROVIDERS_ALLOWED = {
   antigravity: true,
   pi: true,
   muse: true,
+  copilot: true,
+  omp: true,
+  kilo: true,
+  hermes: true,
+  lmstudio: true,
 } as const satisfies Record<UsageProvider, boolean>;
 
 export const ProviderAccess = z.object({
@@ -26,6 +31,11 @@ export const ProviderAccess = z.object({
   antigravity: z.boolean().default(true),
   pi: z.boolean().default(true),
   muse: z.boolean().default(true),
+  copilot: z.boolean().default(true),
+  omp: z.boolean().default(true),
+  kilo: z.boolean().default(true),
+  hermes: z.boolean().default(true),
+  lmstudio: z.boolean().default(true),
 });
 export type ProviderAccess = z.infer<typeof ProviderAccess>;
 

@@ -163,12 +163,18 @@ function combineEarlier(
   machines: readonly PluginHostSummary[],
   current: CurrentUsage,
   results: readonly UseQueryResult<{ readonly summary: UsageSummary }>[],
+  range: UsageRange,
 ): EarlierUsage {
   const asked = current.live.filter((serverId) => current.fresh.includes(serverId));
   const refresh = () => refreshMachines(machines, results, asked);
   const answered = (serverId: string) =>
     results[machines.findIndex((machine) => machine.serverId === serverId)]?.data !== undefined;
-  if (!current.usage || current.stale || !current.merged.counted.every(answered)) {
+  if (
+    range === "all" ||
+    !current.usage ||
+    current.stale ||
+    !current.merged.counted.every(answered)
+  ) {
     return { summary: undefined, refresh };
   }
   const contributions = countedSummaries(machines, results, current.merged);
@@ -223,8 +229,8 @@ export function useMachineUsage(
   }, [current.fresh, range]);
   const combineEarlierResults = useCallback(
     (results: UseQueryResult<{ readonly summary: UsageSummary }>[]) =>
-      combineEarlier(machines, current, results),
-    [machines, current],
+      combineEarlier(machines, current, results, range),
+    [machines, current, range],
   );
   const earlier = useQueries({
     queries: machines.map((machine) => ({
@@ -240,7 +246,11 @@ export function useMachineUsage(
         return { summary: await ask(machine.serverId, input) };
       },
       // Asked only once the machine's current figures are in, so it never delays them.
-      enabled: enabled && machine.status === "online" && current.fresh.includes(machine.serverId),
+      enabled:
+        enabled &&
+        range !== "all" &&
+        machine.status === "online" &&
+        current.fresh.includes(machine.serverId),
       ...SUMMARY_QUERY,
     })),
     combine: combineEarlierResults,

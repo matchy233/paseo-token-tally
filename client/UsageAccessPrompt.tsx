@@ -19,15 +19,19 @@ import { Button } from "./SettingsControls.js";
 import { textStyles } from "./ui.js";
 
 export const ACCESS_READS: Record<UsageProvider, string> = {
-  claude:
-    "Reads its session history, and its sign-in for extra Claude limits and reset credits.",
-  codex: "Reads its session history and reset credits.",
+  claude: "Reads its session history.",
+  codex: "Reads its session history.",
   grok: "Reads its session history.",
   cursor: "Asks Cursor for your account's usage, using the login saved on this machine.",
   opencode: "Reads its local usage database.",
   antigravity: "Reads its local conversation history.",
   pi: "Reads its session history.",
   muse: "Reads its session history.",
+  copilot: "Reads GitHub Copilot CLI session history.",
+  omp: "Reads its session history.",
+  kilo: "Reads its local usage database.",
+  hermes: "Reads its local session usage database.",
+  lmstudio: "Reads local server logs for local chat usage.",
 };
 
 function AccessRow({
@@ -140,6 +144,11 @@ function UsageAccessPrompt({
     antigravity: true,
     pi: true,
     muse: true,
+    copilot: true,
+    omp: true,
+    kilo: true,
+    hermes: true,
+    lmstudio: true,
   }));
   const [error, setError] = useState<string | null>(null);
   const selected = allowedProviderSet({ allowed }).size;
@@ -152,7 +161,7 @@ function UsageAccessPrompt({
       { ...settings.values, answered: true, allowed: next },
       settings.revision,
     );
-    if (!ok) setError(settings.saveError ?? "Could not save usage access.");
+    if (!ok) setError(settings.saveError ?? "Couldn't save usage access.");
   };
   const disabled = settings.saving;
   return (
@@ -221,7 +230,7 @@ export function UsageAccessGate({
       <Text style={[text.muted, settings.status === "invalid" ? { color: theme.colors.statusDanger } : null]}>
         {settings.status === "invalid"
           ? `Stored usage access settings are invalid: ${settings.error}`
-          : `Could not read usage access settings: ${settings.error}`}
+          : `Couldn't read usage access settings: ${settings.error}`}
       </Text>
       <View style={{ flexDirection: "row", gap: space(2) }}>
         {settings.status === "invalid" ? (

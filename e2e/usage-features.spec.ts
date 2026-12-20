@@ -39,7 +39,7 @@ async function closeSettingsAndOpenUsage(page: Page) {
   await waitForUsageLoaded(page);
 }
 
-test("access toggles refresh Usage, model filter saves, Display persists, and Mod+U opens Token Tally", async ({
+test("access toggles refresh Usage, model filter saves, and Mod+U opens Token Tally", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -86,26 +86,18 @@ test("access toggles refresh Usage, model filter saves, Display persists, and Mo
   await expect(visible(page.getByRole("button", { name: E2E_MODELS.codexPriced }))).toHaveCount(0);
   await expect(visible(page.getByRole("button", { name: E2E_MODELS.claudePriced }))).toBeVisible();
 
-  // Show used percentages is a device setting and survives a full reload.
+  // Settings has no Display or Usage providers tab once limits are gone.
   await openTokenTallySettings(page);
-  await openSettingsTab(page, "Display");
-  const showUsed = visible(page.getByRole("switch", { name: "Show used percentages" }));
-  await expect(showUsed).toHaveAttribute("aria-checked", "false");
-  await showUsed.click();
-  await expect(showUsed).toHaveAttribute("aria-checked", "true");
-
-  const reload = await openUsageScreen(page, daemon.baseUrl);
-  await expect(visible(page.getByRole("button", { name: E2E_MODELS.codexPriced }))).toHaveCount(0);
-  await openTokenTallySettings(page);
-  await openSettingsTab(page, "Display");
+  await expect(visible(page.getByRole("button", { name: "Display", exact: true }))).toHaveCount(0);
   await expect(
-    visible(page.getByRole("switch", { name: "Show used percentages" })),
-  ).toHaveAttribute("aria-checked", "true");
+    visible(page.getByRole("button", { name: "Usage providers", exact: true })),
+  ).toHaveCount(0);
+  await expect(visible(page.getByRole("button", { name: "Usage access", exact: true }))).toBeVisible();
 
   // Pressing Mod+U from the main workspace opens Token Tally.
   await page.keyboard.press("Escape");
   await page.waitForTimeout(300);
   await page.keyboard.press(process.platform === "darwin" ? "Meta+u" : "Control+u");
   await expect(visible(page.getByRole("heading", { name: "Usage", exact: true }))).toBeVisible();
-  expect([...pageErrors, ...reload.pageErrors]).toEqual([]);
+  expect(pageErrors).toEqual([]);
 });

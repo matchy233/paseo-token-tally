@@ -2,6 +2,7 @@
 // Source: apps/server/src/provider/Drivers/codexUsage.ts
 // T3 also resolves service tiers from its own thread history database; Paseo has no such
 // history, so requests without a `thread_settings_applied` event bill at the standard tier.
+import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { TokenTotals } from "../../shared/usage.js";
@@ -11,10 +12,14 @@ import {
   optional,
   originFields,
   parseTimestampMs,
+  totalTokens,
   type TranscriptFormat,
   type UsageRecord,
   type UsageSpeed,
 } from "./records.js";
+import type { ScanCache } from "./scanCache.js";
+import type { ScannedDir } from "./transcriptScan.js";
+import { readTranscriptRecords } from "./transcripts.js";
 
 interface CodexTokenUsage {
   readonly input_tokens: number;
@@ -552,6 +557,204 @@ export const codexUsageFormat: TranscriptFormat<CodexScanState> = {
   // A rollout that moved after it was read leaves a copy in both places.
   sharedSessionsAcrossFiles: true,
 };
+
+// A fork copies its parent's history at the moment it starts. Normally that copy is suppressed
+// because the parent rollout has the real records, but when the parent file is gone the fork copy
+// is the only surviving record. Rebuild the parent's usage from the fork that copied the most
+// history, attributing it to the parent session so it is billed once.
+interface ForkRecoveryState {
+  ready: boolean;
+  active: boolean;
+  anchorMs: number;
+  parentId: string;
+  parent: CodexScanState;
+}
+
+const CODEX_FORK_RECOVERY_FORMAT: TranscriptFormat<ForkRecoveryState> = {
+  provider: "codex",
+  usageMarkers: [
+    '"session_meta"',
+    '"turn_context"',
+    '"thread_settings_applied"',
+    '"token_count"',
+    '"token_usage_record"',
+  ],
+  parseLine: parseForkRecoveryLine,
+  state: {
+    initial: () => ({
+      ready: false,
+      active: false,
+      anchorMs: 0,
+      parentId: "",
+      parent: initialCodexScanState(),
+    }),
+    isValid: (value): value is ForkRecoveryState => asObject(value) !== null,
+  },
+};
+
+function parseForkRecoveryLine(
+  line: string,
+  state: ForkRecoveryState,
+): readonly UsageRecord[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  const record = asObject(parsed);
+  const payload = asObject(record?.["payload"]);
+  if (record === null || payload === null) return [];
+
+  if (!state.ready) {
+    // Only the rollout's own first meta names its parent; copied ancestor metas come later.
+    if (record["type"] !== "session_meta") return [];
+    const timestampMs = parseTimestampMs(record["timestamp"]);
+    const parent = parentThreadId(payload);
+    if (timestampMs === null || parent === undefined) return [];
+    const cwd = nonEmptyString(payload["cwd"]);
+    state.ready = true;
+    state.active = true;
+    state.anchorMs = timestampMs;
+    state.parentId = parent;
+    state.parent = {
+      ...initialCodexScanState(),
+      sessionId: parent,
+      sawSessionMeta: true,
+      ...(cwd === undefined ? {} : { cwd }),
+    };
+    return [];
+  }
+  if (!state.active || record["type"] === "session_meta") return [];
+
+  if (record["type"] === "token_usage_record" || payload["type"] === "token_count") {
+    const timestampMs = parseTimestampMs(record["timestamp"]);
+    if (timestampMs !== null) {
+      if (timestampMs - state.anchorMs >= FORK_COPY_MAX_GAP_MS) {
+        state.active = false;
+        return [];
+      }
+      state.anchorMs = timestampMs;
+    }
+  }
+  return parseCodexLine(line, state.parent);
+}
+
+interface RecoveredForkRead {
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly parentId: string;
+  readonly records: readonly UsageRecord[];
+  readonly total: number;
+}
+
+const recoveredForkCache = new Map<string, RecoveredForkRead>();
+const recoveredForkReads = new Map<string, Promise<RecoveredForkRead | null>>();
+const FORK_RECOVERY_CACHE_LIMIT = 128;
+const SESSION_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+async function readForkParentRecords(
+  path: string,
+  expectedParentId: string,
+): Promise<RecoveredForkRead | null> {
+  const stats = await NodeFS.stat(path).catch(() => null);
+  if (stats === null || !stats.isFile()) return null;
+  const cached = recoveredForkCache.get(path);
+  if (
+    cached !== undefined &&
+    cached.size === stats.size &&
+    cached.mtimeMs === stats.mtimeMs &&
+    cached.parentId === expectedParentId
+  ) {
+    return cached;
+  }
+  const inFlight = recoveredForkReads.get(path);
+  if (inFlight !== undefined) return inFlight;
+  const read = (async (): Promise<RecoveredForkRead | null> => {
+    const parsed = await readTranscriptRecords(path, CODEX_FORK_RECOVERY_FORMAT);
+    if (parsed === null) return null;
+    const state = asObject(parsed.position.state);
+    if (state?.["parentId"] !== expectedParentId) return null;
+    const records = [...parsed.records, ...parsed.tailRecords];
+    const result: RecoveredForkRead = {
+      size: stats.size,
+      mtimeMs: stats.mtimeMs,
+      parentId: expectedParentId,
+      records,
+      total: records.reduce((sum, record) => sum + totalTokens(record.totals), 0),
+    };
+    if (recoveredForkCache.size >= FORK_RECOVERY_CACHE_LIMIT) recoveredForkCache.clear();
+    recoveredForkCache.set(path, result);
+    return result;
+  })().finally(() => recoveredForkReads.delete(path));
+  recoveredForkReads.set(path, read);
+  return read;
+}
+
+/**
+ * Finds Codex fork rollouts whose parent rollout is missing and rebuilds that parent's usage once
+ * from the fork that copied the longest history. The returned map is keyed by the chosen fork's
+ * path; its records keep the copied (re-stamped) timestamps Codex wrote and carry the parent's
+ * session id and cwd.
+ */
+export async function recoverOrphanCodexForks(
+  dirs: readonly ScannedDir[],
+  cache: ScanCache,
+): Promise<Map<string, readonly UsageRecord[]>> {
+  const codexDirs = dirs.filter((dir) => dir.provider === "codex");
+  if (codexDirs.length === 0) return new Map();
+
+  const existingSessionIds = new Set<string>();
+  const candidates = new Map<string, string>();
+  const seenPaths = new Set<string>();
+  for (const dir of codexDirs) {
+    // Real Codex rollout names include the session UUID even when the file is outside this window.
+    for (const name of dir.storeSessionNames ?? []) {
+      for (const match of name.matchAll(SESSION_UUID)) existingSessionIds.add(match[0].toLowerCase());
+    }
+    for (const file of dir.files ?? []) {
+      for (const record of file.records) {
+        if (record.sessionId.length > 0) existingSessionIds.add(record.sessionId);
+      }
+      if (seenPaths.has(file.path)) continue;
+      seenPaths.add(file.path);
+      const cached = cache.get(file.path);
+      const state = cached?.provider === "codex" ? cached.position.state : null;
+      if (!isCodexScanState(state)) continue;
+      if (state.sessionId.length > 0) existingSessionIds.add(state.sessionId);
+      const parent = state.parentSessionId;
+      if (state.sessionId.length > 0 && parent !== undefined && parent.length > 0) {
+        candidates.set(file.path, parent);
+      }
+    }
+  }
+
+  const orphans = new Map<string, string[]>();
+  for (const [path, parent] of candidates) {
+    if (existingSessionIds.has(parent)) continue;
+    const paths = orphans.get(parent) ?? [];
+    paths.push(path);
+    orphans.set(parent, paths);
+  }
+
+  const recovered = new Map<string, readonly UsageRecord[]>();
+  await Promise.all(
+    [...orphans].map(async ([parent, paths]) => {
+      const reads = await Promise.all(
+        paths.map(async (path) => ({ path, read: await readForkParentRecords(path, parent) })),
+      );
+      let best: { path: string; read: RecoveredForkRead } | null = null;
+      for (const item of reads) {
+        if (item.read === null) continue;
+        if (best === null || item.read.total > best.read.total) best = { path: item.path, read: item.read };
+      }
+      if (best !== null && best.read.records.length > 0) {
+        recovered.set(best.path, best.read.records);
+      }
+    }),
+  );
+  return recovered;
+}
 
 /**
  * `$CODEX_HOME` (else `~/.codex`) `sessions` and `archived_sessions`. T3 reads only `sessions` and

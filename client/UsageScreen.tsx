@@ -5,7 +5,6 @@ import { type PluginScreenProps, useSettings } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
-import { displaySettings } from "../shared/displaySettings.js";
 import { usageAccessSettings } from "../shared/usageAccessSettings.js";
 import type { UsageProvider } from "../shared/usage.js";
 import { UsageAccessGate } from "./UsageAccessPrompt.js";
@@ -21,8 +20,6 @@ import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
 import { modelUsage, projectUsage, screenFigures } from "./figures.js";
-import { LimitsView } from "./LimitsView.js";
-import { useLimitsData } from "./useLimitsData.js";
 import type { HostUsage } from "./hosts.js";
 import { OverlayHost } from "./Dialog.js";
 import { MachineFilter } from "./MachineFilter.js";
@@ -60,14 +57,19 @@ import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
 import { useUsagePreferences } from "./useUsagePreferences.js";
 import { useRetentionShortfall } from "./useRetentionShortfall.js";
 import { useUsageShortcuts } from "./useUsageShortcuts.js";
-import { earlierWindow, localTimeZone, RANGE_OPTIONS, type UsageRange } from "./window.js";
+import {
+  allTimePeriods,
+  earlierWindow,
+  localTimeZone,
+  RANGE_OPTIONS,
+  type UsageRange,
+} from "./window.js";
 
 type FilterChange = (next: ScreenFilter) => void;
 
 const TAB_OPTIONS = [
   { value: "cost", label: "Cost" },
   { value: "tokens", label: "Tokens" },
-  { value: "limits", label: "Limits" },
 ] as const;
 
 function ProviderFilter({
@@ -169,36 +171,20 @@ function PricesButton({
 
 function useUsageData(
   host: PluginScreenProps["host"],
-  tab: UsageTab,
   range: UsageRange,
   timeZone: string,
   hiddenMachines: readonly string[],
   accessAnswered: boolean,
   accessKey: string,
 ) {
-  const onLimits = tab === "limits";
-  const usage = useMachineUsage(
-    host,
-    range,
-    timeZone,
-    accessAnswered && !onLimits,
-    hiddenMachines,
-    accessKey,
-  );
-  const limits = useLimitsData(host, onLimits, accessAnswered, accessKey);
+  const usage = useMachineUsage(host, range, timeZone, accessAnswered, hiddenMachines, accessKey);
   return {
     usage: usage.usage,
     machines: usage,
-    limitsUnavailable: onLimits && limits.unavailable,
-    limits: limits.limits,
-    credits: limits.credits,
-    logins: limits.logins,
-    notices: limits.notices,
-    quotas: limits.quotas,
     stale: usage.stale,
-    refreshing: onLimits ? limits.refreshing : usage.refreshing,
-    error: onLimits ? limits.error : usage.error,
-    refresh: onLimits ? limits.refresh : usage.refresh,
+    refreshing: usage.refreshing,
+    error: usage.error,
+    refresh: usage.refresh,
   };
 }
 
@@ -208,7 +194,7 @@ function ScreenBody({
   caption,
   ...props
 }: ContentProps & {
-  /** Which machines the figures cover, or which host the limits come from, one fact per line. */
+  /** Which machines the figures cover, one fact per line. */
   readonly caption: readonly string[] | null;
 }) {
   const { theme } = props;
@@ -246,7 +232,6 @@ interface ContentProps {
   readonly dayparts: DaypartBoundaries;
   readonly onDaypartsChange: (dayparts: DaypartBoundaries) => void;
   readonly data: UsageData;
-  readonly showUsed: boolean;
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
   readonly onSetPrice: (model?: string) => void;
@@ -276,17 +261,25 @@ function UsageFigures({
   readonly usage: NonNullable<UsageData["usage"]>;
   readonly metric: UsageMetric;
 }) {
-  const { theme, compact, visible, filter, data, shown } = props;
+  const { theme, compact, visible, filter, data, shown, range } = props;
+  const periods = useMemo(
+    () =>
+      range === "all"
+        ? allTimePeriods(usage.summary.buckets, visible, usage.request.periods.at(-1) ?? "")
+        : usage.request.periods,
+    [range, usage, visible],
+  );
   const figures = useMemo(
-    () => screenFigures(usage.summary, usage.request.periods, visible, filter),
-    [usage, visible, filter],
+    () => screenFigures(usage.summary, periods, visible, filter),
+    [usage, periods, visible, filter],
   );
   const span = earlierSpan({
     resolution: usage.request.input.resolution,
-    periods: usage.request.periods.length,
+    periods: periods.length,
   });
   const { historyShortfall } = props;
-  const compared = useComparison(span, data.machines.earlier, historyShortfall, visible, filter);
+  const earlier = range === "all" ? undefined : data.machines.earlier;
+  const compared = useComparison(span, earlier, historyShortfall, visible, filter);
   const notices = useMemo(
     () => [...usageNotices(usage.summary, visible), ...overrideNotices(shown)],
     [usage, visible, shown],
@@ -318,9 +311,9 @@ function UsageFigures({
           typeof historyShortfall === "number" ? retentionNote(historyShortfall, span) : undefined
         }
         onOpenHistory={props.onOpenHistory}
-        modelUsage={(model) => modelUsage(usage.summary, usage.request.periods, filter, model)}
+        modelUsage={(model) => modelUsage(usage.summary, periods, filter, model)}
         projectUsage={(projectKey) =>
-          projectUsage(usage.summary, usage.request.periods, visible, filter, projectKey)
+          projectUsage(usage.summary, periods, visible, filter, projectKey)
         }
       />
     </View>
@@ -328,16 +321,9 @@ function UsageFigures({
 }
 
 function ScreenContent(props: ContentProps) {
-  const { theme, compact, tab, visible, data } = props;
-  if (tab !== "limits" && props.shown.length === 0) {
+  const { theme, data } = props;
+  if (props.shown.length === 0) {
     return <Text style={textStyles(theme).muted}>Select a machine to see usage.</Text>;
-  }
-  if (data.limitsUnavailable) {
-    return (
-      <Text style={textStyles(theme).muted}>
-        Usage limits are unavailable in this version of Paseo.
-      </Text>
-    );
   }
   if (data.error) {
     return (
@@ -346,27 +332,8 @@ function ScreenContent(props: ContentProps) {
       </Text>
     );
   }
-  if (tab === "limits") {
-    return data.limits ? (
-      <LimitsView
-        theme={theme}
-        compact={props.compactPage}
-        providers={data.limits.providers}
-        credits={data.credits}
-        logins={data.logins}
-        visible={visible}
-        now={data.limits.now}
-        notices={data.notices}
-        quotaSources={data.quotas}
-        showUsed={props.showUsed}
-        onRedeemed={data.refresh}
-      />
-    ) : (
-      <LoadingBlock theme={theme} />
-    );
-  }
   if (!data.usage) return <LoadingBlock theme={theme} />;
-  return <UsageFigures {...props} usage={data.usage} metric={tab} />;
+  return <UsageFigures {...props} usage={data.usage} metric={props.tab} />;
 }
 
 const breadcrumb = { ...TEXT.sm, fontWeight: WEIGHT.medium } as const;
@@ -508,15 +475,13 @@ function ScreenControls({
           zIndex: 30,
         }}
       >
-        {tab === "limits" ? null : (
-          <SelectMenu
-            theme={theme}
-            label="Usage period"
-            options={RANGE_OPTIONS}
-            value={range}
-            onChange={onRangeChange}
-          />
-        )}
+        <SelectMenu
+          theme={theme}
+          label="Usage period"
+          options={RANGE_OPTIONS}
+          value={range}
+          onChange={onRangeChange}
+        />
         <SelectMenu
           theme={theme}
           label="Usage metric"
@@ -530,15 +495,13 @@ function ScreenControls({
   }
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0, zIndex: 30 }}>
-      {tab === "limits" ? null : (
-        <Segmented
-          theme={theme}
-          label="Usage period"
-          options={RANGE_OPTIONS}
-          value={range}
-          onChange={onRangeChange}
-        />
-      )}
+      <Segmented
+        theme={theme}
+        label="Usage period"
+        options={RANGE_OPTIONS}
+        value={range}
+        onChange={onRangeChange}
+      />
       <Segmented
         theme={theme}
         label="Usage metric"
@@ -608,28 +571,20 @@ const PAGE_PADDING: Record<PageDensity, { readonly paddingHorizontal: number; re
   spacious: { paddingHorizontal: 32, paddingTop: 32 },
 };
 
-function limitsCaption(hosts: readonly HostUsage[], label: string): readonly string[] | null {
-  return hosts.length > 1 ? [`Limits from ${label}`] : null;
-}
-
-/** Prices then refresh; Limits has no prices, and no refresh when the app cannot read limits. */
+/** Prices then refresh. */
 function HeaderActions({
   theme,
   data,
-  onLimits,
   showPrices,
   onOpenPrices,
 }: {
   readonly theme: PluginTheme;
-  readonly data: Pick<ContentProps["data"], "limitsUnavailable" | "refreshing" | "refresh">;
-  readonly onLimits: boolean;
+  readonly data: Pick<ContentProps["data"], "refreshing" | "refresh">;
   readonly showPrices: boolean;
   readonly onOpenPrices: () => void;
 }) {
-  const refresh = data.limitsUnavailable ? null : (
-    <RefreshButton theme={theme} busy={data.refreshing} onPress={data.refresh} />
-  );
-  if (onLimits || !showPrices) return refresh;
+  const refresh = <RefreshButton theme={theme} busy={data.refreshing} onPress={data.refresh} />;
+  if (!showPrices) return refresh;
   return (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       <PricesButton theme={theme} onPress={onOpenPrices} />
@@ -638,7 +593,7 @@ function HeaderActions({
   );
 }
 
-/** Breadcrumb project/model menus and the secondary filter row; Limits has no model or filter bar. */
+/** Breadcrumb project/model menus and the secondary filter row. */
 function screenMenus(
   view: {
     readonly theme: PluginTheme;
@@ -648,12 +603,11 @@ function screenMenus(
     readonly timeZone: string;
     readonly screenWidth: number;
     readonly compact: boolean;
-    readonly onLimits: boolean;
   },
   onChange: FilterChange,
   onOpenPrices: () => void,
 ) {
-  const { theme, hosts, summary, filter, timeZone, screenWidth, compact, onLimits } = view;
+  const { theme, hosts, summary, filter, timeZone, screenWidth, compact } = view;
   const labelOf = (dimension: FilterDimension, value: string) =>
     valueLabel(dimension, value, hosts, summary);
   const menu = { theme, filter, labelOf, onChange };
@@ -668,12 +622,12 @@ function screenMenus(
       onOpenModelPrices={onOpenPrices}
     />
   ) : null;
-  const showModels = !onLimits && offersModels(summary, filter);
+  const showModels = offersModels(summary, filter);
   const inlineModel = showModels && modelFilterInBreadcrumb(screenWidth, compact, hasMachines);
   const model = inlineModel ? (
     <DimensionMenu {...menu} dimension="models" summary={summary} />
   ) : null;
-  const showFilterRow = !onLimits && (Boolean(machines) || (showModels && !inlineModel));
+  const showFilterRow = Boolean(machines) || (showModels && !inlineModel);
   return {
     hasMachines,
     project: <DimensionMenu {...menu} dimension="projects" summary={summary} />,
@@ -700,8 +654,6 @@ export function UsageScreen({ theme, layout, host, params }: PluginScreenProps) 
   const setDayparts = (next: DaypartBoundaries) => update({ dayparts: next });
   const setFilter = (next: ScreenFilter) => update({ filter: next });
   const access = useSettings(usageAccessSettings);
-  const display = useSettings(displaySettings);
-  const showUsed = display.status === "ready" && display.values.showUsedPercentages === true;
   const accessReady = access.status === "ready";
   const accessAnswered = accessReady && access.values.answered;
   const accessKey =
@@ -712,42 +664,34 @@ export function UsageScreen({ theme, layout, host, params }: PluginScreenProps) 
     () => new Set((accessKey ? accessKey.split(",") : []) as UsageProvider[]),
     [accessKey],
   );
-  const [paramProvider, setParamProvider] = useState<UsageProvider | null>(
-    () => PROVIDER_ORDER.find((provider) => provider === params["provider"]) ?? null,
-  );
   const requested = useRef<string | null>(null);
   const paramsKey = JSON.stringify(params);
   useEffect(() => {
     if (requested.current === paramsKey) return;
     requested.current = paramsKey;
-    setParamProvider(PROVIDER_ORDER.find((provider) => provider === params["provider"]) ?? null);
     const requestedTab = params["tab"];
-    if (requestedTab !== "cost" && requestedTab !== "tokens" && requestedTab !== "limits") return;
+    if (requestedTab !== "cost" && requestedTab !== "tokens") return;
     update({ metric: requestedTab });
     // Applies one opened screen's params once; preferences changes must not re-apply them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paramsKey]);
   const filterVisible = useMemo(() => visibleProviders(filter), [filter]);
   const visible = useMemo(
-    () =>
-      new Set(
-        [...filterVisible].filter(
-          (provider) =>
-            accessAllowed.has(provider) && (paramProvider === null || provider === paramProvider),
-        ),
-      ),
-    [filterVisible, accessAllowed, paramProvider],
+    () => new Set([...filterVisible].filter((provider) => accessAllowed.has(provider))),
+    [filterVisible, accessAllowed],
   );
   const [dialog, setDialog] = useState<ScreenDialogKind | null>(null);
   const timeZone = useMemo(localTimeZone, []);
-  const data = useUsageData(host, tab, range, timeZone, filter.machines, accessAnswered, accessKey);
+  const data = useUsageData(host, range, timeZone, filter.machines, accessAnswered, accessKey);
   const { hosts, merged } = data.machines;
   const shown = hosts.filter((entry) => isShown(filter, "machines", entry.serverId));
-  const onLimits = tab === "limits";
-  const earlierSince = data.usage && Date.parse(earlierWindow(data.usage.request.input).since);
+  const earlierSince =
+    data.usage && range !== "all"
+      ? Date.parse(earlierWindow(data.usage.request.input).since)
+      : undefined;
   const historyShortfall = useRetentionShortfall(merged.counted, host.id, earlierSince);
   const root = useRef<View>(null);
-  useUsageShortcuts(root, onLimits, (shortcut) =>
+  useUsageShortcuts(root, (shortcut) =>
     shortcut.kind === "tab" ? setTab(shortcut.tab) : setRange(shortcut.range),
   );
   if (access.status !== "ready" || !access.values.answered) {
@@ -769,20 +713,7 @@ export function UsageScreen({ theme, layout, host, params }: PluginScreenProps) 
       </View>
     );
   }
-  const paramModel = params["model"]?.trim() || null;
-  const limitsParamCaption =
-    onLimits && paramProvider
-      ? `Usage limits for ${PROVIDER_LABELS[paramProvider]}${paramModel ? ` · ${paramModel}` : ""}`
-      : null;
-  const limitsHostCaption = limitsCaption(hosts, host.label);
-  const caption = onLimits
-    ? [limitsParamCaption, ...(limitsHostCaption ?? [])].filter((line): line is string => Boolean(line))
-        .length > 0
-      ? [limitsParamCaption, ...(limitsHostCaption ?? [])].filter(
-          (line): line is string => Boolean(line),
-        )
-      : null
-    : machineNotice(shown, merged, timeZone);
+  const caption = machineNotice(shown, merged, timeZone);
   const openPrices = () => setDialog({ kind: "prices" });
   const menus = screenMenus(
     {
@@ -793,7 +724,6 @@ export function UsageScreen({ theme, layout, host, params }: PluginScreenProps) 
       timeZone,
       screenWidth,
       compact,
-      onLimits,
     },
     setFilter,
     openPrices,
@@ -802,7 +732,6 @@ export function UsageScreen({ theme, layout, host, params }: PluginScreenProps) 
     <HeaderActions
       theme={theme}
       data={data}
-      onLimits={onLimits}
       showPrices={!menus.hasMachines}
       onOpenPrices={openPrices}
     />
@@ -864,7 +793,6 @@ export function UsageScreen({ theme, layout, host, params }: PluginScreenProps) 
               onDaypartsChange={setDayparts}
               data={data}
               caption={caption}
-              showUsed={showUsed}
               shown={shown}
               onSetPrice={(model) => setDialog({ kind: "prices", model })}
               historyShortfall={historyShortfall}

@@ -3,7 +3,7 @@
 // packages/shared/src/keybindings.ts (daafcc4a97).
 import type { UsageRange } from "./window.js";
 
-export type UsageTab = "cost" | "tokens" | "limits";
+export type UsageTab = "cost" | "tokens";
 
 export type UsageShortcut =
   | { readonly kind: "tab"; readonly tab: UsageTab }
@@ -25,12 +25,14 @@ export interface KeyPress {
 /** `field`: typing in a text field. `elsewhere`: focus outside the screen, as in a dialog over it. */
 export type KeyFocus = "screen" | "field" | "elsewhere";
 
-const TAB_KEYS: Readonly<Record<string, UsageTab>> = { c: "cost", t: "tokens", l: "limits" };
+const TAB_KEYS: Readonly<Record<string, UsageTab>> = { c: "cost", t: "tokens" };
 const RANGE_DIGITS: Readonly<Record<string, UsageRange>> = {
   "1": "24h",
   "2": "7d",
   "3": "30d",
   "4": "90d",
+  "5": "1y",
+  "6": "all",
 };
 
 function digit(press: KeyPress): string {
@@ -53,14 +55,14 @@ function rangeShortcut(press: KeyPress, mac: boolean): UsageShortcut | null {
 const plain = (press: KeyPress) =>
   !press.metaKey && !press.ctrlKey && !press.shiftKey && !press.altKey;
 
-/** C, T and L pick a tab; Mod+Shift+1 to 4 pick a window, except on Limits. */
+/** C and T pick a tab; Mod+Shift+1 to 6 pick a window. */
 export function usageShortcut(
   press: KeyPress,
-  where: { readonly mac: boolean; readonly focus: KeyFocus; readonly onLimits: boolean },
+  where: { readonly mac: boolean; readonly focus: KeyFocus },
 ): UsageShortcut | null {
   if (where.focus !== "screen" || press.repeat || press.isComposing || press.defaultPrevented) {
     return null;
   }
   if (plain(press)) return tabShortcut(press);
-  return where.onLimits ? null : rangeShortcut(press, where.mac);
+  return rangeShortcut(press, where.mac);
 }

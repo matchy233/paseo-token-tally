@@ -151,7 +151,7 @@ describe("tableMode and tableColumns", () => {
 });
 
 describe("donutLegendBeside", () => {
-  it("places the legend beside the donut once the chart container reaches 400px", () => {
+  it("places the legend beside the donut once the chart is wide enough to show full names", () => {
     expect(donutLegendBeside(0)).toBe(false);
     expect(donutLegendBeside(276)).toBe(false);
     expect(donutLegendBeside(DONUT_HORIZONTAL_MIN_WIDTH - 1)).toBe(false);

@@ -53,8 +53,8 @@ export function readProblem(
   read: PriceSettingsReadResult | undefined,
   error: unknown,
 ): string | null {
-  if (error) return `${target.label}: could not read prices · ${String(error)}`;
-  if (read?.status === "error") return `${target.label}: could not read prices · ${read.error}`;
+  if (error) return `${target.label}: couldn't read prices · ${String(error)}`;
+  if (read?.status === "error") return `${target.label}: couldn't read prices · ${read.error}`;
   if (read?.status === "invalid") {
     return `${target.label}: stored prices are invalid · ${read.error}`;
   }

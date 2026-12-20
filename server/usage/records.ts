@@ -11,6 +11,8 @@ export interface UsageRecord {
   readonly model: string;
   /** The rate-table name when it differs from `model`. */
   readonly rateModel?: string;
+  /** Pre-canonical model slug, kept so older custom prices still match. */
+  readonly sourceModel?: string;
   readonly sessionId: string;
   /** The working directory the session ran in, when the transcript names it. */
   readonly cwd?: string;

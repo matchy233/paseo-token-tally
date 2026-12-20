@@ -116,7 +116,7 @@ describe("SelectMenu", () => {
           options={[
             { value: "cost", label: "Cost" },
             { value: "tokens", label: "Tokens" },
-            { value: "limits", label: "Limits" },
+            { value: "count", label: "Count" },
           ]}
         />
       </div>,
@@ -163,7 +163,7 @@ describe("SelectMenu", () => {
           options={[
             { value: "cost", label: "Cost" },
             { value: "tokens", label: "Tokens" },
-            { value: "limits", label: "Limits" },
+            { value: "count", label: "Count" },
           ]}
         />
       </div>,

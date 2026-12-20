@@ -1,15 +1,25 @@
-import type { UsageSummaryInput } from "../shared/usage.js";
+import type { UsageBucket, UsageProvider, UsageSummaryInput } from "../shared/usage.js";
 
-export type UsageRange = "24h" | "7d" | "30d" | "90d";
+export type UsageRange = "24h" | "7d" | "30d" | "90d" | "1y" | "all";
 
 export const RANGE_OPTIONS: readonly { readonly value: UsageRange; readonly label: string }[] = [
   { value: "24h", label: "Past 24h" },
   { value: "7d", label: "7 days" },
   { value: "30d", label: "30 days" },
   { value: "90d", label: "90 days" },
+  { value: "1y", label: "1 year" },
+  { value: "all", label: "All" },
 ];
 
-const RANGE_DAYS: Record<Exclude<UsageRange, "24h">, number> = { "7d": 7, "30d": 30, "90d": 90 };
+const RANGE_DAYS: Record<Exclude<UsageRange, "24h" | "all">, number> = {
+  "7d": 7,
+  "30d": 30,
+  "90d": 90,
+  "1y": 365,
+};
+
+/** Early enough to include every transcript; servers scan only files that exist. */
+const ALL_TIME_SINCE = "1970-01-01T00:00:00.000Z";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -110,8 +120,52 @@ function dayWindow(days: number, now: Date, timeZone: string): UsageWindow {
   };
 }
 
+function allWindow(now: Date, timeZone: string): UsageWindow {
+  return {
+    input: {
+      since: ALL_TIME_SINCE,
+      until: now.toISOString(),
+      resolution: "day",
+      timeZone,
+    },
+    // The earliest day depends on the answer, so the all-time range fills its periods later.
+    periods: [dayKey(wallTime(now.getTime(), timeZone))],
+  };
+}
+
 export function usageWindow(range: UsageRange, now: Date, timeZone: string): UsageWindow {
-  return range === "24h" ? hourWindow(now, timeZone) : dayWindow(RANGE_DAYS[range], now, timeZone);
+  if (range === "24h") return hourWindow(now, timeZone);
+  if (range === "all") return allWindow(now, timeZone);
+  return dayWindow(RANGE_DAYS[range], now, timeZone);
+}
+
+function dayKeys(first: string, last: string): string[] {
+  const start = Date.parse(`${first}T00:00:00.000Z`);
+  const end = Date.parse(`${last}T00:00:00.000Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [last];
+  const keys: string[] = [];
+  for (let instant = start; instant <= end; instant += DAY_MS) {
+    keys.push(new Date(instant).toISOString().slice(0, 10));
+  }
+  return keys;
+}
+
+/**
+ * Every local day from the earliest visible bucket through today, oldest first. Used by the
+ * all-time range so its series starts at real data instead of generating decades of empty days.
+ */
+export function allTimePeriods(
+  buckets: readonly Pick<UsageBucket, "bucket" | "provider">[],
+  visible: ReadonlySet<UsageProvider>,
+  today: string,
+): string[] {
+  let earliest = today;
+  for (const bucket of buckets) {
+    if (!visible.has(bucket.provider)) continue;
+    const day = bucket.bucket.slice(0, 10);
+    if (day < earliest) earliest = day;
+  }
+  return dayKeys(earliest, today);
 }
 
 /** The same length of time that ends where `input` starts, for the period comparison. */

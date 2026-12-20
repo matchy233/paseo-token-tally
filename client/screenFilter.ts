@@ -1,3 +1,4 @@
+import { canonicalModel } from "../shared/modelNames.js";
 import type { UsageBucket, UsageProvider } from "../shared/usage.js";
 import { ALL_PROVIDERS, type MergedUsageSummary, PROVIDER_LABELS } from "./aggregate.js";
 
@@ -20,7 +21,7 @@ export const NONE_KEY = "";
 
 const BUCKET_VALUE: Record<BucketDimension, (bucket: UsageBucket) => string> = {
   providers: (bucket) => bucket.provider,
-  models: (bucket) => bucket.model,
+  models: (bucket) => canonicalModel(bucket.provider, bucket.model),
   projects: (bucket) => bucket.project ?? NONE_KEY,
 };
 const BUCKET_DIMENSIONS = Object.keys(BUCKET_VALUE) as BucketDimension[];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { UsageSummaryInput } from "../shared/usage.js";
-import { usageWindow } from "./window.js";
+import { allTimePeriods, usageWindow, RANGE_OPTIONS } from "./window.js";
 
 describe("usageWindow", () => {
   const now = new Date("2026-11-26T17:41:12Z");
@@ -48,7 +48,47 @@ describe("usageWindow", () => {
     expect(span.periods.at(-1)).toBe("2026-11-26T12");
   });
 
-  it("covers ninety days", () => {
+  it("covers ninety days and one year", () => {
     expect(usageWindow("90d", now, "UTC").periods).toHaveLength(90);
+    expect(RANGE_OPTIONS.map((option) => option.value)).toEqual([
+      "24h",
+      "7d",
+      "30d",
+      "90d",
+      "1y",
+      "all",
+    ]);
+    const year = usageWindow("1y", now, "UTC");
+    expect(year.input.resolution).toBe("day");
+    expect(year.periods).toHaveLength(365);
+    expect(year.periods.at(-1)).toBe("2026-11-26");
+    expect(UsageSummaryInput.safeParse(year.input).success).toBe(true);
+  });
+
+  it("asks for all time from the beginning and fills days from the earliest visible bucket", () => {
+    const span = usageWindow("all", now, "UTC");
+    expect(span.input).toEqual({
+      since: "1970-01-01T00:00:00.000Z",
+      until: "2026-11-26T17:41:12.000Z",
+      resolution: "day",
+      timeZone: "UTC",
+    });
+    expect(span.periods).toEqual(["2026-11-26"]);
+    expect(UsageSummaryInput.safeParse(span.input).success).toBe(true);
+
+    const visible = new Set(["claude", "codex"] as const);
+    const periods = allTimePeriods(
+      [
+        { provider: "claude", bucket: "2026-11-24" },
+        { provider: "codex", bucket: "2026-10-01" },
+        { provider: "pi", bucket: "2025-01-01" },
+      ],
+      visible,
+      "2026-11-26",
+    );
+    expect(periods[0]).toBe("2026-10-01");
+    expect(periods.at(-1)).toBe("2026-11-26");
+    expect(periods).toHaveLength(57);
+    expect(allTimePeriods([], visible, "2026-11-26")).toEqual(["2026-11-26"]);
   });
 });
