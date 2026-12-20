@@ -46,3 +46,10 @@ export function sensitiveParts(text: string): TextPart[] {
   }
   return parts;
 }
+
+/** Replaces every sensitive run (e.g. email addresses) in `text` with a deterministic placeholder. */
+export function redactText(text: string): string {
+  return sensitiveParts(text)
+    .map((part) => (part.sensitive ? redactedPlaceholder(part.text) : part.text))
+    .join("");
+}

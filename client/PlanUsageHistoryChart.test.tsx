@@ -294,6 +294,14 @@ describe("PlanUsageHistoryChart", () => {
       />,
     );
     expect(screen.getByText("Loading plan usage history…")).toBeTruthy();
+    const loadingCard = screen.getByTestId("quota-history-card");
+    const loadingSelector = screen.getByTestId("quota-history-selector-row");
+    const loadingPanel = screen.getByTestId("quota-history-panel");
+    const loadingStyles = {
+      cardMinHeight: getComputedStyle(loadingCard).minHeight,
+      selectorMinHeight: getComputedStyle(loadingSelector).minHeight,
+      panelMinHeight: getComputedStyle(loadingPanel).minHeight,
+    };
 
     rerender(
       <PlanUsageHistoryChart
@@ -307,6 +315,15 @@ describe("PlanUsageHistoryChart", () => {
       />,
     );
     expect(screen.getByText(/DB offline/)).toBeTruthy();
+    expect(getComputedStyle(screen.getByTestId("quota-history-card")).minHeight).toBe(
+      loadingStyles.cardMinHeight,
+    );
+    expect(getComputedStyle(screen.getByTestId("quota-history-selector-row")).minHeight).toBe(
+      loadingStyles.selectorMinHeight,
+    );
+    expect(getComputedStyle(screen.getByTestId("quota-history-panel")).minHeight).toBe(
+      loadingStyles.panelMinHeight,
+    );
 
     rerender(
       <PlanUsageHistoryChart
@@ -319,5 +336,84 @@ describe("PlanUsageHistoryChart", () => {
       />,
     );
     expect(screen.getByText(/Quota history records automatically as agents run/)).toBeTruthy();
+    expect(getComputedStyle(screen.getByTestId("quota-history-card")).minHeight).toBe(
+      loadingStyles.cardMinHeight,
+    );
+    expect(getComputedStyle(screen.getByTestId("quota-history-selector-row")).minHeight).toBe(
+      loadingStyles.selectorMinHeight,
+    );
+    expect(getComputedStyle(screen.getByTestId("quota-history-panel")).minHeight).toBe(
+      loadingStyles.panelMinHeight,
+    );
+
+    rerender(
+      <PlanUsageHistoryChart
+        theme={theme}
+        compact={false}
+        series={sampleSeries}
+        visible={ALL_PROVIDERS}
+        days={30}
+        now={now}
+      />,
+    );
+    expect(getComputedStyle(screen.getByTestId("quota-history-card")).minHeight).toBe(
+      loadingStyles.cardMinHeight,
+    );
+    expect(getComputedStyle(screen.getByTestId("quota-history-selector-row")).minHeight).toBe(
+      loadingStyles.selectorMinHeight,
+    );
+    expect(getComputedStyle(screen.getByTestId("quota-history-panel")).minHeight).toBe(
+      loadingStyles.panelMinHeight,
+    );
+  });
+
+  it("redacts PII in window labels, plan labels, error messages, and accessibility labels", () => {
+    const leakySeries: QuotaWindowSeries[] = [
+      {
+        ...sampleSeries[0]!,
+        provider: "claude",
+        accountKey: "alice@secret.io",
+        accountLabel: "alice@secret.io",
+        planLabel: "Max (bob@company.org)",
+        windowId: "seven_day",
+        windowLabel: "Weekly for carol@private.dev",
+      },
+    ];
+
+    const { rerender, container } = render(
+      <PlanUsageHistoryChart
+        theme={theme}
+        compact={false}
+        series={leakySeries}
+        visible={ALL_PROVIDERS}
+        days={30}
+        now={now}
+      />,
+    );
+
+    expect(container.textContent).not.toContain("alice@secret.io");
+    expect(container.textContent).not.toContain("bob@company.org");
+    expect(container.textContent).not.toContain("carol@private.dev");
+
+    const chartImage = screen.getByRole("img");
+    expect(chartImage.getAttribute("aria-label")).not.toContain("alice@secret.io");
+    expect(chartImage.getAttribute("aria-label")).not.toContain("bob@company.org");
+    expect(chartImage.getAttribute("aria-label")).not.toContain("carol@private.dev");
+
+    rerender(
+      <PlanUsageHistoryChart
+        theme={theme}
+        compact={false}
+        series={[]}
+        visible={ALL_PROVIDERS}
+        days={30}
+        error={new Error("Failed loading quota for dave@internal.net")}
+        now={now}
+      />,
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).not.toContain("dave@internal.net");
+    expect(alert.textContent).toContain("@");
   });
 });

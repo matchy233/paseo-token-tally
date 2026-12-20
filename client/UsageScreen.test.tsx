@@ -483,3 +483,63 @@ it("keeps stale usage data visible with an inline error instead of replacing the
   await screen.findByText("Temporary read failure");
   expect(screen.getByText("Hourly cost")).toBeTruthy();
 });
+
+it("invalidates cached 7d quota history when snapshots are written during Now", async () => {
+  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
+  listUsage.mockResolvedValue({
+    requestId: "limits-1",
+    fetchedAt: "2026-11-28T12:00:00Z",
+    providers: [
+      {
+        providerId: "codex",
+        displayName: "Codex",
+        status: "available",
+        planLabel: "Pro",
+        windows: [{ id: "weekly", label: "Weekly", usedPct: 30 }],
+      },
+    ],
+  });
+  const client = renderUsage(
+    { providers: { listUsage } as unknown as PluginPaseoApi["providers"] },
+    false,
+  );
+  readHistory.mockReset().mockResolvedValue({
+    generatedAt: "2026-11-28T12:00:00Z",
+    days: 7,
+    bucketHours: 4,
+    series: [],
+  });
+
+  // Prime the 7d cache.
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("tab", { name: "7d" }));
+  await waitFor(() => expect(readHistory).toHaveBeenCalledTimes(1));
+  expect(readHistory).toHaveBeenLastCalledWith({ days: 7 });
+
+  // Switch back to Now and refresh so a new snapshot is persisted while 7d is inactive.
+  fireEvent.click(screen.getByRole("tab", { name: "Now" }));
+  listUsage.mockResolvedValueOnce({
+    requestId: "limits-2",
+    fetchedAt: "2026-11-28T12:01:00Z",
+    providers: [
+      {
+        providerId: "codex",
+        displayName: "Codex",
+        status: "available",
+        planLabel: "Pro",
+        windows: [{ id: "weekly", label: "Weekly", usedPct: 55 }],
+      },
+    ],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(2));
+
+  // No background refetch while on Now, yet the cached 7d query must be invalidated.
+  expect(readHistory).toHaveBeenCalledTimes(1);
+  expect(client.getQueryState(["quota-history", 7])?.isInvalidated).toBe(true);
+
+  // Switching back to 7d must immediately refetch fresh history instead of serving stale cache.
+  fireEvent.click(screen.getByRole("tab", { name: "7d" }));
+  await waitFor(() => expect(readHistory).toHaveBeenCalledTimes(2));
+});

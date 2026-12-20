@@ -338,12 +338,14 @@ function useLimitsData(onLimits: boolean, limitsScope: LimitsScope) {
   historyFetchingRef.current = history.isFetching;
   const historyDirtyRef = useRef(false);
   const requestHistoryRefresh = useCallback(() => {
-    if (!historyEnabled) return;
     if (historyFetchingRef.current) {
       historyDirtyRef.current = true;
       return;
     }
-    void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
+    void queryClient.invalidateQueries({
+      queryKey: ["quota-history"],
+      refetchType: historyEnabled ? "active" : "none",
+    });
   }, [historyEnabled, queryClient]);
 
   useEffect(() => {

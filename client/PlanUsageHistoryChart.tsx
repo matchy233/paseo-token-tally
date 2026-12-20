@@ -27,14 +27,29 @@ import {
   quotaSeriesKey,
   sortQuotaSeries,
 } from "./quotaSnapshots.js";
-import { sensitiveParts } from "./redaction.js";
+import { redactText, sensitiveParts } from "./redaction.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { type Pointer, useChartPointer } from "./UsageChart.js";
 
 const Y_AXIS_WIDTH = 42;
-const INNER_PANEL_MIN_HEIGHT = 296;
-const CARD_MIN_HEIGHT = 384;
+const SELECTOR_ROW_HEIGHT = 28;
+const HEADLINE_ROW_MIN_HEIGHT = 58;
+const RESET_STRIP_HEIGHT = 18;
+const X_AXIS_ROW_MIN_HEIGHT = 16;
+const INNER_PANEL_PADDING = 16;
+const INNER_PANEL_GAP = 14;
+const CHART_GAP = 6;
+const INNER_PANEL_MIN_HEIGHT =
+  INNER_PANEL_PADDING * 2 +
+  HEADLINE_ROW_MIN_HEIGHT +
+  INNER_PANEL_GAP +
+  RESET_STRIP_HEIGHT +
+  CHART_GAP +
+  QUOTA_PLOT_HEIGHT +
+  CHART_GAP +
+  X_AXIS_ROW_MIN_HEIGHT;
+const CARD_MIN_HEIGHT = 438;
 
 export interface PlanUsageHistoryChartProps {
   readonly theme: PluginTheme;
@@ -170,7 +185,7 @@ function formatSeriesLabel(
       accountPart = label;
     }
   }
-  return [PROVIDER_LABELS[entry.provider], accountPart, entry.windowLabel]
+  return [PROVIDER_LABELS[entry.provider], accountPart, redactText(entry.windowLabel)]
     .filter(Boolean)
     .join(" · ");
 }
@@ -308,15 +323,21 @@ function ResetLines({
   );
 }
 
-function HistoryCardShell({
+function HistoryCardFrame({
   theme,
+  headerControls,
+  selector,
   children,
 }: {
   readonly theme: PluginTheme;
+  readonly headerControls: React.ReactNode;
+  readonly selector?: React.ReactNode;
   readonly children: React.ReactNode;
 }) {
+  const text = textStyles(theme);
   return (
     <View
+      testID="quota-history-card"
       style={{
         minHeight: CARD_MIN_HEIGHT,
         borderRadius: 12,
@@ -327,7 +348,49 @@ function HistoryCardShell({
         gap: 14,
       }}
     >
-      {children}
+      {/* Card Header */}
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          gap: 10,
+          zIndex: 40,
+        }}
+      >
+        <View style={{ gap: 2, flexShrink: 1 }}>
+          <Text style={{ color: theme.colors.foreground, ...TEXT.base, fontWeight: WEIGHT.semibold }}>
+            Recent plan usage
+          </Text>
+          <Text style={text.label}>How your activity draws down your allowance</Text>
+        </View>
+        {headerControls}
+      </View>
+
+      {/* Series Selector row (always reserved so state transitions never shift layout) */}
+      <View
+        testID="quota-history-selector-row"
+        style={{ flexDirection: "row", alignItems: "center", minHeight: SELECTOR_ROW_HEIGHT, zIndex: 35 }}
+      >
+        {selector ?? null}
+      </View>
+
+      {/* Inner surface0 chart panel (shared height across loading/empty/error/ready) */}
+      <View
+        testID="quota-history-panel"
+        style={{
+          minHeight: INNER_PANEL_MIN_HEIGHT,
+          borderRadius: 8,
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+          backgroundColor: theme.colors.surface0,
+          padding: INNER_PANEL_PADDING,
+          gap: INNER_PANEL_GAP,
+        }}
+      >
+        {children}
+      </View>
     </View>
   );
 }
@@ -422,34 +485,15 @@ export function PlanUsageHistoryChart({
   );
 
   if (active === null) {
-    const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
+    const rawError = error instanceof Error ? error.message : error ? String(error) : null;
+    const errorMessage = rawError ? redactText(rawError) : null;
     return (
-      <HistoryCardShell theme={theme}>
+      <HistoryCardFrame theme={theme} headerControls={headerControls}>
         <View
+          testID="quota-history-state-viewport"
           style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "flex-start",
-            justifyContent: "space-between",
-            gap: 10,
-          }}
-        >
-          <View style={{ gap: 2, flexShrink: 1 }}>
-            <Text style={{ color: theme.colors.foreground, ...TEXT.base, fontWeight: WEIGHT.semibold }}>
-              Recent plan usage
-            </Text>
-            <Text style={text.label}>How your activity draws down your allowance</Text>
-          </View>
-          {headerControls}
-        </View>
-        <View
-          style={{
-            minHeight: INNER_PANEL_MIN_HEIGHT,
-            borderRadius: 8,
-            borderWidth: 1,
-            borderColor: theme.colors.border,
-            backgroundColor: theme.colors.surface0,
-            padding: 16,
+            flex: 1,
+            minHeight: QUOTA_PLOT_HEIGHT,
             alignItems: "center",
             justifyContent: "center",
           }}
@@ -457,7 +501,10 @@ export function PlanUsageHistoryChart({
           {loading ? (
             <Text style={text.label}>Loading plan usage history…</Text>
           ) : errorMessage ? (
-            <Text style={[text.label, { color: theme.colors.statusDanger }]}>
+            <Text
+              accessibilityRole="alert"
+              style={[text.label, { color: theme.colors.statusDanger, textAlign: "center" }]}
+            >
               Unable to load plan usage history: {errorMessage}
             </Text>
           ) : (
@@ -466,7 +513,7 @@ export function PlanUsageHistoryChart({
             </Text>
           )}
         </View>
-      </HistoryCardShell>
+      </HistoryCardFrame>
     );
   }
 
@@ -479,6 +526,7 @@ export function PlanUsageHistoryChart({
   const geometry = quotaChartGeometry(bars, active.resets, plotWidth, QUOTA_PLOT_HEIGHT);
   const resetIndices = resetMarkerIndices(bars, active.resets);
   const activeLabel = formatSeriesLabel(active, duplicateWindows, profileNumbers);
+  const safePlanLabel = active.planLabel ? redactText(active.planLabel) : null;
   const seriesOptions = ordered.map((entry) => {
     const key = quotaSeriesKey(entry);
     return {
@@ -515,29 +563,10 @@ export function PlanUsageHistoryChart({
   const hoveredY = hoveredIndex === null ? null : geometry.ys[hoveredIndex] ?? null;
 
   return (
-    <HistoryCardShell theme={theme}>
-      {/* Card Header */}
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          alignItems: "flex-start",
-          justifyContent: "space-between",
-          gap: 10,
-          zIndex: 40,
-        }}
-      >
-        <View style={{ gap: 2, flexShrink: 1 }}>
-          <Text style={{ color: theme.colors.foreground, ...TEXT.base, fontWeight: WEIGHT.semibold }}>
-            Recent plan usage
-          </Text>
-          <Text style={text.label}>How your activity draws down your allowance</Text>
-        </View>
-        {headerControls}
-      </View>
-
-      {/* Series Selector (fixed height single SelectMenu) */}
-      <View style={{ flexDirection: "row", alignItems: "center", minHeight: 28, zIndex: 35 }}>
+    <HistoryCardFrame
+      theme={theme}
+      headerControls={headerControls}
+      selector={
         <SelectMenu
           theme={theme}
           label="Quota series"
@@ -548,47 +577,36 @@ export function PlanUsageHistoryChart({
           outline
           menuMinWidth={240}
         />
-      </View>
-
-      {/* Inner surface0 chart panel */}
+      }
+    >
+      {/* Static Headline % + Reset Badges (never mutated on hover) */}
       <View
         style={{
-          minHeight: INNER_PANEL_MIN_HEIGHT,
-          borderRadius: 8,
-          borderWidth: 1,
-          borderColor: theme.colors.border,
-          backgroundColor: theme.colors.surface0,
-          padding: 16,
-          gap: 14,
+          minHeight: HEADLINE_ROW_MIN_HEIGHT,
+          flexDirection: compact ? "column" : "row",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          gap: 12,
         }}
       >
-        {/* Static Headline % + Reset Badges (never mutated on hover) */}
-        <View
-          style={{
-            flexDirection: compact ? "column" : "row",
-            alignItems: "flex-start",
-            justifyContent: "space-between",
-            gap: 12,
-          }}
-        >
-          <View style={{ gap: 2 }}>
-            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-              <Text
-                style={{
-                  color: theme.colors.foreground,
-                  ...TEXT["4xl"],
-                  fontWeight: WEIGHT.semibold,
-                  fontVariant: TABULAR,
-                }}
-              >
-                {headlinePct === null ? "—" : `${headlinePct}%`}
-              </Text>
-              <Text style={text.label}>
-                {`${activeLabel}${active.planLabel ? ` (${active.planLabel})` : ""}`}
-              </Text>
-            </View>
-            <Text style={text.label}>{headlineSub}</Text>
+        <View style={{ gap: 2 }}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+            <Text
+              style={{
+                color: theme.colors.foreground,
+                ...TEXT["4xl"],
+                fontWeight: WEIGHT.semibold,
+                fontVariant: TABULAR,
+              }}
+            >
+              {headlinePct === null ? "—" : `${headlinePct}%`}
+            </Text>
+            <Text style={text.label}>
+              {`${activeLabel}${safePlanLabel ? ` (${safePlanLabel})` : ""}`}
+            </Text>
           </View>
+          <Text style={text.label}>{headlineSub}</Text>
+        </View>
 
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             <ResetMetaBadge
@@ -658,7 +676,9 @@ export function PlanUsageHistoryChart({
             <Pressable
               ref={pointer.plotRef}
               accessibilityRole="image"
-              accessibilityLabel={`Plan usage history chart for ${activeLabel}. Point at or tap to inspect values.`}
+              accessibilityLabel={redactText(
+                `Plan usage history chart for ${activeLabel}. Point at or tap to inspect values.`,
+              )}
               onLayout={onPlotLayout}
               {...pointer.handlers}
               style={{
@@ -802,7 +822,7 @@ export function PlanUsageHistoryChart({
             </View>
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", minHeight: X_AXIS_ROW_MIN_HEIGHT }}>
             <View
               style={{
                 flex: 1,
@@ -818,7 +838,6 @@ export function PlanUsageHistoryChart({
             <View style={{ width: Y_AXIS_WIDTH }} />
           </View>
         </View>
-      </View>
-    </HistoryCardShell>
+    </HistoryCardFrame>
   );
 }
