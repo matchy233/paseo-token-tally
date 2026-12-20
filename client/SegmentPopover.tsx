@@ -38,6 +38,8 @@ import {
 import { TABULAR, TEXT, WEIGHT } from "./scale.js";
 
 const POPOVER_WIDTH = 288;
+/** Long enough to cross the 6px gap from a segment into its popover. */
+const HOVER_CLOSE_MS = 150;
 const INLINE_POPOVER = Platform.OS === "web";
 
 export interface SegmentPayload {
@@ -50,11 +52,15 @@ interface Anchored {
   readonly payload: SegmentPayload;
   readonly anchor: Rect;
   readonly trigger: View | null;
+  readonly pinned: boolean;
 }
 
 interface PopoverControls {
   readonly openKey: string | null;
-  toggle(key: string, payload: SegmentPayload, trigger: View | null): void;
+  hoverOpen(key: string, payload: SegmentPayload, trigger: View | null): void;
+  pressToggle(key: string, payload: SegmentPayload, trigger: View | null): void;
+  closeSoon(): void;
+  keepOpen(): void;
 }
 
 const PopoverContext = createContext<PopoverControls | null>(null);
@@ -67,10 +73,20 @@ function domNodeOf(view: View | null): Element | null {
   return view instanceof Element ? view : null;
 }
 
-/** The one popover every segment shares: clicking opens/toggles it; outside click or Escape closes it. */
+/** The one popover every segment shares: hover opens on web, click pins/toggles, outside click or Escape closes. */
 function usePopover(rootRef: RefObject<View | null>, floatingRef: RefObject<View | null>) {
   const [active, setActive] = useState<Anchored | null>(null);
-  const close = useCallback(() => setActive(null), []);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelClose = useCallback(() => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = null;
+  }, []);
+  useEffect(() => cancelClose, [cancelClose]);
+
+  const close = useCallback(() => {
+    cancelClose();
+    setActive(null);
+  }, [cancelClose]);
 
   useEffect(() => {
     if (!active || !INLINE_POPOVER || typeof document === "undefined") return;
@@ -94,21 +110,51 @@ function usePopover(rootRef: RefObject<View | null>, floatingRef: RefObject<View
     };
   }, [active, close, floatingRef]);
 
+  const openMeasured = useCallback(
+    (key: string, payload: SegmentPayload, trigger: View | null, pinned: boolean) => {
+      cancelClose();
+      if (!trigger || !rootRef.current) return;
+      trigger.measureLayout(rootRef.current, (x, y, width, height) =>
+        setActive({ key, payload, anchor: { x, y, width, height }, trigger, pinned }),
+      );
+    },
+    [cancelClose, rootRef],
+  );
+
   const controls = useMemo<PopoverControls>(
     () => ({
       openKey: active?.key ?? null,
-      toggle(key, payload, trigger) {
-        if (active?.key === key) {
-          setActive(null);
+      hoverOpen(key, payload, trigger) {
+        if (!INLINE_POPOVER) return;
+        if (active?.pinned) {
+          if (active.key === key) cancelClose();
           return;
         }
-        if (!trigger || !rootRef.current) return;
-        trigger.measureLayout(rootRef.current, (x, y, width, height) =>
-          setActive({ key, payload, anchor: { x, y, width, height }, trigger }),
+        if (active?.key === key) {
+          cancelClose();
+          return;
+        }
+        openMeasured(key, payload, trigger, false);
+      },
+      pressToggle(key, payload, trigger) {
+        cancelClose();
+        if (active?.key === key) {
+          setActive(active.pinned ? null : { ...active, pinned: true });
+          return;
+        }
+        openMeasured(key, payload, trigger, true);
+      },
+      closeSoon() {
+        if (!INLINE_POPOVER || active?.pinned) return;
+        cancelClose();
+        closeTimer.current = setTimeout(
+          () => setActive((prev) => (prev?.pinned ? prev : null)),
+          HOVER_CLOSE_MS,
         );
       },
+      keepOpen: cancelClose,
     }),
-    [active, rootRef],
+    [active, cancelClose, openMeasured],
   );
   return { active, controls, close };
 }
@@ -151,6 +197,8 @@ export function SegmentPopoverRoot({
             theme={theme}
             anchor={active.anchor}
             containerWidth={width}
+            onHover={controls.keepOpen}
+            onLeave={controls.closeSoon}
           >
             {details}
           </Floating>
@@ -180,20 +228,27 @@ function Floating({
   theme,
   anchor,
   containerWidth,
+  onHover,
+  onLeave,
   children,
 }: {
   readonly floatingRef: RefObject<View | null>;
   readonly theme: PluginTheme;
   readonly anchor: Rect;
   readonly containerWidth: number;
+  readonly onHover: () => void;
+  readonly onLeave: () => void;
   readonly children: ReactNode;
 }) {
   const [height, setHeight] = useState(0);
   const width = Math.min(POPOVER_WIDTH, containerWidth);
   const place = popoverPlacement(anchor, { width, height }, containerWidth);
   return (
-    <View
+    <Pressable
       ref={floatingRef}
+      testID="segment-popover"
+      onHoverIn={onHover}
+      onHoverOut={onLeave}
       onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
       style={{
         position: "absolute",
@@ -212,14 +267,15 @@ function Floating({
         shadowOpacity: 0.12,
         shadowRadius: 16,
         shadowOffset: { width: 0, height: 4 },
+        cursor: "auto",
       }}
     >
       {children}
-    </View>
+    </Pressable>
   );
 }
 
-/** A segment or legend row that toggles the shared popover on click/press (never on hover). */
+/** A progress-bar segment that opens the shared popover on hover (web) and pins/toggles on press. */
 export function SegmentTrigger({
   payload,
   label,
@@ -243,7 +299,9 @@ export function SegmentTrigger({
       accessibilityRole="button"
       accessibilityLabel={label}
       aria-expanded={isOpen}
-      onPress={() => controls?.toggle(key, payload, ref.current)}
+      onHoverIn={() => controls?.hoverOpen(key, payload, ref.current)}
+      onHoverOut={() => controls?.closeSoon()}
+      onPress={() => controls?.pressToggle(key, payload, ref.current)}
       style={[style, isOpen ? openStyle : null]}
     >
       {children}

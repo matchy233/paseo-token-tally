@@ -431,21 +431,18 @@ function PoolSegment(props: {
   );
 }
 
-/** Below the bar on narrow pools, one line per segment number. */
+/** Below the bar on narrow pools, one static line per segment number (non-interactive). */
 function LegendRow(props: {
   readonly theme: PluginTheme;
-  readonly payload: SegmentPayload;
+  readonly member: LimitPoolMember;
   readonly color: string;
   readonly now: number;
   readonly index: number;
 }) {
-  const { theme, payload, color, now, index } = props;
-  const { member } = payload;
+  const { theme, member, color, now, index } = props;
   const refillIn = formatResetsIn(member.window, now, "refill");
   return (
-    <SegmentTrigger
-      payload={payload}
-      label={segmentLabel(member, now)}
+    <View
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -454,7 +451,6 @@ function LegendRow(props: {
         paddingVertical: 4,
         borderRadius: 6,
       }}
-      openStyle={{ backgroundColor: theme.colors.surface1 }}
     >
       <View
         style={{
@@ -497,7 +493,7 @@ function LegendRow(props: {
           dotColor={theme.colors.foregroundMuted}
         />
       </View>
-    </SegmentTrigger>
+    </View>
   );
 }
 
@@ -544,7 +540,7 @@ function PoolBar({
         <LegendRow
           key={member.account.key}
           theme={theme}
-          payload={payloadOf(member)}
+          member={member}
           color={color}
           now={now}
           index={index}
