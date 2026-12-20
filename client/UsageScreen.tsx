@@ -49,6 +49,7 @@ import type { PageSize } from "./pagination.js";
 import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
 import { providerUsageToQuotaSnapshots } from "./quotaSnapshots.js";
+import { RedactionProvider } from "./RedactedText.js";
 import { accountEmail } from "./resetCredits.js";
 import { roles, space, TEXT, WEIGHT } from "./scale.js";
 import {
@@ -1185,12 +1186,13 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   );
 
   return (
-    <OverlayHost>
-      <View
-        ref={root}
-        onLayout={onScreenLayout}
-        style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
-      >
+    <RedactionProvider masked={preferences.maskEmails}>
+      <OverlayHost>
+        <View
+          ref={root}
+          onLayout={onScreenLayout}
+          style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+        >
         <ScreenHeader
           theme={theme}
           mode={headerMode}
@@ -1260,6 +1262,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
           />
         ) : null}
       </View>
-    </OverlayHost>
+      </OverlayHost>
+    </RedactionProvider>
   );
 }

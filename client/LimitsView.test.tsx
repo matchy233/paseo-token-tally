@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ALL_PROVIDERS } from "./aggregate.js";
 import { LimitsView } from "./LimitsView.js";
+import { RedactionProvider, SensitiveText } from "./RedactedText.js";
 import type { ProviderUsage } from "./usageReports.js";
 
 vi.mock("@getpaseo/plugin/client", () => ({
@@ -671,5 +672,17 @@ describe("LimitsView balances", () => {
       rectSpy.mockRestore();
       globalThis.ResizeObserver = originalRO;
     }
+  });
+
+  it("shows emails unmasked by default and redacts them only when RedactionProvider enables masking", () => {
+    const { rerender } = render(<SensitiveText text="Claude (alice@example.com)" />);
+    expect(screen.getByText("Claude (alice@example.com)")).toBeTruthy();
+
+    rerender(
+      <RedactionProvider masked={true}>
+        <SensitiveText text="Claude (alice@example.com)" />
+      </RedactionProvider>,
+    );
+    expect(screen.queryByText(/alice@example\.com/)).toBeNull();
   });
 });

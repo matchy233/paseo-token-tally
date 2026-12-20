@@ -36,6 +36,7 @@ import { Button, ResetInvalid } from "./SettingsControls.js";
 import { Segmented, singleLineInputStyle } from "./ui.js";
 import { useMachineList, usageSummaryKey } from "./useMachineUsage.js";
 import { useSettingsApis } from "./useSettingsApis.js";
+import { useUsagePreferences } from "./useUsagePreferences.js";
 
 const KEEP_OPTIONS = [
   { value: "days", label: "Days" },
@@ -503,11 +504,54 @@ export function LimitsSettingsView({
   );
 }
 
+const LIMIT_DISPLAY_OPTIONS = [
+  { value: "remaining", label: "Remaining" },
+  { value: "used", label: "Used" },
+] as const;
+
+function DisplaySettingsView({ theme }: { readonly theme: PluginTheme }) {
+  const { preferences, update } = useUsagePreferences();
+  return (
+    <SettingsSection
+      title="Display"
+      info="Device preferences for how limits and account emails are shown in Token Tally."
+    >
+      <SettingsCard>
+        <SettingsRow
+          label="Limit percentage"
+          hint="Show plan limits as remaining allowance (% left) or consumed allowance (% used)."
+        >
+          <Segmented
+            theme={theme}
+            label="Limit percentage"
+            options={LIMIT_DISPLAY_OPTIONS}
+            value={preferences.limitDisplayMode}
+            onChange={(limitDisplayMode) => update({ limitDisplayMode })}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label="Mask account emails"
+          hint="Blur email addresses on Limits cards and hide them in account selectors for screenshots."
+        >
+          <Segmented
+            theme={theme}
+            label="Mask account emails"
+            options={ON_OFF_OPTIONS}
+            value={preferences.maskEmails ? "on" : "off"}
+            onChange={(value) => update({ maskEmails: value === "on" })}
+          />
+        </SettingsRow>
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
 export function HistorySettingsScreen({ theme, host }: PluginSurfaceProps) {
   const machines = historyTargets(useMachineList(host));
   return (
     <ScrollView>
       <View style={{ gap: space(6) }}>
+        <DisplaySettingsView theme={theme} />
         <HistorySettingsView theme={theme} machines={machines} localServerId={host.id} />
         <LimitsSettingsView theme={theme} machines={machines} localServerId={host.id} />
       </View>

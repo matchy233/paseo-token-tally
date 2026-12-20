@@ -31,6 +31,7 @@ const DaypartsSchema = z
   .catch(() => DEFAULT_DAYPARTS);
 
 export type LimitsScope = "now" | 7 | 30;
+export type LimitDisplayMode = "remaining" | "used";
 
 const LimitsScopeSchema = z
   .union([z.literal("now"), z.literal(7), z.literal(30)])
@@ -44,6 +45,8 @@ export const UsagePreferencesSchema = z
     metric: z.enum(["cost", "tokens", "limits"]).catch("cost"),
     range: z.enum(["24h", "7d", "30d", "90d"]).catch("24h"),
     limitsScope: LimitsScopeSchema,
+    limitDisplayMode: z.enum(["remaining", "used"]).catch("remaining"),
+    maskEmails: z.boolean().catch(false),
     pageSize: PageSizeSchema,
     breakdown: z.enum(["model", "project", "activity", "time"]).catch("model"),
     chartStyle: z.enum(["line", "bar"]).catch("line"),
@@ -62,6 +65,8 @@ export const UsagePreferencesSchema = z
     metric: "cost" as const,
     range: "24h" as const,
     limitsScope: "now" as const,
+    limitDisplayMode: "remaining" as const,
+    maskEmails: false,
     pageSize: DEFAULT_PAGE_SIZE,
     breakdown: "model" as const,
     chartStyle: "line" as const,
@@ -76,6 +81,8 @@ export interface UsagePreferences {
   readonly metric: "cost" | "tokens" | "limits";
   readonly range: UsageRange;
   readonly limitsScope: LimitsScope;
+  readonly limitDisplayMode: LimitDisplayMode;
+  readonly maskEmails: boolean;
   readonly pageSize: PageSize;
   readonly breakdown: BreakdownView;
   readonly chartStyle: ChartStyle;
