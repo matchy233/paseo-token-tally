@@ -139,8 +139,11 @@ function retainScanState(
 }
 
 function* cachedCwds(files: ScanCache): Generator<string> {
+  const seen = new Set<string>();
   for (const entry of files.values()) {
     for (const record of [...entry.records, ...entry.tailRecords]) {
+      if (record.cwd === undefined || seen.has(record.cwd)) continue;
+      seen.add(record.cwd);
       const cwd = hostPath(record.cwd);
       if (cwd !== undefined) yield cwd;
     }
@@ -148,9 +151,13 @@ function* cachedCwds(files: ScanCache): Generator<string> {
 }
 
 function* antigravityCwds(databases: ReadonlyMap<string, DatabaseEntry>): Generator<string> {
+  const seen = new Set<string>();
   for (const entry of databases.values()) {
     for (const candidate of entry.data?.candidates ?? []) {
-      const cwd = hostPath(candidate.record.cwd);
+      const raw = candidate.record.cwd;
+      if (raw === undefined || seen.has(raw)) continue;
+      seen.add(raw);
+      const cwd = hostPath(raw);
       if (cwd !== undefined) yield cwd;
     }
   }
@@ -274,6 +281,17 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     holdMs,
   );
   const holdResolver = holdFor<ProjectMemory, ProjectResolver>(holdMs);
+  let antigravityReaderFor: {
+    readonly databases: Map<string, DatabaseEntry>;
+    readonly read: ReturnType<typeof createAntigravityReader>;
+  } | null = null;
+
+  function antigravityReader(databases: Map<string, DatabaseEntry>) {
+    if (antigravityReaderFor?.databases !== databases) {
+      antigravityReaderFor = { databases, read: createAntigravityReader(databases) };
+    }
+    return antigravityReaderFor.read;
+  }
 
   async function scanTranscripts(
     cache: ScanCache,
@@ -304,7 +322,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const refresh = input.refresh === true;
     const [state, databases] = await Promise.all([cacheFile.load(), antigravityFile.load()]);
     if (refresh) databases.clear();
-    const read = createAntigravityReader(databases);
+    const read = antigravityReader(databases);
     const { files: cache, projects: projectMemory } = state;
     // Antigravity has its own cache. Wait for all scans to settle before releasing the queue.
     const [transcripts, antigravity, antigravityActivity] = await Promise.allSettled([

@@ -1,11 +1,16 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Sources: apps/server/src/provider/Drivers/antigravityUsageReader.ts and AntigravityUsage.ts.
 // Antigravity keeps each conversation in a SQLite database whose rows hold protobuf metadata.
+import * as NodeFSSync from "node:fs";
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import type { TokenTotals } from "../../shared/contracts/usage.js";
 import { nonEmptyString, originFields, type UsageRecord } from "./records.js";
+
+const STAT_CONCURRENCY = 32;
+const statFile = NodeUtil.promisify(NodeFSSync.stat);
 
 type FieldValue = number | bigint | Uint8Array;
 type Fields = Map<number, FieldValue[]>;
@@ -536,21 +541,35 @@ export interface AntigravityScan {
   readonly errors: string[];
 }
 
-async function fingerprint(path: string): Promise<string> {
-  const part = async (file: string) => {
-    const stat = await NodeFS.stat(file);
-    return `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
-  };
+async function fingerprint(
+  path: string,
+  hasWal: boolean,
+): Promise<{ readonly fingerprint: string; readonly mtimeMs: number }> {
+  const stat = await statFile(path);
+  const dbPart = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  if (!hasWal) return { fingerprint: `${dbPart}/-`, mtimeMs: stat.mtimeMs };
   // WAL holds new rows, and ctime catches restored mtimes.
-  return `${await part(path)}/${await part(`${path}-wal`).catch(() => "-")}`;
+  const walPart = await statFile(`${path}-wal`).then(
+    (wal) => `${wal.size}:${wal.mtimeMs}:${wal.ctimeMs}`,
+    () => "-",
+  );
+  return { fingerprint: `${dbPart}/${walPart}`, mtimeMs: stat.mtimeMs };
 }
 
 const isMissing = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";
 
+interface DiscoveredDatabase {
+  readonly root: string;
+  readonly path: string;
+  readonly canonical: string;
+  readonly hasWal: boolean;
+}
+
 /** Every `.db` below `root`, in name order; directories that cannot be listed land in `errors`. */
-async function listDatabases(root: string, errors: string[]): Promise<string[]> {
-  const walk = async (directory: string): Promise<string[]> => {
+async function listDatabases(root: string, errors: string[]): Promise<DiscoveredDatabase[]> {
+  const realRoot = await NodeFS.realpath(root).catch(() => root);
+  const walk = async (directory: string, realDirectory: string): Promise<DiscoveredDatabase[]> => {
     let entries;
     try {
       entries = await NodeFS.readdir(directory, { withFileTypes: true });
@@ -558,16 +577,23 @@ async function listDatabases(root: string, errors: string[]): Promise<string[]> 
       if (!isMissing(error)) errors.push(directory);
       return [];
     }
+    const walNames = new Set<string>();
+    for (const entry of entries) {
+      if (entry.name.endsWith("-wal")) walNames.add(entry.name);
+    }
     entries.sort((a, b) => a.name.localeCompare(b.name));
-    const found: string[] = [];
+    const found: DiscoveredDatabase[] = [];
     for (const entry of entries) {
       const path = NodePath.join(directory, entry.name);
-      if (entry.isDirectory()) found.push(...(await walk(path)));
-      else if (entry.isFile() && entry.name.endsWith(".db")) found.push(path);
+      const canonical = NodePath.join(realDirectory, entry.name);
+      if (entry.isDirectory()) found.push(...(await walk(path, canonical)));
+      else if (entry.isFile() && entry.name.endsWith(".db")) {
+        found.push({ root, path, canonical, hasWal: walNames.has(`${entry.name}-wal`) });
+      }
     }
     return found;
   };
-  return walk(root);
+  return walk(root, realRoot);
 }
 
 /** A database's decoded usage, good for as long as its DB and WAL still have this fingerprint. */
@@ -584,12 +610,16 @@ class DatabaseCache {
     this.#entries = entries;
   }
 
-  async read(sqlite: Sqlite, path: string, canonical: string): Promise<DatabaseUsage | null> {
-    const print = await fingerprint(path);
+  async read(
+    sqlite: Sqlite,
+    path: string,
+    canonical: string,
+    hasWal: boolean,
+  ): Promise<DatabaseUsage | null> {
+    const { fingerprint: print, mtimeMs } = await fingerprint(path, hasWal);
     const cached = this.#entries.get(canonical);
     if (cached?.fingerprint === print) return cached.data;
-    const stat = await NodeFS.stat(path);
-    const data = readDatabase(sqlite, path, NodePath.basename(path, ".db"), stat.mtimeMs);
+    const data = readDatabase(sqlite, path, NodePath.basename(path, ".db"), mtimeMs);
     this.#entries.set(canonical, { fingerprint: print, data });
     return data;
   }
@@ -611,6 +641,54 @@ function resolveRecords(pending: ReadonlyArray<{ data: DatabaseUsage; fileIndex:
   return groups.roots();
 }
 
+async function readAllDatabases(
+  discovered: readonly DiscoveredDatabase[],
+  cache: DatabaseCache,
+  sqlite: Sqlite,
+): Promise<Array<{ readonly data: DatabaseUsage | null; readonly failed: boolean }>> {
+  const results: Array<{ readonly data: DatabaseUsage | null; readonly failed: boolean }> =
+    Array.from({ length: discovered.length });
+  const queue = discovered.entries();
+  const worker = async () => {
+    for (const [index, item] of queue) {
+      try {
+        results[index] = {
+          data: await cache.read(sqlite, item.path, item.canonical, item.hasWal),
+          failed: false,
+        };
+      } catch {
+        results[index] = { data: null, failed: true };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(STAT_CONCURRENCY, discovered.length) }, worker));
+  return results;
+}
+
+async function discoverDatabases(
+  roots: readonly string[],
+  errors: string[],
+): Promise<{ readonly discovered: DiscoveredDatabase[]; readonly visited: Set<string> }> {
+  const visited = new Set<string>();
+  const discovered: DiscoveredDatabase[] = [];
+  const listedByRoot = await Promise.all(
+    roots.map(async (root) => {
+      const rootErrors: string[] = [];
+      const items = await listDatabases(root, rootErrors);
+      return { items, rootErrors };
+    }),
+  );
+  for (const { items, rootErrors } of listedByRoot) {
+    errors.push(...rootErrors);
+    for (const item of items) {
+      if (visited.has(item.canonical)) continue;
+      visited.add(item.canonical);
+      discovered.push(item);
+    }
+  }
+  return { discovered, visited };
+}
+
 /**
  * Returns a reader that caches each database's decoded usage in `entries`, which it updates in
  * place, so what an earlier run saved is not decoded again. Records are deduplicated across every
@@ -620,30 +698,47 @@ export function createAntigravityReader(
   entries: Map<string, DatabaseEntry> = new Map(),
 ): (roots: readonly string[], sinceMs: number) => Promise<AntigravityScan> {
   const cache = new DatabaseCache(entries);
+  let lastResolved: {
+    readonly pending: ReadonlyArray<{ readonly data: DatabaseUsage; readonly fileIndex: number }>;
+    readonly records: ReadonlyArray<{ readonly record: UsageRecord; readonly fileIndex: number }>;
+  } | null = null;
   return async (roots, sinceMs) => {
     const files: AntigravityScan["files"] = [];
     const errors: string[] = [];
     const sqlite = await import("node:sqlite").catch(() => null);
     if (sqlite === null) return { files, errors: [...roots] };
-    const visited = new Set<string>();
-    const pending: Array<{ data: DatabaseUsage; fileIndex: number }> = [];
-    for (const root of roots) {
-      for (const path of await listDatabases(root, errors)) {
-        const canonical = await NodeFS.realpath(path).catch(() => path);
-        if (visited.has(canonical)) continue;
-        visited.add(canonical);
-        const data = await cache.read(sqlite, path, canonical).catch(() => {
-          errors.push(path);
-          return null;
-        });
-        if (data === null) continue;
-        pending.push({ data, fileIndex: files.length });
-        files.push({ root, path, records: [] });
+    const { discovered, visited } = await discoverDatabases(roots, errors);
+    const readResults = await readAllDatabases(discovered, cache, sqlite);
+    const pending: Array<{ readonly data: DatabaseUsage; readonly fileIndex: number }> = [];
+    for (let index = 0; index < discovered.length; index += 1) {
+      const item = discovered[index]!;
+      const result = readResults[index]!;
+      if (result.failed) {
+        errors.push(item.path);
+        continue;
       }
+      if (result.data === null) continue;
+      pending.push({ data: result.data, fileIndex: files.length });
+      files.push({ root: item.root, path: item.path, records: [] });
     }
     cache.keepOnly(visited);
-    for (const { record, fileIndex } of resolveRecords(pending)) {
-      if (record.timestampMs >= sinceMs) files[fileIndex]!.records.push(withRateModel(record));
+    const samePending =
+      lastResolved !== null &&
+      lastResolved.pending.length === pending.length &&
+      lastResolved.pending.every(
+        (prev, index) =>
+          prev.data === pending[index]!.data && prev.fileIndex === pending[index]!.fileIndex,
+      );
+    const resolved =
+      samePending && lastResolved !== null
+        ? lastResolved.records
+        : [...resolveRecords(pending)].map(({ record, fileIndex }) => ({
+            record: withRateModel(record),
+            fileIndex,
+          }));
+    if (!samePending) lastResolved = { pending, records: resolved };
+    for (const { record, fileIndex } of resolved) {
+      if (record.timestampMs >= sinceMs) files[fileIndex]!.records.push(record);
     }
     return { files, errors };
   };

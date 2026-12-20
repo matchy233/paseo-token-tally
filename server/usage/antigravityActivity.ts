@@ -1,9 +1,15 @@
+import * as NodeFSSync from "node:fs";
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import { paseoHome } from "../paseoHome.js";
 import { classifyToolCall, estimatePayloadTokens, type ActivityRecord } from "./activity.js";
 import { asObject, parseTimestampMs, type TranscriptFormat } from "./records.js";
+import type { TranscriptFile } from "./transcripts.js";
+
+const STAT_CONCURRENCY = 32;
+const statFile = NodeUtil.promisify(NodeFSSync.stat);
 
 /** Extracts `<conversation-id>` from `.../brain/<id>/.system_generated/logs/transcript.jsonl`. */
 export function antigravitySessionFromPath(filePath: string | undefined): string {
@@ -122,4 +128,59 @@ export async function antigravityBrainDirs(
     dirs.add(await NodeFS.realpath(brain).catch(() => brain));
   }
   return [...dirs];
+}
+
+const isIgnorableStatError = (error: unknown): boolean => {
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+
+/**
+ * Lists `<brain>/<conversation-id>/.system_generated/logs/<fileName>` directly without recursing
+ * into `steps/` or `scratch/` directories inside each conversation folder.
+ */
+export async function listAntigravityActivityFiles(
+  root: string,
+  sinceMs: number,
+  fileName = "transcript.jsonl",
+): Promise<{
+  readonly files: readonly TranscriptFile[];
+  readonly walked: readonly string[];
+  readonly failedPaths: number;
+}> {
+  let entries;
+  try {
+    entries = await NodeFS.readdir(root, { withFileTypes: true });
+  } catch {
+    return { files: [], walked: [], failedPaths: 1 };
+  }
+  const candidates: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+    candidates.push(NodePath.join(root, entry.name, ".system_generated", "logs", fileName));
+  }
+  const files: Array<TranscriptFile | undefined> = Array.from({ length: candidates.length });
+  const walked: Array<string | undefined> = Array.from({ length: candidates.length });
+  let failedPaths = 0;
+  const queue = candidates.entries();
+  const worker = async (): Promise<void> => {
+    for (const [index, path] of queue) {
+      try {
+        const stats = await statFile(path);
+        if (!stats.isFile()) continue;
+        walked[index] = path;
+        if (stats.mtimeMs >= sinceMs) {
+          files[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
+        }
+      } catch (error) {
+        if (!isIgnorableStatError(error)) failedPaths += 1;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(STAT_CONCURRENCY, candidates.length) }, worker));
+  return {
+    files: files.filter((file): file is TranscriptFile => file !== undefined),
+    walked: walked.filter((path): path is string => path !== undefined),
+    failedPaths,
+  };
 }

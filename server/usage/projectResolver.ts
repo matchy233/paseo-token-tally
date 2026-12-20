@@ -189,6 +189,12 @@ export function createProjectResolver(options: ProjectResolverOptions): ProjectR
 
 /** Drops what was remembered for folders that no saved record names any more. */
 export function forgetProjects(memory: ProjectMemory, cwds: Iterable<string>): void {
-  const kept = new Set([...cwds].map((cwd) => NodePath.resolve(cwd)));
+  const kept = new Set<string>();
+  const rawSeen = new Set<string>();
+  for (const cwd of cwds) {
+    if (rawSeen.has(cwd)) continue;
+    rawSeen.add(cwd);
+    kept.add(NodePath.resolve(cwd));
+  }
   for (const path of memory.keys()) if (!kept.has(path)) memory.delete(path);
 }

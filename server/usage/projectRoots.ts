@@ -66,15 +66,31 @@ function repositoryAt(folder: string, fs: ProjectFileSystem): RepositoryRoot | n
   return worktreeRepository(folder, dotGit, fs);
 }
 
-function findRepository(cwd: string, fs: ProjectFileSystem): RepositoryRoot | null {
+function findRepositoryCached(
+  cwd: string,
+  fs: ProjectFileSystem,
+  repoByFolder: Map<string, RepositoryRoot | null>,
+): RepositoryRoot | null {
   let folder = NodePath.resolve(cwd);
+  const visited: string[] = [];
+  let found: RepositoryRoot | null = null;
   for (;;) {
+    if (repoByFolder.has(folder)) {
+      found = repoByFolder.get(folder) ?? null;
+      break;
+    }
+    visited.push(folder);
     const repository = repositoryAt(folder, fs);
-    if (repository !== undefined) return repository;
+    if (repository !== undefined) {
+      found = repository;
+      break;
+    }
     const parent = NodePath.dirname(folder);
-    if (parent === folder) return null;
+    if (parent === folder) break;
     folder = parent;
   }
+  for (const dir of visited) repoByFolder.set(dir, found);
+  return found;
 }
 
 function identifyRepository(
@@ -99,12 +115,21 @@ export function createProjectFinder(
   sshConfigPath = NodePath.join(NodeOS.homedir(), ".ssh", "config"),
 ): (cwd: string) => ProjectInfo | null {
   const cache = new Map<string, ProjectInfo | null>();
+  const repoByFolder = new Map<string, RepositoryRoot | null>();
+  const infoByGitDir = new Map<string, ProjectInfo>();
   const hostNames = parseSshHostNames(readText(fs, sshConfigPath) ?? "");
   return function findProject(cwd: string): ProjectInfo | null {
     const path = NodePath.resolve(cwd);
     if (cache.has(path)) return cache.get(path) ?? null;
-    const repository = findRepository(path, fs);
-    const project = repository === null ? null : identifyRepository(repository, fs, hostNames);
+    const repository = findRepositoryCached(path, fs, repoByFolder);
+    let project: ProjectInfo | null = null;
+    if (repository !== null) {
+      project = infoByGitDir.get(repository.gitDir) ?? null;
+      if (project === null) {
+        project = identifyRepository(repository, fs, hostNames);
+        infoByGitDir.set(repository.gitDir, project);
+      }
+    }
     cache.set(path, project);
     return project;
   };

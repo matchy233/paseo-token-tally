@@ -7,7 +7,11 @@ import {
   antigravityRoots,
   type createAntigravityReader,
 } from "./antigravity.js";
-import { antigravityBrainDirs, antigravityTranscriptFormat } from "./antigravityActivity.js";
+import {
+  antigravityBrainDirs,
+  antigravityTranscriptFormat,
+  listAntigravityActivityFiles,
+} from "./antigravityActivity.js";
 import { antigravityHomes } from "../antigravityHomes.js";
 import { claudeHomes, type ProviderConfigClient } from "../claudeHomes.js";
 import { claudeUsageFormat } from "./claude.js";
@@ -125,19 +129,18 @@ export async function scanAntigravityActivity(
     ...(await t3AntigravityProfiles(home)),
   ];
   const dirs = await antigravityBrainDirs(roots, environment, home);
-  const scanned: ScannedDir[] = [];
-  for (const dir of dirs) {
-    scanned.push(
-      await scanTranscriptDir(
+  return Promise.all(
+    dirs.map((dir) =>
+      scanTranscriptDir(
         cache,
         antigravityTranscriptFormat as TranscriptFormat<unknown>,
         dir,
         windowStartMs,
         refresh,
+        listAntigravityActivityFiles,
       ),
-    );
-  }
-  return scanned;
+    ),
+  );
 }
 
 /** OpenCode keeps messages in SQLite databases, and in one JSON file each in older versions. */

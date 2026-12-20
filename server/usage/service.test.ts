@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { UsageSummaryInput } from "../../shared/contracts/usage.js";
 import { ActivityAggregator, estimatePayloadTokens } from "./activity.js";
+import { createAntigravityReader } from "./antigravity.js";
+import { listAntigravityActivityFiles } from "./antigravityActivity.js";
 import {
   protoBytes,
   protoNumber,
@@ -18,6 +20,7 @@ import { claudeUsageFormat } from "./claude.js";
 import type { FetchApi } from "./cursor.js";
 import { museUsageFormat } from "./muse.js";
 import { readOpenCodeUsage } from "./opencode.js";
+import { createProjectFinder, type ProjectFileSystem } from "./projectRoots.js";
 import {
   type CachedFile,
   decodeScanCache,
@@ -582,5 +585,99 @@ describe("usage service end-to-end", () => {
         { type: "image", data: "x".repeat(40_000) },
       ]),
     ).toBeLessThan(100);
+  });
+
+  it("lists Antigravity activity logs directly, invalidates DB cache on WAL changes, and caches ancestor project lookups", async () => {
+    // 1. listAntigravityActivityFiles reads only <brain>/<id>/.system_generated/logs/transcript.jsonl
+    const brain = NodePath.join(root, "brain");
+    const recentLog = NodePath.join(brain, "conv-recent", ".system_generated", "logs", "transcript.jsonl");
+    const oldLog = NodePath.join(brain, "conv-old", ".system_generated", "logs", "transcript.jsonl");
+    const ignoredStepLog = NodePath.join(brain, "conv-recent", ".system_generated", "steps", "1", "transcript.jsonl");
+    await NodeFS.mkdir(NodePath.dirname(recentLog), { recursive: true });
+    await NodeFS.mkdir(NodePath.dirname(oldLog), { recursive: true });
+    await NodeFS.mkdir(NodePath.dirname(ignoredStepLog), { recursive: true });
+    await NodeFS.mkdir(NodePath.join(brain, "conv-no-logs"), { recursive: true });
+    await NodeFS.writeFile(NodePath.join(brain, "stray.txt"), "x");
+    await NodeFS.writeFile(recentLog, "{}");
+    await NodeFS.writeFile(oldLog, "{}");
+    await NodeFS.writeFile(ignoredStepLog, "{}");
+    const oldDate = new Date("2026-01-01T00:00:00Z");
+    await NodeFS.utimes(oldLog, oldDate, oldDate);
+
+    const listed = await listAntigravityActivityFiles(brain, Date.parse("2026-04-01T00:00:00Z"));
+    expect(listed.failedPaths).toBe(0);
+    expect(listed.files.map((file) => file.path)).toEqual([recentLog]);
+    expect(listed.walked).toEqual(expect.arrayContaining([recentLog, oldLog]));
+    expect(listed.walked).not.toContain(ignoredStepLog);
+    const missingBrain = await listAntigravityActivityFiles(NodePath.join(root, "missing-brain"), 0);
+    expect(missingBrain.failedPaths).toBe(1);
+
+    // 2. createAntigravityReader reuses cached resolution across windows and invalidates on WAL changes
+    const convDir = NodePath.join(root, "ag-convs");
+    await NodeFS.mkdir(convDir, { recursive: true });
+    const dbPath = NodePath.join(convDir, "session-a.db");
+    const day1 = Date.parse("2026-04-10T10:00:00Z");
+    const day2 = Date.parse("2026-04-12T10:00:00Z");
+    const agStep = (id: string, tsMs: number) => [
+      ...protoBytes(9, [...protoNumber(2, 100), ...protoText(11, id)]),
+      ...protoBytes(8, protoNumber(1, tsMs / 1000)),
+      ...protoBytes(24, protoText(12, "Gemini 4 Neon (High)")),
+    ];
+    seedAntigravityDatabase(dbPath, {
+      steps: [
+        [0, agStep("m1", day1)],
+        [1, agStep("m2", day2)],
+      ],
+    });
+    const reader = createAntigravityReader();
+    const first = await reader([convDir], day1 - 1000);
+    expect(first.files[0]?.records).toHaveLength(2);
+    const narrower = await reader([convDir], day2 - 1000);
+    expect(narrower.files[0]?.records).toHaveLength(1);
+
+    // Appending in WAL mode while the writer holds the connection keeps -wal on disk and invalidates the fingerprint.
+    const walDb = new DatabaseSync(dbPath);
+    try {
+      walDb.exec("PRAGMA journal_mode=WAL;");
+      walDb
+        .prepare("INSERT INTO steps (idx, metadata) VALUES (?, ?)")
+        .run(2, new Uint8Array(agStep("m3", day2 + 60_000)));
+      const updated = await reader([convDir], day2 - 1000);
+      expect(updated.files[0]?.records).toHaveLength(2);
+    } finally {
+      walDb.close();
+    }
+
+    // 3. createProjectFinder caches ancestor walks and .git/config reads across sibling subdirs
+    const repoRoot = NodePath.resolve(root, "repo");
+    const gitDir = NodePath.join(repoRoot, ".git");
+    const gitConfig = NodePath.join(gitDir, "config");
+    let statCalls = 0;
+    let configReads = 0;
+    const stubFs: ProjectFileSystem = {
+      statSync(filePath) {
+        statCalls += 1;
+        if (filePath === gitDir) return { isDirectory: () => true, isFile: () => false };
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      },
+      readFileSync(filePath) {
+        if (filePath === gitConfig) {
+          configReads += 1;
+          return '[remote "origin"]\n\turl = https://github.com/acme/demo.git\n';
+        }
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      },
+    };
+    const find = createProjectFinder(stubFs, NodePath.join(root, "no-ssh-config"));
+    const a = find(NodePath.join(repoRoot, "packages", "a", "src"));
+    const callsAfterFirst = statCalls;
+    const b = find(NodePath.join(repoRoot, "packages", "a", "tests"));
+    const c = find(NodePath.join(repoRoot, "packages", "b"));
+    expect(a?.key).toBe("git:github.com/acme/demo");
+    expect(b).toEqual(a);
+    expect(c).toEqual(a);
+    expect(configReads).toBe(1);
+    // Sibling lookups stop at the cached `packages/a` and `packages` ancestors (1 stat each).
+    expect(statCalls - callsAfterFirst).toBe(2);
   });
 });

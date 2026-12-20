@@ -164,12 +164,23 @@ function transcriptSessionNames(walked: readonly string[], fileName: string | un
   return walked.map((path) => NodePath.basename(path).replace(/\.jsonl\.zst$/, ".jsonl"));
 }
 
+export type TranscriptFileLister = (
+  root: string,
+  sinceMs: number,
+  fileName?: string,
+) => Promise<{
+  readonly files: readonly TranscriptFile[];
+  readonly walked: readonly string[];
+  readonly failedPaths: number;
+}>;
+
 export async function scanTranscriptDir(
   cache: ScanCache,
   format: TranscriptFormat<unknown>,
   dir: string,
   windowStartMs: number,
   refresh: boolean,
+  listFiles: TranscriptFileLister = listTranscriptFiles,
 ): Promise<ScannedDir> {
   const provider = format.provider;
   // Saved usage of deleted transcripts still counts, even when their directory is gone.
@@ -177,7 +188,7 @@ export async function scanTranscriptDir(
     const saved = retainedFiles(cache, provider, dir, windowStartMs, new Set());
     return { provider, dir, files: saved.length === 0 ? null : saved, unreadPaths: 0 };
   }
-  const { files, walked, failedPaths } = await listTranscriptFiles(
+  const { files, walked, failedPaths } = await listFiles(
     dir,
     windowStartMs,
     format.fileName,

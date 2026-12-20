@@ -6,6 +6,28 @@ import { cacheSavingsUsd, lookupRate, priceUsage, type RateTable } from "./prici
 import { EMPTY_TOTALS, type UsageRecord } from "./records.js";
 
 const QUARTER_HOUR_MS = 15 * 60 * 1000;
+const MAX_CACHED_SLOTS = 20_000;
+const MAX_CACHED_LABELERS = 32;
+const bucketLabelers = new Map<string, (timestampMs: number) => string>();
+
+function formatBucketParts(
+  format: Intl.DateTimeFormat,
+  timestampMs: number,
+  resolution: UsageResolution,
+): string {
+  let year = "";
+  let month = "";
+  let day = "";
+  let hour = "";
+  for (const part of format.formatToParts(new Date(timestampMs))) {
+    if (part.type === "year") year = part.value;
+    else if (part.type === "month") month = part.value;
+    else if (part.type === "day") day = part.value;
+    else if (part.type === "hour") hour = part.value;
+  }
+  const date = `${year}-${month}-${day}`;
+  return resolution === "hour" ? `${date}T${hour}` : date;
+}
 
 /**
  * Labels an instant `YYYY-MM-DD` or `YYYY-MM-DDTHH` in `timeZone`. Labels are cached per
@@ -16,6 +38,9 @@ export function makeBucketLabeler(
   timeZone: string,
   resolution: UsageResolution,
 ): (timestampMs: number) => string {
+  const cacheKey = `${timeZone}\u0000${resolution}`;
+  const existing = bucketLabelers.get(cacheKey);
+  if (existing !== undefined) return existing;
   const format = new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
@@ -23,24 +48,22 @@ export function makeBucketLabeler(
     day: "2-digit",
     ...(resolution === "hour" ? { hour: "2-digit", hourCycle: "h23" } : {}),
   });
-  const label = (timestampMs: number) => {
-    const parts = Object.fromEntries(
-      format.formatToParts(new Date(timestampMs)).map((part) => [part.type, part.value]),
-    );
-    const day = `${parts["year"]}-${parts["month"]}-${parts["day"]}`;
-    return resolution === "hour" ? `${day}T${parts["hour"]}` : day;
-  };
+  const label = (timestampMs: number) => formatBucketParts(format, timestampMs, resolution);
   const slots = new Map<number, string | null>();
-  return (timestampMs) => {
+  const labeler = (timestampMs: number) => {
     const slot = Math.floor(timestampMs / QUARTER_HOUR_MS);
     let cached = slots.get(slot);
     if (cached === undefined) {
+      if (slots.size >= MAX_CACHED_SLOTS) slots.clear();
       const first = label(slot * QUARTER_HOUR_MS);
       cached = first === label((slot + 1) * QUARTER_HOUR_MS - 1) ? first : null;
       slots.set(slot, cached);
     }
     return cached ?? label(timestampMs);
   };
+  if (bucketLabelers.size >= MAX_CACHED_LABELERS) bucketLabelers.clear();
+  bucketLabelers.set(cacheKey, labeler);
+  return labeler;
 }
 
 interface MutableBucket {
@@ -79,18 +102,26 @@ export interface AggregateOptions {
 }
 
 function covers(held: UsageRecord, copy: UsageRecord): boolean {
-  const channels = Object.keys(held.totals) as (keyof UsageRecord["totals"])[];
+  const h = held.totals;
+  const c = copy.totals;
   return (
-    channels.every((channel) => copy.totals[channel] <= held.totals[channel]) &&
+    c.uncachedInputTokens <= h.uncachedInputTokens &&
+    c.cachedInputTokens <= h.cachedInputTokens &&
+    c.cacheCreationTokens <= h.cacheCreationTokens &&
+    c.outputTokens <= h.outputTokens &&
+    c.reasoningTokens <= h.reasoningTokens &&
     (copy.cacheCreation1hTokens ?? 0) <= (held.cacheCreation1hTokens ?? 0)
   );
 }
 
 function maximumTotals(a: UsageRecord["totals"], b: UsageRecord["totals"]): UsageRecord["totals"] {
-  const channels = Object.keys(a) as (keyof UsageRecord["totals"])[];
-  return Object.fromEntries(
-    channels.map((channel) => [channel, Math.max(a[channel], b[channel])]),
-  ) as UsageRecord["totals"];
+  return {
+    uncachedInputTokens: Math.max(a.uncachedInputTokens, b.uncachedInputTokens),
+    cachedInputTokens: Math.max(a.cachedInputTokens, b.cachedInputTokens),
+    cacheCreationTokens: Math.max(a.cacheCreationTokens, b.cacheCreationTokens),
+    outputTokens: Math.max(a.outputTokens, b.outputTokens),
+    reasoningTokens: Math.max(a.reasoningTokens, b.reasoningTokens),
+  };
 }
 
 function maximumCost(a: number | null, b: number | null): number | null {
@@ -220,14 +251,18 @@ export class UsageAggregator {
 
   #accumulate(bucket: MutableBucket, record: UsageRecord): void {
     const priced = priceUsage(this.#options.rates, record, this.#options.priceOverrides);
-    for (const key of Object.keys(bucket.totals) as (keyof MutableBucket["totals"])[]) {
-      bucket.totals[key] += record.totals[key];
-    }
+    const totals = record.totals;
+    bucket.totals.uncachedInputTokens += totals.uncachedInputTokens;
+    bucket.totals.cachedInputTokens += totals.cachedInputTokens;
+    bucket.totals.cacheCreationTokens += totals.cacheCreationTokens;
+    bucket.totals.outputTokens += totals.outputTokens;
+    bucket.totals.reasoningTokens += totals.reasoningTokens;
     bucket.costUsd += priced.costUsd;
     if (priced.categoryCostUsd !== null) {
-      for (const key of Object.keys(bucket.categoryCostUsd) as (keyof CategoryCost)[]) {
-        bucket.categoryCostUsd[key] += priced.categoryCostUsd[key];
-      }
+      bucket.categoryCostUsd.input += priced.categoryCostUsd.input;
+      bucket.categoryCostUsd.cacheRead += priced.categoryCostUsd.cacheRead;
+      bucket.categoryCostUsd.cacheWrite += priced.categoryCostUsd.cacheWrite;
+      bucket.categoryCostUsd.output += priced.categoryCostUsd.output;
     }
     if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
     if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
