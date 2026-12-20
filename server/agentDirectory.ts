@@ -27,7 +27,7 @@ interface AgentListEntry {
       worktreeRoot?: string | null;
     };
     workspaceName?: string | null;
-  };
+  } | null;
 }
 
 export interface AgentDirectoryClient {
@@ -54,8 +54,8 @@ function agentInfo({ agent, project }: AgentListEntry): AgentInfo {
     cwd: agent.cwd,
     parentId: agent.labels["paseo.parent-agent-id"] ?? null,
     archived: agent.archivedAt != null,
-    projectRoot: project.checkout.mainRepoRoot ?? project.checkout.worktreeRoot ?? agent.cwd,
-    workspace: project.workspaceName ?? null,
+    projectRoot: project?.checkout.mainRepoRoot ?? project?.checkout.worktreeRoot ?? agent.cwd,
+    workspace: project?.workspaceName ?? null,
   };
 }
 

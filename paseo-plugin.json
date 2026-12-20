@@ -17,6 +17,6 @@
     "assets/project-dialog-dark.png"
   ],
   "requirements": {
-    "paseo": ">=0.17.0"
+    "paseo": ">=0.22.0"
   }
 }

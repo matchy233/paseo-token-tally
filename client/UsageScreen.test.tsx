@@ -82,6 +82,7 @@ function renderUsage(
   const props: PluginScreenProps = {
     host: { id: "selected", label: "Selected host" },
     layout: { compact, platform: compact ? "ios" : "web" },
+    openScreen: () => {},
     params: {},
     theme: {
       colors: {
