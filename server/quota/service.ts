@@ -58,11 +58,17 @@ export function defaultQuotaHistoryDbPath(
 
 function emptyHistory(nowMs: number, input: QuotaHistoryInput): QuotaHistoryOutput {
   const days = Math.max(1, Math.min(90, Math.round(input.days ?? 30)));
-  const bucketHours = input.bucketHours ?? defaultBucketHoursForDays(days);
+  const rawBucketHours = input.bucketHours ?? defaultBucketHoursForDays(days);
+  const bucketMinutes =
+    input.bucketMinutes !== undefined
+      ? Math.max(5, Math.min(1440, Math.round(input.bucketMinutes)))
+      : rawBucketHours * 60;
+  const bucketHours = Math.max(1, Math.round(bucketMinutes / 60));
   return {
     generatedAt: new Date(nowMs).toISOString(),
     days,
     bucketHours,
+    bucketMinutes,
     series: [],
   };
 }
@@ -163,6 +169,7 @@ export function createQuotaHistoryService(
           nowMs: now(),
           days,
           ...(input.bucketHours === undefined ? {} : { bucketHours: input.bucketHours }),
+          ...(input.bucketMinutes === undefined ? {} : { bucketMinutes: input.bucketMinutes }),
           ...(input.provider === undefined ? {} : { provider: input.provider }),
         });
       } catch (error) {

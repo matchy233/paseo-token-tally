@@ -72,6 +72,7 @@ export type QuotaWindowSeries = z.infer<typeof QuotaWindowSeries>;
 export const QuotaHistoryInput = z.object({
   days: z.number().int().min(1).max(90).default(30),
   bucketHours: z.number().int().min(1).max(24).optional(),
+  bucketMinutes: z.number().int().min(5).max(1440).optional(),
   provider: UsageProvider.optional(),
 });
 export type QuotaHistoryInput = z.input<typeof QuotaHistoryInput>;
@@ -80,6 +81,7 @@ export const QuotaHistoryOutput = z.object({
   generatedAt: z.string(),
   days: z.number().int().positive(),
   bucketHours: z.number().int().positive(),
+  bucketMinutes: z.number().int().positive().optional(),
   series: z.array(QuotaWindowSeries),
 });
 export type QuotaHistoryOutput = z.infer<typeof QuotaHistoryOutput>;

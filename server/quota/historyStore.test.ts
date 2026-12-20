@@ -233,4 +233,41 @@ describe("QuotaHistoryStore & service", () => {
       await NodeFS.rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("supports sub-hour bucketMinutes for fine-grained 5h cycle history", () => {
+    const store = new QuotaHistoryStore(":memory:");
+    const nowMs = Date.parse("2026-12-20T15:00:00Z");
+    try {
+      store.recordSnapshots([
+        snap({
+          windowId: "five_hour",
+          windowLabel: "Session",
+          durationSeconds: 5 * 3600,
+          capturedAtMs: Date.parse("2026-12-20T14:05:00Z"),
+          usedPct: 10,
+          remainingPct: 90,
+          resetsAtMs: Date.parse("2026-12-20T18:00:00Z"),
+        }),
+        snap({
+          windowId: "five_hour",
+          windowLabel: "Session",
+          durationSeconds: 5 * 3600,
+          capturedAtMs: Date.parse("2026-12-20T14:15:00Z"),
+          usedPct: 22,
+          remainingPct: 78,
+          resetsAtMs: Date.parse("2026-12-20T18:00:00Z"),
+        }),
+      ]);
+      const history = store.queryHistory({ nowMs, days: 1, bucketMinutes: 10 });
+      expect(history.bucketMinutes).toBe(10);
+      expect(history.bucketHours).toBe(1);
+      const series = history.series[0]!;
+      expect(series.bars).toHaveLength(144);
+      const observed = series.bars.filter((bar) => bar.remainingPct !== null);
+      expect(observed.map((bar) => bar.remainingPct)).toEqual([90, 78]);
+      expect(observed[1]!.bucketStartMs - observed[0]!.bucketStartMs).toBe(10 * 60 * 1000);
+    } finally {
+      store.close();
+    }
+  });
 });

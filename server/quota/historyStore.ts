@@ -12,7 +12,8 @@ import type {
 } from "../../shared/contracts/quota.js";
 import type { UsageProvider } from "../../shared/contracts/usage.js";
 
-const HOUR_MS = 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const RESET_JITTER_MS = 60 * 1000;
 const REBOUND_THRESHOLD_PCT = 15;
@@ -528,11 +529,17 @@ export class QuotaHistoryStore {
     readonly nowMs: number;
     readonly days?: number;
     readonly bucketHours?: number;
+    readonly bucketMinutes?: number;
     readonly provider?: UsageProvider;
   }): QuotaHistoryOutput {
     const days = Math.max(1, Math.min(90, Math.round(options.days ?? 30)));
-    const bucketHours = options.bucketHours ?? defaultBucketHoursForDays(days);
-    const bucketMs = bucketHours * HOUR_MS;
+    const rawBucketHours = options.bucketHours ?? defaultBucketHoursForDays(days);
+    const bucketMinutes =
+      options.bucketMinutes !== undefined
+        ? Math.max(5, Math.min(1440, Math.round(options.bucketMinutes)))
+        : rawBucketHours * 60;
+    const bucketHours = Math.max(1, Math.round(bucketMinutes / 60));
+    const bucketMs = bucketMinutes * MINUTE_MS;
     const endMs = Math.ceil(options.nowMs / bucketMs) * bucketMs;
     const bucketCount = Math.max(1, Math.ceil((days * DAY_MS) / bucketMs));
     const startMs = endMs - bucketCount * bucketMs;
@@ -576,6 +583,7 @@ export class QuotaHistoryStore {
       generatedAt: new Date(options.nowMs).toISOString(),
       days,
       bucketHours,
+      bucketMinutes,
       series,
     };
   }
