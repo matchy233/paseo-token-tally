@@ -30,7 +30,7 @@ export interface PlanUsageHistoryChartProps {
   readonly series: readonly QuotaWindowSeries[];
   readonly visible: ReadonlySet<UsageProvider>;
   readonly days: 7 | 30;
-  readonly onDaysChange: (days: 7 | 30) => void;
+  readonly onDaysChange?: (days: 7 | 30) => void;
   readonly now: number;
   readonly loading?: boolean;
   readonly error?: unknown;
@@ -279,16 +279,18 @@ export function PlanUsageHistoryChart({
           >
             Recent plan usage
           </Text>
-          <Segmented
-            theme={theme}
-            label="Quota history window"
-            value={String(days) as "7" | "30"}
-            onChange={(next) => onDaysChange(next === "7" ? 7 : 30)}
-            options={[
-              { value: "7" as const, label: "7d" },
-              { value: "30" as const, label: "30d" },
-            ]}
-          />
+          {onDaysChange ? (
+            <Segmented
+              theme={theme}
+              label="Quota history window"
+              value={String(days) as "7" | "30"}
+              onChange={(next) => onDaysChange(next === "7" ? 7 : 30)}
+              options={[
+                { value: "7" as const, label: "7d" },
+                { value: "30" as const, label: "30d" },
+              ]}
+            />
+          ) : null}
         </View>
         {loading ? (
           <Text style={text.label}>Loading plan usage history…</Text>
@@ -369,16 +371,18 @@ export function PlanUsageHistoryChart({
           </Text>
           <Text style={text.label}>How your activity draws down your allowance</Text>
         </View>
-        <Segmented
-          theme={theme}
-          label="Quota history window"
-          value={String(days) as "7" | "30"}
-          onChange={(next) => onDaysChange(next === "7" ? 7 : 30)}
-          options={[
-            { value: "7" as const, label: "7d" },
-            { value: "30" as const, label: "30d" },
-          ]}
-        />
+        {onDaysChange ? (
+          <Segmented
+            theme={theme}
+            label="Quota history window"
+            value={String(days) as "7" | "30"}
+            onChange={(next) => onDaysChange(next === "7" ? 7 : 30)}
+            options={[
+              { value: "7" as const, label: "7d" },
+              { value: "30" as const, label: "30d" },
+            ]}
+          />
+        ) : null}
       </View>
 
       {/* Series Selector Pills */}

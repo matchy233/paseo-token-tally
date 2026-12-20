@@ -11,6 +11,7 @@ import type { UsageProvider } from "../shared/usage.js";
 import { PlanUsageHistoryChart } from "./PlanUsageHistoryChart.js";
 import type { LimitBalance, LimitProblem, ProviderUsage } from "./limitAccounts.js";
 import {
+  buildAccountProfiles,
   cardLayout,
   creditCount,
   limitsModel,
@@ -903,19 +904,7 @@ export function LimitsView({
     () => limitsModel(providers, visible, now, credits, logins, antigravityLogins),
     [providers, visible, now, credits, logins, antigravityLogins],
   );
-  const accountProfiles = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const pool of pools) {
-      const provider = knownProvider(pool.driver) ?? pool.driver;
-      pool.accounts.forEach((account, index) => {
-        const email = account.email?.toLowerCase();
-        if (!email) return;
-        const key = `${provider}\0${email}`;
-        if (!map.has(key)) map.set(key, index + 1);
-      });
-    }
-    return map;
-  }, [pools]);
+  const accountProfiles = useMemo(() => buildAccountProfiles(pools), [pools]);
   const cards = useMemo(() => limitCards(pools, balances, problems), [pools, balances, problems]);
   return (
     <SegmentPopoverRoot theme={theme} now={now} onRedeemed={onRedeemed}>

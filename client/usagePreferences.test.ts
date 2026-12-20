@@ -13,6 +13,7 @@ describe("readPreferences", () => {
     const parsed = readPreferences({
       metric: "tokens",
       range: "30d",
+      limitsScope: 7,
       pageSize: 5,
       breakdown: "project",
       chartStyle: "bar",
@@ -28,6 +29,7 @@ describe("readPreferences", () => {
     expect(parsed).toEqual({
       metric: "tokens",
       range: "30d",
+      limitsScope: 7,
       pageSize: 5,
       breakdown: "project",
       chartStyle: "bar",
@@ -45,6 +47,7 @@ describe("readPreferences", () => {
     const parsed = readPreferences({
       metric: "bogus",
       range: "7d",
+      limitsScope: 14,
       pageSize: 7,
       breakdown: "time",
       chartStyle: "pie",
@@ -54,6 +57,7 @@ describe("readPreferences", () => {
 
     expect(parsed.metric).toBe("cost");
     expect(parsed.range).toBe("7d");
+    expect(parsed.limitsScope).toBe("now");
     expect(parsed.pageSize).toBe(10);
     expect(parsed.breakdown).toBe("time");
     expect(parsed.chartStyle).toBe("line");
@@ -69,6 +73,7 @@ describe("readPreferences", () => {
   it("falls back cleanly when the whole payload is non-object garbage", () => {
     const parsed = readPreferences(null);
     expect(parsed.metric).toBe("cost");
+    expect(parsed.limitsScope).toBe("now");
     expect(parsed.pageSize).toBe(10);
     expect(parsed.dayparts).toEqual(DEFAULT_DAYPARTS);
   });

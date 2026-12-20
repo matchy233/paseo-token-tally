@@ -11,7 +11,15 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, Text, View, type ViewStyle } from "react-native";
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  type ScrollView as NativeScrollView,
+  Text,
+  View,
+  type ViewStyle,
+} from "react-native";
 import { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import { getQuotaHistory, recordQuotaSnapshots } from "../shared/quotaHistory.js";
@@ -31,6 +39,7 @@ import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
 import { modelUsage, projectUsage, screenFigures } from "./figures.js";
+import { buildAccountProfiles, limitsModel } from "./limitCards.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
 import type { HostUsage } from "./hosts.js";
@@ -39,6 +48,7 @@ import { MachineFilter } from "./MachineFilter.js";
 import { machineNotice } from "./machines.js";
 import { overrideNotices, priceTargets } from "./priceEditor.js";
 import type { PageSize } from "./pagination.js";
+import { PlanUsageHistoryChart } from "./PlanUsageHistoryChart.js";
 import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
 import { providerUsageToQuotaSnapshots } from "./quotaSnapshots.js";
@@ -58,6 +68,7 @@ import {
 import type { UsageTab } from "./shortcuts.js";
 import {
   type HeaderMode,
+  MODEL_BREADCRUMB_MIN_WIDTH,
   modelFilterInBreadcrumb,
   PAGE_MAX_WIDTH,
   type PageDensity,
@@ -68,7 +79,7 @@ import {
 import { FilterMenu, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
-import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
+import type { BreakdownView, ChartStyle, LimitsScope } from "./usagePreferences.js";
 import { useUsagePreferences } from "./useUsagePreferences.js";
 import { useRetentionShortfall } from "./useRetentionShortfall.js";
 import { useUsageShortcuts } from "./useUsageShortcuts.js";
@@ -81,6 +92,36 @@ const TAB_OPTIONS = [
   { value: "tokens", label: "Tokens" },
   { value: "limits", label: "Limits" },
 ] as const;
+
+type LimitsScopeKey = "now" | "7" | "30";
+
+const LIMITS_SCOPE_OPTIONS = [
+  { value: "now", label: "Now" },
+  { value: "7", label: "7d" },
+  { value: "30", label: "30d" },
+] as const;
+
+const RANGE_SLOT_MIN_WIDTH_WIDE = 296;
+const RANGE_SLOT_MIN_WIDTH_COMPACT = 92;
+
+function useDelayedFlag(active: boolean, delayMs: number): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setShown(false);
+      return;
+    }
+    const timer = setTimeout(() => setShown(true), delayMs);
+    return () => clearTimeout(timer);
+  }, [active, delayMs]);
+  return shown;
+}
+
+function limitsScopeFromKey(key: LimitsScopeKey): LimitsScope {
+  if (key === "7") return 7;
+  if (key === "30") return 30;
+  return "now";
+}
 
 function ProviderFilter({
   theme,
@@ -119,10 +160,42 @@ function ProviderFilter({
 
 function LoadingBlock({ theme }: { readonly theme: PluginTheme }) {
   return (
-    <View style={{ height: 320, alignItems: "center", justifyContent: "center", gap: 8 }}>
+    <View style={{ minHeight: 320, alignItems: "center", justifyContent: "center", gap: 8 }}>
       <ActivityIndicator color={theme.colors.foregroundMuted} />
       <Text accessibilityLiveRegion="polite" style={textStyles(theme).muted}>
         Loading usage…
+      </Text>
+    </View>
+  );
+}
+
+function EmptyStateBlock({ theme, message }: { readonly theme: PluginTheme; readonly message: string }) {
+  return (
+    <View style={{ minHeight: 320, alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <Text style={textStyles(theme).muted}>{message}</Text>
+    </View>
+  );
+}
+
+function InlineErrorBanner({ theme, message }: { readonly theme: PluginTheme; readonly message: string }) {
+  return (
+    <View
+      accessibilityRole="alert"
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: theme.colors.statusDanger,
+        backgroundColor: theme.colors.surface1,
+      }}
+    >
+      <Icon name="TriangleAlert" size={14} color={theme.colors.statusDanger} />
+      <Text style={[textStyles(theme).label, { color: theme.colors.statusDanger, flexShrink: 1 }]}>
+        {message}
       </Text>
     </View>
   );
@@ -200,7 +273,9 @@ function PricesButton({
   );
 }
 
-function useLimitsData(onLimits: boolean, historyDays: 7 | 30) {
+function useLimitsData(onLimits: boolean, limitsScope: LimitsScope) {
+  const historyEnabled = onLimits && limitsScope !== "now";
+  const historyDays: 7 | 30 = limitsScope === 7 ? 7 : 30;
   const readLimits = limitsReader(usePaseo());
   const queryClient = useQueryClient();
   // Read the reports Paseo has already captured from the host's cache via `providers.listUsage()`.
@@ -252,7 +327,7 @@ function useLimitsData(onLimits: boolean, historyDays: 7 | 30) {
     placeholderData: keepPreviousData,
     staleTime: 60_000,
     gcTime: KEEP_MS,
-    enabled: onLimits && Boolean(readLimits),
+    enabled: historyEnabled && Boolean(readLimits),
     retry: false,
   });
 
@@ -263,18 +338,19 @@ function useLimitsData(onLimits: boolean, historyDays: 7 | 30) {
   historyFetchingRef.current = history.isFetching;
   const historyDirtyRef = useRef(false);
   const requestHistoryRefresh = useCallback(() => {
+    if (!historyEnabled) return;
     if (historyFetchingRef.current) {
       historyDirtyRef.current = true;
       return;
     }
     void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
-  }, [queryClient]);
+  }, [historyEnabled, queryClient]);
 
   useEffect(() => {
-    if (!onLimits || history.isFetching || !historyDirtyRef.current) return;
+    if (!historyEnabled || history.isFetching || !historyDirtyRef.current) return;
     historyDirtyRef.current = false;
     void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
-  }, [onLimits, history.isFetching, queryClient]);
+  }, [historyEnabled, history.isFetching, queryClient]);
 
   // Persist snapshots Paseo reports once the read settles (not mid-stream), updating the
   // dedupe signature only after persistence succeeds so transient failures can retry.
@@ -360,7 +436,7 @@ function useLimitsData(onLimits: boolean, historyDays: 7 | 30) {
       credits.isFetching ||
       logins.isFetching ||
       antigravityLogins.isFetching ||
-      history.isFetching,
+      (historyEnabled && history.isFetching),
     error: limits.error ?? refreshLimits.error,
     refresh: () => {
       if (!readLimits) return;
@@ -368,7 +444,7 @@ function useLimitsData(onLimits: boolean, historyDays: 7 | 30) {
       void credits.refetch();
       void logins.refetch();
       void antigravityLogins.refetch();
-      void history.refetch();
+      if (historyEnabled) void history.refetch();
     },
   };
 }
@@ -379,11 +455,11 @@ function useUsageData(
   range: UsageRange,
   timeZone: string,
   hiddenMachines: readonly string[],
-  historyDays: 7 | 30,
+  limitsScope: LimitsScope,
 ) {
   const onLimits = tab === "limits";
   const usage = useMachineUsage(host, range, timeZone, !onLimits, hiddenMachines);
-  const limits = useLimitsData(onLimits, historyDays);
+  const limits = useLimitsData(onLimits, limitsScope);
   return {
     usage: usage.usage,
     machines: usage,
@@ -412,18 +488,22 @@ function ScreenBody({
   readonly caption: readonly string[] | null;
 }) {
   const { theme } = props;
-  const content = <ScreenContent {...props} />;
-  if (!caption) return content;
+  const hasCaption = caption !== null && caption.length > 0;
   return (
-    <View style={{ gap: 16 }}>
-      <View accessibilityLiveRegion="polite" style={{ gap: 2 }}>
-        {caption.map((line, index) => (
-          <Text key={`${index}:${line}`} style={textStyles(theme).label}>
-            {line}
-          </Text>
-        ))}
+    <View>
+      <View
+        accessibilityLiveRegion="polite"
+        style={hasCaption ? { gap: 2, marginBottom: 16 } : undefined}
+      >
+        {hasCaption
+          ? caption.map((line, index) => (
+              <Text key={`${index}:${line}`} style={textStyles(theme).label}>
+                {line}
+              </Text>
+            ))
+          : null}
       </View>
-      {content}
+      <ScreenContent {...props} />
     </View>
   );
 }
@@ -445,8 +525,7 @@ interface ContentProps {
   readonly onChartStyleChange: (chartStyle: ChartStyle) => void;
   readonly dayparts: DaypartBoundaries;
   readonly onDaypartsChange: (dayparts: DaypartBoundaries) => void;
-  readonly historyDays: 7 | 30;
-  readonly onHistoryDaysChange: (days: 7 | 30) => void;
+  readonly limitsScope: LimitsScope;
   readonly data: UsageData;
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
@@ -492,8 +571,27 @@ function UsageFigures({
     () => [...usageNotices(usage.summary, visible), ...overrideNotices(shown)],
     [usage, visible, shown],
   );
+  const showPending = useDelayedFlag(data.stale, 300);
   return (
-    <View style={{ opacity: data.stale ? 0.5 : 1, gap: 24 }}>
+    <View style={{ position: "relative", gap: 24 }}>
+      {showPending ? (
+        <View
+          pointerEvents="none"
+          accessibilityLiveRegion="polite"
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            zIndex: 5,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+          }}
+        >
+          <ActivityIndicator size={12} color={theme.colors.foregroundMuted} />
+          <Text style={textStyles(theme).label}>Updating…</Text>
+        </View>
+      ) : null}
       <UsageOverview
         theme={theme}
         compact={compact}
@@ -529,49 +627,112 @@ function UsageFigures({
   );
 }
 
+function LimitsHistoryPanel({
+  theme,
+  compact,
+  visible,
+  days,
+  data,
+}: {
+  readonly theme: PluginTheme;
+  readonly compact: boolean;
+  readonly visible: ReadonlySet<UsageProvider>;
+  readonly days: 7 | 30;
+  readonly data: UsageData;
+}) {
+  const now = data.limits?.now ?? Date.now();
+  const accountProfiles = useMemo(() => {
+    if (!data.limits) return undefined;
+    const { pools } = limitsModel(
+      data.limits.providers,
+      visible,
+      now,
+      data.credits,
+      data.logins,
+      data.antigravityLogins,
+    );
+    return buildAccountProfiles(pools);
+  }, [data.limits, data.credits, data.logins, data.antigravityLogins, visible, now]);
+  return (
+    <PlanUsageHistoryChart
+      theme={theme}
+      compact={compact}
+      series={data.quotaHistory?.series ?? []}
+      visible={visible}
+      days={days}
+      now={now}
+      loading={data.quotaHistoryLoading}
+      error={data.quotaHistoryError}
+      accountProfiles={accountProfiles}
+    />
+  );
+}
+
 function ScreenContent(props: ContentProps) {
-  const { theme, compact, tab, visible, data } = props;
+  const { theme, tab, visible, limitsScope, data } = props;
   if (tab !== "limits" && props.shown.length === 0) {
-    return <Text style={textStyles(theme).muted}>Select a machine to see usage.</Text>;
+    return <EmptyStateBlock theme={theme} message="Select a machine to see usage." />;
   }
   if (data.limitsUnavailable) {
     return (
-      <Text style={textStyles(theme).muted}>
-        Usage limits are unavailable in this version of Paseo.
-      </Text>
-    );
-  }
-  if (data.error) {
-    return (
-      <Text style={[textStyles(theme).muted, { color: theme.colors.statusDanger }]}>
-        {data.error.message}
-      </Text>
+      <EmptyStateBlock
+        theme={theme}
+        message="Usage limits are unavailable in this version of Paseo."
+      />
     );
   }
   if (tab === "limits") {
-    return data.limits ? (
-      <LimitsView
-        theme={theme}
-        compact={props.compactPage}
-        providers={data.limits.providers}
-        credits={data.credits}
-        logins={data.logins}
-        antigravityLogins={data.antigravityLogins}
-        quotaHistory={data.quotaHistory}
-        quotaHistoryLoading={data.quotaHistoryLoading}
-        quotaHistoryError={data.quotaHistoryError}
-        historyDays={props.historyDays}
-        onHistoryDaysChange={props.onHistoryDaysChange}
-        visible={visible}
-        now={data.limits.now}
-        onRedeemed={data.refresh}
-      />
+    if (limitsScope !== "now") {
+      return (
+        <View style={{ gap: 16 }}>
+          {data.error ? <InlineErrorBanner theme={theme} message={data.error.message} /> : null}
+          <LimitsHistoryPanel
+            theme={theme}
+            compact={props.compactPage}
+            visible={visible}
+            days={limitsScope}
+            data={data}
+          />
+        </View>
+      );
+    }
+    if (!data.limits) {
+      return data.error ? (
+        <EmptyStateBlock theme={theme} message={data.error.message} />
+      ) : (
+        <LoadingBlock theme={theme} />
+      );
+    }
+    return (
+      <View style={{ gap: 16 }}>
+        {data.error ? <InlineErrorBanner theme={theme} message={data.error.message} /> : null}
+        <LimitsView
+          theme={theme}
+          compact={props.compactPage}
+          providers={data.limits.providers}
+          credits={data.credits}
+          logins={data.logins}
+          antigravityLogins={data.antigravityLogins}
+          visible={visible}
+          now={data.limits.now}
+          onRedeemed={data.refresh}
+        />
+      </View>
+    );
+  }
+  if (!data.usage) {
+    return data.error ? (
+      <EmptyStateBlock theme={theme} message={data.error.message} />
     ) : (
       <LoadingBlock theme={theme} />
     );
   }
-  if (!data.usage) return <LoadingBlock theme={theme} />;
-  return <UsageFigures {...props} usage={data.usage} metric={tab} />;
+  return (
+    <View style={{ gap: 16 }}>
+      {data.error ? <InlineErrorBanner theme={theme} message={data.error.message} /> : null}
+      <UsageFigures {...props} usage={data.usage} metric={tab} />
+    </View>
+  );
 }
 
 const breadcrumb = { ...TEXT.sm, fontWeight: WEIGHT.medium } as const;
@@ -594,6 +755,7 @@ function ScreenHeader({
   model,
   controls,
   filters,
+  reserveFilterRow = false,
 }: {
   readonly theme: PluginTheme;
   readonly mode: HeaderMode;
@@ -606,6 +768,8 @@ function ScreenHeader({
   readonly controls: ReactNode;
   /** A second row under the breadcrumb: the machine and model menus. */
   readonly filters: ReactNode;
+  /** Reserves the second row height on Limits so switching tabs never shifts content vertically. */
+  readonly reserveFilterRow?: boolean;
 }) {
   const role = roles(theme);
   const compact = mode === "compact";
@@ -679,7 +843,11 @@ function ScreenHeader({
         </View>
         {controls}
       </View>
-      {filters ? <View style={{ zIndex: 20 }}>{filters}</View> : null}
+      {filters ? (
+        <View style={{ zIndex: 20, minHeight: space(7) }}>{filters}</View>
+      ) : reserveFilterRow ? (
+        <View aria-hidden style={{ height: space(7) }} />
+      ) : null}
     </View>
   );
 }
@@ -689,18 +857,23 @@ function ScreenControls({
   mode,
   tab,
   range,
+  limitsScope,
   onTabChange,
   onRangeChange,
+  onLimitsScopeChange,
   refresh,
 }: {
   readonly theme: PluginTheme;
   readonly mode: HeaderMode;
   readonly tab: UsageTab;
   readonly range: UsageRange;
+  readonly limitsScope: LimitsScope;
   readonly onTabChange: (tab: UsageTab) => void;
   readonly onRangeChange: (range: UsageRange) => void;
+  readonly onLimitsScopeChange: (scope: LimitsScope) => void;
   readonly refresh: ReactNode;
 }) {
+  const scopeKey = String(limitsScope) as LimitsScopeKey;
   if (mode === "compact") {
     return (
       <View
@@ -713,15 +886,31 @@ function ScreenControls({
           zIndex: 30,
         }}
       >
-        {tab === "limits" ? null : (
-          <SelectMenu
-            theme={theme}
-            label="Usage period"
-            options={RANGE_OPTIONS}
-            value={range}
-            onChange={onRangeChange}
-          />
-        )}
+        <View
+          style={{
+            minWidth: RANGE_SLOT_MIN_WIDTH_COMPACT,
+            alignItems: "flex-end",
+            flexShrink: 0,
+          }}
+        >
+          {tab === "limits" ? (
+            <SelectMenu
+              theme={theme}
+              label="Limits scope"
+              options={LIMITS_SCOPE_OPTIONS}
+              value={scopeKey}
+              onChange={(next) => onLimitsScopeChange(limitsScopeFromKey(next))}
+            />
+          ) : (
+            <SelectMenu
+              theme={theme}
+              label="Usage period"
+              options={RANGE_OPTIONS}
+              value={range}
+              onChange={onRangeChange}
+            />
+          )}
+        </View>
         <SelectMenu
           theme={theme}
           label="Usage metric"
@@ -735,15 +924,31 @@ function ScreenControls({
   }
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0, zIndex: 30 }}>
-      {tab === "limits" ? null : (
-        <Segmented
-          theme={theme}
-          label="Usage period"
-          options={RANGE_OPTIONS}
-          value={range}
-          onChange={onRangeChange}
-        />
-      )}
+      <View
+        style={{
+          minWidth: RANGE_SLOT_MIN_WIDTH_WIDE,
+          alignItems: "flex-end",
+          flexShrink: 0,
+        }}
+      >
+        {tab === "limits" ? (
+          <Segmented
+            theme={theme}
+            label="Limits scope"
+            options={LIMITS_SCOPE_OPTIONS}
+            value={scopeKey}
+            onChange={(next) => onLimitsScopeChange(limitsScopeFromKey(next))}
+          />
+        ) : (
+          <Segmented
+            theme={theme}
+            label="Usage period"
+            options={RANGE_OPTIONS}
+            value={range}
+            onChange={onRangeChange}
+          />
+        )}
+      </View>
       <Segmented
         theme={theme}
         label="Usage metric"
@@ -817,7 +1022,7 @@ function limitsCaption(hosts: readonly HostUsage[], label: string): readonly str
   return hosts.length > 1 ? [`Limits from ${label}`] : null;
 }
 
-/** Prices then refresh; Limits has no prices, and no refresh when the app cannot read limits. */
+/** Prices then refresh; fixed slots stay reserved so icons never shift horizontally across tabs. */
 function HeaderActions({
   theme,
   data,
@@ -831,14 +1036,28 @@ function HeaderActions({
   readonly showPrices: boolean;
   readonly onOpenPrices: () => void;
 }) {
-  const refresh = data.limitsUnavailable ? null : (
-    <RefreshButton theme={theme} busy={data.refreshing} onPress={data.refresh} />
-  );
-  if (onLimits || !showPrices) return refresh;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center" }}>
-      <PricesButton theme={theme} onPress={onOpenPrices} />
-      {refresh}
+    <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0 }}>
+      {showPrices ? (
+        onLimits ? (
+          <View
+            aria-hidden
+            pointerEvents="none"
+            style={[HEADER_ICON_BUTTON_STYLE, { opacity: 0 }]}
+          />
+        ) : (
+          <PricesButton theme={theme} onPress={onOpenPrices} />
+        )
+      ) : null}
+      {data.limitsUnavailable ? (
+        <View
+          aria-hidden
+          pointerEvents="none"
+          style={[HEADER_ICON_BUTTON_STYLE, { opacity: 0 }]}
+        />
+      ) : (
+        <RefreshButton theme={theme} busy={data.refreshing} onPress={data.refresh} />
+      )}
     </View>
   );
 }
@@ -879,8 +1098,11 @@ function screenMenus(
     <DimensionMenu {...menu} dimension="models" summary={summary} />
   ) : null;
   const showFilterRow = !onLimits && (Boolean(machines) || (showModels && !inlineModel));
+  const reserveFilterRow =
+    onLimits && (hasMachines || (screenWidth > 0 && screenWidth < MODEL_BREADCRUMB_MIN_WIDTH));
   return {
     hasMachines,
+    reserveFilterRow,
     project: <DimensionMenu {...menu} dimension="projects" summary={summary} />,
     model,
     filters: showFilterRow ? (
@@ -896,9 +1118,25 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const compactPage = pageIsCompact(screenWidth, compact);
   const density = pageDensity(screenWidth, compact);
   const { preferences, update } = useUsagePreferences();
-  const { metric: tab, range, pageSize, breakdown, chartStyle, dayparts, filter } = preferences;
-  const setTab = (metric: UsageTab) => update({ metric });
+  const {
+    metric: tab,
+    range,
+    limitsScope,
+    pageSize,
+    breakdown,
+    chartStyle,
+    dayparts,
+    filter,
+  } = preferences;
+  const scrollRef = useRef<NativeScrollView>(null);
+  const setTab = (metric: UsageTab) => {
+    if (metric !== tab) {
+      scrollRef.current?.scrollTo?.({ y: 0, animated: false });
+    }
+    update({ metric });
+  };
   const setRange = (next: UsageRange) => update({ range: next });
+  const setLimitsScope = (next: LimitsScope) => update({ limitsScope: next });
   const setPageSize = (next: PageSize) => update({ pageSize: next });
   const setBreakdown = (next: BreakdownView) => update({ breakdown: next });
   const setChartStyle = (next: ChartStyle) => update({ chartStyle: next });
@@ -906,9 +1144,8 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const setFilter = (next: ScreenFilter) => update({ filter: next });
   const visible = useMemo(() => visibleProviders(filter), [filter]);
   const [dialog, setDialog] = useState<ScreenDialogKind | null>(null);
-  const [historyDays, setHistoryDays] = useState<7 | 30>(30);
   const timeZone = useMemo(localTimeZone, []);
-  const data = useUsageData(host, tab, range, timeZone, filter.machines, historyDays);
+  const data = useUsageData(host, tab, range, timeZone, filter.machines, limitsScope);
   const { hosts, merged } = data.machines;
   const shown = hosts.filter((entry) => isShown(filter, "machines", entry.serverId));
   const onLimits = tab === "limits";
@@ -951,8 +1188,10 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
       mode={headerMode}
       tab={tab}
       range={range}
+      limitsScope={limitsScope}
       onTabChange={setTab}
       onRangeChange={setRange}
+      onLimitsScopeChange={setLimitsScope}
       refresh={refresh}
     />
   );
@@ -973,8 +1212,10 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
           model={menus.model}
           controls={controls}
           filters={menus.filters}
+          reserveFilterRow={menus.reserveFilterRow}
         />
         <ScrollView
+          ref={scrollRef}
           style={[
             { flex: 1 },
             Platform.OS === "web" ? ({ scrollbarGutter: "stable" } as unknown as ViewStyle) : null,
@@ -1006,8 +1247,7 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
               onChartStyleChange={setChartStyle}
               dayparts={dayparts}
               onDaypartsChange={setDayparts}
-              historyDays={historyDays}
-              onHistoryDaysChange={setHistoryDays}
+              limitsScope={limitsScope}
               data={data}
               caption={caption}
               shown={shown}

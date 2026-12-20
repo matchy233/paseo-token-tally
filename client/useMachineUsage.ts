@@ -90,13 +90,19 @@ function countedSummaries(
   return contributions;
 }
 
-function machineQuery(machine: PluginHostSummary, result: UseQueryResult<HostAnswer>) {
+function machineQuery(
+  machine: PluginHostSummary,
+  result: UseQueryResult<HostAnswer>,
+  fallback?: HostAnswer,
+) {
+  const data = result.data ?? (result.isError ? fallback : undefined);
+  const placeholder = result.data !== undefined ? result.isPlaceholderData : data !== undefined;
   return {
     serverId: machine.serverId,
     label: machine.label,
     online: machine.status === "online",
-    data: result.data,
-    placeholder: result.isPlaceholderData,
+    data,
+    placeholder,
     fetching: result.isFetching,
     error: result.error,
   };
@@ -134,9 +140,10 @@ function combineResults(
   localServerId: string,
   hidden: readonly string[],
   results: readonly UseQueryResult<HostAnswer>[],
+  fallbacks: readonly (HostAnswer | undefined)[] = [],
 ): CurrentUsage {
   const view = combineMachines(
-    machines.map((machine, index) => machineQuery(machine, results[index]!)),
+    machines.map((machine, index) => machineQuery(machine, results[index]!, fallbacks[index])),
     localServerId,
     new Set(hidden),
   );
@@ -186,7 +193,12 @@ export function useMachineUsage(
   };
   const ask = (_serverId: string, input: UsageWindow["input"]) => summarizeHere(input);
   const combine = useCallback(
-    (results: UseQueryResult<HostAnswer>[]) => combineResults(machines, host.id, hidden, results),
+    (results: UseQueryResult<HostAnswer>[]) => {
+      // TanStack Query drops `placeholderData` once a failed query leaves `pending`; pass the
+      // last answered range as a fallback so stale figures stay visible with the inline error.
+      const fallbacks = machines.map((machine) => lastAnswer(machine.serverId));
+      return combineResults(machines, host.id, hidden, results, fallbacks);
+    },
     [machines, host.id, hidden],
   );
   const current = useQueries({

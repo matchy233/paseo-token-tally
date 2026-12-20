@@ -13,12 +13,28 @@ import {
   collectLimitPools,
   paceRemainingPercent,
   remainingPercent,
+  type LimitPool,
   type LimitPoolMember,
   type LimitPoolReset,
   type LimitPoolWindow,
 } from "./limits.js";
 import { formatAgo, formatResetsIn } from "./limitsCopy.js";
 import { withResetCredits } from "./resetCredits.js";
+
+/** Maps `provider\0email` to the 1-based profile position shown in its pooled limit card. */
+export function buildAccountProfiles(pools: readonly LimitPool[]): ReadonlyMap<string, number> {
+  const map = new Map<string, number>();
+  for (const pool of pools) {
+    const provider = knownProvider(pool.driver) ?? pool.driver;
+    pool.accounts.forEach((account, index) => {
+      const email = account.email?.toLowerCase();
+      if (!email) return;
+      const key = `${provider}\0${email}`;
+      if (!map.has(key)) map.set(key, index + 1);
+    });
+  }
+  return map;
+}
 
 /** Tailwind `@2xl` container width, where segments grow and show names. */
 const ROOMY_POOL_WIDTH = 672;

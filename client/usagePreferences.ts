@@ -30,6 +30,12 @@ const DaypartsSchema = z
   .refine(isValidDaypartBoundaries)
   .catch(() => DEFAULT_DAYPARTS);
 
+export type LimitsScope = "now" | 7 | 30;
+
+const LimitsScopeSchema = z
+  .union([z.literal("now"), z.literal(7), z.literal(30)])
+  .catch("now");
+
 const noFilter = () => ({ providers: [], machines: [], models: [], projects: [] });
 
 /** Each field falls back on its own, so one bad value never drops the rest. */
@@ -37,6 +43,7 @@ export const UsagePreferencesSchema = z
   .object({
     metric: z.enum(["cost", "tokens", "limits"]).catch("cost"),
     range: z.enum(["24h", "7d", "30d", "90d"]).catch("24h"),
+    limitsScope: LimitsScopeSchema,
     pageSize: PageSizeSchema,
     breakdown: z.enum(["model", "project", "activity", "time"]).catch("model"),
     chartStyle: z.enum(["line", "bar"]).catch("line"),
@@ -53,6 +60,7 @@ export const UsagePreferencesSchema = z
   .catch(() => ({
     metric: "cost" as const,
     range: "24h" as const,
+    limitsScope: "now" as const,
     pageSize: DEFAULT_PAGE_SIZE,
     breakdown: "model" as const,
     chartStyle: "line" as const,
@@ -65,6 +73,7 @@ export type { BreakdownView, ChartStyle };
 export interface UsagePreferences {
   readonly metric: "cost" | "tokens" | "limits";
   readonly range: UsageRange;
+  readonly limitsScope: LimitsScope;
   readonly pageSize: PageSize;
   readonly breakdown: BreakdownView;
   readonly chartStyle: ChartStyle;

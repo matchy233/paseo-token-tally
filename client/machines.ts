@@ -132,7 +132,11 @@ export interface MachineView<Answer extends { readonly summary: UsageSummary }> 
 }
 
 function pageError(shown: readonly HostUsage[], merged: MergedUsage): Error | null {
-  if (merged.summary || shown.some((host) => host.state === "loading")) return null;
+  if (merged.summary) {
+    const failed = shown.find((host) => host.state === "ok" && host.stale && host.message);
+    return failed?.message ? new Error(failed.message) : null;
+  }
+  if (shown.some((host) => host.state === "loading")) return null;
   return new Error(shown.find((host) => host.message)?.message ?? "No machine could be read.");
 }
 
