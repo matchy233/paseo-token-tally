@@ -1,14 +1,14 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/web/src/components/usage/UsageShareBar.tsx.
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { ReactNode } from "react";
+import { memo, type ReactNode, useMemo } from "react";
 import { Text, View } from "react-native";
 import type { ShareSegment } from "./aggregate.js";
 import { formatPercent } from "./format.js";
 import { TABULAR } from "./scale.js";
 import { Section, textStyles } from "./ui.js";
 
-export function ShareBar({
+export const ShareBar = memo(function ShareBar({
   theme,
   title,
   segments,
@@ -22,8 +22,11 @@ export function ShareBar({
   readonly aside?: ReactNode;
 }) {
   const text = textStyles(theme);
-  const visible = segments.filter((segment) => segment.value > 0);
-  const total = visible.reduce((sum, segment) => sum + segment.value, 0);
+  const visible = useMemo(() => segments.filter((segment) => segment.value > 0), [segments]);
+  const total = useMemo(
+    () => visible.reduce((sum, segment) => sum + segment.value, 0),
+    [visible],
+  );
   if (total <= 0) return null;
   return (
     <Section theme={theme} title={title} aside={aside} gap={10}>
@@ -72,4 +75,4 @@ export function ShareBar({
       </View>
     </Section>
   );
-}
+});

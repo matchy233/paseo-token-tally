@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { formatCount } from "./format.js";
 import {
@@ -39,7 +39,7 @@ const KEY_BY_PAGE_SIZE: Record<PageSize, PageSizeKey> = {
   all: "all",
 };
 
-function PageButton({
+const PageButton = memo(function PageButton({
   theme,
   label,
   accessibilityLabel,
@@ -91,9 +91,9 @@ function PageButton({
       {iconSide === "right" ? chevron : null}
     </Pressable>
   );
-}
+});
 
-export function PageSizeControl({
+export const PageSizeControl = memo(function PageSizeControl({
   theme,
   pageSize,
   options = PAGE_SIZES,
@@ -104,22 +104,27 @@ export function PageSizeControl({
   readonly options?: readonly PageSize[];
   readonly onPageSizeChange: (pageSize: PageSize) => void;
 }) {
-  const sizeOptions = SIZE_OPTIONS.filter((option) =>
-    options.includes(PAGE_SIZE_BY_KEY[option.value]),
+  const sizeOptions = useMemo(
+    () => SIZE_OPTIONS.filter((option) => options.includes(PAGE_SIZE_BY_KEY[option.value])),
+    [options],
   );
   const activeSize = resolvePageSize(pageSize, options);
+  const handleChange = useCallback(
+    (key: PageSizeKey) => onPageSizeChange(PAGE_SIZE_BY_KEY[key]),
+    [onPageSizeChange],
+  );
   return (
     <Segmented
       theme={theme}
       label="Rows per page"
       options={sizeOptions}
       value={KEY_BY_PAGE_SIZE[activeSize]}
-      onChange={(key) => onPageSizeChange(PAGE_SIZE_BY_KEY[key])}
+      onChange={handleChange}
     />
   );
-}
+});
 
-export function Pager({
+export const Pager = memo(function Pager({
   theme,
   page,
   slice,
@@ -141,6 +146,8 @@ export function Pager({
   useEffect(() => {
     if (page !== undefined && slice.page !== page) onPageChange(slice.page);
   }, [page, slice.page, onPageChange]);
+  const handlePrev = useCallback(() => onPageChange(slice.page - 1), [onPageChange, slice.page]);
+  const handleNext = useCallback(() => onPageChange(slice.page + 1), [onPageChange, slice.page]);
   if (!shouldShowPager(slice.total)) return null;
   const role = roles(theme);
   return (
@@ -185,7 +192,7 @@ export function Pager({
             icon="ChevronLeft"
             iconSide="left"
             disabled={slice.page <= 1}
-            onPress={() => onPageChange(slice.page - 1)}
+            onPress={handlePrev}
           />
           <PageButton
             theme={theme}
@@ -194,10 +201,10 @@ export function Pager({
             icon="ChevronRight"
             iconSide="right"
             disabled={slice.page >= slice.pageCount}
-            onPress={() => onPageChange(slice.page + 1)}
+            onPress={handleNext}
           />
         </View>
       </View>
     </View>
   );
-}
+});

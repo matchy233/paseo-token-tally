@@ -1,6 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
 import { chartCanvasSide, tooltipPlacement } from "./chart.js";
 import {
@@ -9,11 +8,10 @@ import {
   type CycleChartGeometry,
 } from "./cycleChart.js";
 import { glassStyle, withAlpha } from "./glass.js";
-import { hatchCanvasSide, hatchSvg } from "./limitBar.js";
 import { limitDisplayPercent, type LimitDisplayMode } from "./limits.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { useMeasuredWidth } from "./ui.js";
+import { HatchFill, SvgIconLeaf } from "./SvgIconLeaf.js";
 import { type Pointer, useChartPointer } from "./UsageChart.js";
 
 export const INLINE_PLOT_HEIGHT = 136;
@@ -47,7 +45,7 @@ function formatCycleRange(startMs: number, endMs: number, durationMs: number): s
   return `${formatShortDateTime(startMs)} – ${formatShortDateTime(endMs)}`;
 }
 
-export function GridLines({ theme }: { readonly theme: PluginTheme }) {
+export const GridLines = memo(function GridLines({ theme }: { readonly theme: PluginTheme }) {
   return (
     <>
       {[0, 0.5, 1].map((pos) => (
@@ -67,9 +65,9 @@ export function GridLines({ theme }: { readonly theme: PluginTheme }) {
       ))}
     </>
   );
-}
+});
 
-export function RightYAxis({ theme }: { readonly theme: PluginTheme }) {
+export const RightYAxis = memo(function RightYAxis({ theme }: { readonly theme: PluginTheme }) {
   return (
     <View
       style={{
@@ -93,23 +91,22 @@ export function RightYAxis({ theme }: { readonly theme: PluginTheme }) {
       ))}
     </View>
   );
-}
+});
 
-export function EstimatedBarFill({
+export const EstimatedBarFill = memo(function EstimatedBarFill({
   color,
   height,
+  width = 24,
   sideBorder = false,
 }: {
   readonly color: string;
   readonly height: number;
+  readonly width?: number;
   readonly sideBorder?: boolean;
 }) {
-  const [width, onLayout] = useMeasuredWidth("window-history-est-bar");
   const safeHeight = Math.max(4, height);
-  const side = width > 0 ? hatchCanvasSide(width, safeHeight) : 0;
   return (
     <View
-      onLayout={onLayout}
       style={{
         width: "100%",
         height: safeHeight,
@@ -125,28 +122,10 @@ export function EstimatedBarFill({
         overflow: "hidden",
       }}
     >
-      {side > 0 ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 0,
-            top: 0,
-            width: side,
-            height: side,
-            opacity: 0.28,
-          }}
-        >
-          <Icon
-            icon={{ svg: hatchSvg(side, safeHeight, color) }}
-            size={side}
-            color={color}
-          />
-        </View>
-      ) : null}
+      <HatchFill color={color} width={width} height={safeHeight} opacity={0.28} />
     </View>
   );
-}
+});
 
 function FutureForecastBar({
   color,
@@ -189,12 +168,13 @@ function FutureForecastBar({
   );
 }
 
-function CycleBarColumn({
+const CycleBarColumn = memo(function CycleBarColumn({
   theme,
   slot,
   displayMode,
   color,
   forecastColor,
+  slotWidth,
   dimmed,
   hovered,
 }: {
@@ -203,6 +183,7 @@ function CycleBarColumn({
   readonly displayMode: LimitDisplayMode;
   readonly color: string;
   readonly forecastColor: string;
+  readonly slotWidth: number;
   readonly dimmed: boolean;
   readonly hovered: boolean;
 }) {
@@ -256,7 +237,7 @@ function CycleBarColumn({
       {shownPct !== null ? (
         <View style={{ width: "100%", zIndex: 1 }}>
           {slot.estimated ? (
-            <EstimatedBarFill color={barColor} height={actualHeightPx} sideBorder />
+            <EstimatedBarFill color={barColor} height={actualHeightPx} width={slotWidth} sideBorder />
           ) : (
             <View
               style={{
@@ -295,9 +276,9 @@ function CycleBarColumn({
       ) : null}
     </View>
   );
-}
+});
 
-function CycleStatusStrip({
+const CycleStatusStrip = memo(function CycleStatusStrip({
   theme,
   compact,
   geometry,
@@ -371,9 +352,9 @@ function CycleStatusStrip({
       <View style={{ width: Y_AXIS_WIDTH }} />
     </View>
   );
-}
+});
 
-function CycleTooltip({
+const CycleTooltip = memo(function CycleTooltip({
   theme,
   color,
   geometry,
@@ -423,9 +404,10 @@ function CycleTooltip({
   return (
     <View
       pointerEvents="none"
-      onLayout={(event) =>
-        setSize({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })
-      }
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+      }}
       style={{
         position: "absolute",
         zIndex: 20,
@@ -543,7 +525,266 @@ function CycleTooltip({
       ) : null}
     </View>
   );
-}
+});
+
+const CycleLineCanvas = memo(function CycleLineCanvas({
+  svgMarkup,
+  svgSide,
+  color,
+}: {
+  readonly svgMarkup: string | null;
+  readonly svgSide: number;
+  readonly color: string;
+}) {
+  return (
+    <View pointerEvents="none" style={{ flex: 1, overflow: "hidden" }}>
+      {svgMarkup ? (
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: svgSide,
+            height: svgSide,
+          }}
+        >
+          <SvgIconLeaf svg={svgMarkup} size={svgSide} color={color} />
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
+const CycleBarTrack = memo(function CycleBarTrack({
+  theme,
+  geometry,
+  displayMode,
+  color,
+  plotWidth,
+  activeIndex,
+}: {
+  readonly theme: PluginTheme;
+  readonly geometry: CycleChartGeometry;
+  readonly displayMode: LimitDisplayMode;
+  readonly color: string;
+  readonly plotWidth: number;
+  readonly activeIndex: number | null;
+}) {
+  const slotCount = geometry.slots.length;
+  const forecastColor =
+    geometry.projection?.kind === "runs_out" ? theme.colors.statusWarning : color;
+  const slotWidth = Math.max(4, Math.ceil((plotWidth || 240) / Math.max(1, slotCount)));
+  return (
+    <View style={{ flex: 1, position: "relative" }}>
+      <View
+        pointerEvents="none"
+        style={{
+          flex: 1,
+          flexDirection: "row",
+          alignItems: "flex-end",
+          gap: slotCount > 36 ? 1 : 2,
+          paddingHorizontal: 1,
+        }}
+      >
+        {geometry.slots.map((slot) => (
+          <CycleBarColumn
+            key={`cycle-bar-${slot.index}`}
+            theme={theme}
+            slot={slot}
+            displayMode={displayMode}
+            color={color}
+            forecastColor={forecastColor}
+            slotWidth={slotWidth}
+            dimmed={activeIndex !== null && activeIndex !== slot.index}
+            hovered={activeIndex === slot.index}
+          />
+        ))}
+      </View>
+      {plotWidth > 0 ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: geometry.nowX,
+            top: 0,
+            bottom: 0,
+            width: 1,
+            backgroundColor: withAlpha(theme.colors.foreground, 0.35),
+          }}
+        />
+      ) : null}
+    </View>
+  );
+});
+
+const CyclePlotInteractive = memo(function CyclePlotInteractive({
+  theme,
+  windowId,
+  windowLabel,
+  mode,
+  displayMode,
+  color,
+  geometry,
+  plotWidth,
+  onPlotLayout,
+  svgMarkup,
+  svgSide,
+}: {
+  readonly theme: PluginTheme;
+  readonly windowId: string;
+  readonly windowLabel: string;
+  readonly mode: "line" | "bar";
+  readonly displayMode: LimitDisplayMode;
+  readonly color: string;
+  readonly geometry: CycleChartGeometry;
+  readonly plotWidth: number;
+  readonly onPlotLayout: (event: LayoutChangeEvent) => void;
+  readonly svgMarkup: string | null;
+  readonly svgSide: number;
+}) {
+  const slotCount = geometry.slots.length;
+  const {
+    plotRef,
+    shown: pointer,
+    clear: clearPointer,
+    invalidateRect,
+    handlers,
+  } = useChartPointer(plotWidth, slotCount, "slots");
+
+  useEffect(() => {
+    clearPointer();
+  }, [clearPointer, mode, displayMode, geometry.bounds.startMs, geometry.bounds.endMs]);
+
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      invalidateRect();
+      onPlotLayout(event);
+    },
+    [invalidateRect, onPlotLayout],
+  );
+
+  const activeIndex =
+    pointer && slotCount > 0 ? Math.min(slotCount - 1, Math.max(0, pointer.index)) : null;
+  const activeSlot = activeIndex !== null ? geometry.slots[activeIndex] ?? null : null;
+
+  return (
+    <View
+      ref={plotRef}
+      testID={`window-history-plot-${windowId}`}
+      onLayout={handleLayout}
+      style={{ flex: 1, position: "relative", overflow: "visible" }}
+    >
+      <GridLines theme={theme} />
+
+      {mode === "line" ? (
+        <CycleLineCanvas svgMarkup={svgMarkup} svgSide={svgSide} color={color} />
+      ) : (
+        <CycleBarTrack
+          theme={theme}
+          geometry={geometry}
+          displayMode={displayMode}
+          color={color}
+          plotWidth={plotWidth}
+          activeIndex={activeIndex}
+        />
+      )}
+
+      {mode === "line" && activeSlot && plotWidth > 0 ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: activeSlot.x,
+            width: 1,
+            backgroundColor: withAlpha(theme.colors.foregroundMuted, 0.45),
+          }}
+        />
+      ) : null}
+
+      <Pressable
+        accessibilityRole="image"
+        accessibilityLabel={`${windowLabel} current cycle pace chart`}
+        style={[
+          {
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+          },
+          Platform.OS === "web" ? { cursor: "auto" } : null,
+        ]}
+        {...handlers}
+      />
+
+      {pointer && activeSlot && plotWidth > 0 ? (
+        <CycleTooltip
+          theme={theme}
+          color={color}
+          geometry={geometry}
+          displayMode={displayMode}
+          slot={activeSlot}
+          pointer={pointer}
+          plotWidth={plotWidth}
+        />
+      ) : null}
+    </View>
+  );
+});
+
+const CycleXAxis = memo(function CycleXAxis({
+  theme,
+  startMs,
+  endMs,
+  durationMs,
+  nowX,
+  plotWidth,
+}: {
+  readonly theme: PluginTheme;
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly durationMs: number;
+  readonly nowX: number;
+  readonly plotWidth: number;
+}) {
+  const nowFrac = plotWidth > 0 ? nowX / plotWidth : 0;
+  const showFloatingNowTick = plotWidth >= 140 && nowFrac > 0.22 && nowFrac < 0.78;
+  return (
+    <View style={{ flexDirection: "row", height: X_AXIS_HEIGHT }}>
+      <View
+        style={{
+          flex: 1,
+          position: "relative",
+          flexDirection: "row",
+          justifyContent: "space-between",
+        }}
+      >
+        <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
+          {formatCycleTick(startMs, durationMs)}
+        </Text>
+        {showFloatingNowTick ? (
+          <Text
+            style={{
+              position: "absolute",
+              left: Math.max(0, nowX - 12),
+              color: theme.colors.foreground,
+              ...TEXT["2xs"],
+              fontWeight: WEIGHT.medium,
+            }}
+          >
+            Now
+          </Text>
+        ) : null}
+        <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
+          {`↻ ${formatCycleTick(endMs, durationMs)}`}
+        </Text>
+      </View>
+      <View style={{ width: Y_AXIS_WIDTH }} />
+    </View>
+  );
+});
 
 export interface CycleHistoryPlotProps {
   readonly theme: PluginTheme;
@@ -558,7 +799,7 @@ export interface CycleHistoryPlotProps {
   readonly onPlotLayout: (event: LayoutChangeEvent) => void;
 }
 
-export function CycleHistoryPlot({
+export const CycleHistoryPlot = memo(function CycleHistoryPlot({
   theme,
   compact,
   windowId,
@@ -570,22 +811,6 @@ export function CycleHistoryPlot({
   plotWidth,
   onPlotLayout,
 }: CycleHistoryPlotProps) {
-  const slotCount = geometry.slots.length;
-  const {
-    plotRef,
-    shown: pointer,
-    clear: clearPointer,
-    handlers,
-  } = useChartPointer(plotWidth, slotCount, "slots");
-
-  useEffect(() => {
-    clearPointer();
-  }, [clearPointer, mode, displayMode, geometry.bounds.startMs, geometry.bounds.endMs]);
-
-  const activeIndex =
-    pointer && slotCount > 0 ? Math.min(slotCount - 1, Math.max(0, pointer.index)) : null;
-  const activeSlot = activeIndex !== null ? geometry.slots[activeIndex] ?? null : null;
-
   const svgMarkup = useMemo(() => {
     if (mode !== "line" || plotWidth <= 0) return null;
     return cycleChartSvg(geometry, {
@@ -594,11 +819,17 @@ export function CycleHistoryPlot({
       warning: theme.colors.statusWarning,
       surface: theme.colors.surface0,
     });
-  }, [mode, plotWidth, geometry, color, theme]);
+  }, [
+    mode,
+    plotWidth,
+    geometry,
+    color,
+    theme.colors.foreground,
+    theme.colors.statusWarning,
+    theme.colors.surface0,
+  ]);
 
   const svgSide = Math.max(1, chartCanvasSide({ width: plotWidth, height: INLINE_PLOT_HEIGHT }));
-  const nowFrac = plotWidth > 0 ? geometry.nowX / plotWidth : 0;
-  const showFloatingNowTick = plotWidth >= 140 && nowFrac > 0.22 && nowFrac < 0.78;
 
   return (
     <View style={{ gap: CHART_GAP }}>
@@ -610,150 +841,30 @@ export function CycleHistoryPlot({
       />
 
       <View style={{ flexDirection: "row", alignItems: "stretch", height: INLINE_PLOT_HEIGHT }}>
-        <View
-          ref={plotRef}
-          testID={`window-history-plot-${windowId}`}
-          onLayout={onPlotLayout}
-          style={{ flex: 1, position: "relative", overflow: "visible" }}
-        >
-          <GridLines theme={theme} />
-
-          {mode === "line" ? (
-            <View pointerEvents="none" style={{ flex: 1, overflow: "hidden" }}>
-              {svgMarkup && plotWidth > 0 ? (
-                <View
-                  style={{
-                    position: "absolute",
-                    left: 0,
-                    top: 0,
-                    width: svgSide,
-                    height: svgSide,
-                  }}
-                >
-                  <Icon icon={{ svg: svgMarkup }} size={svgSide} color={color} />
-                </View>
-              ) : null}
-            </View>
-          ) : (
-            <View style={{ flex: 1, position: "relative" }}>
-              <View
-                pointerEvents="none"
-                style={{
-                  flex: 1,
-                  flexDirection: "row",
-                  alignItems: "flex-end",
-                  gap: slotCount > 36 ? 1 : 2,
-                  paddingHorizontal: 1,
-                }}
-              >
-                {geometry.slots.map((slot) => (
-                  <CycleBarColumn
-                    key={`cycle-bar-${slot.index}`}
-                    theme={theme}
-                    slot={slot}
-                    displayMode={displayMode}
-                    color={color}
-                    forecastColor={
-                      geometry.projection?.kind === "runs_out" ? theme.colors.statusWarning : color
-                    }
-                    dimmed={activeIndex !== null && activeIndex !== slot.index}
-                    hovered={activeIndex === slot.index}
-                  />
-                ))}
-              </View>
-              {plotWidth > 0 ? (
-                <View
-                  pointerEvents="none"
-                  style={{
-                    position: "absolute",
-                    left: geometry.nowX,
-                    top: 0,
-                    bottom: 0,
-                    width: 1,
-                    backgroundColor: withAlpha(theme.colors.foreground, 0.35),
-                  }}
-                />
-              ) : null}
-            </View>
-          )}
-
-          {mode === "line" && activeSlot && plotWidth > 0 ? (
-            <View
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                top: 0,
-                bottom: 0,
-                left: activeSlot.x,
-                width: 1,
-                backgroundColor: withAlpha(theme.colors.foregroundMuted, 0.45),
-              }}
-            />
-          ) : null}
-
-          <Pressable
-            accessibilityRole="image"
-            accessibilityLabel={`${windowLabel} current cycle pace chart`}
-            style={[
-              {
-                position: "absolute",
-                left: 0,
-                right: 0,
-                top: 0,
-                bottom: 0,
-              },
-              Platform.OS === "web" ? { cursor: "auto" } : null,
-            ]}
-            {...handlers}
-          />
-
-          {pointer && activeSlot && plotWidth > 0 ? (
-            <CycleTooltip
-              theme={theme}
-              color={color}
-              geometry={geometry}
-              displayMode={displayMode}
-              slot={activeSlot}
-              pointer={pointer}
-              plotWidth={plotWidth}
-            />
-          ) : null}
-        </View>
-
+        <CyclePlotInteractive
+          theme={theme}
+          windowId={windowId}
+          windowLabel={windowLabel}
+          mode={mode}
+          displayMode={displayMode}
+          color={color}
+          geometry={geometry}
+          plotWidth={plotWidth}
+          onPlotLayout={onPlotLayout}
+          svgMarkup={svgMarkup}
+          svgSide={svgSide}
+        />
         <RightYAxis theme={theme} />
       </View>
 
-      <View style={{ flexDirection: "row", height: X_AXIS_HEIGHT }}>
-        <View
-          style={{
-            flex: 1,
-            position: "relative",
-            flexDirection: "row",
-            justifyContent: "space-between",
-          }}
-        >
-          <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
-            {formatCycleTick(geometry.bounds.startMs, geometry.bounds.durationMs)}
-          </Text>
-          {showFloatingNowTick ? (
-            <Text
-              style={{
-                position: "absolute",
-                left: Math.max(0, geometry.nowX - 12),
-                color: theme.colors.foreground,
-                ...TEXT["2xs"],
-                fontWeight: WEIGHT.medium,
-              }}
-            >
-              Now
-            </Text>
-          ) : null}
-          <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
-            {`↻ ${formatCycleTick(geometry.bounds.endMs, geometry.bounds.durationMs)}`}
-          </Text>
-        </View>
-        <View style={{ width: Y_AXIS_WIDTH }} />
-      </View>
+      <CycleXAxis
+        theme={theme}
+        startMs={geometry.bounds.startMs}
+        endMs={geometry.bounds.endMs}
+        durationMs={geometry.bounds.durationMs}
+        nowX={geometry.nowX}
+        plotWidth={plotWidth}
+      />
     </View>
   );
-}
+});

@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useRef } from "react";
+import { memo, type ReactNode, useCallback, useRef } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { UsageMetric } from "./aggregate.js";
 import { formatMetric, formatPercent } from "./format.js";
@@ -357,7 +357,7 @@ function StackedBarContent<Id extends string>({
   );
 }
 
-function TimeBarRowView<Id extends string>({
+function TimeBarRowViewInner<Id extends string>({
   theme,
   metric,
   row,
@@ -425,7 +425,9 @@ function TimeBarRowView<Id extends string>({
   );
 }
 
-export function TimeBarChart<Id extends string>({
+const TimeBarRowView = memo(TimeBarRowViewInner) as typeof TimeBarRowViewInner;
+
+function TimeBarChartInner<Id extends string>({
   theme,
   metric,
   title,
@@ -436,9 +438,11 @@ export function TimeBarChart<Id extends string>({
   compact = false,
   activeId,
   onActiveChange,
-  onClearActive = () => onActiveChange(null),
+  onClearActive,
   footer,
 }: TimeBarChartProps<Id>) {
+  const defaultClearActive = useCallback(() => onActiveChange(null), [onActiveChange]);
+  const clearActive = onClearActive ?? defaultClearActive;
   if (rows.length === 0 || total <= 0) return null;
   const text = textStyles(theme);
   return (
@@ -475,7 +479,7 @@ export function TimeBarChart<Id extends string>({
               highlighted={highlighted}
               dimmed={activeId !== null && !highlighted}
               onActiveChange={onActiveChange}
-              onClearActive={onClearActive}
+              onClearActive={clearActive}
             />
           );
         })}
@@ -484,3 +488,5 @@ export function TimeBarChart<Id extends string>({
     </View>
   );
 }
+
+export const TimeBarChart = memo(TimeBarChartInner) as typeof TimeBarChartInner;

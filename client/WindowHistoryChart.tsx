@@ -1,7 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
 import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import { chartCanvasSide, tooltipPlacement } from "./chart.js";
 import { cycleChartGeometry, multiCycleResetSummaries } from "./cycleChart.js";
@@ -40,6 +39,7 @@ import {
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
 import { useMaskEmails } from "./RedactedText.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { SvgIconLeaf } from "./SvgIconLeaf.js";
 import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 import { type Pointer, useChartPointer } from "./UsageChart.js";
 import {
@@ -64,6 +64,7 @@ export interface WindowHistoryChartProps {
   readonly onRangeChange: (range: WindowHistoryRange) => void;
   readonly series: readonly QuotaWindowSeries[];
   readonly loading: boolean;
+  readonly passiveScanPending?: boolean;
   readonly error?: unknown;
 }
 
@@ -86,7 +87,7 @@ function slotRemainingPct(bar: QuotaBarPoint | undefined, slot: QuotaSlot | unde
   return null;
 }
 
-function ProfileChips({
+const ProfileChips = memo(function ProfileChips({
   theme,
   accounts,
   color,
@@ -175,9 +176,9 @@ function ProfileChips({
       })}
     </View>
   );
-}
+});
 
-function ResetLines({
+const ResetLines = memo(function ResetLines({
   theme,
   resetIndices,
   count,
@@ -223,9 +224,9 @@ function ResetLines({
       })}
     </>
   );
-}
+});
 
-function InlineTooltip({
+const InlineTooltip = memo(function InlineTooltip({
   theme,
   layer,
   displayMode,
@@ -260,9 +261,10 @@ function InlineTooltip({
   return (
     <View
       pointerEvents="none"
-      onLayout={(event) =>
-        setSize({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })
-      }
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+      }}
       style={{
         position: "absolute",
         zIndex: 20,
@@ -331,9 +333,291 @@ function InlineTooltip({
       ) : null}
     </View>
   );
-}
+});
 
-export function WindowHistoryChart({
+const MultiCycleLineCanvas = memo(function MultiCycleLineCanvas({
+  svgMarkup,
+  svgSide,
+  color,
+}: {
+  readonly svgMarkup: string | null;
+  readonly svgSide: number;
+  readonly color: string;
+}) {
+  return (
+    <View pointerEvents="none" style={{ flex: 1, overflow: "hidden" }}>
+      {svgMarkup ? (
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: svgSide,
+            height: svgSide,
+          }}
+        >
+          <SvgIconLeaf svg={svgMarkup} size={svgSide} color={color} />
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
+const MultiCycleBarColumn = memo(function MultiCycleBarColumn({
+  slot,
+  displayMode,
+  color,
+  slotWidth,
+  dimmed,
+  hovered,
+}: {
+  readonly slot: QuotaSlot;
+  readonly displayMode: LimitDisplayMode;
+  readonly color: string;
+  readonly slotWidth: number;
+  readonly dimmed: boolean;
+  readonly hovered: boolean;
+}) {
+  if (slot.kind === "empty") {
+    return <View style={{ flex: 1, height: "100%" }} />;
+  }
+  const shownPct = limitDisplayPercent(slot.remainingPct, displayMode);
+  const heightPx = Math.max(4, Math.round((shownPct / 100) * INLINE_PLOT_HEIGHT));
+  return (
+    <View
+      style={{
+        flex: 1,
+        height: "100%",
+        justifyContent: "flex-end",
+        opacity: dimmed ? 0.55 : 1,
+      }}
+    >
+      {slot.kind === "estimated" ? (
+        <EstimatedBarFill color={color} height={heightPx} width={slotWidth} />
+      ) : (
+        <View
+          style={{
+            width: "100%",
+            height: heightPx,
+            borderTopLeftRadius: 3,
+            borderTopRightRadius: 3,
+            backgroundColor: color,
+            opacity: hovered ? 1 : 0.85,
+          }}
+        />
+      )}
+    </View>
+  );
+});
+
+const MultiCycleBarTrack = memo(function MultiCycleBarTrack({
+  slots,
+  displayMode,
+  color,
+  plotWidth,
+  activeIndex,
+}: {
+  readonly slots: readonly QuotaSlot[];
+  readonly displayMode: LimitDisplayMode;
+  readonly color: string;
+  readonly plotWidth: number;
+  readonly activeIndex: number | null;
+}) {
+  const barCount = slots.length;
+  const slotWidth = Math.max(4, Math.ceil((plotWidth || 240) / Math.max(1, barCount)));
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        flex: 1,
+        flexDirection: "row",
+        alignItems: "flex-end",
+        gap: barCount > 45 ? 1 : 2,
+        paddingHorizontal: 1,
+      }}
+    >
+      {slots.map((slot, idx) => (
+        <MultiCycleBarColumn
+          key={`bar-${idx}`}
+          slot={slot}
+          displayMode={displayMode}
+          color={color}
+          slotWidth={slotWidth}
+          dimmed={activeIndex !== null && activeIndex !== idx}
+          hovered={activeIndex === idx}
+        />
+      ))}
+    </View>
+  );
+});
+
+const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
+  theme,
+  windowId,
+  windowLabel,
+  effectiveMode,
+  displayMode,
+  range,
+  resolvedSelection,
+  activeLayer,
+  resetIndices,
+  resetSummaries,
+  svgMarkup,
+  svgSide,
+  plotWidth,
+  onPlotLayout,
+}: {
+  readonly theme: PluginTheme;
+  readonly windowId: string;
+  readonly windowLabel: string;
+  readonly effectiveMode: "line" | "bar";
+  readonly displayMode: LimitDisplayMode;
+  readonly range: WindowHistoryRange;
+  readonly resolvedSelection: number;
+  readonly activeLayer: ActiveAccountLayer;
+  readonly resetIndices: readonly number[];
+  readonly resetSummaries: ReadonlyMap<number, string>;
+  readonly svgMarkup: string | null;
+  readonly svgSide: number;
+  readonly plotWidth: number;
+  readonly onPlotLayout: (event: LayoutChangeEvent) => void;
+}) {
+  const referenceBars = activeLayer.series.bars;
+  const barCount = referenceBars.length;
+  const {
+    plotRef,
+    shown: pointer,
+    clear: clearPointer,
+    invalidateRect,
+    handlers,
+  } = useChartPointer(
+    plotWidth,
+    barCount,
+    effectiveMode === "line" ? "points" : "slots",
+  );
+
+  useEffect(() => {
+    clearPointer();
+  }, [clearPointer, range, effectiveMode, resolvedSelection]);
+
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      invalidateRect();
+      onPlotLayout(event);
+    },
+    [invalidateRect, onPlotLayout],
+  );
+
+  const activeIndex =
+    pointer && barCount > 0 ? Math.min(barCount - 1, Math.max(0, pointer.index)) : null;
+  const referenceHoveredBar = activeIndex !== null ? referenceBars[activeIndex] ?? null : null;
+
+  return (
+    <View
+      ref={plotRef}
+      testID={`window-history-plot-${windowId}`}
+      onLayout={handleLayout}
+      style={{ flex: 1, position: "relative", overflow: "visible" }}
+    >
+      <GridLines theme={theme} />
+      <ResetLines
+        theme={theme}
+        resetIndices={resetIndices}
+        count={barCount}
+        mode={effectiveMode}
+        xs={activeLayer.geometry.xs}
+        plotWidth={plotWidth}
+      />
+
+      {effectiveMode === "line" ? (
+        <MultiCycleLineCanvas
+          svgMarkup={svgMarkup}
+          svgSide={svgSide}
+          color={activeLayer.color}
+        />
+      ) : (
+        <MultiCycleBarTrack
+          slots={activeLayer.geometry.slots}
+          displayMode={displayMode}
+          color={activeLayer.color}
+          plotWidth={plotWidth}
+          activeIndex={activeIndex}
+        />
+      )}
+
+      {/* Hover crosshair + active dot in Line mode */}
+      {effectiveMode === "line" && activeIndex !== null && plotWidth > 0 ? (
+        <>
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: activeLayer.geometry.xs[activeIndex] ?? 0,
+              width: 1,
+              backgroundColor: withAlpha(theme.colors.foregroundMuted, 0.45),
+            }}
+          />
+          {(() => {
+            const slot = activeLayer.geometry.slots[activeIndex];
+            if (!slot || slot.kind === "empty") return null;
+            const estimated = slot.kind === "estimated";
+            return (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  left: slot.x - 4,
+                  top: slot.y - 4,
+                  width: 8,
+                  height: 8,
+                  borderRadius: 4,
+                  backgroundColor: estimated ? theme.colors.surface0 : activeLayer.color,
+                  borderWidth: 2,
+                  borderColor: estimated ? activeLayer.color : theme.colors.surface0,
+                }}
+              />
+            );
+          })()}
+        </>
+      ) : null}
+
+      {/* Full-area interactive pointer target */}
+      <Pressable
+        accessibilityRole="image"
+        accessibilityLabel={`${windowLabel} quota history chart`}
+        style={[
+          {
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+          },
+          Platform.OS === "web" ? { cursor: "auto" } : null,
+        ]}
+        {...handlers}
+      />
+
+      {/* Floating tooltip */}
+      {pointer && activeIndex !== null && referenceHoveredBar && plotWidth > 0 ? (
+        <InlineTooltip
+          theme={theme}
+          layer={activeLayer}
+          displayMode={displayMode}
+          index={activeIndex}
+          bar={referenceHoveredBar}
+          resetSummary={resetSummaries.get(activeIndex)}
+          pointer={pointer}
+          plotWidth={plotWidth}
+        />
+      ) : null}
+    </View>
+  );
+});
+
+export const WindowHistoryChart = memo(function WindowHistoryChart({
   theme,
   compact = false,
   pool,
@@ -346,6 +630,7 @@ export function WindowHistoryChart({
   onRangeChange,
   series,
   loading,
+  passiveScanPending = false,
   error,
 }: WindowHistoryChartProps) {
   const provider = knownProvider(pool.driver);
@@ -404,7 +689,15 @@ export function WindowHistoryChart({
   );
   const selectedMember = selectedEntry ? memberByAccountKey.get(selectedEntry.account.key) ?? null : null;
 
-  const cycleGeometry = useMemo(() => {
+  const hasPopulatedBars = useMemo(
+    () =>
+      (selectedEntry?.series?.bars ?? []).some(
+        (bar) => typeof bar.remainingPct === "number" && Number.isFinite(bar.remainingPct),
+      ),
+    [selectedEntry],
+  );
+
+  const rawCycleGeometry = useMemo(() => {
     if (!isCycleRange || !selectedMember) return null;
     return cycleChartGeometry({
       bars: selectedEntry?.series?.bars ?? [],
@@ -416,6 +709,18 @@ export function WindowHistoryChart({
       displayMode,
     });
   }, [isCycleRange, selectedMember, selectedEntry, now, plotWidth, displayMode]);
+
+  const hasObservedCycleRun = (rawCycleGeometry?.observedRuns.length ?? 0) > 0;
+  const effectivePassiveScanPending = !error && passiveScanPending;
+  const waitingForCycleBackfill =
+    provider === "codex" && effectivePassiveScanPending && !hasObservedCycleRun;
+  const waitingForMultiCycleBackfill =
+    !isCycleRange && provider === "codex" && effectivePassiveScanPending && !hasPopulatedBars;
+  const waitingForCycleHistory =
+    isCycleRange && ((loading && !hasObservedCycleRun) || waitingForCycleBackfill);
+  const cycleQueryError =
+    isCycleRange && !hasPopulatedBars && !waitingForCycleHistory && Boolean(error);
+  const cycleGeometry = waitingForCycleHistory || cycleQueryError ? null : rawCycleGeometry;
 
   const activeLayer = useMemo<ActiveAccountLayer | null>(() => {
     if (isCycleRange) return null;
@@ -471,22 +776,6 @@ export function WindowHistoryChart({
   }, [effectiveMode, plotWidth, activeLayer]);
 
   const svgSide = Math.max(1, chartCanvasSide({ width: plotWidth, height: INLINE_PLOT_HEIGHT }));
-
-  const {
-    plotRef,
-    shown: pointer,
-    clear: clearPointer,
-    handlers,
-  } = useChartPointer(
-    plotWidth,
-    barCount,
-    effectiveMode === "line" ? "points" : "slots",
-  );
-  useEffect(() => {
-    clearPointer();
-  }, [clearPointer, range, effectiveMode, resolvedSelection]);
-  const activeIndex = pointer && barCount > 0 ? Math.min(barCount - 1, Math.max(0, pointer.index)) : null;
-  const referenceHoveredBar = activeIndex !== null ? referenceBars[activeIndex] ?? null : null;
 
   const text = textStyles(theme);
   const firstBar = referenceBars[0];
@@ -553,7 +842,54 @@ export function WindowHistoryChart({
 
       {/* Fixed-height plot area across cycle / loading / error / empty / ready states */}
       {isCycleRange ? (
-        cycleGeometry ? (
+        waitingForCycleHistory ? (
+          <View
+            testID={`window-history-loading-${limitWindow.id}`}
+            style={{ height: CHART_BODY_HEIGHT, position: "relative" }}
+          >
+            {/* Keep a zero-cost plot-width probe mounted during loading so layout measurement
+                overlaps the history RPC instead of serializing after data arrives. */}
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                height: INLINE_PLOT_HEIGHT,
+                flexDirection: "row",
+              }}
+            >
+              <View onLayout={onPlotLayout} style={{ flex: 1 }} />
+              <View style={{ width: Y_AXIS_WIDTH }} />
+            </View>
+            <View
+              style={{
+                flex: 1,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 6,
+              }}
+            >
+              <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
+              <Text style={[text.label, { ...TEXT.xs }]}>Loading history…</Text>
+            </View>
+          </View>
+        ) : cycleQueryError ? (
+          <View
+            accessibilityRole="alert"
+            style={{
+              height: CHART_BODY_HEIGHT,
+              alignItems: "center",
+              justifyContent: "center",
+              paddingHorizontal: 12,
+            }}
+          >
+            <Text style={[text.label, { textAlign: "center" }]}>
+              Unable to load quota history for this window.
+            </Text>
+          </View>
+        ) : cycleGeometry ? (
           <CycleHistoryPlot
             theme={theme}
             compact={compact}
@@ -584,20 +920,42 @@ export function WindowHistoryChart({
             </Text>
           </View>
         )
-      ) : loading && !activeLayer ? (
+      ) : (loading && !hasPopulatedBars) || waitingForMultiCycleBackfill ? (
         <View
           style={{
             height: CHART_BODY_HEIGHT,
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 6,
+            position: "relative",
           }}
         >
-          <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
-          <Text style={[text.label, { ...TEXT.xs }]}>Loading history…</Text>
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              height: INLINE_PLOT_HEIGHT,
+              flexDirection: "row",
+            }}
+          >
+            <View onLayout={onPlotLayout} style={{ flex: 1 }} />
+            <View style={{ width: Y_AXIS_WIDTH }} />
+          </View>
+          <View
+            style={{
+              flex: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+            }}
+          >
+            <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
+            <Text style={[text.label, { ...TEXT.xs }]}>Loading history…</Text>
+          </View>
         </View>
       ) : error && !activeLayer ? (
         <View
+          accessibilityRole="alert"
           style={{
             height: CHART_BODY_HEIGHT,
             alignItems: "center",
@@ -663,159 +1021,22 @@ export function WindowHistoryChart({
 
           {/* Main plot + right Y-axis */}
           <View style={{ flexDirection: "row", alignItems: "stretch", height: INLINE_PLOT_HEIGHT }}>
-            <View
-              ref={plotRef}
-              testID={`window-history-plot-${limitWindow.id}`}
-              onLayout={onPlotLayout}
-              style={{ flex: 1, position: "relative", overflow: "visible" }}
-            >
-              <GridLines theme={theme} />
-              <ResetLines
-                theme={theme}
-                resetIndices={resetIndices}
-                count={barCount}
-                mode={effectiveMode}
-                xs={activeLayer.geometry.xs}
-                plotWidth={plotWidth}
-              />
-
-              {effectiveMode === "line" ? (
-                <View pointerEvents="none" style={{ flex: 1, overflow: "hidden" }}>
-                  {svgMarkup && plotWidth > 0 ? (
-                    <View
-                      style={{
-                        position: "absolute",
-                        left: 0,
-                        top: 0,
-                        width: svgSide,
-                        height: svgSide,
-                      }}
-                    >
-                      <Icon
-                        icon={{ svg: svgMarkup }}
-                        size={svgSide}
-                        color={activeLayer.color}
-                      />
-                    </View>
-                  ) : null}
-                </View>
-              ) : (
-                <View
-                  pointerEvents="none"
-                  style={{
-                    flex: 1,
-                    flexDirection: "row",
-                    alignItems: "flex-end",
-                    gap: barCount > 45 ? 1 : 2,
-                    paddingHorizontal: 1,
-                  }}
-                >
-                  {activeLayer.geometry.slots.map((slot, idx) => {
-                    const hovered = activeIndex === idx;
-                    if (slot.kind === "empty") {
-                      return <View key={`bar-${idx}`} style={{ flex: 1, height: "100%" }} />;
-                    }
-                    const shownPct = limitDisplayPercent(slot.remainingPct, displayMode);
-                    const heightPx = Math.max(4, Math.round((shownPct / 100) * INLINE_PLOT_HEIGHT));
-                    return (
-                      <View
-                        key={`bar-${idx}`}
-                        style={{
-                          flex: 1,
-                          height: "100%",
-                          justifyContent: "flex-end",
-                          opacity: activeIndex !== null && !hovered ? 0.55 : 1,
-                        }}
-                      >
-                        {slot.kind === "estimated" ? (
-                          <EstimatedBarFill color={activeLayer.color} height={heightPx} />
-                        ) : (
-                          <View
-                            style={{
-                              width: "100%",
-                              height: heightPx,
-                              borderTopLeftRadius: 3,
-                              borderTopRightRadius: 3,
-                              backgroundColor: activeLayer.color,
-                              opacity: hovered ? 1 : 0.85,
-                            }}
-                          />
-                        )}
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
-
-              {/* Hover crosshair + active dot in Line mode */}
-              {effectiveMode === "line" && activeIndex !== null && plotWidth > 0 ? (
-                <>
-                  <View
-                    pointerEvents="none"
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      bottom: 0,
-                      left: activeLayer.geometry.xs[activeIndex] ?? 0,
-                      width: 1,
-                      backgroundColor: withAlpha(theme.colors.foregroundMuted, 0.45),
-                    }}
-                  />
-                  {(() => {
-                    const slot = activeLayer.geometry.slots[activeIndex];
-                    if (!slot || slot.kind === "empty") return null;
-                    const estimated = slot.kind === "estimated";
-                    return (
-                      <View
-                        pointerEvents="none"
-                        style={{
-                          position: "absolute",
-                          left: slot.x - 4,
-                          top: slot.y - 4,
-                          width: 8,
-                          height: 8,
-                          borderRadius: 4,
-                          backgroundColor: estimated ? theme.colors.surface0 : activeLayer.color,
-                          borderWidth: 2,
-                          borderColor: estimated ? activeLayer.color : theme.colors.surface0,
-                        }}
-                      />
-                    );
-                  })()}
-                </>
-              ) : null}
-
-              {/* Full-area interactive pointer target */}
-              <Pressable
-                accessibilityRole="image"
-                accessibilityLabel={`${limitWindow.label} quota history chart`}
-                style={[
-                  {
-                    position: "absolute",
-                    left: 0,
-                    right: 0,
-                    top: 0,
-                    bottom: 0,
-                  },
-                  Platform.OS === "web" ? { cursor: "auto" } : null,
-                ]}
-                {...handlers}
-              />
-
-              {/* Floating tooltip */}
-              {pointer && activeIndex !== null && referenceHoveredBar && plotWidth > 0 ? (
-                <InlineTooltip
-                  theme={theme}
-                  layer={activeLayer}
-                  displayMode={displayMode}
-                  index={activeIndex}
-                  bar={referenceHoveredBar}
-                  resetSummary={resetSummaries.get(activeIndex)}
-                  pointer={pointer}
-                  plotWidth={plotWidth}
-                />
-              ) : null}
-            </View>
+            <MultiCyclePlotInteractive
+              theme={theme}
+              windowId={limitWindow.id}
+              windowLabel={limitWindow.label}
+              effectiveMode={effectiveMode}
+              displayMode={displayMode}
+              range={range}
+              resolvedSelection={resolvedSelection}
+              activeLayer={activeLayer}
+              resetIndices={resetIndices}
+              resetSummaries={resetSummaries}
+              svgMarkup={svgMarkup}
+              svgSide={svgSide}
+              plotWidth={plotWidth}
+              onPlotLayout={onPlotLayout}
+            />
 
             <RightYAxis theme={theme} />
           </View>
@@ -839,4 +1060,4 @@ export function WindowHistoryChart({
       )}
     </View>
   );
-}
+});

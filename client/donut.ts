@@ -396,6 +396,34 @@ export function donutSvg({
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${shapes.join("")}</svg>`;
 }
 
+/**
+ * Single-path SVG for an expanded active slice drawn over a dimmed static base ring, avoiding
+ * regenerating or remounting the entire donut ring SVG on hover.
+ */
+export function donutActiveSliceSvg({
+  slice,
+  size,
+  innerRatio,
+  separatorColor,
+}: {
+  readonly slice: DonutSlice;
+  readonly size: number;
+  readonly innerRatio: number;
+  readonly separatorColor: string;
+}): string {
+  const cx = size / 2;
+  const cy = size / 2;
+  const outer = size / 2 - DONUT_PADDING;
+  const inner = outer * innerRatio;
+  const radius = outer + ACTIVE_EXPAND;
+  const sweep = slice.endAngle - slice.startAngle;
+  const shape =
+    sweep >= FULL_CIRCLE - FULL_CIRCLE_EPSILON
+      ? `<circle cx="${cx.toFixed(2)}" cy="${cy.toFixed(2)}" r="${((radius + inner) / 2).toFixed(2)}" fill="none" stroke="${slice.color}" stroke-width="${(radius - inner).toFixed(2)}"/>`
+      : `<path d="${arcPath(cx, cy, radius, inner, slice.startAngle, slice.endAngle)}" fill="${slice.color}" stroke="${separatorColor}" stroke-width="1.5" stroke-linejoin="round"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${shape}</svg>`;
+}
+
 export function donutSliceAt({
   x,
   y,

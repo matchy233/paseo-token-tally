@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useState } from "react";
+import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
 import { type LayoutChangeEvent, Pressable, Text, type TextStyle, View } from "react-native";
 import { metricValue, modelKey, type ModelTotals, sortModels, type UsageMetric } from "./aggregate.js";
 import {
@@ -158,7 +158,7 @@ function Figures({
   );
 }
 
-function TableHeader({
+const TableHeader = memo(function TableHeader({
   theme,
   columns,
   metric,
@@ -202,7 +202,7 @@ function TableHeader({
       {interactive ? <View aria-hidden style={{ width: columns.cue, flexShrink: 0 }} /> : null}
     </View>
   );
-}
+});
 
 function ShareLine({
   value,
@@ -370,7 +370,7 @@ function RowTitleBlock({
   );
 }
 
-function BreakdownRow({
+const BreakdownRow = memo(function BreakdownRow({
   theme,
   columns,
   metric,
@@ -424,9 +424,9 @@ function BreakdownRow({
       )}
     </HoverRow>
   );
-}
+});
 
-function MachineRows({
+const MachineRows = memo(function MachineRows({
   theme,
   columns,
   metric,
@@ -472,7 +472,7 @@ function MachineRows({
       ))}
     </>
   );
-}
+});
 
 const sessionsPart = (sessions: number | null) =>
   sessions === null ? null : countLabel(sessions, "session", "sessions");
@@ -527,18 +527,17 @@ function peakOf(rows: readonly BreakdownAmount[], metric: UsageMetric): number {
   return rows.reduce((max, row) => Math.max(max, metricValue(row, metric)), 0);
 }
 
-function labelOf(machines: ProjectTableProps["machines"], serverId: string): string {
-  return machines.find((machine) => machine.serverId === serverId)?.label ?? serverId;
-}
-
 function useToggleSet(): [ReadonlySet<string>, (key: string) => void] {
-  const [members, setMembers] = useState<ReadonlySet<string>>(new Set());
-  const toggle = (key: string) =>
-    setMembers((current) => {
-      const next = new Set(current);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
+  const [members, setMembers] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = useCallback(
+    (key: string) =>
+      setMembers((current) => {
+        const next = new Set(current);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      }),
+    [],
+  );
   return [members, toggle];
 }
 
@@ -550,7 +549,76 @@ function NoRows({ theme }: Pick<ProjectTableProps, "theme">) {
   );
 }
 
-export function ModelBreakdownTable({
+const ModelTableRow = memo(function ModelTableRow({
+  itemKey,
+  theme,
+  columns,
+  metric,
+  model,
+  index,
+  barColor,
+  peak,
+  comparison,
+  highlighted,
+  onHoverKeyChange,
+  onOpenModel,
+}: {
+  readonly itemKey: string;
+  readonly theme: PluginTheme;
+  readonly columns: TableColumns;
+  readonly metric: UsageMetric;
+  readonly model: ModelTotals;
+  readonly index: number;
+  readonly barColor: string;
+  readonly peak: number;
+  readonly comparison?: Comparison;
+  readonly highlighted: boolean;
+  readonly onHoverKeyChange?: (key: string, hovered: boolean) => void;
+  readonly onOpenModel?: (key: string) => void;
+}) {
+  const handleHoverChange = useCallback(
+    (hovered: boolean) => onHoverKeyChange?.(itemKey, hovered),
+    [onHoverKeyChange, itemKey],
+  );
+  const handlePress = useCallback(() => onOpenModel?.(itemKey), [onOpenModel, itemKey]);
+  const leading = useMemo(
+    () => <ProviderMark provider={model.provider} size={14} theme={theme} />,
+    [model.provider, theme],
+  );
+  const row = useMemo<RowFrame>(
+    () => ({
+      index,
+      title: model.model,
+      leading,
+      detail: "",
+      change: modelChange(comparison, model, metric),
+      amount: model,
+      unpriced: model.unpriced,
+      barColor,
+      peak,
+      highlighted,
+      onHoverChange: onHoverKeyChange ? handleHoverChange : undefined,
+      onPress: onOpenModel ? handlePress : undefined,
+    }),
+    [
+      index,
+      model,
+      leading,
+      comparison,
+      metric,
+      barColor,
+      peak,
+      highlighted,
+      onHoverKeyChange,
+      handleHoverChange,
+      onOpenModel,
+      handlePress,
+    ],
+  );
+  return <BreakdownRow theme={theme} columns={columns} metric={metric} row={row} />;
+});
+
+export const ModelBreakdownTable = memo(function ModelBreakdownTable({
   theme,
   compact,
   metric,
@@ -562,12 +630,12 @@ export function ModelBreakdownTable({
   onOpenModel,
 }: ModelBreakdownTableProps) {
   const [columns, onLayout] = useTableColumns(compact);
-  const colors = providerColors(theme);
-  const sorted = sortModels(models, metric);
-  const peak = peakOf(sorted, metric);
-  const slice = paging
-    ? paginate(sorted, paging.page, paging.pageSize)
-    : paginate(sorted, 1, "all");
+  const colors = useMemo(() => providerColors(theme), [theme]);
+  const sorted = useMemo(() => sortModels(models, metric), [models, metric]);
+  const peak = useMemo(() => peakOf(sorted, metric), [sorted, metric]);
+  const page = paging?.page ?? 1;
+  const pageSize = paging?.pageSize ?? "all";
+  const slice = useMemo(() => paginate(sorted, page, pageSize), [sorted, page, pageSize]);
   const interactive = Boolean(onOpenModel);
   return (
     <View onLayout={onLayout} style={{ flexGrow: 1 }}>
@@ -582,25 +650,20 @@ export function ModelBreakdownTable({
       {slice.rows.map((model, index) => {
         const key = modelKey(model);
         return (
-          <BreakdownRow
+          <ModelTableRow
             key={key}
+            itemKey={key}
             theme={theme}
             columns={columns}
             metric={metric}
-            row={{
-              index: slice.start + index,
-              title: model.model,
-              leading: <ProviderMark provider={model.provider} size={14} theme={theme} />,
-              detail: "",
-              change: modelChange(comparison, model, metric),
-              amount: model,
-              unpriced: model.unpriced,
-              barColor: colors[model.provider],
-              peak,
-              highlighted: highlightedKeys?.has(key) ?? false,
-              onHoverChange: onHoverKeyChange && ((hovered) => onHoverKeyChange(key, hovered)),
-              onPress: onOpenModel && (() => onOpenModel(key)),
-            }}
+            model={model}
+            index={slice.start + index}
+            barColor={colors[model.provider]}
+            peak={peak}
+            comparison={comparison}
+            highlighted={highlightedKeys?.has(key) ?? false}
+            onHoverKeyChange={onHoverKeyChange}
+            onOpenModel={onOpenModel}
           />
         );
       })}
@@ -617,9 +680,9 @@ export function ModelBreakdownTable({
       ) : null}
     </View>
   );
-}
+});
 
-function ProjectItem({
+const ProjectItem = memo(function ProjectItem({
   theme,
   columns,
   metric,
@@ -631,8 +694,8 @@ function ProjectItem({
   highlighted,
   comparison,
   machineLabel,
-  onToggle,
-  onHoverChange,
+  onToggleProject,
+  onHoverKeyChange,
   onOpenProject,
 }: Pick<ProjectTableProps, "theme" | "metric" | "comparison" | "onOpenProject"> & {
   readonly columns: TableColumns;
@@ -643,38 +706,66 @@ function ProjectItem({
   readonly open: boolean;
   readonly highlighted: boolean;
   readonly machineLabel: (serverId: string) => string;
-  readonly onToggle: () => void;
-  readonly onHoverChange?: (hovered: boolean) => void;
+  readonly onToggleProject: (key: string) => void;
+  readonly onHoverKeyChange?: (key: string, hovered: boolean) => void;
 }) {
   const split = showMachines && project.machines.length > 1;
+  const handleToggle = useCallback(
+    () => onToggleProject(project.key),
+    [onToggleProject, project.key],
+  );
+  const handleHoverChange = useCallback(
+    (hovered: boolean) => onHoverKeyChange?.(project.key, hovered),
+    [onHoverKeyChange, project.key],
+  );
+  const handlePress = useCallback(
+    () => onOpenProject?.(project.key),
+    [onOpenProject, project.key],
+  );
+  const row = useMemo<RowFrame>(
+    () => ({
+      index,
+      title: project.name,
+      trailing: showMachines ? (
+        <Machines
+          theme={theme}
+          project={project}
+          machineLabel={machineLabel}
+          open={split ? open : null}
+          onExpand={handleToggle}
+        />
+      ) : null,
+      detail: projectDetail(project),
+      change: rowChange(comparison, "projects", project.key, project, metric),
+      amount: project,
+      barColor: theme.colors.accent,
+      peak,
+      highlighted,
+      onHoverChange: onHoverKeyChange ? handleHoverChange : undefined,
+      onPress: onOpenProject ? handlePress : undefined,
+    }),
+    [
+      index,
+      project,
+      showMachines,
+      theme,
+      machineLabel,
+      split,
+      open,
+      handleToggle,
+      comparison,
+      metric,
+      peak,
+      highlighted,
+      onHoverKeyChange,
+      handleHoverChange,
+      onOpenProject,
+      handlePress,
+    ],
+  );
   return (
     <View>
-      <BreakdownRow
-        theme={theme}
-        columns={columns}
-        metric={metric}
-        row={{
-          index,
-          title: project.name,
-          trailing: showMachines ? (
-            <Machines
-              theme={theme}
-              project={project}
-              machineLabel={machineLabel}
-              open={split ? open : null}
-              onExpand={onToggle}
-            />
-          ) : null,
-          detail: projectDetail(project),
-          change: rowChange(comparison, "projects", project.key, project, metric),
-          amount: project,
-          barColor: theme.colors.accent,
-          peak,
-          highlighted,
-          onHoverChange,
-          onPress: onOpenProject && (() => onOpenProject(project.key)),
-        }}
-      />
+      <BreakdownRow theme={theme} columns={columns} metric={metric} row={row} />
       {split && open ? (
         <MachineRows
           theme={theme}
@@ -687,9 +778,9 @@ function ProjectItem({
       ) : null}
     </View>
   );
-}
+});
 
-export function ProjectTable(props: ProjectTableProps) {
+export const ProjectTable = memo(function ProjectTable(props: ProjectTableProps) {
   const {
     theme,
     compact,
@@ -705,15 +796,22 @@ export function ProjectTable(props: ProjectTableProps) {
   } = props;
   const [columns, onLayout] = useTableColumns(compact);
   const showMachines = machines.length > 1;
-  const machineLabel = (serverId: string) => labelOf(machines, serverId);
+  const machineLabelMap = useMemo(
+    () => new Map(machines.map((machine) => [machine.serverId, machine.label])),
+    [machines],
+  );
+  const machineLabel = useCallback(
+    (serverId: string) => machineLabelMap.get(serverId) ?? serverId,
+    [machineLabelMap],
+  );
   const [localExpanded, toggleLocal] = useToggleSet();
   const expanded = expandedProjects ?? localExpanded;
   const toggleExpanded = onToggleProject ?? toggleLocal;
-  const rows = rankRows(projects, metric);
-  const peak = peakOf(rows, metric);
-  const slice = paging
-    ? paginate(rows, paging.page, paging.pageSize)
-    : paginate(rows, 1, DEFAULT_PAGE_SIZE);
+  const rows = useMemo(() => rankRows(projects, metric), [projects, metric]);
+  const peak = useMemo(() => peakOf(rows, metric), [rows, metric]);
+  const page = paging?.page ?? 1;
+  const pageSize = paging?.pageSize ?? DEFAULT_PAGE_SIZE;
+  const slice = useMemo(() => paginate(rows, page, pageSize), [rows, page, pageSize]);
   return (
     <View onLayout={onLayout} style={{ flexGrow: 1 }}>
       <TableHeader
@@ -738,10 +836,8 @@ export function ProjectTable(props: ProjectTableProps) {
           highlighted={highlightedKeys?.has(project.key) ?? false}
           comparison={props.comparison}
           machineLabel={machineLabel}
-          onToggle={() => toggleExpanded(project.key)}
-          onHoverChange={
-            onHoverKeyChange && ((hovered) => onHoverKeyChange(project.key, hovered))
-          }
+          onToggleProject={toggleExpanded}
+          onHoverKeyChange={onHoverKeyChange}
           onOpenProject={onOpenProject}
         />
       ))}
@@ -758,4 +854,4 @@ export function ProjectTable(props: ProjectTableProps) {
       ) : null}
     </View>
   );
-}
+});

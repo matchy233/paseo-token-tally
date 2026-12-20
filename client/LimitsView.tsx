@@ -2,11 +2,11 @@
 // apps/web/src/components/usage/UsageLimitsPooled.tsx and UsageLimits.tsx (pooled limit cards).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
-import type { QuotaHistoryOutput } from "../shared/quotaHistory.js";
+import type { QuotaHistoryOutput, QuotaWindowSeries } from "../shared/quotaHistory.js";
 import type { UsageProvider } from "../shared/usage.js";
 import type { LimitBalance, LimitProblem, ProviderUsage } from "./limitAccounts.js";
 import {
@@ -19,12 +19,11 @@ import {
   type ResetCreditList,
 } from "./limitCards.js";
 import {
-  hatchCanvasSide,
-  hatchSvg,
   hatchWidthPercent,
   paceMark,
   type PaceMark,
 } from "./limitBar.js";
+import { HatchFill } from "./SvgIconLeaf.js";
 import {
   displayLimitWindows,
   limitDisplayPercent,
@@ -68,6 +67,8 @@ const WINDOW_VIEW_OPTIONS = [
   { value: "bar", label: "Bar" },
 ] as const;
 
+const EMPTY_SERIES: readonly QuotaWindowSeries[] = [];
+
 const PACE: Record<
   LimitPace,
   { readonly icon: string; readonly title: string; readonly detail: string }
@@ -97,15 +98,15 @@ function formatRunsOut(ms: number): string {
   return ms < 60_000 ? "< 1m" : formatDuration(ms);
 }
 
-function PaceIcon({
+const PaceIcon = memo(function PaceIcon({
   theme,
   pace,
-  runsOutInMs,
+  runsOutLabel,
   onOpenChange,
 }: {
   readonly theme: PluginTheme;
   readonly pace: LimitPace | null;
-  readonly runsOutInMs: number | null;
+  readonly runsOutLabel: string | null;
   readonly onOpenChange?: (open: boolean) => void;
 }) {
   const [hovered, setHovered] = useState(false);
@@ -118,16 +119,12 @@ function PaceIcon({
     onOpenChange?.(next || pinned);
   };
   const togglePin = () => {
-    setPinned((current) => {
-      const next = !current;
-      onOpenChange?.(hovered || next);
-      return next;
-    });
+    const next = !pinned;
+    setPinned(next);
+    onOpenChange?.(hovered || next);
   };
   const detail =
-    runsOutInMs !== null
-      ? `At this pace, runs out in ${formatRunsOut(runsOutInMs)}`
-      : meta.detail;
+    runsOutLabel !== null ? `At this pace, runs out in ${runsOutLabel}` : meta.detail;
   return (
     <View style={{ position: "relative", zIndex: open ? 40 : undefined }}>
       <Pressable
@@ -191,7 +188,7 @@ function PaceIcon({
       ) : null}
     </View>
   );
-}
+});
 
 function Hatch({
   color,
@@ -204,7 +201,6 @@ function Hatch({
   height: number;
   percent: number;
 }) {
-  const side = hatchCanvasSide((percent / 100) * width, height);
   return (
     <View
       style={{
@@ -214,18 +210,20 @@ function Hatch({
         bottom: 0,
         width: `${percent}%`,
         overflow: "hidden",
-        opacity: HATCH_OPACITY,
       }}
     >
-      <View style={{ position: "absolute", left: 0, top: 0, width: side, height: side }}>
-        <Icon icon={{ svg: hatchSvg(side, height, color) }} size={side} color={color} />
-      </View>
+      <HatchFill
+        color={color}
+        width={(percent / 100) * width}
+        height={height}
+        opacity={HATCH_OPACITY}
+      />
     </View>
   );
 }
 
 /** Track, fill and hatch, laid out over the full segment width. */
-function SegmentLayers(props: {
+const SegmentLayers = memo(function SegmentLayers(props: {
   readonly theme: PluginTheme;
   readonly color: string;
   readonly width: number;
@@ -262,56 +260,42 @@ function SegmentLayers(props: {
       ) : null}
     </View>
   );
-}
+});
 
-/** Cuts a 6px transparent slot around the pace tick, as T3's clip-path does. */
+/** Cuts a 6px card-surface slot around the pace tick without mounting the bar layers twice. */
 function Gapped({
   mark,
   width,
+  gapColor,
   children,
 }: {
   mark: PaceMark | null;
   width: number;
+  gapColor: string;
   children: ReactNode;
 }) {
-  if (!mark)
-    return (
-      <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width }}>{children}</View>
-    );
   return (
-    <>
-      <View
-        style={{
-          position: "absolute",
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: mark.gapStart,
-          overflow: "hidden",
-        }}
-      >
-        {children}
-      </View>
-      <View
-        style={{
-          position: "absolute",
-          left: mark.gapEnd,
-          top: 0,
-          bottom: 0,
-          right: 0,
-          overflow: "hidden",
-        }}
-      >
-        <View style={{ position: "absolute", left: -mark.gapEnd, top: 0, bottom: 0, width }}>
-          {children}
-        </View>
-      </View>
-    </>
+    <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width }}>
+      {children}
+      {mark ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: mark.gapStart,
+            top: 0,
+            bottom: 0,
+            width: Math.max(0, mark.gapEnd - mark.gapStart),
+            backgroundColor: gapColor,
+          }}
+        />
+      ) : null}
+    </View>
   );
 }
 
 /** "🎫 2": banked reset credits, as T3's ticket. */
-function Tickets({
+const Tickets = memo(function Tickets({
   theme,
   count,
   color,
@@ -328,7 +312,7 @@ function Tickets({
       </Text>
     </View>
   );
-}
+});
 
 /** The refill countdown and the ticket count, separated by a dot when both show. */
 function RefillAndTickets(props: {
@@ -486,7 +470,7 @@ function SegmentContent(props: {
   );
 }
 
-function PoolSegment(props: {
+const PoolSegment = memo(function PoolSegment(props: {
   readonly theme: PluginTheme;
   readonly payload: SegmentPayload;
   readonly color: string;
@@ -532,7 +516,7 @@ function PoolSegment(props: {
         style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
       />
       {width > 0 ? (
-        <Gapped mark={mark} width={width}>
+        <Gapped mark={mark} width={width} gapColor={theme.colors.surface0}>
           <SegmentLayers
             theme={theme}
             color={color}
@@ -559,10 +543,10 @@ function PoolSegment(props: {
       )}
     </SegmentTrigger>
   );
-}
+});
 
 /** Below the bar on narrow pools, one static line per segment number (non-interactive). */
-function LegendRow(props: {
+const LegendRow = memo(function LegendRow(props: {
   readonly theme: PluginTheme;
   readonly member: LimitPoolMember;
   readonly color: string;
@@ -626,9 +610,9 @@ function LegendRow(props: {
       </View>
     </View>
   );
-}
+});
 
-function PoolBar({
+const PoolBar = memo(function PoolBar({
   theme,
   pool,
   color,
@@ -642,22 +626,33 @@ function PoolBar({
   displayMode: LimitDisplayMode;
 }) {
   const [width, onLayout] = useMeasuredWidth(`limit-pool-bar:${pool.columns.length}`);
-  const layout = poolBarLayout(pool, width);
-  const payloadOf = (member: LimitPoolMember): SegmentPayload => ({
-    member,
-    reset: pool.resets.find((reset) => reset.member.account.key === member.account.key),
-  });
+  const layout = useMemo(() => poolBarLayout(pool, width), [pool, width]);
+  const payloads = useMemo(() => {
+    const resetByKey = new Map(
+      pool.resets.map((reset) => [reset.member.account.key, reset] as const),
+    );
+    const map = new Map<string, SegmentPayload>();
+    for (const column of pool.columns) {
+      if (!column.window) continue;
+      map.set(column.account.key, {
+        member: column,
+        reset: resetByKey.get(column.account.key),
+      });
+    }
+    return map;
+  }, [pool]);
   return (
     <View onLayout={onLayout} style={{ minWidth: 0, gap: 4 }}>
       <View style={{ gap: 4 }}>
         {layout.rows.map((slots, rowIndex) => (
           <View key={rowIndex} style={{ flexDirection: "row", gap: 4 }}>
-            {slots.map((slot) =>
-              slot.column.window ? (
+            {slots.map((slot) => {
+              const payload = slot.column.window ? payloads.get(slot.column.account.key) : undefined;
+              return payload ? (
                 <PoolSegment
                   key={slot.column.account.key}
                   theme={theme}
-                  payload={payloadOf(slot.column)}
+                  payload={payload}
                   color={color}
                   now={now}
                   index={slot.position + 1}
@@ -669,8 +664,8 @@ function PoolBar({
                 />
               ) : (
                 <View key={slot.column.account.key} style={{ flex: 1, minWidth: 0 }} />
-              ),
-            )}
+              );
+            })}
           </View>
         ))}
       </View>
@@ -687,7 +682,7 @@ function PoolBar({
       ))}
     </View>
   );
-}
+});
 
 function RefillLine({
   theme,
@@ -720,7 +715,7 @@ function RefillLine({
   );
 }
 
-function PoolWindowCard(props: {
+const PoolWindowCard = memo(function PoolWindowCard(props: {
   readonly theme: PluginTheme;
   readonly compact: boolean;
   readonly parentPool: LimitPool;
@@ -730,6 +725,7 @@ function PoolWindowCard(props: {
   readonly displayMode: LimitDisplayMode;
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
   readonly onRequestHistoryDays?: (days: QuotaHistoryBucketKey) => void;
+  readonly onPrefetchHistoryDays?: (days: QuotaHistoryBucketKey) => void;
 }) {
   const {
     theme,
@@ -741,11 +737,13 @@ function PoolWindowCard(props: {
     displayMode,
     quotaHistoryByDays,
     onRequestHistoryDays,
+    onPrefetchHistoryDays,
   } = props;
   const [paceOpen, setPaceOpen] = useState(false);
   const [viewMode, setViewMode] = useState<WindowViewMode>("now");
-  const hasActiveCycle = pool.members.some(
-    (member) => memberCycleBounds(member.window, now) !== null,
+  const hasActiveCycle = useMemo(
+    () => pool.members.some((member) => memberCycleBounds(member.window, now) !== null),
+    [pool.members, now],
   );
   const [historyRange, setHistoryRange] = useState<WindowHistoryRange>(() =>
     defaultWindowHistoryRange(pool, hasActiveCycle),
@@ -759,15 +757,28 @@ function PoolWindowCard(props: {
   const historyKey = historyQueryKeyForRange(pool, effectiveRange);
   const historySlice = quotaHistoryByDays?.[historyKey];
 
-  const handleViewModeChange = (next: WindowViewMode) => {
-    setViewMode(next);
-    if (next !== "now") onRequestHistoryDays?.(historyQueryKeyForRange(pool, effectiveRange));
-  };
+  const handleViewModeChange = useCallback(
+    (next: WindowViewMode) => {
+      setViewMode(next);
+      if (next !== "now") onRequestHistoryDays?.(historyQueryKeyForRange(pool, effectiveRange));
+    },
+    [onRequestHistoryDays, pool, effectiveRange],
+  );
 
-  const handleRangeChange = (next: WindowHistoryRange) => {
-    setHistoryRange(next);
-    onRequestHistoryDays?.(historyQueryKeyForRange(pool, next));
-  };
+  const handleHoverViewMode = useCallback(
+    (next: WindowViewMode) => {
+      if (next !== "now") onPrefetchHistoryDays?.(historyQueryKeyForRange(pool, effectiveRange));
+    },
+    [onPrefetchHistoryDays, pool, effectiveRange],
+  );
+
+  const handleRangeChange = useCallback(
+    (next: WindowHistoryRange) => {
+      setHistoryRange(next);
+      onRequestHistoryDays?.(historyQueryKeyForRange(pool, next));
+    },
+    [onRequestHistoryDays, pool],
+  );
 
   return (
     <View
@@ -805,6 +816,7 @@ function PoolWindowCard(props: {
             options={WINDOW_VIEW_OPTIONS}
             value={viewMode}
             onChange={handleViewModeChange}
+            onHoverOption={onPrefetchHistoryDays ? handleHoverViewMode : undefined}
           />
         ) : null}
       </View>
@@ -835,7 +847,7 @@ function PoolWindowCard(props: {
               <PaceIcon
                 theme={theme}
                 pace={pool.pace}
-                runsOutInMs={pool.runsOutInMs}
+                runsOutLabel={pool.runsOutInMs !== null ? formatRunsOut(pool.runsOutInMs) : null}
                 onOpenChange={setPaceOpen}
               />
             </View>
@@ -869,8 +881,9 @@ function PoolWindowCard(props: {
               range={effectiveRange}
               hasActiveCycle={hasActiveCycle}
               onRangeChange={handleRangeChange}
-              series={historySlice?.data?.series ?? []}
+              series={historySlice?.data?.series ?? EMPTY_SERIES}
               loading={historySlice?.loading ?? false}
+              passiveScanPending={!historySlice?.error && Boolean(historySlice?.data?.passiveScanPending)}
               error={historySlice?.error}
             />
           )}
@@ -878,7 +891,7 @@ function PoolWindowCard(props: {
       </View>
     </View>
   );
-}
+});
 
 const CARD_PADDING = 16;
 
@@ -1136,7 +1149,7 @@ function PoolBalancesCard({
   );
 }
 
-function PoolSection({
+const PoolSection = memo(function PoolSection({
   theme,
   compact,
   pool,
@@ -1144,6 +1157,7 @@ function PoolSection({
   displayMode,
   quotaHistoryByDays,
   onRequestHistoryDays,
+  onPrefetchHistoryDays,
 }: {
   readonly theme: PluginTheme;
   readonly compact: boolean;
@@ -1152,15 +1166,17 @@ function PoolSection({
   readonly displayMode: LimitDisplayMode;
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
   readonly onRequestHistoryDays?: (days: QuotaHistoryBucketKey) => void;
+  readonly onPrefetchHistoryDays?: (days: QuotaHistoryBucketKey) => void;
 }) {
   const provider = knownProvider(pool.driver);
   const color = provider ? providerColors(theme)[provider] : theme.colors.foreground;
+  const windows = useMemo(() => displayLimitWindows(pool), [pool]);
   return (
     <CardFrame theme={theme}>
       <CardHeader theme={theme} driver={pool.driver}>
         {pool.label}
       </CardHeader>
-      {displayLimitWindows(pool).map((row) => (
+      {windows.map((row) => (
         <PoolWindowCard
           key={`${row.kind}:${row.id}`}
           theme={theme}
@@ -1172,14 +1188,15 @@ function PoolSection({
           displayMode={displayMode}
           quotaHistoryByDays={quotaHistoryByDays}
           onRequestHistoryDays={onRequestHistoryDays}
+          onPrefetchHistoryDays={onPrefetchHistoryDays}
         />
       ))}
       <PoolBalancesCard theme={theme} pool={pool} color={color} now={now} />
     </CardFrame>
   );
-}
+});
 
-function BalanceCard({
+const BalanceCard = memo(function BalanceCard({
   theme,
   balance,
   now,
@@ -1238,9 +1255,9 @@ function BalanceCard({
       ) : null}
     </CardFrame>
   );
-}
+});
 
-function ProblemCard({
+const ProblemCard = memo(function ProblemCard({
   theme,
   problem,
 }: {
@@ -1255,7 +1272,7 @@ function ProblemCard({
       <WarningBox theme={theme} messages={[problem.message]} />
     </CardFrame>
   );
-}
+});
 
 const CARD_GAP = 16;
 
@@ -1331,7 +1348,7 @@ interface LimitsSnapshot {
   readonly readAt: number | null;
 }
 
-export function LimitsView({
+export const LimitsView = memo(function LimitsView({
   theme,
   compact,
   providers,
@@ -1340,6 +1357,7 @@ export function LimitsView({
   antigravityLogins,
   quotaHistoryByDays,
   onRequestHistoryDays,
+  onPrefetchHistoryDays,
   visible,
   now,
   displayMode = "remaining",
@@ -1354,6 +1372,7 @@ export function LimitsView({
   readonly antigravityLogins?: readonly AntigravityLoginLimits[] | undefined;
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
   readonly onRequestHistoryDays?: (days: QuotaHistoryBucketKey) => void;
+  readonly onPrefetchHistoryDays?: (days: QuotaHistoryBucketKey) => void;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly now: number;
   readonly displayMode?: LimitDisplayMode;
@@ -1416,6 +1435,7 @@ export function LimitsView({
                     displayMode={displayMode}
                     quotaHistoryByDays={quotaHistoryByDays}
                     onRequestHistoryDays={onRequestHistoryDays}
+                    onPrefetchHistoryDays={onPrefetchHistoryDays}
                   />
                 );
               }
@@ -1432,4 +1452,4 @@ export function LimitsView({
       </View>
     </SegmentPopoverRoot>
   );
-}
+});

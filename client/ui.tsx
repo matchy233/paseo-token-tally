@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Modal, ScrollView as SheetScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
 import { webDocument, webElement } from "./dom.js";
 import { withAlpha } from "./glass.js";
@@ -18,6 +18,7 @@ import {
   type ViewStyle,
 } from "react-native";
 
+const MAX_MEASURED_WIDTHS = 256;
 const measuredWidths = new Map<string, number>();
 
 /**
@@ -30,6 +31,10 @@ export function useMeasuredWidth(key: string): [number, (event: LayoutChangeEven
     (event: LayoutChangeEvent) => {
       const next = Math.floor(event.nativeEvent.layout.width);
       if (next <= 0) return;
+      if (!measuredWidths.has(key) && measuredWidths.size >= MAX_MEASURED_WIDTHS) {
+        const oldest = measuredWidths.keys().next().value;
+        if (oldest !== undefined) measuredWidths.delete(oldest);
+      }
       measuredWidths.set(key, next);
       setWidth((current) => (current === next ? current : next));
     },
@@ -58,18 +63,20 @@ export interface SegmentOption<Value extends string> {
 }
 
 /** Segmented toggle group: a muted track with the selected option raised. */
-export function Segmented<Value extends string>({
+function SegmentedInner<Value extends string>({
   theme,
   label,
   options,
   value,
   onChange,
+  onHoverOption,
 }: {
   readonly theme: PluginTheme;
   readonly label: string;
   readonly options: readonly SegmentOption<Value>[];
   readonly value: Value;
   readonly onChange: (value: Value) => void;
+  readonly onHoverOption?: (value: Value) => void;
 }) {
   return (
     <View
@@ -90,6 +97,7 @@ export function Segmented<Value extends string>({
             accessibilityRole="tab"
             aria-selected={selected}
             onPress={() => onChange(option.value)}
+            onHoverIn={onHoverOption ? () => onHoverOption(option.value) : undefined}
             style={{
               minHeight: 24,
               minWidth: option.minWidth,
@@ -118,6 +126,8 @@ export function Segmented<Value extends string>({
     </View>
   );
 }
+
+export const Segmented = memo(SegmentedInner) as typeof SegmentedInner;
 
 export function Section({
   theme,
@@ -157,7 +167,7 @@ export function Section({
  * A table row that shades while the pointer is over it, as T3's `hover:bg-muted/50`, named
  * `accessibilityLabel`. With `onPress` the whole row is a button.
  */
-export function HoverRow({
+export const HoverRow = memo(function HoverRow({
   theme,
   style,
   children,
@@ -210,7 +220,7 @@ export function HoverRow({
       {content}
     </View>
   );
-}
+});
 
 export interface FilterOption {
   readonly key: string;
@@ -874,17 +884,19 @@ function MenuActionItem({
  * an Esc already handled, so the first Esc closes only the menu.
  */
 function useEscape(open: boolean, close: () => void) {
+  const closeRef = useRef(close);
+  closeRef.current = close;
   useEffect(() => {
     const page = webDocument();
     if (!open || !page) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      close();
+      closeRef.current();
     };
     page.addEventListener("keydown", onKey, true);
     return () => page.removeEventListener("keydown", onKey, true);
-  });
+  }, [open]);
 }
 
 function outlineTrigger(

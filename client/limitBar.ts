@@ -38,12 +38,55 @@ export function hatchCanvasSide(width: number, height: number): number {
 }
 
 const fixed = (value: number) => Number(value.toFixed(2)).toString();
+const MAX_HATCH_CACHE = 64;
+const hatchTemplateCache = new Map<string, string>();
+const hatchSvgCache = new Map<string, string>();
+
+function setBounded(cache: Map<string, string>, key: string, value: string): string {
+  if (cache.size >= MAX_HATCH_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+  return value;
+}
 
 /** 1px stripes rising to the right every 7px across the top `height` px of a square canvas. */
 export function hatchSvg(side: number, height: number, color: string): string {
+  const key = `${side}:${height}:${color}`;
+  const cached = hatchSvgCache.get(key);
+  if (cached !== undefined) return cached;
   const segments: string[] = [];
   for (let c = STRIPE_OFFSET; c - height < side; c += STRIPE_PERIOD) {
     segments.push(`M${fixed(c)} 0L${fixed(c - height)} ${fixed(height)}`);
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}"><path d="${segments.join("")}" fill="none" stroke="${color}" stroke-width="1"/></svg>`;
+  return setBounded(
+    hatchSvgCache,
+    key,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}"><path d="${segments.join("")}" fill="none" stroke="${color}" stroke-width="1"/></svg>`,
+  );
+}
+
+/**
+ * Color-agnostic (`currentColor`) quantized hatch template so native `<SvgXml>` reuses a tiny
+ * fixed set of cached SVG identities across all providers and bar heights.
+ */
+export function hatchTemplateSvg(side: number, height: number): string {
+  const quantizedSide = Math.max(CANVAS_STEP, Math.ceil(side / CANVAS_STEP) * CANVAS_STEP);
+  const quantizedHeight = Math.min(
+    quantizedSide,
+    Math.max(CANVAS_STEP, Math.ceil(Math.max(height, 1) / CANVAS_STEP) * CANVAS_STEP),
+  );
+  const key = `${quantizedSide}:${quantizedHeight}`;
+  const cached = hatchTemplateCache.get(key);
+  if (cached !== undefined) return cached;
+  const segments: string[] = [];
+  for (let c = STRIPE_OFFSET; c - quantizedHeight < quantizedSide; c += STRIPE_PERIOD) {
+    segments.push(`M${fixed(c)} 0L${fixed(c - quantizedHeight)} ${fixed(quantizedHeight)}`);
+  }
+  return setBounded(
+    hatchTemplateCache,
+    key,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${quantizedSide} ${quantizedSide}"><path d="${segments.join("")}" fill="none" stroke="currentColor" stroke-width="1"/></svg>`,
+  );
 }

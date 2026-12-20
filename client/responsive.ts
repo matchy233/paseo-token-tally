@@ -103,14 +103,27 @@ export function tableMode(width: number, compact: boolean): TableMode {
   return "narrow";
 }
 
+const NARROW_TABLE_COLUMNS: TableColumns = { mode: "narrow", index: 24, figure: 84, cue: 18 };
+const MEDIUM_TABLE_COLUMNS: TableColumns = {
+  mode: "medium",
+  index: 28,
+  cost: 84,
+  tokens: 68,
+  cue: 20,
+};
+const WIDE_TABLE_COLUMNS: TableColumns = {
+  mode: "wide",
+  index: 32,
+  cost: 104,
+  share: 80,
+  tokens: 80,
+  cue: space(6),
+};
+
 export function tableColumns(mode: TableMode): TableColumns {
-  if (mode === "narrow") {
-    return { mode: "narrow", index: 24, figure: 84, cue: 18 };
-  }
-  if (mode === "medium") {
-    return { mode: "medium", index: 28, cost: 84, tokens: 68, cue: 20 };
-  }
-  return { mode: "wide", index: 32, cost: 104, share: 80, tokens: 80, cue: space(6) };
+  if (mode === "narrow") return NARROW_TABLE_COLUMNS;
+  if (mode === "medium") return MEDIUM_TABLE_COLUMNS;
+  return WIDE_TABLE_COLUMNS;
 }
 
 export function donutLegendBeside(width: number): boolean {

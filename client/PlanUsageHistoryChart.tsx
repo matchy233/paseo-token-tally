@@ -1,7 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
 import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import type { UsageProvider } from "../shared/contracts/usage.js";
 import { PROVIDER_LABELS } from "./aggregate.js";
@@ -11,7 +10,6 @@ import {
   tooltipPlacement,
 } from "./chart.js";
 import { glassStyle, withAlpha } from "./glass.js";
-import { hatchCanvasSide, hatchSvg } from "./limitBar.js";
 import { drawsSvgImages } from "./platform.js";
 import { ProviderMark, providerColors } from "./providers.js";
 import {
@@ -21,6 +19,7 @@ import {
   quotaChartSvg,
   resetLabelPlacements,
   resetMarkerIndices,
+  type QuotaChartGeometry,
   type QuotaSlot,
 } from "./quotaChart.js";
 import {
@@ -32,6 +31,7 @@ import {
 } from "./quotaSnapshots.js";
 import { redactText, sensitiveParts } from "./redaction.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { HatchFill, SvgIconLeaf } from "./SvgIconLeaf.js";
 import { Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { type Pointer, useChartPointer } from "./UsageChart.js";
 
@@ -80,7 +80,7 @@ function resetReasonSuffix(
   return "";
 }
 
-function ResetMetaBadge({
+const ResetMetaBadge = memo(function ResetMetaBadge({
   theme,
   label,
   primary,
@@ -111,7 +111,7 @@ function ResetMetaBadge({
       ) : null}
     </View>
   );
-}
+});
 
 function hasSensitiveText(text: string): boolean {
   return sensitiveParts(text).some((part) => part.sensitive);
@@ -193,7 +193,7 @@ function formatSeriesLabel(
     .join(" · ");
 }
 
-function QuotaTooltip({
+const QuotaTooltip = memo(function QuotaTooltip({
   theme,
   bar,
   slot,
@@ -225,9 +225,10 @@ function QuotaTooltip({
   return (
     <View
       pointerEvents="none"
-      onLayout={(event) =>
-        setSize({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })
-      }
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+      }}
       style={{
         position: "absolute",
         zIndex: 10,
@@ -276,9 +277,9 @@ function QuotaTooltip({
       {bar.hasReset ? <Text style={[muted, { ...TEXT["2xs"] }]}>Reset detected</Text> : null}
     </View>
   );
-}
+});
 
-function GridLines({ theme }: { readonly theme: PluginTheme }) {
+const GridLines = memo(function GridLines({ theme }: { readonly theme: PluginTheme }) {
   return (
     <>
       {[0, 0.5, 1].map((pos) => (
@@ -298,9 +299,9 @@ function GridLines({ theme }: { readonly theme: PluginTheme }) {
       ))}
     </>
   );
-}
+});
 
-function ResetLines({
+const ResetLines = memo(function ResetLines({
   theme,
   resetIndices,
   count,
@@ -346,9 +347,9 @@ function ResetLines({
       })}
     </>
   );
-}
+});
 
-function HistoryCardFrame({
+const HistoryCardFrame = memo(function HistoryCardFrame({
   theme,
   headerControls,
   selector,
@@ -418,9 +419,303 @@ function HistoryCardFrame({
       </View>
     </View>
   );
-}
+});
 
-export function PlanUsageHistoryChart({
+const QuotaLineCanvas = memo(function QuotaLineCanvas({
+  plotWidth,
+  side,
+  svg,
+  color,
+}: {
+  readonly plotWidth: number;
+  readonly side: number;
+  readonly svg: string;
+  readonly color: string;
+}) {
+  return (
+    <View
+      pointerEvents="none"
+      style={{ width: plotWidth, height: QUOTA_PLOT_HEIGHT, overflow: "hidden" }}
+    >
+      <View
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: side,
+          height: side,
+        }}
+      >
+        <SvgIconLeaf svg={svg} size={side} color={color} />
+      </View>
+    </View>
+  );
+});
+
+const QuotaBarColumn = memo(function QuotaBarColumn({
+  slot,
+  seriesColor,
+  barSlotWidth,
+  dimmed,
+}: {
+  readonly slot: QuotaSlot | undefined;
+  readonly seriesColor: string;
+  readonly barSlotWidth: number;
+  readonly dimmed: boolean;
+}) {
+  const pct = slot && slot.kind !== "empty" ? slot.remainingPct : null;
+  const isEstimated = slot?.kind === "estimated";
+  const barHeight =
+    pct === null
+      ? 0
+      : pct <= 0
+        ? isEstimated
+          ? 3
+          : 2
+        : Math.max(isEstimated ? 4 : 3, Math.round((pct / 100) * QUOTA_PLOT_HEIGHT));
+
+  return (
+    <View
+      style={{
+        flex: 1,
+        height: QUOTA_PLOT_HEIGHT,
+        justifyContent: "flex-end",
+        alignItems: "center",
+      }}
+    >
+      {pct !== null ? (
+        isEstimated ? (
+          <View
+            testID="quota-estimated-bar"
+            style={{
+              width: "100%",
+              height: barHeight,
+              borderTopLeftRadius: 3,
+              borderTopRightRadius: 3,
+              overflow: "hidden",
+              borderWidth: 1,
+              borderStyle: "dashed",
+              borderColor: withAlpha(seriesColor, 0.7),
+              backgroundColor: withAlpha(seriesColor, 0.08),
+              opacity: dimmed ? 0.5 : 1,
+            }}
+          >
+            {barHeight >= 4 ? (
+              <HatchFill color={seriesColor} width={barSlotWidth} height={barHeight} opacity={0.25} />
+            ) : null}
+          </View>
+        ) : (
+          <View
+            style={{
+              width: "100%",
+              height: barHeight,
+              borderTopLeftRadius: 3,
+              borderTopRightRadius: 3,
+              backgroundColor: seriesColor,
+              opacity: dimmed ? 0.5 : 1,
+            }}
+          />
+        )
+      ) : null}
+    </View>
+  );
+});
+
+const QuotaBarTrack = memo(function QuotaBarTrack({
+  bars,
+  slots,
+  seriesColor,
+  plotWidth,
+  hoveredIndex,
+}: {
+  readonly bars: readonly QuotaBarPoint[];
+  readonly slots: readonly QuotaSlot[];
+  readonly seriesColor: string;
+  readonly plotWidth: number;
+  readonly hoveredIndex: number | null;
+}) {
+  const barSlotWidth = Math.max(6, Math.ceil((plotWidth || 320) / Math.max(1, bars.length)));
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        flex: 1,
+        height: QUOTA_PLOT_HEIGHT,
+        flexDirection: "row",
+        alignItems: "flex-end",
+        gap: bars.length > 48 ? 2 : 3,
+      }}
+    >
+      {bars.map((bar, index) => (
+        <QuotaBarColumn
+          key={bar.bucketStartMs}
+          slot={slots[index]}
+          seriesColor={seriesColor}
+          barSlotWidth={barSlotWidth}
+          dimmed={hoveredIndex !== null && hoveredIndex !== index}
+        />
+      ))}
+    </View>
+  );
+});
+
+const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
+  theme,
+  activeLabel,
+  activeSeriesKey,
+  days,
+  mode,
+  bars,
+  geometry,
+  resetIndices,
+  seriesColor,
+  svgMarkup,
+  svgSide,
+  plotWidth,
+  onPlotLayout,
+}: {
+  readonly theme: PluginTheme;
+  readonly activeLabel: string;
+  readonly activeSeriesKey: string;
+  readonly days: 7 | 30;
+  readonly mode: ChartStyle;
+  readonly bars: readonly QuotaBarPoint[];
+  readonly geometry: QuotaChartGeometry;
+  readonly resetIndices: readonly number[];
+  readonly seriesColor: string;
+  readonly svgMarkup: string | null;
+  readonly svgSide: number;
+  readonly plotWidth: number;
+  readonly onPlotLayout: (event: LayoutChangeEvent) => void;
+}) {
+  const pointer = useChartPointer(plotWidth, bars.length, mode === "bar" ? "slots" : "points");
+  const clearPointer = pointer.clear;
+  const invalidateRect = pointer.invalidateRect;
+
+  useEffect(() => {
+    clearPointer();
+  }, [clearPointer, activeSeriesKey, days, mode]);
+
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      invalidateRect();
+      onPlotLayout(event);
+    },
+    [invalidateRect, onPlotLayout],
+  );
+
+  const shownPointer = pointer.shown;
+  const hoveredIndex = shownPointer?.index ?? null;
+  const hoveredBar =
+    hoveredIndex !== null && hoveredIndex >= 0 && hoveredIndex < bars.length
+      ? bars[hoveredIndex]!
+      : null;
+  const hoveredX =
+    hoveredIndex === null || bars.length === 0
+      ? 0
+      : mode === "line"
+        ? geometry.xs[hoveredIndex] ?? 0
+        : (plotWidth / bars.length) * hoveredIndex + plotWidth / bars.length / 2;
+  const hoveredSlot =
+    hoveredIndex !== null && hoveredIndex >= 0 && hoveredIndex < geometry.slots.length
+      ? geometry.slots[hoveredIndex]!
+      : null;
+  const hoveredY = hoveredSlot && hoveredSlot.kind !== "empty" ? hoveredSlot.y : null;
+  const hoveredEstimated = hoveredSlot?.kind === "estimated";
+
+  const ariaLabel = useMemo(
+    () =>
+      redactText(
+        `Plan usage history chart for ${activeLabel}. Point at or tap to inspect values.`,
+      ),
+    [activeLabel],
+  );
+
+  return (
+    <Pressable
+      ref={pointer.plotRef}
+      accessibilityRole="image"
+      accessibilityLabel={ariaLabel}
+      onLayout={handleLayout}
+      {...pointer.handlers}
+      style={[
+        { flex: 1, height: QUOTA_PLOT_HEIGHT, position: "relative" },
+        Platform.OS === "web" ? { cursor: "auto" } : null,
+      ]}
+    >
+      <GridLines theme={theme} />
+      <ResetLines
+        theme={theme}
+        resetIndices={resetIndices}
+        count={bars.length}
+        mode={mode}
+        xs={geometry.xs}
+        plotWidth={plotWidth}
+      />
+
+      {mode === "line" ? (
+        svgMarkup && plotWidth > 0 ? (
+          <QuotaLineCanvas
+            plotWidth={plotWidth}
+            side={svgSide}
+            svg={svgMarkup}
+            color={seriesColor}
+          />
+        ) : null
+      ) : (
+        <QuotaBarTrack
+          bars={bars}
+          slots={geometry.slots}
+          seriesColor={seriesColor}
+          plotWidth={plotWidth}
+          hoveredIndex={hoveredIndex}
+        />
+      )}
+
+      {shownPointer && hoveredBar && plotWidth > 0 ? (
+        <>
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: hoveredX,
+              top: 0,
+              bottom: 0,
+              width: 1,
+              backgroundColor: theme.colors.foregroundMuted,
+            }}
+          />
+          {mode === "line" && hoveredY !== null ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                left: hoveredX - 4,
+                top: hoveredY - 4,
+                width: 8,
+                height: 8,
+                borderRadius: 4,
+                backgroundColor: hoveredEstimated ? theme.colors.surface0 : seriesColor,
+                borderWidth: hoveredEstimated ? 2 : 1.5,
+                borderColor: hoveredEstimated ? seriesColor : theme.colors.surface0,
+              }}
+            />
+          ) : null}
+          <QuotaTooltip
+            theme={theme}
+            bar={hoveredBar}
+            slot={hoveredSlot}
+            color={seriesColor}
+            pointer={shownPointer}
+            plotWidth={plotWidth}
+          />
+        </>
+      ) : null}
+    </Pressable>
+  );
+});
+
+export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
   theme,
   compact,
   series,
@@ -471,45 +766,102 @@ export function PlanUsageHistoryChart({
   }, [ordered, selectedKey]);
 
   const bars = active?.bars ?? [];
-  const pointer = useChartPointer(plotWidth, bars.length, mode === "bar" ? "slots" : "points");
   const activeSeriesKey = active ? quotaSeriesKey(active) : null;
-
-  useEffect(() => {
-    pointer.clear();
-  }, [activeSeriesKey, days, mode]);
 
   const text = textStyles(theme);
 
-  const headerControls = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
-      {drawsSvgImages ? (
-        <Segmented
-          theme={theme}
-          label="Quota chart style"
-          value={mode}
-          onChange={setChartStyle}
-          options={[
-            { value: "line" as const, label: "Line" },
-            { value: "bar" as const, label: "Bar" },
-          ]}
-        />
-      ) : null}
-      {onDaysChange ? (
-        <Segmented
-          theme={theme}
-          label="Quota history window"
-          value={String(days) as "7" | "30"}
-          onChange={(next) => onDaysChange(next === "7" ? 7 : 30)}
-          options={[
-            { value: "7" as const, label: "7d" },
-            { value: "30" as const, label: "30d" },
-          ]}
-        />
-      ) : null}
-    </View>
+  const headerControls = useMemo(
+    () => (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
+        {drawsSvgImages ? (
+          <Segmented
+            theme={theme}
+            label="Quota chart style"
+            value={mode}
+            onChange={setChartStyle}
+            options={[
+              { value: "line" as const, label: "Line" },
+              { value: "bar" as const, label: "Bar" },
+            ]}
+          />
+        ) : null}
+        {onDaysChange ? (
+          <Segmented
+            theme={theme}
+            label="Quota history window"
+            value={String(days) as "7" | "30"}
+            onChange={(next) => onDaysChange(next === "7" ? 7 : 30)}
+            options={[
+              { value: "7" as const, label: "7d" },
+              { value: "30" as const, label: "30d" },
+            ]}
+          />
+        ) : null}
+      </View>
+    ),
+    [theme, mode, setChartStyle, onDaysChange, days],
   );
 
-  if (active === null) {
+  const seriesColor = useMemo(() => {
+    if (!active) return theme.colors.foreground;
+    return ensureChartContrast(
+      providerColors(theme)[active.provider],
+      theme.colors.surface0,
+      theme.colors.foreground,
+      3,
+    );
+  }, [active, theme]);
+
+  const geometry = useMemo(() => {
+    if (!active) return null;
+    return quotaChartGeometry(
+      bars,
+      active.resets,
+      plotWidth,
+      QUOTA_PLOT_HEIGHT,
+      active.nextResetAtMs,
+    );
+  }, [active, bars, plotWidth]);
+
+  const resetIndices = useMemo(
+    () => (active ? resetMarkerIndices(bars, active.resets) : []),
+    [active, bars],
+  );
+
+  const resetLabels = useMemo(
+    () =>
+      geometry
+        ? resetLabelPlacements({
+            resetIndices,
+            count: bars.length,
+            mode,
+            xs: geometry.xs,
+            plotWidth,
+            compact,
+          })
+        : [],
+    [geometry, resetIndices, bars.length, mode, plotWidth, compact],
+  );
+
+  const svgMarkup = useMemo(() => {
+    if (mode !== "line" || plotWidth <= 0 || !geometry) return null;
+    return quotaChartSvg(geometry, seriesColor);
+  }, [mode, plotWidth, geometry, seriesColor]);
+
+  const seriesOptions = useMemo(
+    () =>
+      ordered.map((entry) => {
+        const key = quotaSeriesKey(entry);
+        return {
+          value: key,
+          label: formatSeriesLabel(entry, duplicateWindows, profileNumbers),
+          leading: <ProviderMark provider={entry.provider} size={13} theme={theme} />,
+        };
+      }),
+    [ordered, duplicateWindows, profileNumbers, theme],
+  );
+
+  if (active === null || geometry === null || activeSeriesKey === null) {
     const rawError = error instanceof Error ? error.message : error ? String(error) : null;
     const errorMessage = rawError ? redactText(rawError) : null;
     return (
@@ -542,38 +894,8 @@ export function PlanUsageHistoryChart({
     );
   }
 
-  const seriesColor = ensureChartContrast(
-    providerColors(theme)[active.provider],
-    theme.colors.surface0,
-    theme.colors.foreground,
-    3,
-  );
-  const geometry = quotaChartGeometry(
-    bars,
-    active.resets,
-    plotWidth,
-    QUOTA_PLOT_HEIGHT,
-    active.nextResetAtMs,
-  );
-  const resetIndices = resetMarkerIndices(bars, active.resets);
   const activeLabel = formatSeriesLabel(active, duplicateWindows, profileNumbers);
   const safePlanLabel = active.planLabel ? redactText(active.planLabel) : null;
-  const seriesOptions = ordered.map((entry) => {
-    const key = quotaSeriesKey(entry);
-    return {
-      value: key,
-      label: formatSeriesLabel(entry, duplicateWindows, profileNumbers),
-      leading: <ProviderMark provider={entry.provider} size={13} theme={theme} />,
-    };
-  });
-
-  const shownPointer = pointer.shown;
-  const hoveredIndex = shownPointer?.index ?? null;
-  const hoveredBar =
-    hoveredIndex !== null && hoveredIndex >= 0 && hoveredIndex < bars.length
-      ? bars[hoveredIndex]!
-      : null;
-
   const firstStartMs = bars[0]?.bucketStartMs ?? now - days * 86_400_000;
   const midStartMs =
     bars[Math.floor(bars.length / 2)]?.bucketStartMs ?? now - (days / 2) * 86_400_000;
@@ -584,20 +906,7 @@ export function PlanUsageHistoryChart({
       ? `History through ${formatShortDateTime(active.historyThroughMs)}`
       : "No snapshots yet";
   const hasFutureNextReset = active.nextResetAtMs !== null && active.nextResetAtMs > now;
-
-  const hoveredX =
-    hoveredIndex === null || bars.length === 0
-      ? 0
-      : mode === "line"
-        ? geometry.xs[hoveredIndex] ?? 0
-        : (plotWidth / bars.length) * hoveredIndex + plotWidth / bars.length / 2;
-  const hoveredSlot =
-    hoveredIndex !== null && hoveredIndex >= 0 && hoveredIndex < geometry.slots.length
-      ? geometry.slots[hoveredIndex]!
-      : null;
-  const hoveredY = hoveredSlot && hoveredSlot.kind !== "empty" ? hoveredSlot.y : null;
-  const hoveredEstimated = hoveredSlot?.kind === "estimated";
-  const barSlotWidth = Math.max(6, Math.ceil((plotWidth || 320) / Math.max(1, bars.length)));
+  const svgSide = Math.max(1, chartCanvasSide(geometry));
 
   return (
     <HistoryCardFrame
@@ -608,7 +917,7 @@ export function PlanUsageHistoryChart({
           theme={theme}
           label="Quota series"
           options={seriesOptions}
-          value={quotaSeriesKey(active)}
+          value={activeSeriesKey}
           onChange={setSelectedKey}
           align="start"
           outline
@@ -645,276 +954,109 @@ export function PlanUsageHistoryChart({
           <Text style={text.label}>{headlineSub}</Text>
         </View>
 
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <ResetMetaBadge
+            theme={theme}
+            label="Most recent reset"
+            primary={
+              active.mostRecentResetAtMs !== null
+                ? formatShortDateTime(active.mostRecentResetAtMs)
+                : "Not observed yet"
+            }
+            secondary={
+              active.mostRecentResetAtMs !== null
+                ? `${formatRelativeTime(active.mostRecentResetAtMs, now)}${resetReasonSuffix(
+                    active.mostRecentResetReason,
+                    active.mostRecentResetObserved,
+                  )}`
+                : undefined
+            }
+          />
+          {hasFutureNextReset ? (
             <ResetMetaBadge
               theme={theme}
-              label="Most recent reset"
-              primary={
-                active.mostRecentResetAtMs !== null
-                  ? formatShortDateTime(active.mostRecentResetAtMs)
-                  : "Not observed yet"
-              }
-              secondary={
-                active.mostRecentResetAtMs !== null
-                  ? `${formatRelativeTime(active.mostRecentResetAtMs, now)}${resetReasonSuffix(
-                      active.mostRecentResetReason,
-                      active.mostRecentResetObserved,
-                    )}`
-                  : undefined
-              }
+              label="Next reset"
+              primary={formatRelativeTime(active.nextResetAtMs!, now)}
+              secondary={formatShortDateTime(active.nextResetAtMs!)}
             />
-            {hasFutureNextReset ? (
-              <ResetMetaBadge
-                theme={theme}
-                label="Next reset"
-                primary={formatRelativeTime(active.nextResetAtMs!, now)}
-                secondary={formatShortDateTime(active.nextResetAtMs!)}
-              />
-            ) : null}
+          ) : null}
+        </View>
+      </View>
+
+      {/* Chart Area */}
+      <View style={{ gap: 6 }}>
+        {/* Reset label strip above top gridline */}
+        <View style={{ flexDirection: "row", alignItems: "flex-end", height: 18 }}>
+          <View style={{ flex: 1, position: "relative", height: 18 }}>
+            {resetLabels.map((item) => (
+              <Text
+                key={`reset-label-${item.index}`}
+                style={[
+                  text.label,
+                  {
+                    position: "absolute",
+                    left: item.leftPx !== undefined ? item.leftPx : `${item.leftPct}%`,
+                    bottom: 0,
+                    ...TEXT["2xs"],
+                  },
+                ]}
+              >
+                Reset
+              </Text>
+            ))}
+          </View>
+          <View style={{ width: Y_AXIS_WIDTH }} />
+        </View>
+
+        {/* Plot + Right Y-Axis */}
+        <View style={{ flexDirection: "row", alignItems: "stretch" }}>
+          <QuotaPlotInteractive
+            theme={theme}
+            activeLabel={activeLabel}
+            activeSeriesKey={activeSeriesKey}
+            days={days}
+            mode={mode}
+            bars={bars}
+            geometry={geometry}
+            resetIndices={resetIndices}
+            seriesColor={seriesColor}
+            svgMarkup={svgMarkup}
+            svgSide={svgSide}
+            plotWidth={plotWidth}
+            onPlotLayout={onPlotLayout}
+          />
+
+          <View
+            style={{
+              width: Y_AXIS_WIDTH,
+              height: QUOTA_PLOT_HEIGHT,
+              justifyContent: "space-between",
+              alignItems: "flex-end",
+              paddingLeft: 8,
+            }}
+          >
+            <Text style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>100%</Text>
+            <Text style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>50%</Text>
+            <Text style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>0%</Text>
           </View>
         </View>
 
-        {/* Chart Area */}
-        <View style={{ gap: 6 }}>
-          {/* Reset label strip above top gridline */}
-          <View style={{ flexDirection: "row", alignItems: "flex-end", height: 18 }}>
-            <View style={{ flex: 1, position: "relative", height: 18 }}>
-              {resetLabelPlacements({
-                resetIndices,
-                count: bars.length,
-                mode,
-                xs: geometry.xs,
-                plotWidth,
-                compact,
-              }).map((item) => (
-                <Text
-                  key={`reset-label-${item.index}`}
-                  style={[
-                    text.label,
-                    {
-                      position: "absolute",
-                      left: item.leftPx !== undefined ? item.leftPx : `${item.leftPct}%`,
-                      bottom: 0,
-                      ...TEXT["2xs"],
-                    },
-                  ]}
-                >
-                  Reset
-                </Text>
-              ))}
-            </View>
-            <View style={{ width: Y_AXIS_WIDTH }} />
+        <View style={{ flexDirection: "row", alignItems: "center", minHeight: X_AXIS_ROW_MIN_HEIGHT }}>
+          <View
+            style={{
+              flex: 1,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <Text style={[text.label, { ...TEXT["2xs"] }]}>{formatShortDate(firstStartMs)}</Text>
+            <Text style={[text.label, { ...TEXT["2xs"] }]}>{formatShortDate(midStartMs)}</Text>
+            <Text style={[text.label, { ...TEXT["2xs"] }]}>Now</Text>
           </View>
-
-          {/* Plot + Right Y-Axis */}
-          <View style={{ flexDirection: "row", alignItems: "stretch" }}>
-            <Pressable
-              ref={pointer.plotRef}
-              accessibilityRole="image"
-              accessibilityLabel={redactText(
-                `Plan usage history chart for ${activeLabel}. Point at or tap to inspect values.`,
-              )}
-              onLayout={onPlotLayout}
-              {...pointer.handlers}
-              style={[
-                { flex: 1, height: QUOTA_PLOT_HEIGHT, position: "relative" },
-                Platform.OS === "web" ? { cursor: "auto" } : null,
-              ]}
-            >
-              <GridLines theme={theme} />
-              <ResetLines
-                theme={theme}
-                resetIndices={resetIndices}
-                count={bars.length}
-                mode={mode}
-                xs={geometry.xs}
-                plotWidth={plotWidth}
-              />
-
-              {mode === "line" && plotWidth > 0 ? (
-                <View
-                  pointerEvents="none"
-                  style={{ width: plotWidth, height: QUOTA_PLOT_HEIGHT, overflow: "hidden" }}
-                >
-                  <View
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      width: chartCanvasSide(geometry),
-                      height: chartCanvasSide(geometry),
-                    }}
-                  >
-                    <Icon
-                      icon={{ svg: quotaChartSvg(geometry, seriesColor) }}
-                      size={chartCanvasSide(geometry)}
-                      color={seriesColor}
-                    />
-                  </View>
-                </View>
-              ) : (
-                <View
-                  pointerEvents="none"
-                  style={{
-                    flex: 1,
-                    height: QUOTA_PLOT_HEIGHT,
-                    flexDirection: "row",
-                    alignItems: "flex-end",
-                    gap: bars.length > 48 ? 2 : 3,
-                  }}
-                >
-                  {bars.map((bar, index) => {
-                    const slot = geometry.slots[index];
-                    const pct = slot && slot.kind !== "empty" ? slot.remainingPct : null;
-                    const isEstimated = slot?.kind === "estimated";
-                    const barHeight =
-                      pct === null
-                        ? 0
-                        : pct <= 0
-                          ? isEstimated
-                            ? 3
-                            : 2
-                          : Math.max(isEstimated ? 4 : 3, Math.round((pct / 100) * QUOTA_PLOT_HEIGHT));
-                    const isHovered = hoveredIndex === index;
-                    const hatchSide = isEstimated ? hatchCanvasSide(barSlotWidth, barHeight) : 0;
-                    return (
-                      <View
-                        key={bar.bucketStartMs}
-                        style={{
-                          flex: 1,
-                          height: QUOTA_PLOT_HEIGHT,
-                          justifyContent: "flex-end",
-                          alignItems: "center",
-                        }}
-                      >
-                        {pct !== null ? (
-                          isEstimated ? (
-                            <View
-                              testID="quota-estimated-bar"
-                              style={{
-                                width: "100%",
-                                height: barHeight,
-                                borderTopLeftRadius: 3,
-                                borderTopRightRadius: 3,
-                                overflow: "hidden",
-                                borderWidth: 1,
-                                borderStyle: "dashed",
-                                borderColor: withAlpha(seriesColor, 0.7),
-                                backgroundColor: withAlpha(seriesColor, 0.08),
-                                opacity: hoveredIndex === null || isHovered ? 1 : 0.5,
-                              }}
-                            >
-                              {barHeight >= 4 ? (
-                                <View
-                                  pointerEvents="none"
-                                  style={{
-                                    position: "absolute",
-                                    left: 0,
-                                    top: 0,
-                                    width: hatchSide,
-                                    height: hatchSide,
-                                    opacity: 0.25,
-                                  }}
-                                >
-                                  <Icon
-                                    icon={{ svg: hatchSvg(hatchSide, barHeight, seriesColor) }}
-                                    size={hatchSide}
-                                    color={seriesColor}
-                                  />
-                                </View>
-                              ) : null}
-                            </View>
-                          ) : (
-                            <View
-                              style={{
-                                width: "100%",
-                                height: barHeight,
-                                borderTopLeftRadius: 3,
-                                borderTopRightRadius: 3,
-                                backgroundColor: seriesColor,
-                                opacity: hoveredIndex === null || isHovered ? 1 : 0.5,
-                              }}
-                            />
-                          )
-                        ) : null}
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
-
-              {shownPointer && hoveredBar && plotWidth > 0 ? (
-                <>
-                  <View
-                    pointerEvents="none"
-                    style={{
-                      position: "absolute",
-                      left: hoveredX,
-                      top: 0,
-                      bottom: 0,
-                      width: 1,
-                      backgroundColor: theme.colors.foregroundMuted,
-                    }}
-                  />
-                  {mode === "line" && hoveredY !== null ? (
-                    <View
-                      pointerEvents="none"
-                      style={{
-                        position: "absolute",
-                        left: hoveredX - 4,
-                        top: hoveredY - 4,
-                        width: 8,
-                        height: 8,
-                        borderRadius: 4,
-                        backgroundColor: hoveredEstimated ? theme.colors.surface0 : seriesColor,
-                        borderWidth: hoveredEstimated ? 2 : 1.5,
-                        borderColor: hoveredEstimated ? seriesColor : theme.colors.surface0,
-                      }}
-                    />
-                  ) : null}
-                  <QuotaTooltip
-                    theme={theme}
-                    bar={hoveredBar}
-                    slot={hoveredSlot}
-                    color={seriesColor}
-                    pointer={shownPointer}
-                    plotWidth={plotWidth}
-                  />
-                </>
-              ) : null}
-            </Pressable>
-
-            <View
-              style={{
-                width: Y_AXIS_WIDTH,
-                height: QUOTA_PLOT_HEIGHT,
-                justifyContent: "space-between",
-                alignItems: "flex-end",
-                paddingLeft: 8,
-              }}
-            >
-              <Text style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>100%</Text>
-              <Text style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>50%</Text>
-              <Text style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>0%</Text>
-            </View>
-          </View>
-
-          <View style={{ flexDirection: "row", alignItems: "center", minHeight: X_AXIS_ROW_MIN_HEIGHT }}>
-            <View
-              style={{
-                flex: 1,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-              }}
-            >
-              <Text style={[text.label, { ...TEXT["2xs"] }]}>{formatShortDate(firstStartMs)}</Text>
-              <Text style={[text.label, { ...TEXT["2xs"] }]}>{formatShortDate(midStartMs)}</Text>
-              <Text style={[text.label, { ...TEXT["2xs"] }]}>Now</Text>
-            </View>
-            <View style={{ width: Y_AXIS_WIDTH }} />
-          </View>
+          <View style={{ width: Y_AXIS_WIDTH }} />
         </View>
+      </View>
     </HistoryCardFrame>
   );
-}
+});

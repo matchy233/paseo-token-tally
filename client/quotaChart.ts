@@ -2,7 +2,7 @@
 // Follows client/chart.ts conventions: finite-number guards, straight <path> segments,
 // square viewBox for Paseo's Icon renderer, and no <defs>, gradients, or id attributes.
 import type { QuotaBarPoint, QuotaResetEvent } from "../shared/contracts/quota.js";
-import { chartCanvasSide } from "./chart.js";
+import { chartCanvasSide, compactCoord } from "./chart.js";
 import { parseRgb, type Rgb } from "./glass.js";
 import type { LimitDisplayMode } from "./limits.js";
 
@@ -169,12 +169,16 @@ function hasResetBoundaryBetween(
 }
 
 export function svgCoord(point: { readonly x: number; readonly y: number }): string {
-  return `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
+  return `${compactCoord(point.x)},${compactCoord(point.y)}`;
 }
 
 export function linePathOf(points: readonly { readonly x: number; readonly y: number }[]): string {
   if (points.length < 2) return "";
-  return points.map((pt, i) => `${i === 0 ? "M" : "L"}${svgCoord(pt)}`).join(" ");
+  const parts = new Array<string>(points.length);
+  for (let i = 0; i < points.length; i += 1) {
+    parts[i] = `${i === 0 ? "M" : "L"}${svgCoord(points[i]!)}`;
+  }
+  return parts.join(" ");
 }
 
 export function areaPathOf(
@@ -184,7 +188,8 @@ export function areaPathOf(
   if (points.length < 2) return "";
   const first = points[0]!;
   const last = points[points.length - 1]!;
-  return `${linePathOf(points)} L${last.x.toFixed(2)},${baselineY.toFixed(2)} L${first.x.toFixed(2)},${baselineY.toFixed(2)} Z`;
+  const by = compactCoord(baselineY);
+  return `${linePathOf(points)} L${compactCoord(last.x)},${by} L${compactCoord(first.x)},${by} Z`;
 }
 
 /** Clips 45° rising hatch stripes (`x + y = c`) to the trapezoid under segment `p0 -> p1`. */
@@ -215,7 +220,7 @@ function appendTrapezoidHatch(
     if (xHigh - xLow > 0.25) {
       const yLow = c - xLow;
       const yHigh = c - xHigh;
-      out.push(`M${xLow.toFixed(2)},${yLow.toFixed(2)} L${xHigh.toFixed(2)},${yHigh.toFixed(2)}`);
+      out.push(`M${compactCoord(xLow)},${compactCoord(yLow)} L${compactCoord(xHigh)},${compactCoord(yHigh)}`);
     }
   }
 }
@@ -525,7 +530,7 @@ function layerPrimitives(layer: QuotaSvgLayer): string[] {
       `<path d="${run.linePath}" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`,
   );
   const dots = geometry.isolatedPoints.map(
-    (pt) => `<circle cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="2.5" fill="${strokeColor}"/>`,
+    (pt) => `<circle cx="${compactCoord(pt.x)}" cy="${compactCoord(pt.y)}" r="2.5" fill="${strokeColor}"/>`,
   );
   return [...areas, ...estimatedAreas, ...estimatedHatches, ...estimatedLines, ...lines, ...dots];
 }

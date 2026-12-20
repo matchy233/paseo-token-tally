@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { type LayoutChangeEvent, Platform, Pressable, Text, type TextStyle, View } from "react-native";
 import type { ActivityKind } from "../shared/activity.js";
 import {
@@ -121,7 +121,7 @@ function formatEstTokens(tokens: number): string {
 }
 
 /** Aside bar breakdown of Tools / Skills / MCP / Subagents; clicking a row filters the table. */
-export function ActivityKindSummary({
+export const ActivityKindSummary = memo(function ActivityKindSummary({
   theme,
   summary,
   activeKind,
@@ -231,7 +231,7 @@ export function ActivityKindSummary({
       </View>
     </View>
   );
-}
+});
 
 export interface ActivityBreakdownTableProps {
   readonly theme: PluginTheme;
@@ -270,7 +270,26 @@ const WIDE_ERRORS_WIDTH = 64;
 const MEDIUM_CALLS_WIDTH = 72;
 const MEDIUM_TOKENS_WIDTH = 80;
 
-export function ActivityBreakdownTable({
+const ACTIVITY_FILTER_OPTIONS: readonly {
+  readonly value: ActivityKindFilter;
+  readonly label: string;
+}[] = [
+  { value: "all", label: "All" },
+  ...ACTIVITY_KIND_ORDER.map((kind) => ({
+    value: kind,
+    label: ACTIVITY_KIND_LABELS[kind],
+  })),
+];
+
+const ACTIVITY_SORT_OPTIONS: readonly {
+  readonly value: ActivitySortBy;
+  readonly label: string;
+}[] = [
+  { value: "calls", label: "Calls" },
+  { value: "tokens", label: "~Tokens" },
+];
+
+export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
   theme,
   compact,
   summary,
@@ -288,14 +307,21 @@ export function ActivityBreakdownTable({
   const text = textStyles(theme);
   const hasTokens = summary.totalEstTokens > 0;
   const effectiveSortBy: ActivitySortBy = hasTokens ? sortBy : "calls";
-  const rows = filterActivityRows(summary.rows, kindFilter, effectiveSortBy);
-  const peak = rows.reduce(
-    (max, row) => Math.max(max, effectiveSortBy === "tokens" ? row.estTokens : row.calls),
-    0,
+  const rows = useMemo(
+    () => filterActivityRows(summary.rows, kindFilter, effectiveSortBy),
+    [summary.rows, kindFilter, effectiveSortBy],
   );
-  const slice = paging
-    ? paginate(rows, paging.page, paging.pageSize)
-    : paginate(rows, 1, DEFAULT_PAGE_SIZE);
+  const peak = useMemo(
+    () =>
+      rows.reduce(
+        (max, row) => Math.max(max, effectiveSortBy === "tokens" ? row.estTokens : row.calls),
+        0,
+      ),
+    [rows, effectiveSortBy],
+  );
+  const page = paging?.page ?? 1;
+  const pageSize = paging?.pageSize ?? DEFAULT_PAGE_SIZE;
+  const slice = useMemo(() => paginate(rows, page, pageSize), [rows, page, pageSize]);
 
   const headerCell = (width: number | undefined, align: "left" | "right"): TextStyle => ({
     ...text.label,
@@ -304,19 +330,6 @@ export function ActivityBreakdownTable({
     textAlign: align,
     paddingVertical: 8,
   });
-
-  const filterOptions: readonly { readonly value: ActivityKindFilter; readonly label: string }[] = [
-    { value: "all", label: "All" },
-    ...ACTIVITY_KIND_ORDER.map((kind) => ({
-      value: kind,
-      label: ACTIVITY_KIND_LABELS[kind],
-    })),
-  ];
-
-  const sortOptions: readonly { readonly value: ActivitySortBy; readonly label: string }[] = [
-    { value: "calls", label: "Calls" },
-    { value: "tokens", label: "~Tokens" },
-  ];
 
   return (
     <View onLayout={onLayout} style={{ gap: 10, flexGrow: 1 }}>
@@ -334,7 +347,7 @@ export function ActivityBreakdownTable({
           label="Activity category"
           value={kindFilter}
           onChange={onKindFilterChange}
-          options={filterOptions}
+          options={ACTIVITY_FILTER_OPTIONS}
         />
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
           {hasTokens ? (
@@ -343,7 +356,7 @@ export function ActivityBreakdownTable({
               label="Sort activity"
               value={effectiveSortBy}
               onChange={setSortBy}
-              options={sortOptions}
+              options={ACTIVITY_SORT_OPTIONS}
             />
           ) : null}
           {modelFiltered ? (
@@ -540,4 +553,4 @@ export function ActivityBreakdownTable({
       </View>
     </View>
   );
-}
+});

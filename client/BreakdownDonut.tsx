@@ -1,6 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import {
   Platform,
   Pressable,
@@ -12,6 +11,7 @@ import {
 } from "react-native";
 import type { UsageMetric } from "./aggregate.js";
 import {
+  donutActiveSliceSvg,
   donutSliceAt,
   donutSvg,
   resolveDonutPress,
@@ -21,9 +21,10 @@ import {
 import { formatMetric, formatPercent } from "./format.js";
 import { webElement } from "./dom.js";
 import { drawsSvgImages } from "./platform.js";
-import { pressOffset } from "./pointer.js";
+import { boundingRectOf, pressOffset } from "./pointer.js";
 import { donutLegendBeside } from "./responsive.js";
 import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { SvgIconLeaf } from "./SvgIconLeaf.js";
 import { textStyles, useMeasuredWidth } from "./ui.js";
 
 const DONUT_SIZE = 184;
@@ -163,41 +164,142 @@ function useDonutPointer({
   const ringRef = useRef<View>(null);
   const hoveringRef = useRef(false);
   const measureSeqRef = useRef(0);
+  const rectRef = useRef<{ readonly left: number; readonly top: number } | null>(null);
+  const listenersAttachedRef = useRef(false);
+  const measuringRef = useRef(false);
+  const latestPointRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const lastEmittedRef = useRef<string | null>(activeId);
+  const prevActiveIdRef = useRef<string | null>(activeId);
+  if (prevActiveIdRef.current !== activeId) {
+    prevActiveIdRef.current = activeId;
+    lastEmittedRef.current = activeId;
+  }
 
-  const hitAt = (x: number, y: number) =>
-    donutSliceAt({ x, y, size: DONUT_SIZE, innerRatio: INNER_RATIO, slices });
+  const slicesRef = useRef(slices);
+  slicesRef.current = slices;
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+  const onActiveChangeRef = useRef(onActiveChange);
+  onActiveChangeRef.current = onActiveChange;
+  const onSelectItemRef = useRef(onSelectItem);
+  onSelectItemRef.current = onSelectItem;
 
-  const handlePress = (event: GestureResponderEvent) => {
+  const invalidateRect = useCallback(() => {
+    rectRef.current = null;
+  }, []);
+
+  const detachRectListeners = useCallback(() => {
+    if (!listenersAttachedRef.current) return;
+    listenersAttachedRef.current = false;
+    if (typeof window !== "undefined") {
+      window.removeEventListener("scroll", invalidateRect, true);
+      window.removeEventListener("resize", invalidateRect);
+    }
+  }, [invalidateRect]);
+
+  const attachRectListeners = useCallback(() => {
+    if (listenersAttachedRef.current || Platform.OS !== "web" || typeof window === "undefined") {
+      return;
+    }
+    listenersAttachedRef.current = true;
+    window.addEventListener("scroll", invalidateRect, { capture: true, passive: true });
+    window.addEventListener("resize", invalidateRect, { passive: true });
+  }, [invalidateRect]);
+
+  useEffect(() => detachRectListeners, [detachRectListeners]);
+
+  const emitActive = useCallback((nextId: string | null) => {
+    if (nextId === lastEmittedRef.current) return;
+    lastEmittedRef.current = nextId;
+    onActiveChangeRef.current(nextId);
+  }, []);
+
+  const handlePress = useCallback((event: GestureResponderEvent) => {
     const coords = pressOffset(event, ringRef.current);
-    const hit = coords ? hitAt(coords.x, coords.y) : null;
+    const hit = coords
+      ? donutSliceAt({
+          x: coords.x,
+          y: coords.y,
+          size: DONUT_SIZE,
+          innerRatio: INNER_RATIO,
+          slices: slicesRef.current,
+        })
+      : null;
     dispatchDonutAction(
       resolveDonutPress({
         hit,
         hoveringRing: hoveringRef.current && !isTouchEvent(event),
-        activeId,
+        activeId: activeIdRef.current,
       }),
-      onActiveChange,
-      onSelectItem,
+      onActiveChangeRef.current,
+      onSelectItemRef.current,
     );
-  };
+  }, []);
 
-  const handlePointerMove = (event: PointerEvent) => {
-    const { pointerType, clientX, clientY } = event.nativeEvent;
-    if (pointerType !== "mouse") return;
-    hoveringRef.current = true;
-    const seq = (measureSeqRef.current += 1);
-    ringRef.current?.measureInWindow((left, top) => {
-      if (!hoveringRef.current || seq !== measureSeqRef.current) return;
-      onActiveChange(hitAt(clientX - left, clientY - top)?.id ?? null);
-    });
-  };
+  const handlePointerMove = useCallback(
+    (event: PointerEvent) => {
+      const { pointerType, clientX, clientY } = event.nativeEvent;
+      if (pointerType !== "mouse") return;
+      hoveringRef.current = true;
+      if (Platform.OS === "web") {
+        let rect = rectRef.current;
+        if (!rect) {
+          const measured = boundingRectOf(ringRef.current);
+          if (measured && (measured.width > 0 || measured.height > 0)) {
+            rect = { left: measured.left, top: measured.top };
+            rectRef.current = rect;
+            attachRectListeners();
+          }
+        }
+        if (rect) {
+          const hit = donutSliceAt({
+            x: clientX - rect.left,
+            y: clientY - rect.top,
+            size: DONUT_SIZE,
+            innerRatio: INNER_RATIO,
+            slices: slicesRef.current,
+          });
+          emitActive(hit?.id ?? null);
+          return;
+        }
+      }
+      latestPointRef.current = { x: clientX, y: clientY };
+      if (measuringRef.current) return;
+      measuringRef.current = true;
+      const seq = (measureSeqRef.current += 1);
+      ringRef.current?.measureInWindow((left, top) => {
+        if (seq !== measureSeqRef.current) return;
+        measuringRef.current = false;
+        const point = latestPointRef.current;
+        latestPointRef.current = null;
+        if (!hoveringRef.current || !point) return;
+        const hit = donutSliceAt({
+          x: point.x - left,
+          y: point.y - top,
+          size: DONUT_SIZE,
+          innerRatio: INNER_RATIO,
+          slices: slicesRef.current,
+        });
+        emitActive(hit?.id ?? null);
+      });
+    },
+    [attachRectListeners, emitActive],
+  );
 
-  const handlePointerLeave = (event: PointerEvent) => {
-    if (event.nativeEvent.pointerType === "touch") return;
-    hoveringRef.current = false;
-    measureSeqRef.current += 1;
-    onActiveChange(null);
-  };
+  const handlePointerLeave = useCallback(
+    (event: PointerEvent) => {
+      if (event.nativeEvent.pointerType === "touch") return;
+      hoveringRef.current = false;
+      measuringRef.current = false;
+      latestPointRef.current = null;
+      rectRef.current = null;
+      detachRectListeners();
+      measureSeqRef.current += 1;
+      lastEmittedRef.current = null;
+      onActiveChangeRef.current(null);
+    },
+    [detachRectListeners],
+  );
 
   return { ringRef, handlePress, handlePointerMove, handlePointerLeave };
 }
@@ -206,7 +308,7 @@ function webCursor(pointer: boolean): ViewStyle | null {
   return Platform.OS === "web" ? { cursor: pointer ? "pointer" : "auto" } : null;
 }
 
-function DonutRing({
+const DonutRing = memo(function DonutRing({
   theme,
   metric,
   geometry,
@@ -222,13 +324,29 @@ function DonutRing({
     onActiveChange,
     onSelectItem,
   });
-  const svg = donutSvg({
-    slices: geometry.slices,
-    size: DONUT_SIZE,
-    innerRatio: INNER_RATIO,
-    separatorColor: theme.colors.surface0,
-    activeId,
-  });
+  const baseSvg = useMemo(
+    () =>
+      donutSvg({
+        slices: geometry.slices,
+        size: DONUT_SIZE,
+        innerRatio: INNER_RATIO,
+        separatorColor: theme.colors.surface0,
+        activeId: null,
+      }),
+    [geometry.slices, theme.colors.surface0],
+  );
+  const activeOverlaySvg = useMemo(
+    () =>
+      activeSlice
+        ? donutActiveSliceSvg({
+            slice: activeSlice,
+            size: DONUT_SIZE,
+            innerRatio: INNER_RATIO,
+            separatorColor: theme.colors.surface0,
+          })
+        : null,
+    [activeSlice, theme.colors.surface0],
+  );
   const canClickActive = activeSlice?.kind === "item" && Boolean(onSelectItem);
   return (
     <Pressable
@@ -244,13 +362,22 @@ function DonutRing({
         webCursor(canClickActive),
       ]}
     >
-      <View pointerEvents="none">
-        <Icon icon={{ svg }} size={DONUT_SIZE} color={theme.colors.foreground} />
+      <View pointerEvents="none" style={{ width: DONUT_SIZE, height: DONUT_SIZE }}>
+        <View style={{ opacity: activeSlice ? 0.35 : 1 }}>
+          <SvgIconLeaf svg={baseSvg} size={DONUT_SIZE} color={theme.colors.foreground} />
+        </View>
+        {activeOverlaySvg ? (
+          <View
+            style={{ position: "absolute", left: 0, top: 0, width: DONUT_SIZE, height: DONUT_SIZE }}
+          >
+            <SvgIconLeaf svg={activeOverlaySvg} size={DONUT_SIZE} color={theme.colors.foreground} />
+          </View>
+        ) : null}
       </View>
       {centerReadout({ theme, metric, total: geometry.total, activeSlice })}
     </Pressable>
   );
-}
+});
 
 function DonutFallbackBar({ slices }: { readonly slices: readonly DonutSlice[] }) {
   return (
@@ -293,7 +420,7 @@ function legendRowStyle(
   };
 }
 
-function LegendRow({
+const LegendRow = memo(function LegendRow({
   theme,
   metric,
   slice,
@@ -403,7 +530,7 @@ function LegendRow({
       </Text>
     </Pressable>
   );
-}
+});
 
 const DONUT_LAYOUT = {
   stacked: {
@@ -416,7 +543,7 @@ const DONUT_LAYOUT = {
   },
 } as const;
 
-export function BreakdownDonut(props: BreakdownDonutProps) {
+export const BreakdownDonut = memo(function BreakdownDonut(props: BreakdownDonutProps) {
   const {
     theme,
     metric,
@@ -424,9 +551,11 @@ export function BreakdownDonut(props: BreakdownDonutProps) {
     compact = false,
     activeId,
     onActiveChange,
-    onClearActive = () => onActiveChange(null),
+    onClearActive,
     onSelectItem,
   } = props;
+  const fallbackClearActive = useCallback(() => onActiveChange(null), [onActiveChange]);
+  const clearActive = onClearActive ?? fallbackClearActive;
   const [width, onContainerLayout] = useMeasuredWidth("breakdown-donut");
   if (geometry.slices.length === 0 || geometry.total <= 0) return null;
   const activeSlice =
@@ -459,7 +588,7 @@ export function BreakdownDonut(props: BreakdownDonutProps) {
               highlighted={highlighted}
               dimmed={activeId !== null && !highlighted}
               onActiveChange={onActiveChange}
-              onClearActive={onClearActive}
+              onClearActive={clearActive}
               onSelectItem={onSelectItem}
             />
           );
@@ -467,4 +596,4 @@ export function BreakdownDonut(props: BreakdownDonutProps) {
       </View>
     </View>
   );
-}
+});

@@ -119,16 +119,24 @@ function smoothCurve(points: readonly Point[]): readonly CurveSegment[] {
   });
 }
 
-const coordinate = (point: Point) => `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
+/** Compact 0.1px coordinate formatter: trims trailing `.0` so large multi-provider SVGs stay well below Paseo's 64 KiB icon cap. */
+export function compactCoord(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+const coordinate = (point: Point) => `${compactCoord(point.x)},${compactCoord(point.y)}`;
 
 function curvePath(segments: readonly CurveSegment[]): string {
   const first = segments[0];
   if (first === undefined) return "";
-  return segments.reduce(
-    (path, segment) =>
-      `${path} C${coordinate(segment.c1)} ${coordinate(segment.c2)} ${coordinate(segment.to)}`,
-    `M${coordinate(first.from)}`,
-  );
+  const parts = new Array<string>(segments.length + 1);
+  parts[0] = `M${coordinate(first.from)}`;
+  for (let i = 0; i < segments.length; i += 1) {
+    const segment = segments[i]!;
+    parts[i + 1] = `C${coordinate(segment.c1)} ${coordinate(segment.c2)} ${coordinate(segment.to)}`;
+  }
+  return parts.join(" ");
 }
 
 function valueOf(period: PeriodTotals, provider: UsageProvider, metric: UsageMetric): number {
@@ -184,11 +192,12 @@ export function chartGeometry(
 }
 
 export function chartSvg(geometry: ChartGeometry, gridColor: string): string {
-  const { width, height } = geometry;
-  const grid = geometry.ticks.map(
-    ({ y }) =>
-      `<line x1="0" x2="${width}" y1="${y.toFixed(2)}" y2="${y.toFixed(2)}" stroke="${gridColor}" stroke-width="1"/>`,
-  );
+  const { width } = geometry;
+  const w = compactCoord(width);
+  const grid = geometry.ticks.map(({ y }) => {
+    const yf = compactCoord(y);
+    return `<line x1="0" x2="${w}" y1="${yf}" y2="${yf}" stroke="${gridColor}" stroke-width="1"/>`;
+  });
   const areas = geometry.series.map(
     (series) => `<path d="${series.area}" fill="${series.color}" fill-opacity="0.12"/>`,
   );

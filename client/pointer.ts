@@ -6,13 +6,18 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function boundingRectOf(node: unknown): { readonly left: number; readonly top: number } | null {
+export function boundingRectOf(
+  node: unknown,
+): { readonly left: number; readonly top: number; readonly width: number; readonly height: number } | null {
   if (!isRecord(node) || typeof node["getBoundingClientRect"] !== "function") return null;
   const rect = node["getBoundingClientRect"]();
   if (!isRecord(rect)) return null;
   const left = finiteNumber(rect["left"]);
   const top = finiteNumber(rect["top"]);
-  return left !== null && top !== null ? { left, top } : null;
+  if (left === null || top === null) return null;
+  const width = finiteNumber(rect["width"]) ?? 0;
+  const height = finiteNumber(rect["height"]) ?? 0;
+  return { left, top, width, height };
 }
 
 /** Resolves Pressable press coordinates on both native (`locationX/Y`) and web (`clientX/Y`). */

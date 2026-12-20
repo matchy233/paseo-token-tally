@@ -2,11 +2,23 @@
 // apps/web/src/components/usage/usageProviders.ts (labels and accent colors).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
+import { memo } from "react";
 import { View } from "react-native";
 import type { UsageProvider } from "../shared/usage.js";
 import { PROVIDER_GLYPHS } from "./glyphs.js";
 
 export { knownProvider, PROVIDER_LABELS } from "./aggregate.js";
+
+const PROVIDER_SVG_ICONS: Readonly<Record<UsageProvider, { readonly svg: string }>> = {
+  claude: { svg: PROVIDER_GLYPHS.claude },
+  codex: { svg: PROVIDER_GLYPHS.codex },
+  antigravity: { svg: PROVIDER_GLYPHS.antigravity },
+  pi: { svg: PROVIDER_GLYPHS.pi },
+  grok: { svg: PROVIDER_GLYPHS.grok },
+  muse: { svg: PROVIDER_GLYPHS.muse },
+  opencode: { svg: PROVIDER_GLYPHS.opencode },
+  cursor: { svg: PROVIDER_GLYPHS.cursor },
+};
 
 /** Codex draws in the theme's ink so it reads in light and dark themes. */
 export function providerColors(theme: PluginTheme): Record<UsageProvider, string> {
@@ -22,6 +34,25 @@ export function providerColors(theme: PluginTheme): Record<UsageProvider, string
   };
 }
 
+const ProviderMarkInner = memo(function ProviderMarkInner({
+  provider,
+  size,
+  color,
+}: {
+  readonly provider: UsageProvider | null;
+  readonly size: number;
+  readonly color: string;
+}) {
+  if (provider === null) {
+    return <Icon name="Bot" size={size} color={color} />;
+  }
+  return (
+    <View style={{ width: size, height: size }}>
+      <Icon icon={PROVIDER_SVG_ICONS[provider]} size={size} color={color} />
+    </View>
+  );
+});
+
 export function ProviderMark({
   provider,
   size,
@@ -31,12 +62,6 @@ export function ProviderMark({
   readonly size: number;
   readonly theme: PluginTheme;
 }) {
-  if (provider === null) {
-    return <Icon name="Bot" size={size} color={theme.colors.foregroundMuted} />;
-  }
-  return (
-    <View style={{ width: size, height: size }}>
-      <Icon icon={{ svg: PROVIDER_GLYPHS[provider] }} size={size} color={theme.colors.foreground} />
-    </View>
-  );
+  const color = provider === null ? theme.colors.foregroundMuted : theme.colors.foreground;
+  return <ProviderMarkInner provider={provider} size={size} color={color} />;
 }

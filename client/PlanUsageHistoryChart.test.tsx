@@ -1,9 +1,10 @@
 /** @vitest-environment jsdom */
-import type { PluginTheme } from "@getpaseo/plugin";
+import { findSvgIconProblem, type PluginTheme } from "@getpaseo/plugin";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QuotaWindowSeries } from "../shared/quotaHistory.js";
 import { ALL_PROVIDERS } from "./aggregate.js";
+import { chartGeometry, chartSvg } from "./chart.js";
 import { PlanUsageHistoryChart } from "./PlanUsageHistoryChart.js";
 import { providerUsageToQuotaSnapshots } from "./quotaSnapshots.js";
 
@@ -234,5 +235,81 @@ describe("PlanUsageHistoryChart & snapshot conversion", () => {
       />,
     );
     expect(screen.getAllByTestId("quota-estimated-bar")).toHaveLength(2);
+  });
+
+  it("does not fall back to Bar mode on frame 0 when chartStyle is line and plot width is unmeasured", () => {
+    const gappedSeries: QuotaWindowSeries[] = [
+      {
+        ...sampleSeries[0]!,
+        bars: [
+          { bucketStartMs: Date.parse("2026-12-11T12:00:00Z"), bucketEndMs: Date.parse("2026-12-12T00:00:00Z"), remainingPct: 65, minRemainingPct: 65, maxRemainingPct: 65, sampleCount: 1, hasReset: false, resetReasons: [] },
+          { bucketStartMs: Date.parse("2026-12-12T00:00:00Z"), bucketEndMs: Date.parse("2026-12-12T12:00:00Z"), remainingPct: null, minRemainingPct: null, maxRemainingPct: null, sampleCount: 0, hasReset: false, resetReasons: [] },
+          { bucketStartMs: Date.parse("2026-12-12T12:00:00Z"), bucketEndMs: Date.parse("2026-12-13T00:00:00Z"), remainingPct: 60, minRemainingPct: 60, maxRemainingPct: 60, sampleCount: 1, hasReset: false, resetReasons: [] },
+        ],
+      },
+    ];
+    render(
+      <PlanUsageHistoryChart
+        theme={theme}
+        compact={false}
+        series={gappedSeries}
+        visible={ALL_PROVIDERS}
+        days={7}
+        chartStyle="line"
+        now={now}
+      />,
+    );
+    expect(screen.queryByTestId("quota-estimated-bar")).toBeNull();
+  });
+
+  it("keeps dense 90-day 8-provider UsageChart SVG well below Paseo's 64 KiB SVG limit", () => {
+    const providers = [
+      "codex",
+      "claude",
+      "grok",
+      "cursor",
+      "opencode",
+      "antigravity",
+      "pi",
+      "muse",
+    ] as const;
+    const colors = {
+      codex: "#10a37f",
+      claude: "#d97757",
+      grok: "#4285f4",
+      cursor: "#8b5cf6",
+      opencode: "#f59e0b",
+      antigravity: "#ec4899",
+      pi: "#06b6d4",
+      muse: "#84cc16",
+    } as const;
+    const periods = Array.from({ length: 90 }, (_, i) => {
+      const byProvider: Record<string, { costUsd: number; totalTokens: number }> = {};
+      let costUsd = 0;
+      let totalTokens = 0;
+      for (let p = 0; p < providers.length; p++) {
+        const c = ((i * 7 + p * 3) % 11) * 0.75 + 0.1;
+        const t = Math.round(c * 10_000);
+        costUsd += c;
+        totalTokens += t;
+        byProvider[providers[p]!] = { costUsd: c, totalTokens: t };
+      }
+      return {
+        period: new Date(now - (90 - i) * 86_400_000).toISOString().slice(0, 10),
+        startMs: now - (90 - i) * 86_400_000,
+        costUsd,
+        totalTokens,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        byProvider,
+      };
+    });
+    const geom = chartGeometry(periods as never, providers, "cost", 800, 180, colors);
+    const svg = chartSvg(geom, "#d0d0d0");
+    expect(new TextEncoder().encode(svg).length).toBeLessThan(55_000);
+    expect(findSvgIconProblem(svg)).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 // Pure geometry and SVG renderer for single-cycle burndown/burn-up charts (with Pace diagonal,
 // runs-out/headroom projection, and per-bar Pace ticks) plus multi-cycle Pace sawtooth overlays.
 import type { QuotaBarPoint, QuotaResetEvent } from "../shared/contracts/quota.js";
-import { chartCanvasSide } from "./chart.js";
+import { chartCanvasSide, compactCoord } from "./chart.js";
 import {
   limitDisplayPercent,
   memberCycleBounds,
@@ -291,27 +291,6 @@ function splitObservedCurves(
   return { observedRuns, gapSegments, isolatedPoints, reboundMarkers };
 }
 
-function observeSlotWindow(
-  bars: readonly QuotaBarPoint[],
-  rebounds: readonly QuotaResetEvent[],
-  startMs: number,
-  endMs: number,
-): { readonly observedPct: number | null; readonly hasReset: boolean } {
-  let observedPct: number | null = null;
-  let hasReset = false;
-  for (const bar of bars) {
-    if (bar.bucketEndMs <= startMs || bar.bucketStartMs >= endMs) continue;
-    if (typeof bar.remainingPct === "number" && Number.isFinite(bar.remainingPct)) {
-      observedPct = clampPct(bar.remainingPct);
-    }
-    if (bar.hasReset) hasReset = true;
-  }
-  if (!hasReset) {
-    hasReset = rebounds.some((e) => e.detectedAtMs >= startMs && e.detectedAtMs < endMs);
-  }
-  return { observedPct, hasReset };
-}
-
 function projectedRemainingAt(
   timeMs: number,
   bounds: CycleBounds,
@@ -342,8 +321,9 @@ function buildCycleSlots(
 ): CycleBarSlot[] {
   const stepMs = chooseSlotDurationMs(bounds.durationMs);
   const count = Math.max(1, Math.ceil(bounds.durationMs / stepMs));
-  const slots: CycleBarSlot[] = [];
+  const slots = new Array<CycleBarSlot>(count);
   let carriedPct: number | null = null;
+  let barCursor = 0;
 
   for (let i = 0; i < count; i += 1) {
     const startMs = bounds.startMs + i * stepMs;
@@ -365,9 +345,24 @@ function buildCycleSlots(
         projection,
       );
     } else {
-      const obs = observeSlotWindow(bars, rebounds, startMs, endMs);
-      hasReset = obs.hasReset;
-      const actual = endMs >= nowMs ? liveRemainingPct : obs.observedPct;
+      // Advance monotonic bar cursor past bars ending at or before this slot.
+      while (barCursor < bars.length && bars[barCursor]!.bucketEndMs <= startMs) {
+        barCursor += 1;
+      }
+      let observedPct: number | null = null;
+      for (let b = barCursor; b < bars.length; b += 1) {
+        const bar = bars[b]!;
+        if (bar.bucketStartMs >= endMs) break;
+        if (bar.bucketEndMs <= startMs) continue;
+        if (typeof bar.remainingPct === "number" && Number.isFinite(bar.remainingPct)) {
+          observedPct = clampPct(bar.remainingPct);
+        }
+        if (bar.hasReset) hasReset = true;
+      }
+      if (!hasReset && rebounds.length > 0) {
+        hasReset = rebounds.some((e) => e.detectedAtMs >= startMs && e.detectedAtMs < endMs);
+      }
+      const actual = endMs >= nowMs ? liveRemainingPct : observedPct;
       if (actual !== null) {
         remainingPct = actual;
         carriedPct = actual;
@@ -382,7 +377,7 @@ function buildCycleSlots(
       remainingPct !== null &&
       paceRemaining - remainingPct > PACE_WARNING_DELTA_PCT;
 
-    slots.push({
+    slots[i] = {
       index: i,
       startMs,
       endMs,
@@ -394,7 +389,7 @@ function buildCycleSlots(
       paceRemainingPct: paceRemaining,
       aheadOfPace,
       hasReset,
-    });
+    };
   }
   return slots;
 }
@@ -537,7 +532,7 @@ function projectionPrimitives(
   const line = `<path d="${projection.linePath}" fill="none" stroke="${colors.series}" stroke-width="1.75" stroke-dasharray="6 3" stroke-opacity="0.55" stroke-linecap="round"/>`;
   return [
     line,
-    `<circle cx="${projection.x1.toFixed(2)}" cy="${projection.y1.toFixed(2)}" r="3.25" fill="${colors.surface}" stroke="${colors.series}" stroke-opacity="0.6" stroke-width="1.75"/>`,
+    `<circle cx="${compactCoord(projection.x1)}" cy="${compactCoord(projection.y1)}" r="3.25" fill="${colors.surface}" stroke="${colors.series}" stroke-opacity="0.6" stroke-width="1.75"/>`,
   ];
 }
 
@@ -575,19 +570,19 @@ export function cycleChartSvg(geometry: CycleChartGeometry, colors: CycleSvgColo
   }
   for (const pt of geometry.isolatedPoints) {
     parts.push(
-      `<circle cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="2.5" fill="${colors.series}"/>`,
+      `<circle cx="${compactCoord(pt.x)}" cy="${compactCoord(pt.y)}" r="2.5" fill="${colors.series}"/>`,
     );
   }
   for (const marker of geometry.reboundMarkers) {
     parts.push(
-      `<circle cx="${marker.x.toFixed(2)}" cy="${marker.y.toFixed(2)}" r="3" fill="${colors.surface}" stroke="${colors.series}" stroke-width="1.75"/>`,
+      `<circle cx="${compactCoord(marker.x)}" cy="${compactCoord(marker.y)}" r="3" fill="${colors.surface}" stroke="${colors.series}" stroke-width="1.75"/>`,
     );
   }
   if (geometry.projection) {
     parts.push(...projectionPrimitives(geometry.projection, colors));
   }
   parts.push(
-    `<circle cx="${geometry.nowX.toFixed(2)}" cy="${geometry.nowY.toFixed(2)}" r="3.5" fill="${colors.series}" stroke="${colors.surface}" stroke-width="1.5"/>`,
+    `<circle cx="${compactCoord(geometry.nowX)}" cy="${compactCoord(geometry.nowY)}" r="3.5" fill="${colors.series}" stroke="${colors.surface}" stroke-width="1.5"/>`,
   );
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${parts.join("")}</svg>`;

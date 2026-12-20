@@ -315,12 +315,49 @@ function useLimitsData(onLimits: boolean) {
   const readHistory = useRpc(getQuotaHistory);
   const recordSnapshots = useRpc(recordQuotaSnapshots);
   const canQueryHistory = onLimits && Boolean(readLimits);
+  const historyQueryInput = useCallback((key: QuotaHistoryBucketKey) => {
+    if (key === "5h") return { days: 1, bucketMinutes: 10 } as const;
+    return { days: key } as const;
+  }, []);
+  const prefetchHistoryDays = useCallback(
+    (key: QuotaHistoryBucketKey) => {
+      if (!canQueryHistory) return;
+      void queryClient.prefetchQuery({
+        queryKey: ["quota-history", key],
+        queryFn: () => readHistory(historyQueryInput(key)),
+        staleTime: 60_000,
+        gcTime: KEEP_MS,
+      });
+    },
+    [canQueryHistory, historyQueryInput, queryClient, readHistory],
+  );
+  const passiveBackfillRefetchInterval = useCallback(
+    (query: {
+      readonly state: {
+        readonly data?: { readonly passiveScanPending?: boolean };
+        readonly status?: string;
+        readonly error?: unknown;
+        readonly fetchFailureCount?: number;
+      };
+    }) => {
+      if (
+        query.state.status === "error" ||
+        query.state.error != null ||
+        (query.state.fetchFailureCount ?? 0) > 0
+      ) {
+        return false;
+      }
+      return query.state.data?.passiveScanPending ? 350 : false;
+    },
+    [],
+  );
   const history5h = useQuery({
     queryKey: ["quota-history", "5h"],
     queryFn: () => readHistory({ days: 1, bucketMinutes: 10 }),
     staleTime: 60_000,
     gcTime: KEEP_MS,
     enabled: canQueryHistory && requestedHistoryDays.has("5h"),
+    refetchInterval: passiveBackfillRefetchInterval,
     retry: false,
   });
   const history1 = useQuery({
@@ -329,6 +366,7 @@ function useLimitsData(onLimits: boolean) {
     staleTime: 60_000,
     gcTime: KEEP_MS,
     enabled: canQueryHistory && requestedHistoryDays.has(1),
+    refetchInterval: passiveBackfillRefetchInterval,
     retry: false,
   });
   const history7 = useQuery({
@@ -337,6 +375,7 @@ function useLimitsData(onLimits: boolean) {
     staleTime: 60_000,
     gcTime: KEEP_MS,
     enabled: canQueryHistory && requestedHistoryDays.has(7),
+    refetchInterval: passiveBackfillRefetchInterval,
     retry: false,
   });
   const history30 = useQuery({
@@ -345,6 +384,7 @@ function useLimitsData(onLimits: boolean) {
     staleTime: 60_000,
     gcTime: KEEP_MS,
     enabled: canQueryHistory && requestedHistoryDays.has(30),
+    refetchInterval: passiveBackfillRefetchInterval,
     retry: false,
   });
 
@@ -410,10 +450,12 @@ function useLimitsData(onLimits: boolean) {
     if (sig === lastRecordedSig.current || sig === inFlightSig.current) return;
     inFlightSig.current = sig;
     void recordSnapshots({ snapshots })
-      .then(() => {
+      .then((result) => {
         lastRecordedSig.current = sig;
         if (inFlightSig.current === sig) inFlightSig.current = "";
-        requestHistoryRefresh();
+        if (!result || result.recorded > 0 || result.resetsDetected > 0) {
+          requestHistoryRefresh();
+        }
       })
       .catch(() => {
         if (inFlightSig.current === sig) inFlightSig.current = "";
@@ -467,6 +509,36 @@ function useLimitsData(onLimits: boolean) {
     ],
   );
 
+  const limitsRefreshing =
+    limits.isFetching ||
+    refreshLimits.isPending ||
+    credits.isFetching ||
+    logins.isFetching ||
+    antigravityLogins.isFetching;
+
+  const refresh = useCallback(() => {
+    if (!readLimits) return;
+    refreshLimits.mutate(readLimits);
+    void credits.refetch();
+    void logins.refetch();
+    void antigravityLogins.refetch();
+    if (requestedHistoryDays.has("5h")) void history5h.refetch();
+    if (requestedHistoryDays.has(1)) void history1.refetch();
+    if (requestedHistoryDays.has(7)) void history7.refetch();
+    if (requestedHistoryDays.has(30)) void history30.refetch();
+  }, [
+    readLimits,
+    refreshLimits.mutate,
+    credits.refetch,
+    logins.refetch,
+    antigravityLogins.refetch,
+    requestedHistoryDays,
+    history5h.refetch,
+    history1.refetch,
+    history7.refetch,
+    history30.refetch,
+  ]);
+
   return {
     unavailable: !readLimits,
     limits: limits.data,
@@ -475,25 +547,11 @@ function useLimitsData(onLimits: boolean) {
     antigravityLogins: antigravityLogins.data?.accounts,
     quotaHistoryByDays,
     requestHistoryDays,
-    refreshing:
-      limits.isFetching ||
-      refreshLimits.isPending ||
-      credits.isFetching ||
-      logins.isFetching ||
-      antigravityLogins.isFetching ||
-      anyHistoryFetching,
+    prefetchHistoryDays,
+    limitsRefreshing,
+    refreshing: limitsRefreshing || anyHistoryFetching,
     error: limits.error ?? refreshLimits.error,
-    refresh: () => {
-      if (!readLimits) return;
-      refreshLimits.mutate(readLimits);
-      void credits.refetch();
-      void logins.refetch();
-      void antigravityLogins.refetch();
-      if (requestedHistoryDays.has("5h")) void history5h.refetch();
-      if (requestedHistoryDays.has(1)) void history1.refetch();
-      if (requestedHistoryDays.has(7)) void history7.refetch();
-      if (requestedHistoryDays.has(30)) void history30.refetch();
-    },
+    refresh,
   };
 }
 
@@ -517,7 +575,9 @@ function useUsageData(
     antigravityLogins: limits.antigravityLogins,
     quotaHistoryByDays: limits.quotaHistoryByDays,
     requestHistoryDays: limits.requestHistoryDays,
+    prefetchHistoryDays: limits.prefetchHistoryDays,
     stale: usage.stale,
+    limitsRefreshing: limits.limitsRefreshing,
     refreshing: onLimits ? limits.refreshing : usage.refreshing,
     error: onLimits ? limits.error : usage.error,
     refresh: onLimits ? limits.refresh : usage.refresh,
@@ -623,6 +683,20 @@ function UsageFigures({
     [usage, visible, shown],
   );
   const showPending = useDelayedFlag(data.stale, 300);
+  const handleModelUsage = useCallback(
+    (model: Parameters<typeof modelUsage>[3]) =>
+      modelUsage(usage.summary, usage.request.periods, filter, model),
+    [usage, filter],
+  );
+  const handleProjectUsage = useCallback(
+    (projectKey: string) =>
+      projectUsage(usage.summary, usage.request.periods, visible, filter, projectKey),
+    [usage, visible, filter],
+  );
+  const handleProjectAgents = useCallback(
+    (projectKey: string) => projectAgents(usage.summary, visible, filter, projectKey, metric),
+    [usage, visible, filter, metric],
+  );
   return (
     <View style={{ gap: 24 }}>
       <UsageOverview
@@ -656,13 +730,9 @@ function UsageFigures({
           typeof historyShortfall === "number" ? retentionNote(historyShortfall, span) : undefined
         }
         onOpenHistory={props.onOpenHistory}
-        modelUsage={(model) => modelUsage(usage.summary, usage.request.periods, filter, model)}
-        projectUsage={(projectKey) =>
-          projectUsage(usage.summary, usage.request.periods, visible, filter, projectKey)
-        }
-        projectAgents={(projectKey) =>
-          projectAgents(usage.summary, visible, filter, projectKey, metric)
-        }
+        modelUsage={handleModelUsage}
+        projectUsage={handleProjectUsage}
+        projectAgents={handleProjectAgents}
         onOpenAgent={props.onOpenAgent}
       />
     </View>
@@ -702,10 +772,11 @@ function ScreenContent(props: ContentProps) {
           antigravityLogins={data.antigravityLogins}
           quotaHistoryByDays={data.quotaHistoryByDays}
           onRequestHistoryDays={data.requestHistoryDays}
+          onPrefetchHistoryDays={data.prefetchHistoryDays}
           visible={visible}
           now={data.limits.now}
           displayMode={props.limitDisplayMode}
-          refreshing={data.refreshing}
+          refreshing={data.limitsRefreshing}
           onRedeemed={data.refresh}
         />
       </View>
@@ -1095,43 +1166,64 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const [breakdownMinHeights, setBreakdownMinHeights] = useState<Readonly<Record<string, number>>>(
     {},
   );
-  const onBreakdownHeightChange = (key: string, height: number) => {
+  const onBreakdownHeightChange = useCallback((key: string, height: number) => {
     setBreakdownMinHeights((current) => {
       const prev = current[key] ?? 0;
       if (height <= prev) return current;
       return { ...current, [key]: height };
     });
-  };
-  const setTab = (metric: UsageTab) => {
-    if (metric !== tab) {
-      scrollRef.current?.scrollTo?.({ y: 0, animated: false });
-    }
-    update({ metric });
-  };
-  const setRange = (next: UsageRange) => {
-    setBreakdownPage(1);
-    update({ range: next });
-  };
-  const setPageSize = (next: PageSize) => {
-    setBreakdownPage(1);
-    update({ pageSize: next });
-  };
-  const setBreakdown = (next: BreakdownView) => {
-    setBreakdownPage(1);
-    update({ breakdown: next });
-  };
-  const setChartStyle = (next: ChartStyle) => update({ chartStyle: next });
-  const setDayparts = (next: DaypartBoundaries) => update({ dayparts: next });
-  const setFilter = (next: ScreenFilter) => {
-    setBreakdownPage(1);
-    update({ filter: next });
-  };
+  }, []);
+  const setTab = useCallback(
+    (metric: UsageTab) => {
+      if (metric !== tab) {
+        scrollRef.current?.scrollTo?.({ y: 0, animated: false });
+      }
+      update({ metric });
+    },
+    [tab, update],
+  );
+  const setRange = useCallback(
+    (next: UsageRange) => {
+      setBreakdownPage(1);
+      update({ range: next });
+    },
+    [update],
+  );
+  const setPageSize = useCallback(
+    (next: PageSize) => {
+      setBreakdownPage(1);
+      update({ pageSize: next });
+    },
+    [update],
+  );
+  const setBreakdown = useCallback(
+    (next: BreakdownView) => {
+      setBreakdownPage(1);
+      update({ breakdown: next });
+    },
+    [update],
+  );
+  const setChartStyle = useCallback((next: ChartStyle) => update({ chartStyle: next }), [update]);
+  const setDayparts = useCallback(
+    (next: DaypartBoundaries) => update({ dayparts: next }),
+    [update],
+  );
+  const setFilter = useCallback(
+    (next: ScreenFilter) => {
+      setBreakdownPage(1);
+      update({ filter: next });
+    },
+    [update],
+  );
   const visible = useMemo(() => visibleProviders(filter), [filter]);
   const [dialog, setDialog] = useState<ScreenDialogKind | null>(null);
   const timeZone = useMemo(localTimeZone, []);
   const data = useUsageData(host, tab, range, timeZone, filter.machines);
   const { hosts, merged } = data.machines;
-  const shown = hosts.filter((entry) => isShown(filter, "machines", entry.serverId));
+  const shown = useMemo(
+    () => hosts.filter((entry) => isShown(filter, "machines", entry.serverId)),
+    [hosts, filter],
+  );
   const onLimits = tab === "limits";
   const earlierSince = data.usage && Date.parse(earlierWindow(data.usage.request.input).since);
   const historyShortfall = useRetentionShortfall(merged.counted, host.id, earlierSince);
@@ -1149,7 +1241,10 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
       openAgent({ agentId, serverId: host.id });
     };
   }, [openAgent, host.id]);
-  const openPrices = () => setDialog({ kind: "prices" });
+  const openPrices = useCallback(() => setDialog({ kind: "prices" }), []);
+  const handleSetPrice = useCallback((model?: string) => setDialog({ kind: "prices", model }), []);
+  const handleOpenHistory = useCallback(() => setDialog({ kind: "history" }), []);
+  const handleCloseDialog = useCallback(() => setDialog(null), []);
   const menus = screenMenus(
     {
       theme,
@@ -1245,9 +1340,9 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
               data={data}
               caption={caption}
               shown={shown}
-              onSetPrice={(model) => setDialog({ kind: "prices", model })}
+              onSetPrice={handleSetPrice}
               historyShortfall={historyShortfall}
-              onOpenHistory={() => setDialog({ kind: "history" })}
+              onOpenHistory={handleOpenHistory}
               onOpenAgent={onOpenAgent}
             />
           </View>
@@ -1259,7 +1354,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
             hosts={hosts}
             shown={shown}
             localServerId={host.id}
-            onClose={() => setDialog(null)}
+            onClose={handleCloseDialog}
           />
         ) : null}
       </View>

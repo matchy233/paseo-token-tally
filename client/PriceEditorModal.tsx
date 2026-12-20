@@ -2,7 +2,7 @@
 // Source: apps/web/src/components/usage/UsagePriceOverrides.tsx (the custom model prices dialog).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { memo, type ReactNode, useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { PriceSettings, priceSettingsRpc } from "../shared/priceSettings.js";
 import { Dialog, DialogFooter, DialogPanel } from "./Dialog.js";
@@ -345,7 +345,7 @@ function ApplyTo({
   );
 }
 
-function TableBody({
+const TableBody = memo(function TableBody({
   theme,
   selected,
   models,
@@ -365,21 +365,32 @@ function TableBody({
   readonly onChange: (drafts: readonly PriceDraft[]) => void;
 }) {
   const role = roles(theme);
-  const newModels = new Set(drafts.filter((draft) => draft.isNew).map((d) => d.model.trim()));
-  const shown: readonly PriceDraft[] = [
-    ...models
-      .filter((model) => !attempted || !newModels.has(model))
-      .map(
-        (model) =>
-          drafts.find((draft) => draft.id === `model:${model}`) ?? {
-            id: `model:${model}`,
-            model,
-            isNew: false,
-            values: {},
-          },
-      ),
-    ...drafts.filter((draft) => draft.isNew),
-  ];
+  const shown = useMemo<readonly PriceDraft[]>(() => {
+    const draftById = new Map<string, PriceDraft>();
+    const newModels = new Set<string>();
+    const newDrafts: PriceDraft[] = [];
+    for (const draft of drafts) {
+      draftById.set(draft.id, draft);
+      if (draft.isNew) {
+        newModels.add(draft.model.trim());
+        newDrafts.push(draft);
+      }
+    }
+    const existing: PriceDraft[] = [];
+    for (const model of models) {
+      if (attempted && newModels.has(model)) continue;
+      const id = `model:${model}`;
+      existing.push(
+        draftById.get(id) ?? {
+          id,
+          model,
+          isNew: false,
+          values: {},
+        },
+      );
+    }
+    return [...existing, ...newDrafts];
+  }, [drafts, models, attempted]);
   const empty = selected.some((target) => target.settings === null)
     ? "Some machine prices are unavailable."
     : "No custom prices or mappings. Add a row to set one.";
@@ -404,7 +415,7 @@ function TableBody({
       </Text>
     </>
   );
-}
+});
 
 /** T3's `min-w-180`. */
 const TABLE_MIN_WIDTH = 720;

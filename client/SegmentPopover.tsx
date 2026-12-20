@@ -7,6 +7,7 @@ import { Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation } from "@tanstack/react-query";
 import {
   createContext,
+  memo,
   use,
   useCallback,
   useEffect,
@@ -55,15 +56,15 @@ interface Anchored {
   readonly pinned: boolean;
 }
 
-interface PopoverControls {
-  readonly openKey: string | null;
+interface PopoverActions {
   hoverOpen(key: string, payload: SegmentPayload, trigger: View | null): void;
   pressToggle(key: string, payload: SegmentPayload, trigger: View | null): void;
   closeSoon(): void;
   keepOpen(): void;
 }
 
-const PopoverContext = createContext<PopoverControls | null>(null);
+const PopoverActionsContext = createContext<PopoverActions | null>(null);
+const PopoverOpenKeyContext = createContext<string | null>(null);
 
 const payloadKey = ({ member }: SegmentPayload) =>
   `${member.account.key}:${member.window.kind}:${member.window.id}`;
@@ -76,6 +77,8 @@ function domNodeOf(view: View | null): Element | null {
 /** The one popover every segment shares: hover opens on web, click pins/toggles, outside click or Escape closes. */
 function usePopover(rootRef: RefObject<View | null>, floatingRef: RefObject<View | null>) {
   const [active, setActive] = useState<Anchored | null>(null);
+  const activeRef = useRef<Anchored | null>(null);
+  activeRef.current = active;
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelClose = useCallback(() => {
     if (closeTimer.current) clearTimeout(closeTimer.current);
@@ -121,16 +124,16 @@ function usePopover(rootRef: RefObject<View | null>, floatingRef: RefObject<View
     [cancelClose, rootRef],
   );
 
-  const controls = useMemo<PopoverControls>(
+  const actions = useMemo<PopoverActions>(
     () => ({
-      openKey: active?.key ?? null,
       hoverOpen(key, payload, trigger) {
         if (!INLINE_POPOVER) return;
-        if (active?.pinned) {
-          if (active.key === key) cancelClose();
+        const current = activeRef.current;
+        if (current?.pinned) {
+          if (current.key === key) cancelClose();
           return;
         }
-        if (active?.key === key) {
+        if (current?.key === key) {
           cancelClose();
           return;
         }
@@ -138,14 +141,15 @@ function usePopover(rootRef: RefObject<View | null>, floatingRef: RefObject<View
       },
       pressToggle(key, payload, trigger) {
         cancelClose();
-        if (active?.key === key) {
-          setActive(active.pinned ? null : { ...active, pinned: true });
+        const current = activeRef.current;
+        if (current?.key === key) {
+          setActive(current.pinned ? null : { ...current, pinned: true });
           return;
         }
         openMeasured(key, payload, trigger, true);
       },
       closeSoon() {
-        if (!INLINE_POPOVER || active?.pinned) return;
+        if (!INLINE_POPOVER || activeRef.current?.pinned) return;
         cancelClose();
         closeTimer.current = setTimeout(
           () => setActive((prev) => (prev?.pinned ? prev : null)),
@@ -154,9 +158,9 @@ function usePopover(rootRef: RefObject<View | null>, floatingRef: RefObject<View
       },
       keepOpen: cancelClose,
     }),
-    [active, cancelClose, openMeasured],
+    [cancelClose, openMeasured],
   );
-  return { active, controls, close };
+  return { active, actions, close };
 }
 
 /** Owns the shared segment popover and the reset-credit confirm. */
@@ -176,8 +180,13 @@ export function SegmentPopoverRoot({
   const rootRef = useRef<View>(null);
   const floatingRef = useRef<View>(null);
   const [width, setWidth] = useState(0);
-  const { active, controls, close } = usePopover(rootRef, floatingRef);
+  const { active, actions, close } = usePopover(rootRef, floatingRef);
   const [confirming, setConfirming] = useState<ResetCreditChoice | null>(null);
+  const handleRootLayout = useCallback((event: { nativeEvent: { layout: { width: number } } }) => {
+    const next = event.nativeEvent.layout.width;
+    setWidth((prev) => (prev === next ? prev : next));
+  }, []);
+  const handleCloseConfirm = useCallback(() => setConfirming(null), []);
   const details = active ? (
     <SegmentDetails
       theme={theme}
@@ -190,38 +199,40 @@ export function SegmentPopoverRoot({
     />
   ) : null;
   return (
-    <PopoverContext value={controls}>
-      <View ref={rootRef} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-        {children}
-        {active && INLINE_POPOVER ? (
-          <Floating
-            floatingRef={floatingRef}
-            theme={theme}
-            anchor={active.anchor}
-            containerWidth={width}
-            onHover={controls.keepOpen}
-            onLeave={controls.closeSoon}
+    <PopoverActionsContext value={actions}>
+      <PopoverOpenKeyContext value={active?.key ?? null}>
+        <View ref={rootRef} onLayout={handleRootLayout}>
+          {children}
+          {active && INLINE_POPOVER ? (
+            <Floating
+              floatingRef={floatingRef}
+              theme={theme}
+              anchor={active.anchor}
+              containerWidth={width}
+              onHover={actions.keepOpen}
+              onLeave={actions.closeSoon}
+            >
+              {details}
+            </Floating>
+          ) : null}
+        </View>
+        {active && !INLINE_POPOVER ? (
+          <Modal
+            title={active.payload.member.account.providerLabel}
+            open
+            onOpenChange={(open) => !open && close()}
           >
-            {details}
-          </Floating>
+            <Modal.Content>{details}</Modal.Content>
+          </Modal>
         ) : null}
-      </View>
-      {active && !INLINE_POPOVER ? (
-        <Modal
-          title={active.payload.member.account.providerLabel}
-          open
-          onOpenChange={(open) => !open && close()}
-        >
-          <Modal.Content>{details}</Modal.Content>
-        </Modal>
-      ) : null}
-      <ResetCreditConfirm
-        theme={theme}
-        choice={confirming}
-        onClose={() => setConfirming(null)}
-        onRedeemed={onRedeemed}
-      />
-    </PopoverContext>
+        <ResetCreditConfirm
+          theme={theme}
+          choice={confirming}
+          onClose={handleCloseConfirm}
+          onRedeemed={onRedeemed}
+        />
+      </PopoverOpenKeyContext>
+    </PopoverActionsContext>
   );
 }
 
@@ -251,7 +262,10 @@ function Floating({
       testID="segment-popover"
       onHoverIn={onHover}
       onHoverOut={onLeave}
-      onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
+      onLayout={(event) => {
+        const next = event.nativeEvent.layout.height;
+        setHeight((prev) => (prev === next ? prev : next));
+      }}
       style={{
         position: "absolute",
         zIndex: 50,
@@ -278,7 +292,7 @@ function Floating({
 }
 
 /** A progress-bar segment that opens the shared popover on hover (web) and pins/toggles on press. */
-export function SegmentTrigger({
+export const SegmentTrigger = memo(function SegmentTrigger({
   payload,
   label,
   style,
@@ -291,25 +305,35 @@ export function SegmentTrigger({
   readonly openStyle?: StyleProp<ViewStyle>;
   readonly children: ReactNode;
 }) {
-  const controls = use(PopoverContext);
+  const actions = use(PopoverActionsContext);
+  const openKey = use(PopoverOpenKeyContext);
   const ref = useRef<View>(null);
   const key = payloadKey(payload);
-  const isOpen = controls?.openKey === key;
+  const isOpen = openKey === key;
+  const handleHoverIn = useCallback(
+    () => actions?.hoverOpen(key, payload, ref.current),
+    [actions, key, payload],
+  );
+  const handleHoverOut = useCallback(() => actions?.closeSoon(), [actions]);
+  const handlePress = useCallback(
+    () => actions?.pressToggle(key, payload, ref.current),
+    [actions, key, payload],
+  );
   return (
     <Pressable
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
       aria-expanded={isOpen}
-      onHoverIn={() => controls?.hoverOpen(key, payload, ref.current)}
-      onHoverOut={() => controls?.closeSoon()}
-      onPress={() => controls?.pressToggle(key, payload, ref.current)}
+      onHoverIn={handleHoverIn}
+      onHoverOut={handleHoverOut}
+      onPress={handlePress}
       style={[style, isOpen ? openStyle : null]}
     >
       {children}
     </Pressable>
   );
-}
+});
 
 function Row({
   theme,

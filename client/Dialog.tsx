@@ -55,8 +55,13 @@ function usePushLayer(node: ReactNode | null) {
   const setLayer = useContext(LayerContext);
   const id = useId();
   useEffect(() => {
-    if (node) setLayer!(() => ({ id, node }));
-  });
+    if (!setLayer) return;
+    if (node) {
+      setLayer(() => ({ id, node }));
+    } else {
+      setLayer((layer) => (layer?.id === id ? null : layer));
+    }
+  }, [setLayer, id, node]);
   useEffect(() => {
     if (!setLayer) return;
     return () => setLayer((layer) => (layer?.id === id ? null : layer));
