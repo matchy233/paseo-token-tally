@@ -523,6 +523,8 @@ interface ContentProps {
   readonly onBreakdownChange: (breakdown: BreakdownView) => void;
   readonly chartStyle: ChartStyle;
   readonly onChartStyleChange: (chartStyle: ChartStyle) => void;
+  readonly quotaChartStyle: ChartStyle;
+  readonly onQuotaChartStyleChange: (chartStyle: ChartStyle) => void;
   readonly dayparts: DaypartBoundaries;
   readonly onDaypartsChange: (dayparts: DaypartBoundaries) => void;
   readonly limitsScope: LimitsScope;
@@ -632,12 +634,16 @@ function LimitsHistoryPanel({
   compact,
   visible,
   days,
+  chartStyle,
+  onChartStyleChange,
   data,
 }: {
   readonly theme: PluginTheme;
   readonly compact: boolean;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly days: 7 | 30;
+  readonly chartStyle: ChartStyle;
+  readonly onChartStyleChange: (style: ChartStyle) => void;
   readonly data: UsageData;
 }) {
   const now = data.limits?.now ?? Date.now();
@@ -660,6 +666,8 @@ function LimitsHistoryPanel({
       series={data.quotaHistory?.series ?? []}
       visible={visible}
       days={days}
+      chartStyle={chartStyle}
+      onChartStyleChange={onChartStyleChange}
       now={now}
       loading={data.quotaHistoryLoading}
       error={data.quotaHistoryError}
@@ -691,6 +699,8 @@ function ScreenContent(props: ContentProps) {
             compact={props.compactPage}
             visible={visible}
             days={limitsScope}
+            chartStyle={props.quotaChartStyle}
+            onChartStyleChange={props.onQuotaChartStyleChange}
             data={data}
           />
         </View>
@@ -1125,6 +1135,7 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
     pageSize,
     breakdown,
     chartStyle,
+    quotaChartStyle,
     dayparts,
     filter,
   } = preferences;
@@ -1140,6 +1151,7 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const setPageSize = (next: PageSize) => update({ pageSize: next });
   const setBreakdown = (next: BreakdownView) => update({ breakdown: next });
   const setChartStyle = (next: ChartStyle) => update({ chartStyle: next });
+  const setQuotaChartStyle = (next: ChartStyle) => update({ quotaChartStyle: next });
   const setDayparts = (next: DaypartBoundaries) => update({ dayparts: next });
   const setFilter = (next: ScreenFilter) => update({ filter: next });
   const visible = useMemo(() => visibleProviders(filter), [filter]);
@@ -1245,6 +1257,8 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
               onBreakdownChange={setBreakdown}
               chartStyle={chartStyle}
               onChartStyleChange={setChartStyle}
+              quotaChartStyle={quotaChartStyle}
+              onQuotaChartStyleChange={setQuotaChartStyle}
               dayparts={dayparts}
               onDaypartsChange={setDayparts}
               limitsScope={limitsScope}

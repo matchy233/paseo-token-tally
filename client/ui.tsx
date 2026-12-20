@@ -53,6 +53,7 @@ export function textStyles(theme: PluginTheme) {
 export interface SegmentOption<Value extends string> {
   readonly value: Value;
   readonly label: string;
+  readonly leading?: ReactNode;
 }
 
 /** Segmented toggle group: a muted track with the selected option raised. */
@@ -351,11 +352,13 @@ function useOutsidePress(open: boolean, containerRef: RefObject<View | null>, cl
 function SelectOptionItem({
   theme,
   label,
+  leading,
   selected,
   onSelect,
 }: {
   readonly theme: PluginTheme;
   readonly label: string;
+  readonly leading?: ReactNode;
   readonly selected: boolean;
   readonly onSelect: () => void;
 }) {
@@ -384,17 +387,18 @@ function SelectOptionItem({
         Platform.OS === "web" ? { cursor: "pointer" } : null,
       ]}
     >
-      <View style={{ width: ICON["3.5"] }}>
+      <View style={{ width: ICON["3.5"], flexShrink: 0 }}>
         {selected ? <Icon name="Check" size={ICON["3.5"]} color={role.foreground} /> : null}
       </View>
-      <Text numberOfLines={1} style={{ color: role.foreground, ...TEXT.xs, fontWeight: selected ? WEIGHT.medium : WEIGHT.normal }}>
+      {leading ? <View style={{ flexShrink: 0 }}>{leading}</View> : null}
+      <Text numberOfLines={1} style={{ color: role.foreground, ...TEXT.xs, fontWeight: selected ? WEIGHT.medium : WEIGHT.normal, flexShrink: 1 }}>
         {label}
       </Text>
     </Pressable>
   );
 }
 
-/** T3's compact ghost `Select`: single-select dropdown used in narrow headers. */
+/** T3's compact ghost `Select`: single-select dropdown used in narrow headers and selectors. */
 export function SelectMenu<Value extends string>({
   theme,
   label,
@@ -402,6 +406,8 @@ export function SelectMenu<Value extends string>({
   value,
   onChange,
   align = "end",
+  outline = false,
+  menuMinWidth = 132,
 }: {
   readonly theme: PluginTheme;
   readonly label: string;
@@ -409,6 +415,8 @@ export function SelectMenu<Value extends string>({
   readonly value: Value;
   readonly onChange: (value: Value) => void;
   readonly align?: "start" | "end";
+  readonly outline?: boolean;
+  readonly menuMinWidth?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -474,10 +482,11 @@ export function SelectMenu<Value extends string>({
     return () => menu.removeEventListener("keydown", onKeyDown);
   }, [open]);
 
-  const current = options.find((option) => option.value === value)?.label ?? value;
+  const currentOption = options.find((option) => option.value === value);
+  const current = currentOption?.label ?? value;
   const lit = hovered || open;
   return (
-    <View ref={containerRef} style={{ zIndex: 30, flexShrink: 0 }}>
+    <View ref={containerRef} style={{ zIndex: 30, flexShrink: 1, minWidth: 0 }}>
       <Pressable
         ref={triggerRef}
         accessibilityRole="button"
@@ -492,18 +501,31 @@ export function SelectMenu<Value extends string>({
             height: space(7),
             flexDirection: "row",
             alignItems: "center",
-            gap: space(1),
-            paddingHorizontal: space(1.5),
-            borderRadius: RADIUS.md,
-            backgroundColor: lit ? role.highlight : "transparent",
+            gap: space(1.5),
+            paddingHorizontal: outline ? space(2.5) - 1 : space(1.5),
+            borderRadius: outline ? RADIUS.lg : RADIUS.md,
+            borderWidth: outline ? 1 : 0,
+            borderColor: outline ? role.border : "transparent",
+            backgroundColor: outline
+              ? lit
+                ? role.highlight
+                : role.popover
+              : lit
+                ? role.highlight
+                : "transparent",
+            minWidth: 0,
           },
           Platform.OS === "web" ? { cursor: "pointer" } : null,
         ]}
       >
-        <Text numberOfLines={1} style={{ color: role.foreground, ...TEXT.xs, fontWeight: WEIGHT.medium }}>
+        {currentOption?.leading ? <View style={{ flexShrink: 0 }}>{currentOption.leading}</View> : null}
+        <Text
+          numberOfLines={1}
+          style={{ color: role.foreground, ...TEXT.xs, fontWeight: WEIGHT.medium, flexShrink: 1 }}
+        >
           {current}
         </Text>
-        <View style={{ opacity: lit ? 1 : 0.65 }}>
+        <View style={{ opacity: lit ? 1 : 0.65, flexShrink: 0 }}>
           <Icon name="ChevronDown" size={ICON["3"]} color={role.muted} />
         </View>
       </Pressable>
@@ -516,7 +538,8 @@ export function SelectMenu<Value extends string>({
             popupSurfaceStyle(role),
             {
               top: space(7) + space(1),
-              minWidth: 132,
+              minWidth: menuMinWidth,
+              maxWidth: 340,
               ...(align === "end" ? { right: 0 } : { left: 0 }),
             },
           ]}
@@ -526,6 +549,7 @@ export function SelectMenu<Value extends string>({
               key={option.value}
               theme={theme}
               label={option.label}
+              leading={option.leading}
               selected={option.value === value}
               onSelect={() => {
                 setOpen(false);

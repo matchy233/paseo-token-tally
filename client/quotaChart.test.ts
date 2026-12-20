@@ -1,0 +1,194 @@
+import { findSvgIconProblem } from "@getpaseo/plugin";
+import { describe, expect, it } from "vitest";
+import type { QuotaBarPoint, QuotaResetEvent } from "../shared/contracts/quota.js";
+import {
+  contrastRatio,
+  ensureChartContrast,
+  QUOTA_PLOT_HEIGHT,
+  quotaChartGeometry,
+  quotaChartSvg,
+  resetMarkerIndices,
+} from "./quotaChart.js";
+
+const HOUR = 3_600_000;
+const BASE = Date.parse("2026-12-10T00:00:00Z");
+
+function bar(
+  index: number,
+  remainingPct: number | null,
+  overrides: Partial<QuotaBarPoint> = {},
+): QuotaBarPoint {
+  return {
+    bucketStartMs: BASE + index * 12 * HOUR,
+    bucketEndMs: BASE + (index + 1) * 12 * HOUR,
+    remainingPct,
+    minRemainingPct: remainingPct,
+    maxRemainingPct: remainingPct,
+    sampleCount: remainingPct === null ? 0 : 1,
+    hasReset: false,
+    resetReasons: [],
+    ...overrides,
+  };
+}
+
+function resetAt(ms: number): QuotaResetEvent {
+  return {
+    provider: "claude",
+    accountKey: "acct-1",
+    windowId: "weekly",
+    detectedAtMs: ms,
+    reason: "scheduled",
+    beforeRemainingPct: 10,
+    afterRemainingPct: 100,
+    previousResetsAtMs: ms,
+    newResetsAtMs: ms + 7 * 24 * HOUR,
+  };
+}
+
+describe("quotaChartGeometry", () => {
+  it("handles empty bars safely", () => {
+    const geom = quotaChartGeometry([], [], 400);
+    expect(geom.xs).toEqual([]);
+    expect(geom.values).toEqual([]);
+    expect(geom.runs).toEqual([]);
+    expect(geom.isolatedPoints).toEqual([]);
+    expect(geom.resetIndices).toEqual([]);
+
+    const svg = quotaChartSvg(geom, "#d97757");
+    expect(findSvgIconProblem(svg)).toBeNull();
+    expect(svg).not.toContain("<path");
+    expect(svg).not.toContain("<circle");
+  });
+
+  it("renders an isolated single-sample bucket as a dot without a line path", () => {
+    const geom = quotaChartGeometry([bar(0, 72)], [], 400);
+    expect(geom.runs).toEqual([]);
+    expect(geom.isolatedPoints).toHaveLength(1);
+    expect(geom.isolatedPoints[0]?.x).toBe(200);
+    expect(geom.isolatedPoints[0]?.remainingPct).toBe(72);
+
+    const svg = quotaChartSvg(geom, "#8c7bd1");
+    expect(findSvgIconProblem(svg)).toBeNull();
+    expect(svg).toContain('<circle cx="200.00"');
+    expect(svg).toContain('r="2.5"');
+    expect(svg).not.toContain("<path");
+  });
+
+  it("handles all-null bars with no paths or circles", () => {
+    const geom = quotaChartGeometry([bar(0, null), bar(1, null), bar(2, null)], [], 300);
+    expect(geom.runs).toEqual([]);
+    expect(geom.isolatedPoints).toEqual([]);
+    expect(geom.values).toEqual([null, null, null]);
+
+    const svg = quotaChartSvg(geom, "#111111");
+    expect(findSvgIconProblem(svg)).toBeNull();
+    expect(svg).not.toContain("<path");
+    expect(svg).not.toContain("<circle");
+  });
+
+  it("guards against NaN, Infinity, and out-of-range values", () => {
+    const geom = quotaChartGeometry(
+      [
+        bar(0, Number.NaN),
+        bar(1, 140),
+        bar(2, -15),
+        bar(3, Number.POSITIVE_INFINITY),
+        bar(4, 50),
+      ],
+      [],
+      400,
+    );
+    expect(geom.values).toEqual([null, 100, 0, null, 50]);
+    expect(geom.runs).toHaveLength(1);
+    expect(geom.runs[0]?.points.map((p) => p.remainingPct)).toEqual([100, 0]);
+    expect(geom.isolatedPoints).toHaveLength(1);
+    expect(geom.isolatedPoints[0]?.remainingPct).toBe(50);
+
+    const svg = quotaChartSvg(geom, "#d97757");
+    expect(findSvgIconProblem(svg)).toBeNull();
+    expect(svg).not.toContain("NaN");
+    expect(svg).not.toContain("Infinity");
+  });
+
+  it("breaks lines across null buckets and keeps isolated points between gaps", () => {
+    const geom = quotaChartGeometry(
+      [bar(0, 90), bar(1, 70), bar(2, null), bar(3, 55), bar(4, null), bar(5, 40), bar(6, 20)],
+      [],
+      600,
+    );
+    expect(geom.runs).toHaveLength(2);
+    expect(geom.runs[0]?.points.map((p) => p.index)).toEqual([0, 1]);
+    expect(geom.runs[1]?.points.map((p) => p.index)).toEqual([5, 6]);
+    expect(geom.isolatedPoints.map((p) => p.index)).toEqual([3]);
+  });
+
+  it("breaks lines across bar.hasReset boundaries", () => {
+    const geom = quotaChartGeometry(
+      [bar(0, 40), bar(1, 10), bar(2, 100, { hasReset: true }), bar(3, 85)],
+      [],
+      300,
+    );
+    expect(geom.resetIndices).toEqual([2]);
+    expect(geom.runs).toHaveLength(2);
+    expect(geom.runs[0]?.points.map((p) => p.index)).toEqual([0, 1]);
+    expect(geom.runs[1]?.points.map((p) => p.index)).toEqual([2, 3]);
+  });
+
+  it("breaks lines across series.resets[].detectedAtMs even without bar.hasReset", () => {
+    const bars = [bar(0, 50), bar(1, 15), bar(2, 98), bar(3, 80)];
+    const eventMs = BASE + 2 * 12 * HOUR + 2 * HOUR; // inside bucket 2
+    const geom = quotaChartGeometry(bars, [resetAt(eventMs)], 300);
+
+    expect(resetMarkerIndices(bars, [resetAt(eventMs)])).toEqual([2]);
+    expect(geom.runs).toHaveLength(2);
+    expect(geom.runs[0]?.points.map((p) => p.index)).toEqual([0, 1]);
+    expect(geom.runs[1]?.points.map((p) => p.index)).toEqual([2, 3]);
+
+    const svg = quotaChartSvg(geom, "#d97757");
+    expect(findSvgIconProblem(svg)).toBeNull();
+    expect(svg).not.toContain("<defs");
+    expect(svg).not.toContain("linearGradient");
+    expect(svg).not.toContain(" id=");
+    expect(svg.match(/stroke-width="2"/g)).toHaveLength(2);
+  });
+
+  it("produces straight L segments within plot bounds and keeps zero width finite", () => {
+    const zero = quotaChartGeometry([bar(0, 50), bar(1, 25)], [], 0, QUOTA_PLOT_HEIGHT);
+    expect(zero.xs).toEqual([0, 0]);
+    expect(findSvgIconProblem(quotaChartSvg(zero, "#111111"))).toBeNull();
+
+    const geom = quotaChartGeometry([bar(0, 100), bar(1, 50), bar(2, 0)], [], 400);
+    expect(geom.runs[0]?.linePath).toContain(" L");
+    expect(geom.runs[0]?.linePath).not.toContain(" C");
+    expect(geom.runs[0]?.points[0]?.y).toBe(6);
+    expect(geom.runs[0]?.points[2]?.y).toBe(QUOTA_PLOT_HEIGHT - 2);
+  });
+});
+
+describe("ensureChartContrast", () => {
+  it("keeps colors that already meet 3:1 contrast unchanged", () => {
+    expect(ensureChartContrast("#111111", "#ffffff", "#111111", 3)).toBe("#111111");
+    expect(ensureChartContrast("#e5e5e5", "#121212", "#f5f5f5", 3)).toBe("#e5e5e5");
+  });
+
+  it("nudges low-contrast colors toward foreground until contrast reaches 3:1", () => {
+    const lightAdjusted = ensureChartContrast("#d9d9d9", "#ffffff", "#111111", 3);
+    expect(lightAdjusted).not.toBe("#d9d9d9");
+    expect(contrastRatio(lightAdjusted, "#ffffff") ?? 0).toBeGreaterThanOrEqual(3);
+
+    const darkAdjusted = ensureChartContrast("#2a2a2a", "#141414", "#f5f5f5", 3);
+    expect(darkAdjusted).not.toBe("#2a2a2a");
+    expect(contrastRatio(darkAdjusted, "#141414") ?? 0).toBeGreaterThanOrEqual(3);
+  });
+
+  it("keeps Claude and Antigravity brand hues readable on light and dark surfaces", () => {
+    const claudeLight = ensureChartContrast("#d97757", "#ffffff", "#111111", 3);
+    expect(contrastRatio(claudeLight, "#ffffff") ?? 0).toBeGreaterThanOrEqual(3);
+
+    const claudeDark = ensureChartContrast("#d97757", "#141414", "#f5f5f5", 3);
+    expect(contrastRatio(claudeDark, "#141414") ?? 0).toBeGreaterThanOrEqual(3);
+
+    const antigravityLight = ensureChartContrast("#8c7bd1", "#ffffff", "#111111", 3);
+    expect(contrastRatio(antigravityLight, "#ffffff") ?? 0).toBeGreaterThanOrEqual(3);
+  });
+});

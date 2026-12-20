@@ -64,7 +64,7 @@ function YAxis({
   );
 }
 
-interface Pointer {
+export interface Pointer {
   readonly index: number;
   /** Where the pointer is, relative to the plot's top-left corner. */
   readonly x: number;
@@ -338,7 +338,7 @@ function Selection(
  * Which period the chart shows values for, and where its tooltip sits: the one under a hovering
  * mouse, else the one a tap pinned. A mouse click never pins, so values leave with the mouse, as in T3.
  */
-function useChartPointer(width: number, count: number, layout: "points" | "slots") {
+export function useChartPointer(width: number, count: number, layout: "points" | "slots") {
   const [selected, setSelected] = useState<Pointer | null>(null);
   const [hovered, setHovered] = useState<Pointer | null>(null);
   const plotRef = useRef<View>(null);
@@ -348,9 +348,16 @@ function useChartPointer(width: number, count: number, layout: "points" | "slots
     const index = periodIndexAt(x, width, count, layout);
     return index === null ? null : { index, x, y };
   };
+  const clear = () => {
+    hoveringRef.current = false;
+    measureSeqRef.current += 1;
+    setHovered(null);
+    setSelected(null);
+  };
   return {
     plotRef,
     shown: hovered ?? selected,
+    clear,
     handlers: {
       onPress: (event: GestureResponderEvent) => {
         if (hovered !== null) return;

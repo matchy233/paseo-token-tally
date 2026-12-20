@@ -57,6 +57,7 @@ export * from "./donut.js";
 export * from "./format.js";
 export * from "./glass.js";
 export * from "./providers.js";
+export * from "./quotaChart.js";
 export * from "./quotaSnapshots.js";
 export * from "./responsive.js";
 export * from "./scale.js";

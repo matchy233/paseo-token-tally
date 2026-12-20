@@ -17,6 +17,7 @@ describe("readPreferences", () => {
       pageSize: 5,
       breakdown: "project",
       chartStyle: "bar",
+      quotaChartStyle: "bar",
       dayparts: { morning: 5, afternoon: 12, evening: 18, night: 22 },
       filter: {
         providers: ["codex"],
@@ -33,6 +34,7 @@ describe("readPreferences", () => {
       pageSize: 5,
       breakdown: "project",
       chartStyle: "bar",
+      quotaChartStyle: "bar",
       dayparts: { morning: 5, afternoon: 12, evening: 18, night: 22 },
       filter: {
         providers: ["codex"],
@@ -51,6 +53,7 @@ describe("readPreferences", () => {
       pageSize: 7,
       breakdown: "time",
       chartStyle: "pie",
+      quotaChartStyle: "invalid",
       dayparts: { morning: 12, afternoon: 6, evening: 18, night: 0 },
       filter: { providers: ["claude"], machines: "bad", models: ["m1"], projects: [] },
     });
@@ -61,6 +64,7 @@ describe("readPreferences", () => {
     expect(parsed.pageSize).toBe(10);
     expect(parsed.breakdown).toBe("time");
     expect(parsed.chartStyle).toBe("line");
+    expect(parsed.quotaChartStyle).toBe("line");
     expect(parsed.dayparts).toEqual(DEFAULT_DAYPARTS);
     expect(parsed.filter).toEqual({
       providers: ["claude"],

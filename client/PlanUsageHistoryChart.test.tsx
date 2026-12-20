@@ -6,7 +6,6 @@ import type { QuotaWindowSeries } from "../shared/quotaHistory.js";
 import { ALL_PROVIDERS } from "./aggregate.js";
 import { PlanUsageHistoryChart } from "./PlanUsageHistoryChart.js";
 import { providerUsageToQuotaSnapshots } from "./quotaSnapshots.js";
-import { redactedPlaceholder } from "./redaction.js";
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: () => null,
@@ -109,11 +108,17 @@ const sampleSeries: readonly QuotaWindowSeries[] = [
   },
 ];
 
+function selectSeries(label: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Quota series" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: label }));
+}
+
 afterEach(cleanup);
 
 describe("PlanUsageHistoryChart", () => {
-  it("renders Recent plan usage headline, Reset marker, and switches series and window range", () => {
+  it("renders Recent plan usage headline, Line/Bar toggle, optional window toggle, and SelectMenu series switching", () => {
     const onDaysChange = vi.fn();
+    const onChartStyleChange = vi.fn();
     render(
       <PlanUsageHistoryChart
         theme={theme}
@@ -122,6 +127,8 @@ describe("PlanUsageHistoryChart", () => {
         visible={ALL_PROVIDERS}
         days={30}
         onDaysChange={onDaysChange}
+        chartStyle="line"
+        onChartStyleChange={onChartStyleChange}
         now={now}
       />,
     );
@@ -132,11 +139,30 @@ describe("PlanUsageHistoryChart", () => {
     expect(screen.getByText("Next reset")).toBeTruthy();
     expect(screen.getByText("Reset")).toBeTruthy();
 
-    fireEvent.click(screen.getByText("7d"));
+    fireEvent.click(screen.getByRole("tab", { name: "Bar" }));
+    expect(onChartStyleChange).toHaveBeenCalledWith("bar");
+
+    fireEvent.click(screen.getByRole("tab", { name: "7d" }));
     expect(onDaysChange).toHaveBeenCalledWith(7);
 
-    fireEvent.click(screen.getByText("Antigravity · Gemini Pro · 5-hour"));
+    selectSeries("Antigravity · Gemini Pro · 5-hour");
     expect(screen.getByText("74%")).toBeTruthy();
+  });
+
+  it("omits duplicate 7d/30d controls when onDaysChange is not provided", () => {
+    render(
+      <PlanUsageHistoryChart
+        theme={theme}
+        compact={false}
+        series={sampleSeries}
+        visible={ALL_PROVIDERS}
+        days={30}
+        now={now}
+      />,
+    );
+
+    expect(screen.queryByRole("tablist", { name: "Quota history window" })).toBeNull();
+    expect(screen.getByRole("tablist", { name: "Quota chart style" })).toBeTruthy();
   });
 
   it("converts Paseo ProviderUsage reports (including Antigravity) into QuotaSnapshotInput", () => {
@@ -175,7 +201,6 @@ describe("PlanUsageHistoryChart", () => {
       }),
     ]);
 
-    // Empty displayName must never yield an empty accountKey (which violates Zod min(1)).
     const emptyNameSnapshots = providerUsageToQuotaSnapshots(
       [
         {
@@ -190,67 +215,7 @@ describe("PlanUsageHistoryChart", () => {
     expect(emptyNameSnapshots[0]?.accountKey).toBe("claude");
   });
 
-  it("disambiguates multiple accounts for the same provider window, masks emails by default, and shows no-data on empty bars", () => {
-    const multiAccountSeries: QuotaWindowSeries[] = [
-      {
-        ...sampleSeries[0]!,
-        accountKey: "codex-passive",
-        accountLabel: "Local history",
-        bars: [
-          ...sampleSeries[0]!.bars,
-          {
-            bucketStartMs: now - 5 * 86_400_000,
-            bucketEndMs: now - 4 * 86_400_000,
-            remainingPct: null,
-            minRemainingPct: null,
-            maxRemainingPct: null,
-            sampleCount: 0,
-            hasReset: false,
-            resetReasons: [],
-          },
-        ],
-      },
-      {
-        ...sampleSeries[0]!,
-        accountKey: "work@example.com",
-        accountLabel: "work@example.com",
-        currentRemainingPct: 82,
-      },
-    ];
-    render(
-      <PlanUsageHistoryChart
-        theme={theme}
-        compact={false}
-        series={multiAccountSeries}
-        visible={ALL_PROVIDERS}
-        days={30}
-        onDaysChange={() => {}}
-        now={now}
-      />,
-    );
-
-    expect(screen.getByText("Codex · Weekly · Local history")).toBeTruthy();
-    // Email accounts appear as readable Profile N pills and never leak plaintext email by default.
-    expect(screen.queryByText(/work@example\.com/)).toBeNull();
-    const profilePill = screen.getByText("Codex · Weekly · Profile 1");
-    fireEvent.click(profilePill);
-    // Still masked in the headline until clicked directly.
-    expect(screen.getByText("82%")).toBeTruthy();
-    expect(screen.queryByText(/work@example\.com/)).toBeNull();
-    // Clicking the redacted headline text reveals the email.
-    const maskedEmail = redactedPlaceholder("work@example.com");
-    fireEvent.click(screen.getByText(maskedEmail));
-    expect(screen.getByText("work@example.com")).toBeTruthy();
-
-    // Switch back to Local history and click a missing bucket -> shows "—" and "No data".
-    fireEvent.click(screen.getByText("Codex · Weekly · Local history"));
-    const emptyBar = screen.getByLabelText(/no data/i);
-    fireEvent.click(emptyBar);
-    expect(screen.getByText("—")).toBeTruthy();
-    expect(screen.getByText(/No data/)).toBeTruthy();
-  });
-
-  it("aligns Profile numbering with accountProfiles and styles selected pill with theme accent", () => {
+  it("disambiguates multiple accounts using readable non-PII labels and aligns Profile numbers with accountProfiles", () => {
     const claudeSeries: QuotaWindowSeries[] = [
       {
         ...sampleSeries[0]!,
@@ -259,6 +224,7 @@ describe("PlanUsageHistoryChart", () => {
         accountLabel: "second@example.com",
         windowId: "weekly",
         windowLabel: "Weekly",
+        currentRemainingPct: 45,
       },
       {
         ...sampleSeries[0]!,
@@ -267,6 +233,7 @@ describe("PlanUsageHistoryChart", () => {
         accountLabel: "first@example.com",
         windowId: "weekly",
         windowLabel: "Weekly",
+        currentRemainingPct: 82,
       },
       {
         ...sampleSeries[0]!,
@@ -275,6 +242,7 @@ describe("PlanUsageHistoryChart", () => {
         accountLabel: "Fable",
         windowId: "weekly",
         windowLabel: "Weekly",
+        currentRemainingPct: 60,
       },
     ];
     const accountProfiles = new Map<string, number>([
@@ -289,27 +257,66 @@ describe("PlanUsageHistoryChart", () => {
         series={claudeSeries}
         visible={ALL_PROVIDERS}
         days={30}
-        onDaysChange={() => {}}
         now={now}
         accountProfiles={accountProfiles}
       />,
     );
 
-    const fablePill = screen.getByRole("button", { name: "Claude Code · Weekly · Fable" });
-    const profile1Pill = screen.getByRole("button", { name: "Claude Code · Weekly · Profile 1" });
-    const profile2Pill = screen.getByRole("button", { name: "Claude Code · Weekly · Profile 2" });
-    // sortQuotaSeries sorts by accountKey alphabetically, so "fable" is selected initially.
-    expect(getComputedStyle(fablePill).borderTopColor).toBe("rgb(107, 76, 230)");
-    expect(getComputedStyle(fablePill).backgroundColor).toBe("rgba(107, 76, 230, 0.1)");
-    expect(getComputedStyle(profile1Pill).borderTopColor).toBe("rgb(208, 208, 208)");
+    expect(screen.queryByText(/first@example\.com/)).toBeNull();
+    expect(screen.queryByText(/second@example\.com/)).toBeNull();
 
-    fireEvent.click(profile1Pill);
-    expect(getComputedStyle(profile1Pill).borderTopColor).toBe("rgb(107, 76, 230)");
-    expect(getComputedStyle(profile1Pill).backgroundColor).toBe("rgba(107, 76, 230, 0.1)");
-    expect(getComputedStyle(fablePill).borderTopColor).toBe("rgb(208, 208, 208)");
+    // Open menu and verify readable non-PII labels with no raw emails anywhere.
+    fireEvent.click(screen.getByRole("button", { name: "Quota series" }));
+    expect(screen.getByRole("menuitem", { name: "Claude Code · Fable · Weekly" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Claude Code · Profile 1 · Weekly" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Claude Code · Profile 2 · Weekly" })).toBeTruthy();
+    expect(screen.queryByText(/example\.com/)).toBeNull();
 
-    fireEvent.click(profile2Pill);
-    expect(getComputedStyle(profile2Pill).borderTopColor).toBe("rgb(107, 76, 230)");
-    expect(getComputedStyle(profile1Pill).borderTopColor).toBe("rgb(208, 208, 208)");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Claude Code · Profile 1 · Weekly" }));
+    expect(screen.getByText("82%")).toBeTruthy();
+    expect(screen.queryByText(/example\.com/)).toBeNull();
+
+    selectSeries("Claude Code · Profile 2 · Weekly");
+    expect(screen.getByText("45%")).toBeTruthy();
+  });
+
+  it("shares the same framed empty, loading, and error states without mutating layout", () => {
+    const { rerender } = render(
+      <PlanUsageHistoryChart
+        theme={theme}
+        compact={false}
+        series={[]}
+        visible={ALL_PROVIDERS}
+        days={30}
+        loading
+        now={now}
+      />,
+    );
+    expect(screen.getByText("Loading plan usage history…")).toBeTruthy();
+
+    rerender(
+      <PlanUsageHistoryChart
+        theme={theme}
+        compact={false}
+        series={[]}
+        visible={ALL_PROVIDERS}
+        days={30}
+        error={new Error("DB offline")}
+        now={now}
+      />,
+    );
+    expect(screen.getByText(/DB offline/)).toBeTruthy();
+
+    rerender(
+      <PlanUsageHistoryChart
+        theme={theme}
+        compact={false}
+        series={[]}
+        visible={ALL_PROVIDERS}
+        days={30}
+        now={now}
+      />,
+    );
+    expect(screen.getByText(/History builds automatically/)).toBeTruthy();
   });
 });

@@ -47,6 +47,7 @@ export const UsagePreferencesSchema = z
     pageSize: PageSizeSchema,
     breakdown: z.enum(["model", "project", "activity", "time"]).catch("model"),
     chartStyle: z.enum(["line", "bar"]).catch("line"),
+    quotaChartStyle: z.enum(["line", "bar"]).catch("line"),
     dayparts: DaypartsSchema,
     filter: z
       .object({
@@ -64,6 +65,7 @@ export const UsagePreferencesSchema = z
     pageSize: DEFAULT_PAGE_SIZE,
     breakdown: "model" as const,
     chartStyle: "line" as const,
+    quotaChartStyle: "line" as const,
     dayparts: DEFAULT_DAYPARTS,
     filter: noFilter(),
   } satisfies UsagePreferences));
@@ -77,6 +79,7 @@ export interface UsagePreferences {
   readonly pageSize: PageSize;
   readonly breakdown: BreakdownView;
   readonly chartStyle: ChartStyle;
+  readonly quotaChartStyle: ChartStyle;
   readonly dayparts: DaypartBoundaries;
   readonly filter: ScreenFilter;
 }
