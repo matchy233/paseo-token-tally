@@ -513,4 +513,160 @@ describe("LimitsView balances", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Line" }));
     expect(screen.getAllByText("Reset")).toHaveLength(1);
   });
+
+  it("tracks individual bars and line points on hover across the full plot width", async () => {
+    const originalRO = globalThis.ResizeObserver;
+    const observers: Array<{ cb: ResizeObserverCallback; targets: Element[] }> = [];
+    class MockResizeObserver implements ResizeObserver {
+      private readonly entry: { cb: ResizeObserverCallback; targets: Element[] };
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = { cb, targets: [] };
+        observers.push(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.targets.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = MockResizeObserver;
+    const widthSpy = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(400);
+    const heightSpy = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(150);
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({
+        x: 100,
+        y: 50,
+        left: 100,
+        top: 50,
+        right: 500,
+        bottom: 200,
+        width: 400,
+        height: 150,
+        toJSON: () => ({}),
+      });
+    try {
+      const providers: ProviderUsage[] = [
+        {
+          providerId: "codex",
+          displayName: "Codex (solo@example.com)",
+          status: "available",
+          planLabel: "Pro",
+          sourceLabel: "Codex",
+          fetchedAt: "2026-12-20T11:55:00Z",
+          windows: [
+            {
+              id: "weekly",
+              label: "Weekly",
+              usedPct: 86,
+              remainingPct: 14,
+              resetsAt: "2026-12-26T12:00:00Z",
+              durationSeconds: 7 * 24 * 3600,
+            },
+          ],
+          error: null,
+        },
+      ];
+      const base = Date.parse("2026-12-19T00:00:00Z");
+      const pcts = [95, 62, 31, 14];
+      const bars = pcts.map((pct, idx) => ({
+        bucketStartMs: base + idx * 4 * 3_600_000,
+        bucketEndMs: base + (idx + 1) * 4 * 3_600_000,
+        remainingPct: pct,
+        minRemainingPct: pct,
+        maxRemainingPct: pct,
+        sampleCount: 1,
+        hasReset: false,
+        resetReasons: [],
+      }));
+
+      const queryClient = new QueryClient();
+      render(
+        <QueryClientProvider client={queryClient}>
+          <LimitsView
+            theme={theme}
+            compact={false}
+            providers={providers}
+            credits={{ accounts: [], errors: [] }}
+            logins={[]}
+            quotaHistoryByDays={{
+              7: {
+                loading: false,
+                data: {
+                  generatedAt: "2026-12-20T12:00:00Z",
+                  days: 7,
+                  bucketHours: 4,
+                  series: [
+                    {
+                      provider: "codex",
+                      accountKey: "solo@example.com",
+                      accountLabel: "solo@example.com",
+                      planLabel: "Pro",
+                      windowId: "weekly",
+                      windowLabel: "Weekly",
+                      durationSeconds: 7 * 24 * 3600,
+                      currentRemainingPct: 14,
+                      historyThroughMs: base + 16 * 3_600_000,
+                      mostRecentResetAtMs: null,
+                      mostRecentResetReason: null,
+                      mostRecentResetObserved: false,
+                      nextResetAtMs: Date.parse("2026-12-26T12:00:00Z"),
+                      bars,
+                      resets: [],
+                    },
+                  ],
+                },
+              },
+            }}
+            visible={ALL_PROVIDERS}
+            now={now}
+            onRedeemed={() => {}}
+          />
+        </QueryClientProvider>,
+      );
+
+      const triggerResize = async () => {
+        await act(async () => {
+          for (const obs of observers) {
+            if (obs.targets.length === 0) continue;
+            obs.cb(
+              obs.targets.map((target) => ({ target }) as ResizeObserverEntry),
+              {} as ResizeObserver,
+            );
+          }
+          await new Promise((r) => setTimeout(r, 0));
+        });
+      };
+
+      // Switch to Bar mode and report the 400px plot width.
+      fireEvent.click(screen.getByRole("tab", { name: "Bar" }));
+      await triggerResize();
+
+      const target = screen.getByRole("img", { name: "Weekly quota history chart" });
+      fireEvent.pointerMove(target, { pointerType: "mouse", clientX: 150, clientY: 100 });
+      expect(await screen.findByText("95%")).toBeTruthy();
+
+      fireEvent.pointerMove(target, { pointerType: "mouse", clientX: 250, clientY: 100 });
+      expect(await screen.findByText("62%")).toBeTruthy();
+
+      fireEvent.pointerMove(target, { pointerType: "mouse", clientX: 350, clientY: 100 });
+      expect(await screen.findByText("31%")).toBeTruthy();
+
+      // Switch to Line mode -> previous hover clears, and hovering each point tracks accurately.
+      fireEvent.click(screen.getByRole("tab", { name: "Line" }));
+      expect(screen.queryByText("31%")).toBeNull();
+
+      const lineTarget = screen.getByRole("img", { name: "Weekly quota history chart" });
+      fireEvent.pointerMove(lineTarget, { pointerType: "mouse", clientX: 233, clientY: 100 });
+      expect(await screen.findByText("62%")).toBeTruthy();
+
+      fireEvent.pointerMove(lineTarget, { pointerType: "mouse", clientX: 367, clientY: 100 });
+      expect(await screen.findByText("31%")).toBeTruthy();
+    } finally {
+      widthSpy.mockRestore();
+      heightSpy.mockRestore();
+      rectSpy.mockRestore();
+      globalThis.ResizeObserver = originalRO;
+    }
+  });
 });

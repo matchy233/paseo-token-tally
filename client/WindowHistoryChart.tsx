@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import { chartCanvasSide, tooltipPlacement } from "./chart.js";
@@ -497,11 +497,19 @@ export function WindowHistoryChart({
 
   const svgSide = Math.max(1, chartCanvasSide({ width: plotWidth, height: INLINE_PLOT_HEIGHT }));
 
-  const { plotRef, shown: pointer, handlers } = useChartPointer(
-    barCount,
+  const {
+    plotRef,
+    shown: pointer,
+    clear: clearPointer,
+    handlers,
+  } = useChartPointer(
     plotWidth,
+    barCount,
     effectiveMode === "line" ? "points" : "slots",
   );
+  useEffect(() => {
+    clearPointer();
+  }, [clearPointer, days, effectiveMode, resolvedSelection]);
   const activeIndex = pointer && barCount > 0 ? Math.min(barCount - 1, Math.max(0, pointer.index)) : null;
   const referenceHoveredBar = activeIndex !== null ? referenceBars[activeIndex] ?? null : null;
 
@@ -758,14 +766,16 @@ export function WindowHistoryChart({
               <Pressable
                 accessibilityRole="image"
                 accessibilityLabel={`${limitWindow.label} quota history chart`}
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  cursor: "pointer",
-                }}
+                style={[
+                  {
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    bottom: 0,
+                  },
+                  Platform.OS === "web" ? { cursor: "auto" } : null,
+                ]}
                 {...handlers}
               />
 
