@@ -630,25 +630,32 @@ function PoolBar({
   });
   return (
     <View onLayout={onLayout} style={{ minWidth: 0, gap: 4 }}>
-      <View style={{ flexDirection: "row", gap: 4 }}>
-        {pool.columns.map((column, position) =>
-          column.window ? (
-            <PoolSegment
-              key={column.account.key}
-              theme={theme}
-              payload={payloadOf(column)}
-              color={color}
-              now={now}
-              index={position + 1}
-              columnCount={pool.columns.length}
-              roomy={layout.roomy}
-              height={layout.height}
-              showAccountName={layout.showAccountName}
-            />
-          ) : (
-            <View key={column.account.key} style={{ flex: 1, minWidth: 0 }} />
-          ),
-        )}
+      <View style={{ gap: 4 }}>
+        {layout.rows.map((slots, rowIndex) => (
+          <View key={rowIndex} style={{ flexDirection: "row", gap: 4 }}>
+            {slots.map((slot, slotIndex) =>
+              slot?.column.window ? (
+                <PoolSegment
+                  key={slot.column.account.key}
+                  theme={theme}
+                  payload={payloadOf(slot.column)}
+                  color={color}
+                  now={now}
+                  index={slot.position + 1}
+                  columnCount={layout.columnsPerRow}
+                  roomy={layout.roomy}
+                  height={layout.height}
+                  showAccountName={layout.showAccountName}
+                />
+              ) : (
+                <View
+                  key={slot ? slot.column.account.key : `spacer-${rowIndex}-${slotIndex}`}
+                  style={{ flex: 1, minWidth: 0 }}
+                />
+              ),
+            )}
+          </View>
+        ))}
       </View>
       {layout.legend.map(({ member, index }) => (
         <LegendRow
@@ -823,6 +830,7 @@ function PoolWindowCard(props: {
           ) : (
             <WindowHistoryChart
               theme={theme}
+              compact={compact}
               pool={parentPool}
               window={pool}
               mode={viewMode}

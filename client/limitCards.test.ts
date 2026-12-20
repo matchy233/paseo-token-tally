@@ -81,12 +81,71 @@ describe("poolBarLayout", () => {
     ]);
   });
 
-  it("shows no legend before the bar is measured", () => {
-    expect(poolBarLayout(pooled, 0).legend).toEqual([]);
+  it("shows no legend and keeps a single row before the bar is measured", () => {
+    const unmeasured = poolBarLayout(pooled, 0);
+    expect(unmeasured.legend).toEqual([]);
+    expect(unmeasured.columnsPerRow).toBe(3);
+    expect(unmeasured.rows).toHaveLength(1);
   });
 
   it("leaves a lone account unnamed: the headline already says its share", () => {
     expect(poolBarLayout(row(account("a", [session])), 800).showAccountName).toBe(false);
+  });
+
+  it("wraps pooled segments onto new rows when segments would fall below minimum width", () => {
+    const three = row(account("a", [session]), account("b", [session]), account("c", [session]));
+    // 312px fits 2 segments (>= 140px each) but not 3 (~101px each): wraps 2 + 1 with equal-width spacer.
+    const mobile = poolBarLayout(three, 312);
+    expect(mobile.columnsPerRow).toBe(2);
+    expect(mobile.rows.map((slots) => slots.map((s) => s?.column.account.key ?? null))).toEqual([
+      ["a", "b"],
+      ["c", null],
+    ]);
+    expect(mobile.rows[1]?.[0]?.position).toBe(2);
+
+    // Very narrow container stacks 1 segment per row.
+    const tiny = poolBarLayout(three, 260);
+    expect(tiny.columnsPerRow).toBe(1);
+    expect(tiny.rows.map((slots) => slots.map((s) => s?.column.account.key ?? null))).toEqual([
+      ["a"],
+      ["b"],
+      ["c"],
+    ]);
+
+    // Wider container fits all 3 segments on one row.
+    const desktop = poolBarLayout(three, 460);
+    expect(desktop.columnsPerRow).toBe(3);
+    expect(desktop.rows).toHaveLength(1);
+  });
+
+  it("wraps roomy bars when 4+ accounts would squeeze labels below roomy minimum width", () => {
+    const four = row(
+      account("a", [session]),
+      account("b", [session]),
+      account("c", [session]),
+      account("d", [session]),
+    );
+    const roomyTight = poolBarLayout(four, 672);
+    expect(roomyTight.roomy).toBe(true);
+    expect(roomyTight.columnsPerRow).toBe(3);
+    expect(
+      roomyTight.rows.map((slots) => slots.map((s) => s?.column.account.key ?? null)),
+    ).toEqual([
+      ["a", "b", "c"],
+      ["d", null, null],
+    ]);
+
+    const roomyWide = poolBarLayout(four, 840);
+    expect(roomyWide.columnsPerRow).toBe(4);
+    expect(roomyWide.rows).toHaveLength(1);
+  });
+
+  it("omits empty wrapped rows when trailing accounts lack that window", () => {
+    const mobile = poolBarLayout(pooled, 312);
+    expect(mobile.columnsPerRow).toBe(2);
+    expect(mobile.rows.map((slots) => slots.map((s) => s?.column.account.key ?? null))).toEqual([
+      ["a", "b"],
+    ]);
   });
 });
 

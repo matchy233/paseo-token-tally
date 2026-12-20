@@ -10,6 +10,15 @@ export const QUOTA_PLOT_TOP = 6;
 export const QUOTA_PLOT_BOTTOM = 4;
 export const QUOTA_PLOT_INSET_X = 4;
 const ESTIMATED_HATCH_PERIOD = 7;
+const RESET_LABEL_WIDTH = 36;
+const MIN_RESET_LABEL_GAP = 48;
+const COMPACT_RESET_PLOT_WIDTH = 400;
+
+export interface ResetLabelPlacement {
+  readonly index: number;
+  readonly leftPx?: number;
+  readonly leftPct: number;
+}
 
 export interface QuotaPoint {
   readonly index: number;
@@ -90,6 +99,58 @@ export function resetMarkerIndices(
     if (bar.hasReset || eventInBucket) indices.push(i);
   }
   return indices;
+}
+
+function resetLabelPosition(
+  idx: number,
+  count: number,
+  mode: "line" | "bar",
+  xs: readonly number[],
+  plotWidth: number,
+): ResetLabelPlacement {
+  const rawPct =
+    mode === "line" ? (count <= 1 ? 50 : (idx / (count - 1)) * 100) : (idx / count) * 100;
+  const leftPct = Math.min(88, Math.max(0, rawPct));
+  if (plotWidth <= 0) return { index: idx, leftPct };
+  const rawPx = mode === "line" ? (xs[idx] ?? (rawPct / 100) * plotWidth) : (rawPct / 100) * plotWidth;
+  const maxLeft = Math.max(0, plotWidth - RESET_LABEL_WIDTH);
+  return { index: idx, leftPx: Math.min(maxLeft, Math.max(0, rawPx)), leftPct };
+}
+
+function isResetLabelTooClose(prev: ResetLabelPlacement, next: ResetLabelPlacement): boolean {
+  if (next.leftPx !== undefined && prev.leftPx !== undefined) {
+    return next.leftPx - prev.leftPx < MIN_RESET_LABEL_GAP;
+  }
+  return next.leftPct - prev.leftPct < 14;
+}
+
+/**
+ * Selects non-overlapping "Reset" label positions above reset markers.
+ * Narrow/mobile plots render at most one label so dense reset lines stay legible;
+ * wider plots drop labels closer than 48px to the previous rendered label.
+ */
+export function resetLabelPlacements(args: {
+  readonly resetIndices: readonly number[];
+  readonly count: number;
+  readonly mode: "line" | "bar";
+  readonly xs: readonly number[];
+  readonly plotWidth: number;
+  readonly compact?: boolean;
+}): ResetLabelPlacement[] {
+  const { resetIndices, count, mode, xs, plotWidth, compact = false } = args;
+  if (resetIndices.length === 0 || count <= 0) return [];
+
+  const singleOnly = compact || (plotWidth > 0 && plotWidth < COMPACT_RESET_PLOT_WIDTH);
+  const placements: ResetLabelPlacement[] = [];
+
+  for (const idx of resetIndices) {
+    const pos = resetLabelPosition(idx, count, mode, xs, plotWidth);
+    if (singleOnly) return [pos];
+    const prev = placements[placements.length - 1];
+    if (prev && isResetLabelTooClose(prev, pos)) continue;
+    placements.push(pos);
+  }
+  return placements;
 }
 
 function hasResetBoundaryBetween(

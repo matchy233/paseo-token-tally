@@ -429,4 +429,88 @@ describe("LimitsView balances", () => {
     expect(screen.queryByRole("tab", { name: "All" })).toBeNull();
     expect(screen.getByRole("tab", { name: "Profile 1" }).getAttribute("aria-selected")).toBe("true");
   });
+
+  it("renders Reset label only once in compact mode even with many resets", () => {
+    const providers: ProviderUsage[] = [
+      {
+        providerId: "codex",
+        displayName: "Codex (solo@example.com)",
+        status: "available",
+        planLabel: "Pro",
+        sourceLabel: "Codex",
+        fetchedAt: "2026-12-20T11:55:00Z",
+        windows: [
+          {
+            id: "weekly",
+            label: "Weekly",
+            usedPct: 9,
+            remainingPct: 91,
+            resetsAt: "2026-12-26T12:00:00Z",
+            durationSeconds: 7 * 24 * 3600,
+          },
+        ],
+        error: null,
+      },
+    ];
+    const base = Date.parse("2026-11-21T00:00:00Z");
+    const bars = Array.from({ length: 12 }, (_, idx) => ({
+      bucketStartMs: base + idx * 12 * 3_600_000,
+      bucketEndMs: base + (idx + 1) * 12 * 3_600_000,
+      remainingPct: idx % 3 === 0 ? 100 : 60,
+      minRemainingPct: idx % 3 === 0 ? 100 : 60,
+      maxRemainingPct: idx % 3 === 0 ? 100 : 60,
+      sampleCount: 1,
+      hasReset: idx > 0 && idx % 3 === 0,
+      resetReasons:
+        idx > 0 && idx % 3 === 0 ? (["scheduled"] as ("scheduled" | "credit_redeemed" | "rebound")[]) : [],
+    }));
+
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <LimitsView
+          theme={theme}
+          compact={true}
+          providers={providers}
+          credits={{ accounts: [], errors: [] }}
+          logins={[]}
+          quotaHistoryByDays={{
+            7: {
+              loading: false,
+              data: {
+                generatedAt: "2026-12-20T12:00:00Z",
+                days: 7,
+                bucketHours: 12,
+                series: [
+                  {
+                    provider: "codex",
+                    accountKey: "solo@example.com",
+                    accountLabel: "solo@example.com",
+                    planLabel: "Pro",
+                    windowId: "weekly",
+                    windowLabel: "Weekly",
+                    durationSeconds: 7 * 24 * 3600,
+                    currentRemainingPct: 91,
+                    historyThroughMs: base + 12 * 12 * 3_600_000,
+                    mostRecentResetAtMs: null,
+                    mostRecentResetReason: null,
+                    mostRecentResetObserved: false,
+                    nextResetAtMs: Date.parse("2026-12-26T12:00:00Z"),
+                    bars,
+                    resets: [],
+                  },
+                ],
+              },
+            },
+          }}
+          visible={ALL_PROVIDERS}
+          now={now}
+          onRedeemed={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Line" }));
+    expect(screen.getAllByText("Reset")).toHaveLength(1);
+  });
 });

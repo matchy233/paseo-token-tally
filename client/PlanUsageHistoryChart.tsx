@@ -19,6 +19,7 @@ import {
   QUOTA_PLOT_HEIGHT,
   quotaChartGeometry,
   quotaChartSvg,
+  resetLabelPlacements,
   resetMarkerIndices,
   type QuotaSlot,
 } from "./quotaChart.js";
@@ -678,35 +679,29 @@ export function PlanUsageHistoryChart({
           {/* Reset label strip above top gridline */}
           <View style={{ flexDirection: "row", alignItems: "flex-end", height: 18 }}>
             <View style={{ flex: 1, position: "relative", height: 18 }}>
-              {resetIndices.map((idx, orderIdx) => {
-                if (orderIdx > 0 && idx - resetIndices[orderIdx - 1]! < 5) return null;
-                const px = mode === "line" && plotWidth > 0 ? geometry.xs[idx] : undefined;
-                const leftPct =
-                  mode === "line"
-                    ? bars.length <= 1
-                      ? 50
-                      : (idx / (bars.length - 1)) * 100
-                    : (idx / Math.max(1, bars.length)) * 100;
-                return (
-                  <Text
-                    key={`reset-label-${idx}`}
-                    style={[
-                      text.label,
-                      {
-                        position: "absolute",
-                        left:
-                          px !== undefined
-                            ? Math.min(Math.max(0, plotWidth - 36), Math.max(0, px))
-                            : `${Math.min(88, Math.max(0, leftPct))}%`,
-                        bottom: 0,
-                        ...TEXT["2xs"],
-                      },
-                    ]}
-                  >
-                    Reset
-                  </Text>
-                );
-              })}
+              {resetLabelPlacements({
+                resetIndices,
+                count: bars.length,
+                mode,
+                xs: geometry.xs,
+                plotWidth,
+                compact,
+              }).map((item) => (
+                <Text
+                  key={`reset-label-${item.index}`}
+                  style={[
+                    text.label,
+                    {
+                      position: "absolute",
+                      left: item.leftPx !== undefined ? item.leftPx : `${item.leftPct}%`,
+                      bottom: 0,
+                      ...TEXT["2xs"],
+                    },
+                  ]}
+                >
+                  Reset
+                </Text>
+              ))}
             </View>
             <View style={{ width: Y_AXIS_WIDTH }} />
           </View>

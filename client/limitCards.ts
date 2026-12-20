@@ -14,6 +14,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
   type LimitPool,
+  type LimitPoolColumn,
   type LimitPoolMember,
   type LimitPoolReset,
   type LimitPoolWindow,
@@ -38,6 +39,14 @@ export function buildAccountProfiles(pools: readonly LimitPool[]): ReadonlyMap<s
 
 /** Tailwind `@2xl` container width, where segments grow and show names. */
 const ROOMY_POOL_WIDTH = 672;
+const POOL_SEGMENT_GAP = 4;
+const MIN_SEGMENT_WIDTH = 140;
+const MIN_ROOMY_SEGMENT_WIDTH = 200;
+
+export interface PoolBarSlot {
+  readonly column: LimitPoolColumn;
+  readonly position: number;
+}
 
 /** The refill line under the headline: only pooled bars have one. */
 export function nextRefill(pool: LimitPoolWindow, now: number): LimitPoolReset | null {
@@ -45,8 +54,30 @@ export function nextRefill(pool: LimitPoolWindow, now: number): LimitPoolReset |
   return pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0) ?? null;
 }
 
+function poolBarRows(
+  columns: readonly LimitPoolColumn[],
+  columnsPerRow: number,
+): (readonly (PoolBarSlot | null)[])[] {
+  const slots: PoolBarSlot[] = columns.map((column, position) => ({ column, position }));
+  const rows: (readonly (PoolBarSlot | null)[])[] = [];
+  for (let start = 0; start < slots.length; start += columnsPerRow) {
+    const slice = slots.slice(start, start + columnsPerRow);
+    if (!slice.some((slot) => slot.column.window !== null)) continue;
+    const padded: (PoolBarSlot | null)[] = [...slice];
+    while (padded.length < columnsPerRow) padded.push(null);
+    rows.push(padded);
+  }
+  return rows;
+}
+
 export function poolBarLayout(pool: LimitPoolWindow, width: number) {
   const roomy = width >= ROOMY_POOL_WIDTH;
+  const minSegmentWidth = roomy ? MIN_ROOMY_SEGMENT_WIDTH : MIN_SEGMENT_WIDTH;
+  const maxPerRow =
+    width > 0
+      ? Math.max(1, Math.floor((width + POOL_SEGMENT_GAP) / (minSegmentWidth + POOL_SEGMENT_GAP)))
+      : Math.max(1, pool.columns.length);
+  const columnsPerRow = pool.columns.length > 0 ? Math.min(pool.columns.length, maxPerRow) : 1;
   const numbered = pool.columns.flatMap((column, position) =>
     column.window ? [{ member: column, index: position + 1 }] : [],
   );
@@ -55,6 +86,8 @@ export function poolBarLayout(pool: LimitPoolWindow, width: number) {
     height: roomy ? 32 : 20,
     // A single-account bar repeats the headline percentage.
     showAccountName: pool.columns.length > 1,
+    columnsPerRow,
+    rows: poolBarRows(pool.columns, columnsPerRow),
     legend: roomy || width === 0 ? [] : numbered,
   };
 }

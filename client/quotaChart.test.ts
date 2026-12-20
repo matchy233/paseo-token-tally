@@ -10,6 +10,7 @@ import {
   QUOTA_PLOT_TOP,
   quotaChartGeometry,
   quotaChartSvg,
+  resetLabelPlacements,
   resetMarkerIndices,
 } from "./quotaChart.js";
 
@@ -327,5 +328,128 @@ describe("ensureChartContrast", () => {
 
     const antigravityLight = ensureChartContrast("#8c7bd1", "#ffffff", "#111111", 3);
     expect(contrastRatio(antigravityLight, "#ffffff") ?? 0).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("resetLabelPlacements", () => {
+  it("renders at most one Reset label on compact or narrow mobile plots", () => {
+    const xs = Array.from({ length: 60 }, (_, idx) => (idx / 59) * 320);
+    const compact = resetLabelPlacements({
+      resetIndices: [5, 14, 16, 22, 31, 44, 55],
+      count: 60,
+      mode: "line",
+      xs,
+      plotWidth: 500,
+      compact: true,
+    });
+    expect(compact).toHaveLength(1);
+    expect(compact[0]).toEqual({
+      index: 5,
+      leftPx: xs[5],
+      leftPct: (5 / 59) * 100,
+    });
+
+    const narrow = resetLabelPlacements({
+      resetIndices: [5, 22, 44],
+      count: 60,
+      mode: "line",
+      xs,
+      plotWidth: 399,
+      compact: false,
+    });
+    expect(narrow).toHaveLength(1);
+    expect(narrow[0]?.index).toBe(5);
+
+    // At exactly 400px, wide-plot multi-label placement activates.
+    const atThreshold = resetLabelPlacements({
+      resetIndices: [0, 30],
+      count: 60,
+      mode: "line",
+      xs: Array.from({ length: 60 }, (_, idx) => (idx / 59) * 400),
+      plotWidth: 400,
+      compact: false,
+    });
+    expect(atThreshold.map((p) => p.index)).toEqual([0, 30]);
+    expect(atThreshold[0]?.leftPx).toBe(0);
+  });
+
+  it("drops overlapping Reset labels on wide plots and clamps near the right edge", () => {
+    const xs = Array.from({ length: 60 }, (_, idx) => (idx / 59) * 600);
+    const placed = resetLabelPlacements({
+      resetIndices: [5, 7, 18, 20, 58, 59],
+      count: 60,
+      mode: "line",
+      xs,
+      plotWidth: 600,
+    });
+    expect(placed.map((p) => p.index)).toEqual([5, 18, 58]);
+    expect(placed[0]?.leftPx).toBeCloseTo(xs[5]!, 5);
+    expect(placed[2]?.leftPx).toBe(600 - 36);
+
+    // Exact 48px minimum gap keeps the second label; 47px drops it.
+    const exactGap = resetLabelPlacements({
+      resetIndices: [0, 1],
+      count: 2,
+      mode: "line",
+      xs: [10, 58],
+      plotWidth: 500,
+    });
+    expect(exactGap.map((p) => p.index)).toEqual([0, 1]);
+
+    const barMeasured = resetLabelPlacements({
+      resetIndices: [1, 5, 9],
+      count: 10,
+      mode: "bar",
+      xs: [999, 999, 999],
+      plotWidth: 500,
+    });
+    expect(barMeasured).toEqual([
+      { index: 1, leftPx: 50, leftPct: 10 },
+      { index: 5, leftPx: 250, leftPct: 50 },
+      { index: 9, leftPx: 450, leftPct: 88 },
+    ]);
+  });
+
+  it("handles single-bucket lines, unmeasured widths, and empty inputs", () => {
+    expect(
+      resetLabelPlacements({
+        resetIndices: [],
+        count: 10,
+        mode: "bar",
+        xs: [],
+        plotWidth: 500,
+      }),
+    ).toEqual([]);
+    expect(
+      resetLabelPlacements({
+        resetIndices: [0],
+        count: 0,
+        mode: "line",
+        xs: [],
+        plotWidth: 500,
+      }),
+    ).toEqual([]);
+    expect(
+      resetLabelPlacements({
+        resetIndices: [0],
+        count: 1,
+        mode: "line",
+        xs: [],
+        plotWidth: 500,
+      }),
+    ).toEqual([{ index: 0, leftPx: 250, leftPct: 50 }]);
+
+    const unmeasured = resetLabelPlacements({
+      resetIndices: [1, 2, 5, 9],
+      count: 10,
+      mode: "bar",
+      xs: [],
+      plotWidth: 0,
+    });
+    expect(unmeasured).toEqual([
+      { index: 1, leftPct: 10 },
+      { index: 5, leftPct: 50 },
+      { index: 9, leftPct: 88 },
+    ]);
   });
 });

@@ -13,6 +13,7 @@ import {
   quotaChartGeometry,
   quotaChartSvg,
   quotaMultiChartSvg,
+  resetLabelPlacements,
   resetMarkerIndices,
   type QuotaChartGeometry,
   type QuotaSlot,
@@ -38,6 +39,7 @@ const CHART_BODY_HEIGHT = RESET_STRIP_HEIGHT + CHART_GAP + INLINE_PLOT_HEIGHT + 
 
 export interface WindowHistoryChartProps {
   readonly theme: PluginTheme;
+  readonly compact?: boolean;
   readonly pool: LimitPool;
   readonly window: LimitPoolWindow;
   readonly mode: "line" | "bar";
@@ -386,6 +388,7 @@ function EstimatedBarFill({
 
 export function WindowHistoryChart({
   theme,
+  compact = false,
   pool,
   window: limitWindow,
   mode,
@@ -461,6 +464,19 @@ export function WindowHistoryChart({
     if (!primaryLayer || isOverlay) return [];
     return resetMarkerIndices(primaryLayer.series.bars, primaryLayer.series.resets);
   }, [primaryLayer, isOverlay]);
+
+  const resetLabels = useMemo(
+    () =>
+      resetLabelPlacements({
+        resetIndices: singleResetIndices,
+        count: barCount,
+        mode: effectiveMode,
+        xs: primaryLayer?.geometry.xs ?? [],
+        plotWidth,
+        compact,
+      }),
+    [singleResetIndices, barCount, effectiveMode, primaryLayer, plotWidth, compact],
+  );
 
   const svgMarkup = useMemo(() => {
     if (effectiveMode !== "line" || plotWidth <= 0 || activeLayers.length === 0) return null;
@@ -593,35 +609,21 @@ export function WindowHistoryChart({
           {/* Reset label strip (single-account view only so multi-account stays uncluttered) */}
           <View style={{ flexDirection: "row", height: RESET_STRIP_HEIGHT }}>
             <View style={{ flex: 1, position: "relative" }}>
-              {singleResetIndices.map((idx) => {
-                const px =
-                  effectiveMode === "line" && plotWidth > 0 && primaryLayer
-                    ? primaryLayer.geometry.xs[idx]
-                    : undefined;
-                const fraction =
-                  effectiveMode === "line"
-                    ? barCount <= 1
-                      ? 0.5
-                      : idx / (barCount - 1)
-                    : barCount <= 0
-                      ? 0
-                      : idx / barCount;
-                return (
-                  <Text
-                    key={`reset-lbl-${idx}`}
-                    numberOfLines={1}
-                    style={{
-                      position: "absolute",
-                      left: px !== undefined ? px : `${Math.min(92, Math.max(0, fraction * 100))}%`,
-                      top: 0,
-                      color: theme.colors.foregroundMuted,
-                      ...TEXT["2xs"],
-                    }}
-                  >
-                    Reset
-                  </Text>
-                );
-              })}
+              {resetLabels.map((item) => (
+                <Text
+                  key={`reset-lbl-${item.index}`}
+                  numberOfLines={1}
+                  style={{
+                    position: "absolute",
+                    left: item.leftPx !== undefined ? item.leftPx : `${item.leftPct}%`,
+                    top: 0,
+                    color: theme.colors.foregroundMuted,
+                    ...TEXT["2xs"],
+                  }}
+                >
+                  Reset
+                </Text>
+              ))}
             </View>
             <View style={{ width: Y_AXIS_WIDTH }} />
           </View>
