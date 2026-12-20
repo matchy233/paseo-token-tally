@@ -38,7 +38,7 @@ import { DimensionMenu, FilterBar, offersModels } from "./FilterBar.js";
 import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
-import { modelUsage, projectUsage, screenFigures } from "./figures.js";
+import { modelUsage, projectAgents, projectUsage, screenFigures } from "./figures.js";
 import { buildAccountProfiles, limitsModel } from "./limitCards.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
 import { LimitsView } from "./LimitsView.js";
@@ -539,6 +539,7 @@ interface ContentProps {
   /** See `useRetentionShortfall`: a number hides every change and says what to keep instead. */
   readonly historyShortfall: number | null | undefined;
   readonly onOpenHistory: () => void;
+  readonly onOpenAgent?: (agentId: string) => void;
 }
 
 function useComparison(
@@ -632,6 +633,10 @@ function UsageFigures({
         projectUsage={(projectKey) =>
           projectUsage(usage.summary, usage.request.periods, visible, filter, projectKey)
         }
+        projectAgents={(projectKey) =>
+          projectAgents(usage.summary, visible, filter, projectKey, metric)
+        }
+        onOpenAgent={props.onOpenAgent}
       />
     </View>
   );
@@ -1130,7 +1135,7 @@ function screenMenus(
   };
 }
 
-export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
+export function UsageScreen({ theme, layout, host, navigation }: PluginScreenProps) {
   const compact = layout.compact;
   const [screenWidth, onScreenLayout] = useMeasuredWidth("screen");
   const headerMode = resolveHeaderMode(screenWidth, compact);
@@ -1202,6 +1207,13 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const caption = onLimits
     ? limitsCaption(hosts, host.label)
     : machineNotice(shown, merged, timeZone);
+  const openAgent = navigation?.openAgent;
+  const onOpenAgent = useMemo(() => {
+    if (!openAgent) return undefined;
+    return (agentId: string) => {
+      openAgent({ agentId, serverId: host.id });
+    };
+  }, [openAgent, host.id]);
   const openPrices = () => setDialog({ kind: "prices" });
   const menus = screenMenus(
     {
@@ -1304,6 +1316,7 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
               onSetPrice={(model) => setDialog({ kind: "prices", model })}
               historyShortfall={historyShortfall}
               onOpenHistory={() => setDialog({ kind: "history" })}
+              onOpenAgent={onOpenAgent}
             />
           </View>
         </ScrollView>

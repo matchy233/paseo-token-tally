@@ -69,6 +69,7 @@ import {
   resolvePageSize,
 } from "./pagination.js";
 import { ProjectDialog } from "./ProjectDialog.js";
+import type { ProjectAgentRow } from "./figures.js";
 import { type Comparison, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { overviewLayout, pageIsCompact } from "./responsive.js";
@@ -122,6 +123,10 @@ interface OverviewProps {
   readonly modelUsage: (model: ModelTotals) => Overview;
   /** A project's own figures, for its dialog. */
   readonly projectUsage: (projectKey: string) => Overview;
+  /** Per-agent rows inside a project, for its dialog. */
+  readonly projectAgents?: (projectKey: string) => readonly ProjectAgentRow[];
+  /** Optional navigation callback when the user clicks an agent row in `ProjectDialog`. */
+  readonly onOpenAgent?: (agentId: string) => void;
 }
 
 
@@ -803,10 +808,12 @@ function OpenProject({
       compact={props.compact}
       project={project}
       usage={props.projectUsage(project.key)}
+      agents={props.projectAgents?.(project.key)}
       metric={props.metric}
       resolution={props.resolution}
       chartStyle={props.chartStyle}
       multiHost={props.machines.length > 1}
+      onOpenAgent={props.onOpenAgent}
       onClose={onClose}
     />
   );
