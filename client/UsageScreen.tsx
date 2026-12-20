@@ -4,7 +4,6 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import {
-  keepPreviousData,
   skipToken,
   useMutation,
   useQuery,
@@ -39,16 +38,14 @@ import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
 import { modelUsage, projectAgents, projectUsage, screenFigures } from "./figures.js";
-import { buildAccountProfiles, limitsModel } from "./limitCards.js";
 import { type LimitsReader, limitsReader } from "./limitsReader.js";
-import { LimitsView } from "./LimitsView.js";
+import { LimitsView, type QuotaHistoryByDays } from "./LimitsView.js";
 import type { HostUsage } from "./hosts.js";
 import { OverlayHost } from "./Dialog.js";
 import { MachineFilter } from "./MachineFilter.js";
 import { machineNotice } from "./machines.js";
 import { overrideNotices, priceTargets } from "./priceEditor.js";
 import type { PageSize } from "./pagination.js";
-import { PlanUsageHistoryChart } from "./PlanUsageHistoryChart.js";
 import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
 import { providerUsageToQuotaSnapshots } from "./quotaSnapshots.js";
@@ -79,11 +76,12 @@ import {
 import { FilterMenu, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
-import type { BreakdownView, ChartStyle, LimitsScope } from "./usagePreferences.js";
+import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
 import { useUsagePreferences } from "./useUsagePreferences.js";
 import { useRetentionShortfall } from "./useRetentionShortfall.js";
 import { useUsageShortcuts } from "./useUsageShortcuts.js";
 import { earlierWindow, localTimeZone, RANGE_OPTIONS, type UsageRange } from "./window.js";
+import type { QuotaHistoryDays } from "./windowHistory.js";
 
 type FilterChange = (next: ScreenFilter) => void;
 
@@ -93,16 +91,7 @@ const TAB_OPTIONS = [
   { value: "limits", label: "Limits" },
 ] as const;
 
-type LimitsScopeKey = "now" | "7" | "30";
-
-const LIMITS_SCOPE_OPTIONS = [
-  { value: "now", label: "Now" },
-  { value: "7", label: "7d" },
-  { value: "30", label: "30d" },
-] as const;
-
 const RANGE_SLOT_MIN_WIDTH_WIDE = 296;
-const RANGE_SLOT_MIN_WIDTH_COMPACT = 92;
 
 function useDelayedFlag(active: boolean, delayMs: number): boolean {
   const [shown, setShown] = useState(false);
@@ -115,12 +104,6 @@ function useDelayedFlag(active: boolean, delayMs: number): boolean {
     return () => clearTimeout(timer);
   }, [active, delayMs]);
   return shown;
-}
-
-function limitsScopeFromKey(key: LimitsScopeKey): LimitsScope {
-  if (key === "7") return 7;
-  if (key === "30") return 30;
-  return "now";
 }
 
 function ProviderFilter({
@@ -273,9 +256,18 @@ function PricesButton({
   );
 }
 
-function useLimitsData(onLimits: boolean, limitsScope: LimitsScope) {
-  const historyEnabled = onLimits && limitsScope !== "now";
-  const historyDays: 7 | 30 = limitsScope === 7 ? 7 : 30;
+function useLimitsData(onLimits: boolean) {
+  const [requestedHistoryDays, setRequestedHistoryDays] = useState<ReadonlySet<QuotaHistoryDays>>(
+    () => new Set(),
+  );
+  const requestHistoryDays = useCallback((days: QuotaHistoryDays) => {
+    setRequestedHistoryDays((current) => {
+      if (current.has(days)) return current;
+      const next = new Set(current);
+      next.add(days);
+      return next;
+    });
+  }, []);
   const readLimits = limitsReader(usePaseo());
   const queryClient = useQueryClient();
   // Read the reports Paseo has already captured from the host's cache via `providers.listUsage()`.
@@ -321,21 +313,40 @@ function useLimitsData(onLimits: boolean, limitsScope: LimitsScope) {
   });
   const readHistory = useRpc(getQuotaHistory);
   const recordSnapshots = useRpc(recordQuotaSnapshots);
-  const history = useQuery({
-    queryKey: ["quota-history", historyDays],
-    queryFn: () => readHistory({ days: historyDays }),
-    placeholderData: keepPreviousData,
+  const canQueryHistory = onLimits && Boolean(readLimits);
+  const history1 = useQuery({
+    queryKey: ["quota-history", 1],
+    queryFn: () => readHistory({ days: 1 }),
     staleTime: 60_000,
     gcTime: KEEP_MS,
-    enabled: historyEnabled && Boolean(readLimits),
+    enabled: canQueryHistory && requestedHistoryDays.has(1),
     retry: false,
   });
+  const history7 = useQuery({
+    queryKey: ["quota-history", 7],
+    queryFn: () => readHistory({ days: 7 }),
+    staleTime: 60_000,
+    gcTime: KEEP_MS,
+    enabled: canQueryHistory && requestedHistoryDays.has(7),
+    retry: false,
+  });
+  const history30 = useQuery({
+    queryKey: ["quota-history", 30],
+    queryFn: () => readHistory({ days: 30 }),
+    staleTime: 60_000,
+    gcTime: KEEP_MS,
+    enabled: canQueryHistory && requestedHistoryDays.has(30),
+    retry: false,
+  });
+
+  const anyHistoryRequested = requestedHistoryDays.size > 0;
+  const anyHistoryFetching = history1.isFetching || history7.isFetching || history30.isFetching;
 
   // If a snapshot write completes while an initial/in-flight history query is still running,
   // TanStack Query deduplicates invalidateQueries onto the stale in-flight promise. Defer the
   // refresh until the active fetch settles so the newly persisted snapshot is always read.
   const historyFetchingRef = useRef(false);
-  historyFetchingRef.current = history.isFetching;
+  historyFetchingRef.current = anyHistoryFetching;
   const historyDirtyRef = useRef(false);
   const requestHistoryRefresh = useCallback(() => {
     if (historyFetchingRef.current) {
@@ -344,15 +355,15 @@ function useLimitsData(onLimits: boolean, limitsScope: LimitsScope) {
     }
     void queryClient.invalidateQueries({
       queryKey: ["quota-history"],
-      refetchType: historyEnabled ? "active" : "none",
+      refetchType: anyHistoryRequested ? "active" : "none",
     });
-  }, [historyEnabled, queryClient]);
+  }, [anyHistoryRequested, queryClient]);
 
   useEffect(() => {
-    if (!historyEnabled || history.isFetching || !historyDirtyRef.current) return;
+    if (!anyHistoryRequested || anyHistoryFetching || !historyDirtyRef.current) return;
     historyDirtyRef.current = false;
     void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
-  }, [historyEnabled, history.isFetching, queryClient]);
+  }, [anyHistoryRequested, anyHistoryFetching, queryClient]);
 
   // Persist snapshots Paseo reports once the read settles (not mid-stream), updating the
   // dedupe signature only after persistence succeeds so transient failures can retry.
@@ -423,22 +434,40 @@ function useLimitsData(onLimits: boolean, limitsScope: LimitsScope) {
     requestHistoryRefresh,
   ]);
 
+  const quotaHistoryByDays = useMemo<QuotaHistoryByDays>(
+    () => ({
+      1: { data: history1.data, loading: history1.isLoading, error: history1.error },
+      7: { data: history7.data, loading: history7.isLoading, error: history7.error },
+      30: { data: history30.data, loading: history30.isLoading, error: history30.error },
+    }),
+    [
+      history1.data,
+      history1.isLoading,
+      history1.error,
+      history7.data,
+      history7.isLoading,
+      history7.error,
+      history30.data,
+      history30.isLoading,
+      history30.error,
+    ],
+  );
+
   return {
     unavailable: !readLimits,
     limits: limits.data,
     credits: credits.data,
     logins: logins.data?.accounts,
     antigravityLogins: antigravityLogins.data?.accounts,
-    quotaHistory: history.data,
-    quotaHistoryLoading: history.isLoading,
-    quotaHistoryError: history.error,
+    quotaHistoryByDays,
+    requestHistoryDays,
     refreshing:
       limits.isFetching ||
       refreshLimits.isPending ||
       credits.isFetching ||
       logins.isFetching ||
       antigravityLogins.isFetching ||
-      (historyEnabled && history.isFetching),
+      anyHistoryFetching,
     error: limits.error ?? refreshLimits.error,
     refresh: () => {
       if (!readLimits) return;
@@ -446,7 +475,9 @@ function useLimitsData(onLimits: boolean, limitsScope: LimitsScope) {
       void credits.refetch();
       void logins.refetch();
       void antigravityLogins.refetch();
-      if (historyEnabled) void history.refetch();
+      if (requestedHistoryDays.has(1)) void history1.refetch();
+      if (requestedHistoryDays.has(7)) void history7.refetch();
+      if (requestedHistoryDays.has(30)) void history30.refetch();
     },
   };
 }
@@ -457,11 +488,10 @@ function useUsageData(
   range: UsageRange,
   timeZone: string,
   hiddenMachines: readonly string[],
-  limitsScope: LimitsScope,
 ) {
   const onLimits = tab === "limits";
   const usage = useMachineUsage(host, range, timeZone, !onLimits, hiddenMachines);
-  const limits = useLimitsData(onLimits, limitsScope);
+  const limits = useLimitsData(onLimits);
   return {
     usage: usage.usage,
     machines: usage,
@@ -470,9 +500,8 @@ function useUsageData(
     credits: limits.credits,
     logins: limits.logins,
     antigravityLogins: limits.antigravityLogins,
-    quotaHistory: limits.quotaHistory,
-    quotaHistoryLoading: limits.quotaHistoryLoading,
-    quotaHistoryError: limits.quotaHistoryError,
+    quotaHistoryByDays: limits.quotaHistoryByDays,
+    requestHistoryDays: limits.requestHistoryDays,
     stale: usage.stale,
     refreshing: onLimits ? limits.refreshing : usage.refreshing,
     error: onLimits ? limits.error : usage.error,
@@ -529,11 +558,8 @@ interface ContentProps {
   readonly onBreakdownHeightChange: (key: string, height: number) => void;
   readonly chartStyle: ChartStyle;
   readonly onChartStyleChange: (chartStyle: ChartStyle) => void;
-  readonly quotaChartStyle: ChartStyle;
-  readonly onQuotaChartStyleChange: (chartStyle: ChartStyle) => void;
   readonly dayparts: DaypartBoundaries;
   readonly onDaypartsChange: (dayparts: DaypartBoundaries) => void;
-  readonly limitsScope: LimitsScope;
   readonly data: UsageData;
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
@@ -644,55 +670,8 @@ function UsageFigures({
   );
 }
 
-function LimitsHistoryPanel({
-  theme,
-  compact,
-  visible,
-  days,
-  chartStyle,
-  onChartStyleChange,
-  data,
-}: {
-  readonly theme: PluginTheme;
-  readonly compact: boolean;
-  readonly visible: ReadonlySet<UsageProvider>;
-  readonly days: 7 | 30;
-  readonly chartStyle: ChartStyle;
-  readonly onChartStyleChange: (style: ChartStyle) => void;
-  readonly data: UsageData;
-}) {
-  const now = data.limits?.now ?? Date.now();
-  const accountProfiles = useMemo(() => {
-    if (!data.limits) return undefined;
-    const { pools } = limitsModel(
-      data.limits.providers,
-      visible,
-      now,
-      data.credits,
-      data.logins,
-      data.antigravityLogins,
-    );
-    return buildAccountProfiles(pools);
-  }, [data.limits, data.credits, data.logins, data.antigravityLogins, visible, now]);
-  return (
-    <PlanUsageHistoryChart
-      theme={theme}
-      compact={compact}
-      series={data.quotaHistory?.series ?? []}
-      visible={visible}
-      days={days}
-      chartStyle={chartStyle}
-      onChartStyleChange={onChartStyleChange}
-      now={now}
-      loading={data.quotaHistoryLoading}
-      error={data.quotaHistoryError}
-      accountProfiles={accountProfiles}
-    />
-  );
-}
-
 function ScreenContent(props: ContentProps) {
-  const { theme, tab, visible, limitsScope, data } = props;
+  const { theme, tab, visible, data } = props;
   if (tab !== "limits" && props.shown.length === 0) {
     return <EmptyStateBlock theme={theme} message="Select a machine to see usage." />;
   }
@@ -705,22 +684,6 @@ function ScreenContent(props: ContentProps) {
     );
   }
   if (tab === "limits") {
-    if (limitsScope !== "now") {
-      return (
-        <View style={{ gap: 16 }}>
-          {data.error ? <InlineErrorBanner theme={theme} message={data.error.message} /> : null}
-          <LimitsHistoryPanel
-            theme={theme}
-            compact={props.compactPage}
-            visible={visible}
-            days={limitsScope}
-            chartStyle={props.quotaChartStyle}
-            onChartStyleChange={props.onQuotaChartStyleChange}
-            data={data}
-          />
-        </View>
-      );
-    }
     if (!data.limits) {
       return data.error ? (
         <EmptyStateBlock theme={theme} message={data.error.message} />
@@ -738,6 +701,8 @@ function ScreenContent(props: ContentProps) {
           credits={data.credits}
           logins={data.logins}
           antigravityLogins={data.antigravityLogins}
+          quotaHistoryByDays={data.quotaHistoryByDays}
+          onRequestHistoryDays={data.requestHistoryDays}
           visible={visible}
           now={data.limits.now}
           refreshing={data.refreshing}
@@ -883,23 +848,18 @@ function ScreenControls({
   mode,
   tab,
   range,
-  limitsScope,
   onTabChange,
   onRangeChange,
-  onLimitsScopeChange,
   refresh,
 }: {
   readonly theme: PluginTheme;
   readonly mode: HeaderMode;
   readonly tab: UsageTab;
   readonly range: UsageRange;
-  readonly limitsScope: LimitsScope;
   readonly onTabChange: (tab: UsageTab) => void;
   readonly onRangeChange: (range: UsageRange) => void;
-  readonly onLimitsScopeChange: (scope: LimitsScope) => void;
   readonly refresh: ReactNode;
 }) {
-  const scopeKey = String(limitsScope) as LimitsScopeKey;
   if (mode === "compact") {
     return (
       <View
@@ -912,31 +872,15 @@ function ScreenControls({
           zIndex: 30,
         }}
       >
-        <View
-          style={{
-            minWidth: RANGE_SLOT_MIN_WIDTH_COMPACT,
-            alignItems: "flex-end",
-            flexShrink: 0,
-          }}
-        >
-          {tab === "limits" ? (
-            <SelectMenu
-              theme={theme}
-              label="Limits scope"
-              options={LIMITS_SCOPE_OPTIONS}
-              value={scopeKey}
-              onChange={(next) => onLimitsScopeChange(limitsScopeFromKey(next))}
-            />
-          ) : (
-            <SelectMenu
-              theme={theme}
-              label="Usage period"
-              options={RANGE_OPTIONS}
-              value={range}
-              onChange={onRangeChange}
-            />
-          )}
-        </View>
+        {tab === "limits" ? null : (
+          <SelectMenu
+            theme={theme}
+            label="Usage period"
+            options={RANGE_OPTIONS}
+            value={range}
+            onChange={onRangeChange}
+          />
+        )}
         <SelectMenu
           theme={theme}
           label="Usage metric"
@@ -957,15 +901,7 @@ function ScreenControls({
           flexShrink: 0,
         }}
       >
-        {tab === "limits" ? (
-          <Segmented
-            theme={theme}
-            label="Limits scope"
-            options={LIMITS_SCOPE_OPTIONS}
-            value={scopeKey}
-            onChange={(next) => onLimitsScopeChange(limitsScopeFromKey(next))}
-          />
-        ) : (
+        {tab === "limits" ? null : (
           <Segmented
             theme={theme}
             label="Usage period"
@@ -1147,11 +1083,9 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const {
     metric: tab,
     range,
-    limitsScope,
     pageSize,
     breakdown,
     chartStyle,
-    quotaChartStyle,
     dayparts,
     filter,
   } = preferences;
@@ -1177,7 +1111,6 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
     setBreakdownPage(1);
     update({ range: next });
   };
-  const setLimitsScope = (next: LimitsScope) => update({ limitsScope: next });
   const setPageSize = (next: PageSize) => {
     setBreakdownPage(1);
     update({ pageSize: next });
@@ -1187,7 +1120,6 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
     update({ breakdown: next });
   };
   const setChartStyle = (next: ChartStyle) => update({ chartStyle: next });
-  const setQuotaChartStyle = (next: ChartStyle) => update({ quotaChartStyle: next });
   const setDayparts = (next: DaypartBoundaries) => update({ dayparts: next });
   const setFilter = (next: ScreenFilter) => {
     setBreakdownPage(1);
@@ -1196,7 +1128,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const visible = useMemo(() => visibleProviders(filter), [filter]);
   const [dialog, setDialog] = useState<ScreenDialogKind | null>(null);
   const timeZone = useMemo(localTimeZone, []);
-  const data = useUsageData(host, tab, range, timeZone, filter.machines, limitsScope);
+  const data = useUsageData(host, tab, range, timeZone, filter.machines);
   const { hosts, merged } = data.machines;
   const shown = hosts.filter((entry) => isShown(filter, "machines", entry.serverId));
   const onLimits = tab === "limits";
@@ -1246,10 +1178,8 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
       mode={headerMode}
       tab={tab}
       range={range}
-      limitsScope={limitsScope}
       onTabChange={setTab}
       onRangeChange={setRange}
-      onLimitsScopeChange={setLimitsScope}
       refresh={refresh}
     />
   );
@@ -1307,11 +1237,8 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
               onBreakdownHeightChange={onBreakdownHeightChange}
               chartStyle={chartStyle}
               onChartStyleChange={setChartStyle}
-              quotaChartStyle={quotaChartStyle}
-              onQuotaChartStyleChange={setQuotaChartStyle}
               dayparts={dayparts}
               onDaypartsChange={setDayparts}
-              limitsScope={limitsScope}
               data={data}
               caption={caption}
               shown={shown}

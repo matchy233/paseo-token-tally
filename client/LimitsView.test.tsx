@@ -283,4 +283,150 @@ describe("LimitsView balances", () => {
     fireEvent.click(paceButton);
     expect(screen.queryByText("Ahead of pace")).toBeNull();
   });
+
+  it("toggles per-window Now | Line | Bar inline history with multi-account profile chips and zero raw email leakage", () => {
+    const providers: ProviderUsage[] = [
+      {
+        providerId: "claude",
+        displayName: "Claude (alpha@example.com)",
+        status: "available",
+        planLabel: "Max 5x",
+        sourceLabel: "Claude",
+        fetchedAt: "2026-12-20T11:55:00Z",
+        windows: [
+          {
+            id: "weekly",
+            label: "Weekly",
+            usedPct: 30,
+            remainingPct: 70,
+            resetsAt: "2026-12-24T12:00:00Z",
+            durationSeconds: 7 * 24 * 3600,
+          },
+        ],
+        error: null,
+      },
+      {
+        providerId: "claude",
+        displayName: "Claude (beta@example.com)",
+        status: "available",
+        planLabel: "Max 5x",
+        sourceLabel: "Claude",
+        fetchedAt: "2026-12-20T11:55:00Z",
+        windows: [
+          {
+            id: "weekly",
+            label: "Weekly",
+            usedPct: 55,
+            remainingPct: 45,
+            resetsAt: "2026-12-25T12:00:00Z",
+            durationSeconds: 7 * 24 * 3600,
+          },
+        ],
+        error: null,
+      },
+    ];
+
+    const onRequestHistoryDays = vi.fn();
+    const bars = [
+      {
+        bucketStartMs: Date.parse("2026-12-19T08:00:00Z"),
+        bucketEndMs: Date.parse("2026-12-19T12:00:00Z"),
+        remainingPct: 80,
+        minRemainingPct: 80,
+        maxRemainingPct: 80,
+        sampleCount: 1,
+        hasReset: false,
+        resetReasons: [],
+      },
+      {
+        bucketStartMs: Date.parse("2026-12-19T12:00:00Z"),
+        bucketEndMs: Date.parse("2026-12-19T16:00:00Z"),
+        remainingPct: 70,
+        minRemainingPct: 70,
+        maxRemainingPct: 70,
+        sampleCount: 1,
+        hasReset: false,
+        resetReasons: [],
+      },
+    ];
+
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <LimitsView
+          theme={theme}
+          compact={false}
+          providers={providers}
+          credits={{ accounts: [], errors: [] }}
+          logins={[]}
+          quotaHistoryByDays={{
+            7: {
+              loading: false,
+              data: {
+                generatedAt: "2026-12-20T12:00:00Z",
+                days: 7,
+                bucketHours: 4,
+                series: [
+                  {
+                    provider: "claude",
+                    accountKey: "alpha@example.com",
+                    accountLabel: "alpha@example.com",
+                    planLabel: "Max 5x",
+                    windowId: "seven_day",
+                    windowLabel: "Weekly",
+                    durationSeconds: 7 * 24 * 3600,
+                    currentRemainingPct: 70,
+                    historyThroughMs: Date.parse("2026-12-19T16:00:00Z"),
+                    mostRecentResetAtMs: null,
+                    mostRecentResetReason: null,
+                    mostRecentResetObserved: false,
+                    nextResetAtMs: Date.parse("2026-12-24T12:00:00Z"),
+                    bars,
+                    resets: [],
+                  },
+                  {
+                    provider: "claude",
+                    accountKey: "beta@example.com",
+                    accountLabel: "beta@example.com",
+                    planLabel: "Max 5x",
+                    windowId: "seven_day",
+                    windowLabel: "Weekly",
+                    durationSeconds: 7 * 24 * 3600,
+                    currentRemainingPct: 45,
+                    historyThroughMs: Date.parse("2026-12-19T16:00:00Z"),
+                    mostRecentResetAtMs: null,
+                    mostRecentResetReason: null,
+                    mostRecentResetObserved: false,
+                    nextResetAtMs: Date.parse("2026-12-25T12:00:00Z"),
+                    bars: bars.map((b) => ({ ...b, remainingPct: 45 })),
+                    resets: [],
+                  },
+                ],
+              },
+            },
+          }}
+          onRequestHistoryDays={onRequestHistoryDays}
+          visible={ALL_PROVIDERS}
+          now={now}
+          onRedeemed={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Switch Weekly card to Line mode -> requests 7d and shows All | Profile 1 | Profile 2 chips.
+    fireEvent.click(screen.getByRole("tab", { name: "Line" }));
+    expect(onRequestHistoryDays).toHaveBeenCalledWith(7);
+    expect(screen.getByRole("tab", { name: "All" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Profile 1" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Profile 2" })).toBeTruthy();
+
+    // Never expose raw emails in the inline history UI.
+    expect(screen.queryByText(/alpha@example\.com/)).toBeNull();
+    expect(screen.queryByText(/beta@example\.com/)).toBeNull();
+
+    // Switch to Bar mode -> hides All chip and focuses Profile 1.
+    fireEvent.click(screen.getByRole("tab", { name: "Bar" }));
+    expect(screen.queryByRole("tab", { name: "All" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Profile 1" }).getAttribute("aria-selected")).toBe("true");
+  });
 });

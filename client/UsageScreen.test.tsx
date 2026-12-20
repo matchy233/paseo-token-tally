@@ -62,7 +62,7 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
 type Paseo = Partial<PluginPaseoApi>;
 
 function chooseHeaderOption(
-  control: "Usage period" | "Usage metric" | "Limits scope",
+  control: "Usage period" | "Usage metric",
   option: string,
 ) {
   fireEvent.click(screen.getByRole("button", { name: control }));
@@ -344,71 +344,9 @@ it("renders inline segmented period and metric controls and puts All models in t
 });
 
 it("refetches quota history after an initial delayed history response when snapshots finish persisting mid-flight", async () => {
-  let resolveLimits!: (value: Awaited<ReturnType<PluginPaseoApi["providers"]["listUsage"]>>) => void;
-  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>().mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        resolveLimits = resolve;
-      }),
-  );
-
-  let resolveInitialHistory!: (value: unknown) => void;
-  const initialHistoryPromise = new Promise((resolve) => {
-    resolveInitialHistory = resolve;
-  });
-
-  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] });
-  readHistory
-    .mockReset()
-    .mockReturnValueOnce(initialHistoryPromise)
-    .mockResolvedValueOnce({
-      generatedAt: "2026-11-28T12:00:05Z",
-      days: 30,
-      bucketHours: 12,
-      series: [
-        {
-          provider: "claude",
-          accountKey: "claude",
-          accountLabel: "Claude",
-          planLabel: "Max",
-          windowId: "weekly",
-          windowLabel: "Weekly",
-          durationSeconds: 7 * 24 * 3600,
-          currentRemainingPct: 75,
-          historyThroughMs: Date.parse("2026-11-28T12:00:00Z"),
-          mostRecentResetAtMs: null,
-          mostRecentResetReason: null,
-          mostRecentResetObserved: false,
-          nextResetAtMs: Date.parse("2026-12-05T12:00:00Z"),
-          bars: [
-            {
-              bucketStartMs: Date.parse("2026-11-28T00:00:00Z"),
-              bucketEndMs: Date.parse("2026-11-28T12:00:00Z"),
-              remainingPct: 75,
-              minRemainingPct: 75,
-              maxRemainingPct: 75,
-              sampleCount: 1,
-              hasReset: false,
-              resetReasons: [],
-            },
-          ],
-          resets: [],
-        },
-      ],
-    });
-
-  chooseHeaderOption("Usage metric", "Limits");
-  expect(screen.queryByText("Recent plan usage")).toBeNull();
-  expect(readHistory).not.toHaveBeenCalled();
-
-  // Switch to 30d while listUsage is still pending so initialHistoryPromise starts first.
-  chooseHeaderOption("Limits scope", "30d");
-  await waitFor(() => expect(readHistory).toHaveBeenCalledTimes(1));
-  expect(screen.getByText("Recent plan usage")).toBeTruthy();
-
-  // Now let listUsage resolve and persist snapshots WHILE initialHistoryPromise is still in flight.
-  resolveLimits({
-    requestId: "limits",
+  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
+  listUsage.mockResolvedValue({
+    requestId: "limits-initial",
     fetchedAt: "2026-11-28T12:00:00Z",
     providers: [
       {
@@ -428,23 +366,86 @@ it("refetches quota history after an initial delayed history response when snaps
       },
     ],
   });
+
+  let resolveInitialHistory!: (value: unknown) => void;
+  const initialHistoryPromise = new Promise((resolve) => {
+    resolveInitialHistory = resolve;
+  });
+
+  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] }, false);
+  let resolveRecord!: (value: unknown) => void;
+  recordSnapshots.mockReset().mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveRecord = resolve;
+    }),
+  );
+  readHistory
+    .mockReset()
+    .mockReturnValueOnce(initialHistoryPromise)
+    .mockResolvedValueOnce({
+      generatedAt: "2026-11-28T12:00:05Z",
+      days: 7,
+      bucketHours: 4,
+      series: [
+        {
+          provider: "claude",
+          accountKey: "claude",
+          accountLabel: "Claude",
+          planLabel: "Max",
+          windowId: "seven_day",
+          windowLabel: "Weekly",
+          durationSeconds: 7 * 24 * 3600,
+          currentRemainingPct: 75,
+          historyThroughMs: Date.parse("2026-11-28T12:00:00Z"),
+          mostRecentResetAtMs: null,
+          mostRecentResetReason: null,
+          mostRecentResetObserved: false,
+          nextResetAtMs: Date.parse("2026-12-05T12:00:00Z"),
+          bars: [
+            {
+              bucketStartMs: Date.parse("2026-11-28T08:00:00Z"),
+              bucketEndMs: Date.parse("2026-11-28T12:00:00Z"),
+              remainingPct: 75,
+              minRemainingPct: 75,
+              maxRemainingPct: 75,
+              sampleCount: 1,
+              hasReset: false,
+              resetReasons: [],
+            },
+          ],
+          resets: [],
+        },
+      ],
+    });
+
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  await screen.findByText("75%");
+  expect(readHistory).not.toHaveBeenCalled();
+
+  // Toggle the Weekly window to Line while recordSnapshots is still in flight.
+  const viewSwitch = screen.getByRole("tablist", { name: "Weekly view" });
+  fireEvent.click(within(viewSwitch).getByRole("tab", { name: "Line" }));
+  await waitFor(() => expect(readHistory).toHaveBeenCalledTimes(1));
+  expect(readHistory).toHaveBeenCalledWith({ days: 7 });
+
+  // Finish persisting snapshots WHILE initialHistoryPromise is still in flight.
+  resolveRecord({ recorded: 1, resetsDetected: 0 });
   await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(1));
   expect(readHistory).toHaveBeenCalledTimes(1);
 
   // Now resolve the stale empty initial history; the deferred refresh must fetch the new data.
   resolveInitialHistory({
     generatedAt: "2026-11-28T12:00:00Z",
-    days: 30,
-    bucketHours: 12,
+    days: 7,
+    bucketHours: 4,
     series: [],
   });
 
   await waitFor(() => expect(readHistory).toHaveBeenCalledTimes(2));
-  await screen.findByText(/History through/);
-  expect(screen.getByText("75%")).toBeTruthy();
+  await screen.findByText(/Through /);
 });
 
-it("keeps Limits cards and History chart mutually exclusive across Now | 7d | 30d", async () => {
+it("loads per-window history on demand when switching a window card to Line or Bar", async () => {
   const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
   listUsage.mockResolvedValue({
     requestId: "limits",
@@ -455,22 +456,37 @@ it("keeps Limits cards and History chart mutually exclusive across Now | 7d | 30
         displayName: "Codex",
         status: "available",
         planLabel: "Pro",
-        windows: [{ id: "weekly", label: "Weekly", usedPct: 30 }],
+        windows: [
+          { id: "five_hour", label: "5-hour", usedPct: 20, durationSeconds: 5 * 3600 },
+          { id: "weekly", label: "Weekly", usedPct: 30, durationSeconds: 7 * 24 * 3600 },
+        ],
       },
     ],
   });
   renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] }, false);
 
   fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
-  expect(screen.getByRole("tablist", { name: "Limits scope" })).toBeTruthy();
+  expect(screen.queryByRole("tablist", { name: "Limits scope" })).toBeNull();
+  await screen.findByText("80%");
   await screen.findByText("70%");
-  expect(screen.queryByText("Recent plan usage")).toBeNull();
   expect(readHistory).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByRole("tab", { name: "7d" }));
-  await screen.findByText("Recent plan usage");
-  expect(screen.queryByText("70%")).toBeNull();
-  expect(readHistory).toHaveBeenCalledWith({ days: 7 });
+  // Short session window defaults to 24h (days: 1)
+  const sessionSwitch = screen.getByRole("tablist", { name: "Session view" });
+  fireEvent.click(within(sessionSwitch).getByRole("tab", { name: "Line" }));
+  await waitFor(() => expect(readHistory).toHaveBeenCalledWith({ days: 1 }));
+  // Weekly window stays in Now mode while Session is in Line mode.
+  expect(screen.getByText("70%")).toBeTruthy();
+
+  // Switching Weekly to Bar requests 7d (days: 7)
+  const weeklySwitch = screen.getByRole("tablist", { name: "Weekly view" });
+  fireEvent.click(within(weeklySwitch).getByRole("tab", { name: "Bar" }));
+  await waitFor(() => expect(readHistory).toHaveBeenCalledWith({ days: 7 }));
+
+  // Changing Weekly range to 30d requests days: 30
+  const weeklyRange = screen.getByRole("tablist", { name: "Weekly history range" });
+  fireEvent.click(within(weeklyRange).getByRole("tab", { name: "30d" }));
+  await waitFor(() => expect(readHistory).toHaveBeenCalledWith({ days: 30 }));
 });
 
 it("keeps stale usage data visible with an inline error instead of replacing the screen", async () => {
@@ -484,7 +500,7 @@ it("keeps stale usage data visible with an inline error instead of replacing the
   expect(screen.getByText("Hourly cost")).toBeTruthy();
 });
 
-it("invalidates cached 7d quota history when snapshots are written during Now", async () => {
+it("refreshes active window history when new snapshots are persisted on refresh", async () => {
   const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
   listUsage.mockResolvedValue({
     requestId: "limits-1",
@@ -495,14 +511,11 @@ it("invalidates cached 7d quota history when snapshots are written during Now", 
         displayName: "Codex",
         status: "available",
         planLabel: "Pro",
-        windows: [{ id: "weekly", label: "Weekly", usedPct: 30 }],
+        windows: [{ id: "weekly", label: "Weekly", usedPct: 30, durationSeconds: 7 * 24 * 3600 }],
       },
     ],
   });
-  const client = renderUsage(
-    { providers: { listUsage } as unknown as PluginPaseoApi["providers"] },
-    false,
-  );
+  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] }, false);
   readHistory.mockReset().mockResolvedValue({
     generatedAt: "2026-11-28T12:00:00Z",
     days: 7,
@@ -510,15 +523,17 @@ it("invalidates cached 7d quota history when snapshots are written during Now", 
     series: [],
   });
 
-  // Prime the 7d cache.
   fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
   await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(1));
-  fireEvent.click(screen.getByRole("tab", { name: "7d" }));
-  await waitFor(() => expect(readHistory).toHaveBeenCalledTimes(1));
+
+  // Open Weekly inline Line view -> fetches days: 7 once.
+  const weeklySwitch = screen.getByRole("tablist", { name: "Weekly view" });
+  fireEvent.click(within(weeklySwitch).getByRole("tab", { name: "Line" }));
+  await screen.findByText("No history recorded yet");
+  expect(readHistory).toHaveBeenCalledTimes(1);
   expect(readHistory).toHaveBeenLastCalledWith({ days: 7 });
 
-  // Switch back to Now and refresh so a new snapshot is persisted while 7d is inactive.
-  fireEvent.click(screen.getByRole("tab", { name: "Now" }));
+  // Refresh limits with a new snapshot -> refetches active 7d history.
   listUsage.mockResolvedValueOnce({
     requestId: "limits-2",
     fetchedAt: "2026-11-28T12:01:00Z",
@@ -528,18 +543,11 @@ it("invalidates cached 7d quota history when snapshots are written during Now", 
         displayName: "Codex",
         status: "available",
         planLabel: "Pro",
-        windows: [{ id: "weekly", label: "Weekly", usedPct: 55 }],
+        windows: [{ id: "weekly", label: "Weekly", usedPct: 55, durationSeconds: 7 * 24 * 3600 }],
       },
     ],
   });
   fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
   await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(2));
-
-  // No background refetch while on Now, yet the cached 7d query must be invalidated.
-  expect(readHistory).toHaveBeenCalledTimes(1);
-  expect(client.getQueryState(["quota-history", 7])?.isInvalidated).toBe(true);
-
-  // Switching back to 7d must immediately refetch fresh history instead of serving stale cache.
-  fireEvent.click(screen.getByRole("tab", { name: "7d" }));
-  await waitFor(() => expect(readHistory).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(readHistory.mock.calls.length).toBeGreaterThanOrEqual(2));
 });

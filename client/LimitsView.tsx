@@ -8,10 +8,8 @@ import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimi
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { QuotaHistoryOutput } from "../shared/quotaHistory.js";
 import type { UsageProvider } from "../shared/usage.js";
-import { PlanUsageHistoryChart } from "./PlanUsageHistoryChart.js";
 import type { LimitBalance, LimitProblem, ProviderUsage } from "./limitAccounts.js";
 import {
-  buildAccountProfiles,
   cardLayout,
   creditCount,
   limitsModel,
@@ -43,7 +41,27 @@ import { glassStyle, withAlpha } from "./glass.js";
 import { formatBalanceSummary, formatDuration, formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { textStyles, useMeasuredWidth } from "./ui.js";
+import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
+import { WindowHistoryChart } from "./WindowHistoryChart.js";
+import {
+  defaultWindowHistoryDays,
+  type QuotaHistoryDays,
+  type WindowViewMode,
+} from "./windowHistory.js";
+
+export interface QuotaHistorySlice {
+  readonly data?: QuotaHistoryOutput;
+  readonly loading: boolean;
+  readonly error?: unknown;
+}
+
+export type QuotaHistoryByDays = Partial<Record<QuotaHistoryDays, QuotaHistorySlice>>;
+
+const WINDOW_VIEW_OPTIONS = [
+  { value: "now", label: "Now" },
+  { value: "line", label: "Line" },
+  { value: "bar", label: "Bar" },
+] as const;
 
 const PACE: Record<
   LimitPace,
@@ -680,73 +698,142 @@ function RefillLine({
 function PoolWindowCard(props: {
   readonly theme: PluginTheme;
   readonly compact: boolean;
+  readonly parentPool: LimitPool;
   readonly pool: LimitPoolWindow;
   readonly color: string;
   readonly now: number;
+  readonly quotaHistoryByDays?: QuotaHistoryByDays;
+  readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
 }) {
-  const { theme, compact, pool, color, now } = props;
+  const {
+    theme,
+    compact,
+    parentPool,
+    pool,
+    color,
+    now,
+    quotaHistoryByDays,
+    onRequestHistoryDays,
+  } = props;
   const [paceOpen, setPaceOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<WindowViewMode>("now");
+  const [historyDays, setHistoryDays] = useState<QuotaHistoryDays>(() =>
+    defaultWindowHistoryDays(pool),
+  );
   const layout = cardLayout(compact);
+  const historyEnabled = Boolean(onRequestHistoryDays || quotaHistoryByDays);
+  const historySlice = quotaHistoryByDays?.[historyDays];
+
+  const handleViewModeChange = (next: WindowViewMode) => {
+    setViewMode(next);
+    if (next !== "now") onRequestHistoryDays?.(historyDays);
+  };
+
+  const handleDaysChange = (next: QuotaHistoryDays) => {
+    setHistoryDays(next);
+    onRequestHistoryDays?.(next);
+  };
+
   return (
     <View
       style={[
         innerCard(theme),
         {
-          flexDirection: layout.flexDirection,
-          alignItems: layout.alignItems,
-          columnGap: 24,
-          rowGap: 12,
+          gap: 10,
           zIndex: paceOpen ? 30 : undefined,
         },
       ]}
     >
-      <View style={{ width: layout.figuresWidth, gap: 4, zIndex: paceOpen ? 30 : undefined }}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+        }}
+      >
         <Text
+          numberOfLines={1}
           style={{
             color: theme.colors.foreground,
             ...TEXT.sm,
             fontWeight: WEIGHT.medium,
+            flexShrink: 1,
           }}
         >
           {pool.label}
         </Text>
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
-          <Text
-            style={{
-              color: theme.colors.foreground,
-              ...TEXT["3xl"],
-              fontWeight: WEIGHT.semibold,
-              fontVariant: TABULAR,
-            }}
-          >
-            {pool.remainingPercent}%
-          </Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>left</Text>
-            <PaceIcon
-              theme={theme}
-              pace={pool.pace}
-              runsOutInMs={pool.runsOutInMs}
-              onOpenChange={setPaceOpen}
-            />
-          </View>
-        </View>
-        <RefillLine theme={theme} pool={pool} now={now} />
-        {pool.runsOutInMs !== null ? (
-          <Text
-            numberOfLines={1}
-            style={{
-              color: theme.colors.statusWarning,
-              ...TEXT.xs,
-              fontVariant: TABULAR,
-            }}
-          >
-            {`Runs out in ${formatRunsOut(pool.runsOutInMs)}`}
-          </Text>
+        {historyEnabled ? (
+          <Segmented
+            theme={theme}
+            label={`${pool.label} view`}
+            options={WINDOW_VIEW_OPTIONS}
+            value={viewMode}
+            onChange={handleViewModeChange}
+          />
         ) : null}
       </View>
-      <View style={{ flex: layout.barFlex, minWidth: 0 }}>
-        <PoolBar theme={theme} pool={pool} color={color} now={now} />
+      <View
+        style={{
+          flexDirection: layout.flexDirection,
+          alignItems: viewMode === "now" ? layout.alignItems : compact ? "stretch" : "flex-start",
+          columnGap: 24,
+          rowGap: 12,
+        }}
+      >
+        <View style={{ width: layout.figuresWidth, gap: 4, zIndex: paceOpen ? 30 : undefined }}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
+            <Text
+              style={{
+                color: theme.colors.foreground,
+                ...TEXT["3xl"],
+                fontWeight: WEIGHT.semibold,
+                fontVariant: TABULAR,
+              }}
+            >
+              {pool.remainingPercent}%
+            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>left</Text>
+              <PaceIcon
+                theme={theme}
+                pace={pool.pace}
+                runsOutInMs={pool.runsOutInMs}
+                onOpenChange={setPaceOpen}
+              />
+            </View>
+          </View>
+          <RefillLine theme={theme} pool={pool} now={now} />
+          {pool.runsOutInMs !== null ? (
+            <Text
+              numberOfLines={1}
+              style={{
+                color: theme.colors.statusWarning,
+                ...TEXT.xs,
+                fontVariant: TABULAR,
+              }}
+            >
+              {`Runs out in ${formatRunsOut(pool.runsOutInMs)}`}
+            </Text>
+          ) : null}
+        </View>
+        <View style={{ flex: layout.barFlex, minWidth: 0 }}>
+          {viewMode === "now" ? (
+            <PoolBar theme={theme} pool={pool} color={color} now={now} />
+          ) : (
+            <WindowHistoryChart
+              theme={theme}
+              pool={parentPool}
+              window={pool}
+              mode={viewMode}
+              days={historyDays}
+              onDaysChange={handleDaysChange}
+              series={historySlice?.data?.series ?? []}
+              loading={historySlice?.loading ?? false}
+              error={historySlice?.error}
+            />
+          )}
+        </View>
       </View>
     </View>
   );
@@ -1013,11 +1100,15 @@ function PoolSection({
   compact,
   pool,
   now,
+  quotaHistoryByDays,
+  onRequestHistoryDays,
 }: {
-  theme: PluginTheme;
-  compact: boolean;
-  pool: LimitPool;
-  now: number;
+  readonly theme: PluginTheme;
+  readonly compact: boolean;
+  readonly pool: LimitPool;
+  readonly now: number;
+  readonly quotaHistoryByDays?: QuotaHistoryByDays;
+  readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
 }) {
   const provider = knownProvider(pool.driver);
   const color = provider ? providerColors(theme)[provider] : theme.colors.foreground;
@@ -1031,9 +1122,12 @@ function PoolSection({
           key={`${row.kind}:${row.id}`}
           theme={theme}
           compact={compact}
+          parentPool={pool}
           pool={row}
           color={color}
           now={now}
+          quotaHistoryByDays={quotaHistoryByDays}
+          onRequestHistoryDays={onRequestHistoryDays}
         />
       ))}
       <PoolBalancesCard theme={theme} pool={pool} color={color} now={now} />
@@ -1200,11 +1294,8 @@ export function LimitsView({
   credits,
   logins,
   antigravityLogins,
-  quotaHistory,
-  quotaHistoryLoading = false,
-  quotaHistoryError,
-  historyDays = 30,
-  onHistoryDaysChange,
+  quotaHistoryByDays,
+  onRequestHistoryDays,
   visible,
   now,
   refreshing = false,
@@ -1216,11 +1307,8 @@ export function LimitsView({
   readonly credits: ResetCreditList | undefined;
   readonly logins: readonly ClaudeLoginLimits[] | undefined;
   readonly antigravityLogins?: readonly AntigravityLoginLimits[] | undefined;
-  readonly quotaHistory?: QuotaHistoryOutput;
-  readonly quotaHistoryLoading?: boolean;
-  readonly quotaHistoryError?: unknown;
-  readonly historyDays?: 7 | 30;
-  readonly onHistoryDaysChange?: (days: 7 | 30) => void;
+  readonly quotaHistoryByDays?: QuotaHistoryByDays;
+  readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly now: number;
   readonly refreshing?: boolean;
@@ -1252,24 +1340,9 @@ export function LimitsView({
     lastCompleteRef.current = currentSnapshot;
   }
   const shown = lastCompleteRef.current;
-  const accountProfiles = useMemo(() => buildAccountProfiles(shown.pools), [shown.pools]);
   return (
     <SegmentPopoverRoot theme={theme} now={now} onRedeemed={onRedeemed}>
       <View style={{ gap: CARD_GAP }}>
-        {onHistoryDaysChange ? (
-          <PlanUsageHistoryChart
-            theme={theme}
-            compact={compact}
-            series={quotaHistory?.series ?? []}
-            visible={visible}
-            days={historyDays}
-            onDaysChange={onHistoryDaysChange}
-            now={now}
-            loading={quotaHistoryLoading}
-            error={quotaHistoryError}
-            accountProfiles={accountProfiles}
-          />
-        ) : null}
         {shown.readAt !== null && shown.cards.length > 0 ? (
           <Text
             style={[
@@ -1294,6 +1367,8 @@ export function LimitsView({
                     compact={compact}
                     pool={card.pool}
                     now={now}
+                    quotaHistoryByDays={quotaHistoryByDays}
+                    onRequestHistoryDays={onRequestHistoryDays}
                   />
                 );
               }
