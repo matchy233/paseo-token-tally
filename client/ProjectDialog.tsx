@@ -76,6 +76,7 @@ export function ProjectDialog({
             metric={allUnpriced ? "tokens" : metric}
             resolution={resolution}
             chartStyle={chartStyle}
+            widthCacheKey="usage-chart-project-dialog"
           />
           <UsageTypeBars
             theme={theme}

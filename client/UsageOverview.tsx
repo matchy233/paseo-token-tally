@@ -59,9 +59,10 @@ import {
   formatUsd,
 } from "./format.js";
 import { ModelDialog } from "./ModelDialog.js";
-import { Pager } from "./Pager.js";
+import { PageSizeControl, Pager } from "./Pager.js";
 import {
   type BreakdownPaging,
+  PAGE_SIZES,
   type PageSize,
   paginate,
   periodPageSizes,
@@ -101,6 +102,10 @@ interface OverviewProps {
   readonly onPageSizeChange: (pageSize: PageSize) => void;
   readonly breakdown: BreakdownView;
   readonly onBreakdownChange: (breakdown: BreakdownView) => void;
+  readonly breakdownPage?: number;
+  readonly onBreakdownPageChange?: (page: number) => void;
+  readonly breakdownMinHeights?: Readonly<Record<string, number>>;
+  readonly onBreakdownHeightChange?: (key: string, height: number) => void;
   readonly chartStyle?: ChartStyle;
   readonly onChartStyleChange?: (style: ChartStyle) => void;
   readonly dayparts?: DaypartBoundaries;
@@ -428,7 +433,7 @@ function PeriodTable({
   });
   const firstColumn = { minWidth: cols.firstMin, flexGrow: 1 } as const;
   return (
-    <View onLayout={onTableLayout}>
+    <View onLayout={onTableLayout} style={{ flexGrow: 1 }}>
       <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }} style={{ flexGrow: 0 }}>
         <View style={{ flexGrow: 1 }}>
           <View
@@ -497,6 +502,7 @@ function PeriodTable({
           slice={slice}
           pageSize={effectivePageSize}
           options={pageOptions}
+          showPageSize={!paging.hidePageSize}
           onPageChange={paging.onPageChange}
           onPageSizeChange={paging.onPageSizeChange}
         />
@@ -848,7 +854,7 @@ function BreakdownAside({
           { value: "model", label: "Model" },
           { value: "project", label: "Project" },
           { value: "activity", label: "Tools" },
-          { value: "time", label: resolution === "hour" ? "Hour" : "Day" },
+          { value: "time", label: resolution === "hour" ? "Hour" : "Day", minWidth: 48 },
         ]}
       />
     </View>
@@ -887,14 +893,16 @@ function BreakdownBody({
       ? ({
           width: spacious ? SPACIOUS_DONUT_COLUMN_WIDTH : DONUT_COLUMN_WIDTH,
           flexShrink: 0,
+          alignSelf: "flex-start",
           paddingTop: 4,
         } as const)
       : ({ width: "100%" } as const);
     return (
       <View
         style={{
+          flexGrow: 1,
           flexDirection: rowLayout ? "row" : "column",
-          alignItems: rowLayout ? "flex-start" : "stretch",
+          alignItems: "stretch",
           gap: chart ? (spacious ? 32 : 24) : 0,
         }}
       >
@@ -903,7 +911,10 @@ function BreakdownBody({
             {chart}
           </View>
         ) : null}
-        <View key="breakdown-table" style={{ flex: rowLayout ? 1 : undefined, minWidth: 0 }}>
+        <View
+          key="breakdown-table"
+          style={{ flex: rowLayout ? 1 : undefined, flexGrow: 1, minWidth: 0 }}
+        >
           {table}
         </View>
       </View>
@@ -911,8 +922,10 @@ function BreakdownBody({
   })();
 
   return (
-    <View style={minHeight > 0 ? { minHeight } : undefined}>
-      <View onLayout={onContentLayout}>{content}</View>
+    <View style={minHeight > 0 ? { minHeight, flexGrow: 1 } : { flexGrow: 1 }}>
+      <View onLayout={onContentLayout} style={{ flexGrow: 1 }}>
+        {content}
+      </View>
     </View>
   );
 }
@@ -920,53 +933,65 @@ function BreakdownBody({
 function Breakdown({
   sideBySide,
   spacious,
+  contentWidth,
   dialogCompact,
   ...props
 }: OverviewProps & {
   readonly sideBySide: boolean;
   readonly spacious: boolean;
+  readonly contentWidth: number;
   readonly dialogCompact: boolean;
 }) {
   const view = props.breakdown;
   const [compactDisplay, setCompactDisplay] = useState<CompactDisplay>("table");
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
+  const [localPage, setLocalPage] = useState(1);
+  const page = props.breakdownPage ?? localPage;
+  const setPage = props.onBreakdownPageChange ?? setLocalPage;
   const [expandedProjects, setExpandedProjects] = useState<ReadonlySet<string>>(() => new Set());
   const [modelKey, setModelKey] = useState<string | null>(null);
   const [projectKey, setProjectKey] = useState<string | null>(null);
   const [activityKind, setActivityKind] = useState<ActivityKindFilter>("all");
   const [activitySortBy, setActivitySortBy] = useState<ActivitySortBy>("calls");
-  const [minBodyHeight, setMinBodyHeight] = useState(0);
+  const [localHeights, setLocalHeights] = useState<Readonly<Record<string, number>>>({});
+  const widthBucket = contentWidth > 0 ? Math.floor(contentWidth / 64) * 64 : 0;
+  const heightKey = `${props.compact ? "compact" : sideBySide ? "side" : "stack"}:${widthBucket}:${props.pageSize}`;
+  const minBodyHeight = (props.breakdownMinHeights ?? localHeights)[heightKey] ?? 0;
   const filterKey = JSON.stringify(props.filter);
   const daypartKey = JSON.stringify(props.dayparts ?? DEFAULT_DAYPARTS);
   useEffect(() => {
-    setPage(1);
-  }, [view, activityKind, activitySortBy, props.pageSize, props.range, filterKey]);
-  useEffect(() => {
     setActiveId(null);
   }, [view, compactDisplay, props.metric, props.pageSize, props.range, filterKey, daypartKey]);
-  useEffect(() => {
-    setMinBodyHeight(0);
-  }, [props.compact, sideBySide, props.pageSize]);
   const handleBodyLayout = (event: LayoutChangeEvent) => {
     const measured = Math.min(
       MAX_STABLE_BREAKDOWN_HEIGHT,
       Math.ceil(event.nativeEvent.layout.height),
     );
-    if (measured <= 0) return;
-    setMinBodyHeight((current) => (measured > current ? measured : current));
+    if (measured <= 0 || measured <= minBodyHeight) return;
+    if (props.onBreakdownHeightChange) {
+      props.onBreakdownHeightChange(heightKey, measured);
+      return;
+    }
+    setLocalHeights((current) => {
+      const prev = current[heightKey] ?? 0;
+      if (measured <= prev) return current;
+      return { ...current, [heightKey]: measured };
+    });
   };
   const toggleProject = (key: string) => setExpandedProjects((current) => toggleKey(current, key));
   const handleHoverKeyChange = (key: string, hovered: boolean) =>
     setActiveId((current) => (hovered ? key : current === key ? null : current));
+  const pageOptions = view === "time" ? periodPageSizes(props.range) : PAGE_SIZES;
+  const handlePageSizeChange = (next: PageSize) => {
+    setPage(1);
+    props.onPageSizeChange(next);
+  };
   const paging: BreakdownPaging = {
     page,
     pageSize: props.pageSize,
+    hidePageSize: true,
     onPageChange: setPage,
-    onPageSizeChange: (next) => {
-      setPage(1);
-      props.onPageSizeChange(next);
-    },
+    onPageSizeChange: handlePageSizeChange,
   };
   const visual = breakdownVisual(view, props);
   const hasChart = visualHasData(visual);
@@ -983,9 +1008,15 @@ function Breakdown({
       onOpenModel={setModelKey}
       onOpenProject={setProjectKey}
       activityKind={activityKind}
-      onActivityKindChange={setActivityKind}
+      onActivityKindChange={(kind) => {
+        setActivityKind(kind);
+        setPage(1);
+      }}
       activitySortBy={activitySortBy}
-      onActivitySortByChange={setActivitySortBy}
+      onActivitySortByChange={(sortBy) => {
+        setActivitySortBy(sortBy);
+        setPage(1);
+      }}
     />
   );
   const chart = renderBreakdownChart({
@@ -997,16 +1028,37 @@ function Breakdown({
     onSelectModel: setModelKey,
     onSelectProject: setProjectKey,
     activityKind,
-    onActivityKindChange: setActivityKind,
+    onActivityKindChange: (kind) => {
+      setActivityKind(kind);
+      setPage(1);
+    },
     activitySortBy,
   });
 
   return (
-    <Section
-      theme={props.theme}
-      title="Breakdown"
-      gap={12}
-      aside={
+    <View style={{ gap: 12 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+        }}
+      >
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+          <Text accessibilityRole="header" style={textStyles(props.theme).sectionTitle}>
+            Breakdown
+          </Text>
+          {pageOptions !== null ? (
+            <PageSizeControl
+              theme={props.theme}
+              pageSize={props.pageSize}
+              options={pageOptions}
+              onPageSizeChange={handlePageSizeChange}
+            />
+          ) : null}
+        </View>
         <BreakdownAside
           theme={props.theme}
           compact={props.compact}
@@ -1020,8 +1072,7 @@ function Breakdown({
           }}
           onCompactDisplayChange={setCompactDisplay}
         />
-      }
-    >
+      </View>
       <BreakdownBody
         compact={props.compact}
         sideBySide={sideBySide}
@@ -1044,7 +1095,7 @@ function Breakdown({
         projectKey={projectKey}
         onClose={() => setProjectKey(null)}
       />
-    </Section>
+    </View>
   );
 }
 
@@ -1064,11 +1115,6 @@ export function UsageOverview(props: OverviewProps) {
       onLayout={onContentLayout}
       style={{ gap: layout.spacious ? 32 : 24 }}
     >
-      {props.notices.map((notice) => (
-        <Text key={notice} style={text.muted}>
-          {notice}
-        </Text>
-      ))}
       <View
         style={{
           flexDirection: layout.heroSideBySide ? "row" : "column",
@@ -1116,6 +1162,7 @@ export function UsageOverview(props: OverviewProps) {
             metric={metric}
             resolution={resolution}
             chartStyle={props.chartStyle}
+            resetKey={props.range}
           />
         </View>
       </View>
@@ -1145,10 +1192,14 @@ export function UsageOverview(props: OverviewProps) {
               />
             )}
           </View>
-          {metric === "cost" && hasSpeedCost(overview.speedCost) ? (
-            <View style={shareBarStyle}>
-              <SpeedCostBar theme={theme} cost={overview.speedCost} />
-            </View>
+          {hasSpeedCost(overview.speedCost) ? (
+            metric === "cost" ? (
+              <View style={shareBarStyle}>
+                <SpeedCostBar theme={theme} cost={overview.speedCost} />
+              </View>
+            ) : layout.shareBarFullWidth ? (
+              <View aria-hidden style={[shareBarStyle, { minHeight: 64 }]} />
+            ) : null
           ) : null}
         </View>
       ) : null}
@@ -1156,8 +1207,18 @@ export function UsageOverview(props: OverviewProps) {
         {...props}
         sideBySide={layout.breakdownSideBySide}
         spacious={layout.spacious}
+        contentWidth={contentWidth}
         dialogCompact={dialogCompact}
       />
+      {props.notices.length > 0 ? (
+        <View style={{ gap: 4 }}>
+          {props.notices.map((notice) => (
+            <Text key={notice} style={text.muted}>
+              {notice}
+            </Text>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }

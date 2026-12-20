@@ -93,12 +93,39 @@ function PageButton({
   );
 }
 
+export function PageSizeControl({
+  theme,
+  pageSize,
+  options = PAGE_SIZES,
+  onPageSizeChange,
+}: {
+  readonly theme: PluginTheme;
+  readonly pageSize: PageSize;
+  readonly options?: readonly PageSize[];
+  readonly onPageSizeChange: (pageSize: PageSize) => void;
+}) {
+  const sizeOptions = SIZE_OPTIONS.filter((option) =>
+    options.includes(PAGE_SIZE_BY_KEY[option.value]),
+  );
+  const activeSize = resolvePageSize(pageSize, options);
+  return (
+    <Segmented
+      theme={theme}
+      label="Rows per page"
+      options={sizeOptions}
+      value={KEY_BY_PAGE_SIZE[activeSize]}
+      onChange={(key) => onPageSizeChange(PAGE_SIZE_BY_KEY[key])}
+    />
+  );
+}
+
 export function Pager({
   theme,
   page,
   slice,
   pageSize,
   options = PAGE_SIZES,
+  showPageSize = true,
   onPageChange,
   onPageSizeChange,
 }: {
@@ -107,6 +134,7 @@ export function Pager({
   readonly slice: Pick<PageSlice<unknown>, "page" | "pageCount" | "total" | "start" | "end">;
   readonly pageSize: PageSize;
   readonly options?: readonly PageSize[];
+  readonly showPageSize?: boolean;
   readonly onPageChange: (page: number) => void;
   readonly onPageSizeChange: (pageSize: PageSize) => void;
 }) {
@@ -115,13 +143,10 @@ export function Pager({
   }, [page, slice.page, onPageChange]);
   if (!shouldShowPager(slice.total)) return null;
   const role = roles(theme);
-  const sizeOptions = SIZE_OPTIONS.filter((option) =>
-    options.includes(PAGE_SIZE_BY_KEY[option.value]),
-  );
-  const activeSize = resolvePageSize(pageSize, options);
   return (
     <View
       style={{
+        marginTop: "auto",
         flexDirection: "row",
         flexWrap: "wrap",
         alignItems: "center",
@@ -144,13 +169,14 @@ export function Pager({
           minWidth: 0,
         }}
       >
-        <Segmented
-          theme={theme}
-          label="Rows per page"
-          options={sizeOptions}
-          value={KEY_BY_PAGE_SIZE[activeSize]}
-          onChange={(key) => onPageSizeChange(PAGE_SIZE_BY_KEY[key])}
-        />
+        {showPageSize ? (
+          <PageSizeControl
+            theme={theme}
+            pageSize={pageSize}
+            options={options}
+            onPageSizeChange={onPageSizeChange}
+          />
+        ) : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: space(1.5) }}>
           <PageButton
             theme={theme}

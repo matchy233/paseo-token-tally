@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/web/src/components/usage/UsageProviderChart.tsx (layout, axes, tooltip content).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View, type GestureResponderEvent, type PointerEvent } from "react-native";
 import type { UsageProvider, UsageResolution } from "../shared/usage.js";
@@ -35,6 +35,8 @@ interface ChartProps {
   readonly metric: UsageMetric;
   readonly resolution: UsageResolution;
   readonly chartStyle?: ChartStyle;
+  readonly widthCacheKey?: string;
+  readonly resetKey?: string | number;
 }
 
 interface Scale {
@@ -295,12 +297,15 @@ function XAxis({
       style={{
         flexDirection: "row",
         justifyContent: "space-between",
+        gap: 8,
+        height: TEXT["3xs"].lineHeight,
+        overflow: "hidden",
         paddingLeft: AXIS_WIDTH + AXIS_GAP,
       }}
     >
-      <Text style={axis}>{label(periods[0])}</Text>
-      <Text style={axis}>{label(periods[Math.floor(periods.length / 2)])}</Text>
-      <Text style={axis}>{label(periods[periods.length - 1])}</Text>
+      <Text numberOfLines={1} style={axis}>{label(periods[0])}</Text>
+      <Text numberOfLines={1} style={axis}>{label(periods[Math.floor(periods.length / 2)])}</Text>
+      <Text numberOfLines={1} style={axis}>{label(periods[periods.length - 1])}</Text>
     </View>
   );
 }
@@ -348,12 +353,12 @@ export function useChartPointer(width: number, count: number, layout: "points" |
     const index = periodIndexAt(x, width, count, layout);
     return index === null ? null : { index, x, y };
   };
-  const clear = () => {
+  const clear = useCallback(() => {
     hoveringRef.current = false;
     measureSeqRef.current += 1;
     setHovered(null);
     setSelected(null);
-  };
+  }, []);
   return {
     plotRef,
     shown: hovered ?? selected,
@@ -388,9 +393,14 @@ export function useChartPointer(width: number, count: number, layout: "points" |
 
 export function UsageChart(props: ChartProps) {
   const { theme, periods } = props;
-  const [width, onPlotLayout] = useMeasuredWidth("usage-chart");
+  const [width, onPlotLayout] = useMeasuredWidth(props.widthCacheKey ?? "usage-chart");
   const mode: ChartStyle = !drawsSvgImages || props.chartStyle === "bar" ? "bar" : "line";
   const pointer = useChartPointer(width, periods.length, mode === "bar" ? "slots" : "points");
+  const firstPeriod = periods[0]?.period;
+  const clearPointer = pointer.clear;
+  useEffect(() => {
+    clearPointer();
+  }, [clearPointer, mode, props.metric, props.resolution, periods.length, firstPeriod, props.resetKey]);
   const shown = pointer.shown;
   const drawn =
     width > 0

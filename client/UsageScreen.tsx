@@ -521,6 +521,10 @@ interface ContentProps {
   readonly onPageSizeChange: (pageSize: PageSize) => void;
   readonly breakdown: BreakdownView;
   readonly onBreakdownChange: (breakdown: BreakdownView) => void;
+  readonly breakdownPage: number;
+  readonly onBreakdownPageChange: (page: number) => void;
+  readonly breakdownMinHeights: Readonly<Record<string, number>>;
+  readonly onBreakdownHeightChange: (key: string, height: number) => void;
   readonly chartStyle: ChartStyle;
   readonly onChartStyleChange: (chartStyle: ChartStyle) => void;
   readonly quotaChartStyle: ChartStyle;
@@ -609,6 +613,10 @@ function UsageFigures({
         onPageSizeChange={props.onPageSizeChange}
         breakdown={props.breakdown}
         onBreakdownChange={props.onBreakdownChange}
+        breakdownPage={props.breakdownPage}
+        onBreakdownPageChange={props.onBreakdownPageChange}
+        breakdownMinHeights={props.breakdownMinHeights}
+        onBreakdownHeightChange={props.onBreakdownHeightChange}
         chartStyle={props.chartStyle}
         onChartStyleChange={props.onChartStyleChange}
         dayparts={props.dayparts}
@@ -725,6 +733,7 @@ function ScreenContent(props: ContentProps) {
           antigravityLogins={data.antigravityLogins}
           visible={visible}
           now={data.limits.now}
+          refreshing={data.refreshing}
           onRedeemed={data.refresh}
         />
       </View>
@@ -1140,20 +1149,43 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
     filter,
   } = preferences;
   const scrollRef = useRef<NativeScrollView>(null);
+  const [breakdownPage, setBreakdownPage] = useState(1);
+  const [breakdownMinHeights, setBreakdownMinHeights] = useState<Readonly<Record<string, number>>>(
+    {},
+  );
+  const onBreakdownHeightChange = (key: string, height: number) => {
+    setBreakdownMinHeights((current) => {
+      const prev = current[key] ?? 0;
+      if (height <= prev) return current;
+      return { ...current, [key]: height };
+    });
+  };
   const setTab = (metric: UsageTab) => {
     if (metric !== tab) {
       scrollRef.current?.scrollTo?.({ y: 0, animated: false });
     }
     update({ metric });
   };
-  const setRange = (next: UsageRange) => update({ range: next });
+  const setRange = (next: UsageRange) => {
+    setBreakdownPage(1);
+    update({ range: next });
+  };
   const setLimitsScope = (next: LimitsScope) => update({ limitsScope: next });
-  const setPageSize = (next: PageSize) => update({ pageSize: next });
-  const setBreakdown = (next: BreakdownView) => update({ breakdown: next });
+  const setPageSize = (next: PageSize) => {
+    setBreakdownPage(1);
+    update({ pageSize: next });
+  };
+  const setBreakdown = (next: BreakdownView) => {
+    setBreakdownPage(1);
+    update({ breakdown: next });
+  };
   const setChartStyle = (next: ChartStyle) => update({ chartStyle: next });
   const setQuotaChartStyle = (next: ChartStyle) => update({ quotaChartStyle: next });
   const setDayparts = (next: DaypartBoundaries) => update({ dayparts: next });
-  const setFilter = (next: ScreenFilter) => update({ filter: next });
+  const setFilter = (next: ScreenFilter) => {
+    setBreakdownPage(1);
+    update({ filter: next });
+  };
   const visible = useMemo(() => visibleProviders(filter), [filter]);
   const [dialog, setDialog] = useState<ScreenDialogKind | null>(null);
   const timeZone = useMemo(localTimeZone, []);
@@ -1255,6 +1287,10 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
               onPageSizeChange={setPageSize}
               breakdown={breakdown}
               onBreakdownChange={setBreakdown}
+              breakdownPage={breakdownPage}
+              onBreakdownPageChange={setBreakdownPage}
+              breakdownMinHeights={breakdownMinHeights}
+              onBreakdownHeightChange={onBreakdownHeightChange}
               chartStyle={chartStyle}
               onChartStyleChange={setChartStyle}
               quotaChartStyle={quotaChartStyle}

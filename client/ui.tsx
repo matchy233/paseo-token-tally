@@ -54,6 +54,7 @@ export interface SegmentOption<Value extends string> {
   readonly value: Value;
   readonly label: string;
   readonly leading?: ReactNode;
+  readonly minWidth?: number;
 }
 
 /** Segmented toggle group: a muted track with the selected option raised. */
@@ -91,6 +92,8 @@ export function Segmented<Value extends string>({
             onPress={() => onChange(option.value)}
             style={{
               minHeight: 24,
+              minWidth: option.minWidth,
+              alignItems: option.minWidth === undefined ? undefined : "center",
               justifyContent: "center",
               paddingHorizontal: 10,
               paddingVertical: 3,

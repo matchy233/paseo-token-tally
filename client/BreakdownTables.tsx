@@ -213,18 +213,19 @@ function ShareLine({
   readonly peak: number;
   readonly color: string;
 }) {
-  if (value <= 0 || peak <= 0) return null;
   return (
     <View aria-hidden style={{ marginTop: 6, height: 2, maxWidth: 192, width: "100%" }}>
-      <View
-        style={{
-          height: 2,
-          borderRadius: 1,
-          minWidth: 8,
-          width: `${(value / peak) * 100}%`,
-          backgroundColor: color,
-        }}
-      />
+      {value > 0 && peak > 0 ? (
+        <View
+          style={{
+            height: 2,
+            borderRadius: 1,
+            minWidth: 8,
+            width: `${(value / peak) * 100}%`,
+            backgroundColor: color,
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -308,9 +309,17 @@ function DetailLine({
   readonly detail: string;
   readonly change: ComparedChange | null;
 }) {
-  if (!detail && !change) return null;
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 2 }}>
+    <View
+      style={{
+        minHeight: TEXT.xs.lineHeight,
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        columnGap: 8,
+        rowGap: 2,
+      }}
+    >
       {detail ? (
         <Text numberOfLines={1} style={[textStyles(theme).label, { flexShrink: 1 }]}>
           {detail}
@@ -561,7 +570,7 @@ export function ModelBreakdownTable({
     : paginate(sorted, 1, "all");
   const interactive = Boolean(onOpenModel);
   return (
-    <View onLayout={onLayout}>
+    <View onLayout={onLayout} style={{ flexGrow: 1 }}>
       <TableHeader
         theme={theme}
         columns={columns}
@@ -601,6 +610,7 @@ export function ModelBreakdownTable({
           page={paging.page}
           slice={slice}
           pageSize={paging.pageSize}
+          showPageSize={!paging.hidePageSize}
           onPageChange={paging.onPageChange}
           onPageSizeChange={paging.onPageSizeChange}
         />
@@ -705,7 +715,7 @@ export function ProjectTable(props: ProjectTableProps) {
     ? paginate(rows, paging.page, paging.pageSize)
     : paginate(rows, 1, DEFAULT_PAGE_SIZE);
   return (
-    <View onLayout={onLayout}>
+    <View onLayout={onLayout} style={{ flexGrow: 1 }}>
       <TableHeader
         theme={theme}
         columns={columns}
@@ -741,6 +751,7 @@ export function ProjectTable(props: ProjectTableProps) {
           page={paging.page}
           slice={slice}
           pageSize={paging.pageSize}
+          showPageSize={!paging.hidePageSize}
           onPageChange={paging.onPageChange}
           onPageSizeChange={paging.onPageSizeChange}
         />

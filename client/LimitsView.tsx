@@ -2,8 +2,8 @@
 // apps/web/src/components/usage/UsageLimitsPooled.tsx and UsageLimits.tsx (pooled limit cards).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useMemo, useState, type ReactNode } from "react";
-import { Text, View, type LayoutChangeEvent } from "react-native";
+import { useMemo, useRef, type ReactNode } from "react";
+import { Text, View } from "react-native";
 import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { QuotaHistoryOutput } from "../shared/quotaHistory.js";
@@ -41,7 +41,7 @@ import { SegmentPopoverRoot, SegmentTrigger, type SegmentPayload } from "./Segme
 import { formatDuration, formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
 import { TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { textStyles } from "./ui.js";
+import { textStyles, useMeasuredWidth } from "./ui.js";
 
 const PACE: Record<LimitPace, { readonly icon: string; readonly label: string }> = {
   ahead: { icon: "TrendingUp", label: "Ahead of pace: spending faster than the window elapses" },
@@ -53,14 +53,21 @@ const SEGMENT_RADIUS = 6;
 const FILL_OPACITY = 0.35;
 const HATCH_OPACITY = 0.2;
 
-function useWidth(): [number, (event: LayoutChangeEvent) => void] {
-  const [width, setWidth] = useState(0);
-  return [width, (event) => setWidth(event.nativeEvent.layout.width)];
-}
-
-function PaceIcon({ theme, pace }: { readonly theme: PluginTheme; readonly pace: LimitPace }) {
+function PaceIcon({
+  theme,
+  pace,
+}: {
+  readonly theme: PluginTheme;
+  readonly pace: LimitPace | null;
+}) {
+  if (!pace) return <View aria-hidden style={{ width: 14, height: 14 }} />;
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={PACE[pace].label}>
+    <View
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={PACE[pace].label}
+      style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}
+    >
       <Icon name={PACE[pace].icon} size={14} color={theme.colors.foregroundMuted} />
     </View>
   );
@@ -356,13 +363,14 @@ function PoolSegment(props: {
   readonly color: string;
   readonly now: number;
   readonly index: number;
+  readonly columnCount: number;
   readonly roomy: boolean;
   readonly height: number;
   readonly showAccountName: boolean;
 }) {
-  const { theme, payload, color, now, roomy, height } = props;
+  const { theme, payload, color, now, roomy, height, columnCount } = props;
   const { member } = payload;
-  const [width, onLayout] = useWidth();
+  const [width, onLayout] = useMeasuredWidth(`limit-pool-segment:${columnCount}`);
   const remaining = remainingPercent(member.window);
   const mark = paceMark(paceRemainingPercent(member.window, now), width);
   const hatchPercent = hatchWidthPercent(
@@ -503,7 +511,7 @@ function PoolBar({
   color: string;
   now: number;
 }) {
-  const [width, onLayout] = useWidth();
+  const [width, onLayout] = useMeasuredWidth(`limit-pool-bar:${pool.columns.length}`);
   const layout = poolBarLayout(pool, width);
   const payloadOf = (member: LimitPoolMember): SegmentPayload => ({
     member,
@@ -521,6 +529,7 @@ function PoolBar({
               color={color}
               now={now}
               index={position + 1}
+              columnCount={pool.columns.length}
               roomy={layout.roomy}
               height={layout.height}
               showAccountName={layout.showAccountName}
@@ -554,20 +563,24 @@ function RefillLine({
   now: number;
 }) {
   const next = nextRefill(pool, now);
-  if (!next) return null;
   return (
-    <Text
-      style={{
-        color: theme.colors.foregroundMuted,
-        ...TEXT.xs,
-        fontVariant: TABULAR,
-      }}
-    >
-      <Text style={{ color: theme.colors.foreground, fontWeight: "500" }}>
-        ↻ +{next.restoresPercent}%
-      </Text>{" "}
-      in {formatDuration(next.at - now)}
-    </Text>
+    <View style={{ minHeight: TEXT.xs.lineHeight, justifyContent: "center" }}>
+      {next ? (
+        <Text
+          numberOfLines={1}
+          style={{
+            color: theme.colors.foregroundMuted,
+            ...TEXT.xs,
+            fontVariant: TABULAR,
+          }}
+        >
+          <Text style={{ color: theme.colors.foreground, fontWeight: "500" }}>
+            ↻ +{next.restoresPercent}%
+          </Text>{" "}
+          in {formatDuration(next.at - now)}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
@@ -616,7 +629,7 @@ function PoolWindowCard(props: {
           <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>
             left
           </Text>
-          {pool.pace ? <PaceIcon theme={theme} pace={pool.pace} /> : null}
+          <PaceIcon theme={theme} pace={pool.pace} />
         </View>
         <RefillLine theme={theme} pool={pool} now={now} />
       </View>
@@ -849,24 +862,70 @@ type LimitCard =
   | { readonly kind: "balance"; readonly key: string; readonly balance: LimitBalance }
   | { readonly kind: "problem"; readonly key: string; readonly problem: LimitProblem };
 
+function latestFetchedAt(providers: readonly ProviderUsage[]): number | null {
+  let latest: number | null = null;
+  for (const usage of providers) {
+    if (!usage.fetchedAt) continue;
+    const parsed = Date.parse(usage.fetchedAt);
+    if (!Number.isFinite(parsed)) continue;
+    if (latest === null || parsed > latest) latest = parsed;
+  }
+  return latest;
+}
+
+function formatReadAt(timestampMs: number): string {
+  return new Date(timestampMs).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function normalizeNotices(notices: readonly string[], hasPageReadTime: boolean): readonly string[] {
+  if (!hasPageReadTime) return notices;
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const notice of notices) {
+    const trimmed = notice.replace(/\s+\u2014\s+showing limits read [^]+$/, "");
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    cleaned.push(trimmed);
+  }
+  return cleaned;
+}
+
 function limitCards(
   pools: readonly LimitPool[],
   balances: readonly LimitBalance[],
   problems: readonly LimitProblem[],
 ): LimitCard[] {
+  const sortedBalances = [...balances].sort((left, right) =>
+    left.displayName.localeCompare(right.displayName),
+  );
+  const sortedProblems = [...problems].sort((left, right) =>
+    left.displayName.localeCompare(right.displayName),
+  );
   return [
     ...pools.map((pool) => ({ kind: "pool" as const, key: `pool:${pool.driver}`, pool })),
-    ...balances.map((balance) => ({
+    ...sortedBalances.map((balance) => ({
       kind: "balance" as const,
       key: `balance:${balance.displayName}`,
       balance,
     })),
-    ...problems.map((problem) => ({
+    ...sortedProblems.map((problem) => ({
       kind: "problem" as const,
       key: `problem:${problem.displayName}`,
       problem,
     })),
   ];
+}
+
+interface LimitsSnapshot {
+  readonly visibleKey: string;
+  readonly pools: readonly LimitPool[];
+  readonly cards: readonly LimitCard[];
+  readonly notices: readonly string[];
+  readonly empty: boolean;
+  readonly readAt: number | null;
 }
 
 export function LimitsView({
@@ -883,6 +942,7 @@ export function LimitsView({
   onHistoryDaysChange,
   visible,
   now,
+  refreshing = false,
   onRedeemed,
 }: {
   readonly theme: PluginTheme;
@@ -898,14 +958,36 @@ export function LimitsView({
   readonly onHistoryDaysChange?: (days: 7 | 30) => void;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly now: number;
+  readonly refreshing?: boolean;
   readonly onRedeemed: () => void;
 }) {
-  const { pools, balances, problems, notices, empty } = useMemo(
+  const visibleKey = useMemo(() => Array.from(visible).sort().join(","), [visible]);
+  const model = useMemo(
     () => limitsModel(providers, visible, now, credits, logins, antigravityLogins),
     [providers, visible, now, credits, logins, antigravityLogins],
   );
-  const accountProfiles = useMemo(() => buildAccountProfiles(pools), [pools]);
-  const cards = useMemo(() => limitCards(pools, balances, problems), [pools, balances, problems]);
+  const readAt = useMemo(() => latestFetchedAt(providers), [providers]);
+  const currentSnapshot = useMemo<LimitsSnapshot>(
+    () => ({
+      visibleKey,
+      pools: model.pools,
+      cards: limitCards(model.pools, model.balances, model.problems),
+      notices: normalizeNotices(model.notices, readAt !== null),
+      empty: model.empty,
+      readAt,
+    }),
+    [visibleKey, model, readAt],
+  );
+  const lastCompleteRef = useRef<LimitsSnapshot | null>(null);
+  if (
+    lastCompleteRef.current === null ||
+    lastCompleteRef.current.visibleKey !== visibleKey ||
+    !refreshing
+  ) {
+    lastCompleteRef.current = currentSnapshot;
+  }
+  const shown = lastCompleteRef.current;
+  const accountProfiles = useMemo(() => buildAccountProfiles(shown.pools), [shown.pools]);
   return (
     <SegmentPopoverRoot theme={theme} now={now} onRedeemed={onRedeemed}>
       <View style={{ gap: CARD_GAP }}>
@@ -923,12 +1005,22 @@ export function LimitsView({
             accountProfiles={accountProfiles}
           />
         ) : null}
-        {empty ? (
+        {shown.readAt !== null && shown.cards.length > 0 ? (
+          <Text
+            style={[
+              textStyles(theme).label,
+              { minHeight: TEXT.xs.lineHeight, fontVariant: TABULAR },
+            ]}
+          >
+            {`Read at ${formatReadAt(shown.readAt)}`}
+          </Text>
+        ) : null}
+        {shown.empty ? (
           <Text style={textStyles(theme).muted}>No provider reports subscription limits.</Text>
         ) : null}
-        {cards.length > 0 ? (
+        {shown.cards.length > 0 ? (
           <View style={{ gap: CARD_GAP }}>
-            {cards.map((card) => {
+            {shown.cards.map((card) => {
               if (card.kind === "pool") {
                 return (
                   <PoolSection
@@ -947,7 +1039,7 @@ export function LimitsView({
             })}
           </View>
         ) : null}
-        {notices.length > 0 ? <WarningBox theme={theme} messages={notices} /> : null}
+        {shown.notices.length > 0 ? <WarningBox theme={theme} messages={shown.notices} /> : null}
       </View>
     </SegmentPopoverRoot>
   );

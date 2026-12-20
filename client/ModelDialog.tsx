@@ -56,6 +56,7 @@ export function ModelDialog({
             metric={model.unpriced ? "tokens" : props.metric}
             resolution={props.resolution}
             chartStyle={props.chartStyle}
+            widthCacheKey="usage-chart-model-dialog"
           />
           <UsageTypeBars
             theme={theme}

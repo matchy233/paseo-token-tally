@@ -38,6 +38,7 @@ export interface PageSlice<Row> {
 export interface BreakdownPaging {
   readonly page: number;
   readonly pageSize: PageSize;
+  readonly hidePageSize?: boolean;
   readonly onPageChange: (page: number) => void;
   readonly onPageSizeChange: (pageSize: PageSize) => void;
 }

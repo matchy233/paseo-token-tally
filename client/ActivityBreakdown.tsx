@@ -319,7 +319,7 @@ export function ActivityBreakdownTable({
   ];
 
   return (
-    <View onLayout={onLayout} style={{ gap: 10 }}>
+    <View onLayout={onLayout} style={{ gap: 10, flexGrow: 1 }}>
       <View
         style={{
           flexDirection: "row",
@@ -352,7 +352,7 @@ export function ActivityBreakdownTable({
         </View>
       </View>
 
-      <View>
+      <View style={{ flexGrow: 1 }}>
         <View
           style={{
             flexDirection: "row",
@@ -532,6 +532,7 @@ export function ActivityBreakdownTable({
             page={paging.page}
             slice={slice}
             pageSize={paging.pageSize}
+            showPageSize={!paging.hidePageSize}
             onPageChange={paging.onPageChange}
             onPageSizeChange={paging.onPageSizeChange}
           />
