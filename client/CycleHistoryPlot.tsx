@@ -98,11 +98,11 @@ export function RightYAxis({ theme }: { readonly theme: PluginTheme }) {
 export function EstimatedBarFill({
   color,
   height,
-  backdropColor,
+  sideBorder = false,
 }: {
   readonly color: string;
   readonly height: number;
-  readonly backdropColor?: string;
+  readonly sideBorder?: boolean;
 }) {
   const [width, onLayout] = useMeasuredWidth("window-history-est-bar");
   const safeHeight = Math.max(4, height);
@@ -115,28 +115,16 @@ export function EstimatedBarFill({
         height: safeHeight,
         borderTopLeftRadius: 3,
         borderTopRightRadius: 3,
-        borderWidth: backdropColor ? 1 : 0,
+        borderWidth: sideBorder ? 1 : 0,
         borderBottomWidth: 0,
-        borderTopWidth: backdropColor ? 1.25 : 1.5,
+        borderTopWidth: 1.5,
         borderStyle: "dashed",
-        borderColor: withAlpha(color, backdropColor ? 0.62 : 0.7),
-        backgroundColor: backdropColor ?? withAlpha(color, 0.08),
+        borderColor: withAlpha(color, sideBorder ? 0.34 : 0.7),
+        borderTopColor: withAlpha(color, 0.7),
+        backgroundColor: withAlpha(color, 0.06),
         overflow: "hidden",
       }}
     >
-      {backdropColor ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: 0,
-            bottom: 0,
-            backgroundColor: withAlpha(color, 0.04),
-          }}
-        />
-      ) : null}
       {side > 0 ? (
         <View
           pointerEvents="none"
@@ -146,7 +134,7 @@ export function EstimatedBarFill({
             top: 0,
             width: side,
             height: side,
-            opacity: backdropColor ? 0.34 : 0.25,
+            opacity: 0.28,
           }}
         >
           <Icon
@@ -162,12 +150,10 @@ export function EstimatedBarFill({
 
 function FutureForecastBar({
   color,
-  backdropColor,
   shownPct,
   hovered,
 }: {
   readonly color: string;
-  readonly backdropColor: string;
   readonly shownPct: number;
   readonly hovered: boolean;
 }) {
@@ -175,10 +161,10 @@ function FutureForecastBar({
     return (
       <View
         style={{
-          width: "72%",
+          width: "100%",
           height: 3,
           borderRadius: 1.5,
-          backgroundColor: withAlpha(color, hovered ? 0.65 : 0.42),
+          backgroundColor: withAlpha(color, hovered ? 0.7 : 0.45),
         }}
       />
     );
@@ -187,26 +173,19 @@ function FutureForecastBar({
   return (
     <View
       style={{
-        width: "72%",
+        width: "100%",
         height: heightPx,
         borderTopLeftRadius: 3,
         borderTopRightRadius: 3,
-        borderWidth: 1.25,
+        borderWidth: 1,
         borderBottomWidth: 0,
+        borderTopWidth: 1.5,
         borderStyle: "dashed",
-        borderColor: withAlpha(color, hovered ? 0.85 : 0.6),
-        backgroundColor: backdropColor,
-        overflow: "hidden",
+        borderColor: withAlpha(color, hovered ? 0.62 : 0.32),
+        borderTopColor: withAlpha(color, hovered ? 0.88 : 0.6),
+        backgroundColor: withAlpha(color, hovered ? 0.14 : 0.05),
       }}
-    >
-      <View
-        pointerEvents="none"
-        style={{
-          flex: 1,
-          backgroundColor: withAlpha(color, hovered ? 0.12 : 0.04),
-        }}
-      />
-    </View>
+    />
   );
 }
 
@@ -241,6 +220,11 @@ function CycleBarColumn({
     paceShown > 0 ? Math.max(2, Math.round((paceShown / 100) * INLINE_PLOT_HEIGHT)) : 0;
   const actualHeightPx =
     shownPct !== null ? Math.max(4, Math.round((shownPct / 100) * INLINE_PLOT_HEIGHT)) : 0;
+  const showSolidPaceNotch =
+    shownPct !== null &&
+    !slot.estimated &&
+    paceHeightPx >= 4 &&
+    actualHeightPx > paceHeightPx + 2;
 
   return (
     <View
@@ -248,7 +232,6 @@ function CycleBarColumn({
         flex: 1,
         height: "100%",
         position: "relative",
-        alignItems: "center",
         justifyContent: "flex-end",
         opacity: dimmed ? 0.55 : 1,
       }}
@@ -265,19 +248,15 @@ function CycleBarColumn({
             borderTopLeftRadius: 2,
             borderTopRightRadius: 2,
             borderTopWidth: 1.5,
-            borderTopColor: withAlpha(theme.colors.foregroundMuted, slot.isFuture ? 0.3 : 0.48),
-            backgroundColor: withAlpha(theme.colors.foreground, slot.isFuture ? 0.065 : 0.1),
+            borderTopColor: withAlpha(theme.colors.foregroundMuted, slot.isFuture ? 0.48 : 0.62),
+            backgroundColor: withAlpha(theme.colors.foreground, slot.isFuture ? 0.12 : 0.14),
           }}
         />
       ) : null}
       {shownPct !== null ? (
-        <View style={{ width: "72%", zIndex: 1 }}>
+        <View style={{ width: "100%", zIndex: 1 }}>
           {slot.estimated ? (
-            <EstimatedBarFill
-              color={barColor}
-              height={actualHeightPx}
-              backdropColor={theme.colors.surface0}
-            />
+            <EstimatedBarFill color={barColor} height={actualHeightPx} sideBorder />
           ) : (
             <View
               style={{
@@ -292,14 +271,27 @@ function CycleBarColumn({
           )}
         </View>
       ) : projectedShown !== null ? (
-        <View style={{ width: "100%", alignItems: "center", zIndex: 1 }}>
+        <View style={{ width: "100%", zIndex: 1 }}>
           <FutureForecastBar
             color={forecastColor}
-            backdropColor={theme.colors.surface0}
             shownPct={projectedShown}
             hovered={hovered}
           />
         </View>
+      ) : null}
+      {showSolidPaceNotch ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: paceHeightPx - 1,
+            height: 1.5,
+            zIndex: 2,
+            backgroundColor: withAlpha(theme.colors.surface0, 0.88),
+          }}
+        />
       ) : null}
     </View>
   );
