@@ -257,7 +257,22 @@ function buildEstimatedRun(
     }
   }
   const right = observedAnchor(bars, slots, end + 1, end, resetTimes);
-  if (right) points.push(right);
+  if (right) {
+    points.push(right);
+  } else if (
+    end + 1 < bars.length &&
+    points.length > 0 &&
+    hasResetBoundaryBetween(bars[end]!, bars[end + 1]!, resetTimes)
+  ) {
+    // Extend horizontally to the reset boundary so the hatched area meets the Reset line flush.
+    const last = points[points.length - 1]!;
+    points.push({
+      index: end + 1,
+      x: slots[end + 1]!.x,
+      y: last.y,
+      remainingPct: last.remainingPct,
+    });
+  }
   if (points.length < 2) return null;
   return {
     points,
@@ -316,12 +331,15 @@ function collectObservedRuns(
 
   for (let i = 0; i < bars.length; i += 1) {
     const val = values[i]!;
+    if (current.length > 0 && hasResetBoundaryBetween(bars[i - 1]!, bars[i]!, resetTimes)) {
+      // Carry the pre-reset level horizontally right up to the vertical Reset line so there is no gap.
+      const last = current[current.length - 1]!;
+      current.push({ index: i, x: xs[i]!, y: last.y, remainingPct: last.remainingPct });
+      flush();
+    }
     if (val === null) {
       flush();
       continue;
-    }
-    if (current.length > 0 && hasResetBoundaryBetween(bars[i - 1]!, bars[i]!, resetTimes)) {
-      flush();
     }
     current.push({ index: i, x: xs[i]!, y: ys[i]!, remainingPct: val });
   }
@@ -383,21 +401,32 @@ export function quotaChartGeometry(
   };
 }
 
-/** Builds a square-viewBox SVG containing only straight `<path>` and `<circle>` primitives. */
-export function quotaChartSvg(geometry: QuotaChartGeometry, strokeColor: string): string {
-  const side = Math.max(1, chartCanvasSide(geometry));
-  const areas = geometry.runs.map(
-    (run) => `<path d="${run.areaPath}" fill="${strokeColor}" fill-opacity="0.12"/>`,
-  );
-  const estimatedAreas = geometry.estimatedRuns.map(
-    (run) => `<path d="${run.areaPath}" fill="${strokeColor}" fill-opacity="0.05"/>`,
-  );
-  const estimatedHatches = geometry.estimatedRuns
-    .filter((run) => run.hatchPath.length > 0)
-    .map(
-      (run) =>
-        `<path d="${run.hatchPath}" fill="none" stroke="${strokeColor}" stroke-width="1" stroke-opacity="0.22"/>`,
-    );
+export interface QuotaSvgLayer {
+  readonly geometry: QuotaChartGeometry;
+  readonly strokeColor: string;
+  readonly showArea?: boolean;
+}
+
+function layerPrimitives(layer: QuotaSvgLayer): string[] {
+  const { geometry, strokeColor, showArea = true } = layer;
+  const areas = showArea
+    ? geometry.runs.map(
+        (run) => `<path d="${run.areaPath}" fill="${strokeColor}" fill-opacity="0.12"/>`,
+      )
+    : [];
+  const estimatedAreas = showArea
+    ? geometry.estimatedRuns.map(
+        (run) => `<path d="${run.areaPath}" fill="${strokeColor}" fill-opacity="0.05"/>`,
+      )
+    : [];
+  const estimatedHatches = showArea
+    ? geometry.estimatedRuns
+        .filter((run) => run.hatchPath.length > 0)
+        .map(
+          (run) =>
+            `<path d="${run.hatchPath}" fill="none" stroke="${strokeColor}" stroke-width="1" stroke-opacity="0.22"/>`,
+        )
+    : [];
   const estimatedLines = geometry.estimatedRuns.map(
     (run) =>
       `<path d="${run.linePath}" fill="none" stroke="${strokeColor}" stroke-width="1.75" stroke-dasharray="4 4" stroke-opacity="0.7" stroke-linejoin="round" stroke-linecap="round"/>`,
@@ -409,14 +438,24 @@ export function quotaChartSvg(geometry: QuotaChartGeometry, strokeColor: string)
   const dots = geometry.isolatedPoints.map(
     (pt) => `<circle cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="2.5" fill="${strokeColor}"/>`,
   );
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${[
-    ...areas,
-    ...estimatedAreas,
-    ...estimatedHatches,
-    ...estimatedLines,
-    ...lines,
-    ...dots,
-  ].join("")}</svg>`;
+  return [...areas, ...estimatedAreas, ...estimatedHatches, ...estimatedLines, ...lines, ...dots];
+}
+
+/** Builds a square-viewBox SVG containing only straight `<path>` and `<circle>` primitives. */
+export function quotaChartSvg(geometry: QuotaChartGeometry, strokeColor: string): string {
+  const side = Math.max(1, chartCanvasSide(geometry));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${layerPrimitives({ geometry, strokeColor }).join("")}</svg>`;
+}
+
+/** Composes multiple quota line series onto one shared square-viewBox SVG. */
+export function quotaMultiChartSvg(
+  layers: readonly QuotaSvgLayer[],
+  width: number,
+  height: number = QUOTA_PLOT_HEIGHT,
+): string {
+  const side = Math.max(1, chartCanvasSide({ width, height }));
+  const primitives = layers.flatMap((layer) => layerPrimitives(layer));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${primitives.join("")}</svg>`;
 }
 
 function relativeLuminance([r, g, b]: Rgb): number {

@@ -125,7 +125,7 @@ describe("quotaChartGeometry", () => {
     expect(geom.isolatedPoints.map((p) => p.index)).toEqual([3]);
   });
 
-  it("breaks lines across bar.hasReset boundaries", () => {
+  it("extends pre-reset runs horizontally to the reset boundary with a vertical jump instead of a gap", () => {
     const geom = quotaChartGeometry(
       [bar(0, 40), bar(1, 10), bar(2, 100, { hasReset: true }), bar(3, 85)],
       [],
@@ -133,8 +133,17 @@ describe("quotaChartGeometry", () => {
     );
     expect(geom.resetIndices).toEqual([2]);
     expect(geom.runs).toHaveLength(2);
-    expect(geom.runs[0]?.points.map((p) => p.index)).toEqual([0, 1]);
-    expect(geom.runs[1]?.points.map((p) => p.index)).toEqual([2, 3]);
+    // Pre-reset run carries bucket 1's 10% level horizontally to bucket 2's x coordinate.
+    expect(geom.runs[0]?.points.map((p) => [p.index, p.remainingPct])).toEqual([
+      [0, 40],
+      [1, 10],
+      [2, 10],
+    ]);
+    expect(geom.runs[0]?.points[2]?.x).toBe(geom.xs[2]);
+    expect(geom.runs[1]?.points.map((p) => [p.index, p.remainingPct])).toEqual([
+      [2, 100],
+      [3, 85],
+    ]);
   });
 
   it("breaks lines across series.resets[].detectedAtMs even without bar.hasReset", () => {
@@ -144,8 +153,15 @@ describe("quotaChartGeometry", () => {
 
     expect(resetMarkerIndices(bars, [resetAt(eventMs)])).toEqual([2]);
     expect(geom.runs).toHaveLength(2);
-    expect(geom.runs[0]?.points.map((p) => p.index)).toEqual([0, 1]);
-    expect(geom.runs[1]?.points.map((p) => p.index)).toEqual([2, 3]);
+    expect(geom.runs[0]?.points.map((p) => [p.index, p.remainingPct])).toEqual([
+      [0, 50],
+      [1, 15],
+      [2, 15],
+    ]);
+    expect(geom.runs[1]?.points.map((p) => [p.index, p.remainingPct])).toEqual([
+      [2, 98],
+      [3, 80],
+    ]);
 
     const svg = quotaChartSvg(geom, "#d97757");
     expect(findSvgIconProblem(svg)).toBeNull();
@@ -253,8 +269,13 @@ describe("quotaChartGeometry", () => {
       "estimated",
       "empty",
     ]);
-    // Gap before reset stops at bucket 2 and never connects diagonally to bucket 3 (100%).
-    expect(geom.estimatedRuns[0]?.points.map((p) => p.index)).toEqual([0, 1, 2]);
+    // Gap before reset carries horizontally to bucket 3's x at 10% (no diagonal jump to 100%).
+    expect(geom.estimatedRuns[0]?.points.map((p) => [p.index, p.remainingPct])).toEqual([
+      [0, 10],
+      [1, 10],
+      [2, 10],
+      [3, 10],
+    ]);
     // Trailing gap stops before past nextResetAtMs.
     expect(geom.estimatedRuns[1]?.points.map((p) => p.index)).toEqual([4, 5]);
   });
