@@ -23,16 +23,23 @@ export default function contribute(server: PluginServerContext) {
     recordSnapshots: (snapshots) => quotaHistory.recordSnapshots(snapshots),
   });
   const stopTurnSampling = server.addHook("agent.turn.after", async (_payload, ctx) => {
-    await passiveSampler.sample(ctx.paseo);
+    passiveSampler.attach(ctx.paseo);
   });
   const { resetCredits, claudeLimits, antigravityLimits } = createDaemonAccountServices({
     onQuotaSnapshots: (snapshots) => {
       quotaHistory.recordSnapshots(snapshots);
     },
   });
-  server.handle(getUsageSummary, (input, ctx) => usage.readSummary(input, ctx.paseo));
-  server.handle(listResetCredits, (_input, ctx) => resetCredits.list(ctx.paseo));
+  server.handle(getUsageSummary, (input, ctx) => {
+    passiveSampler.attach(ctx.paseo);
+    return usage.readSummary(input, ctx.paseo);
+  });
+  server.handle(listResetCredits, (_input, ctx) => {
+    passiveSampler.attach(ctx.paseo);
+    return resetCredits.list(ctx.paseo);
+  });
   server.handle(redeemResetCredit, async (input, ctx) => {
+    passiveSampler.attach(ctx.paseo);
     const result = await resetCredits.use(input, ctx.paseo);
     if (result.outcome === "reset") {
       quotaHistory.recordCreditRedemption({
@@ -44,11 +51,13 @@ export default function contribute(server: PluginServerContext) {
     return result;
   });
   server.handle(listClaudeLoginLimits, async (_input, ctx) => {
+    passiveSampler.attach(ctx.paseo);
     const result = await claudeLimits(ctx.paseo);
     quotaHistory.recordClaudeLimits(result.accounts);
     return result;
   });
   server.handle(listAntigravityLoginLimits, async (_input, ctx) => {
+    passiveSampler.attach(ctx.paseo);
     const result = await antigravityLimits(ctx.paseo);
     quotaHistory.recordAntigravityLimits(result.accounts);
     return result;
@@ -59,6 +68,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(getQuotaHistory, (input) => quotaHistory.getHistory(input));
   return () => {
     stopTurnSampling();
+    passiveSampler.dispose();
     quotaHistory.close();
   };
 }

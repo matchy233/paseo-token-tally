@@ -174,6 +174,10 @@ export class QuotaHistoryStore {
       this.db = dbOrPath.db;
       this.ownsDb = dbOrPath.ownsDb ?? false;
     }
+    this.initSchema();
+  }
+
+  private initSchema(): void {
     this.db.exec(`
       PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
@@ -221,6 +225,125 @@ export class QuotaHistoryStore {
         PRIMARY KEY (provider, account_key, at_ms)
       );
     `);
+
+    this.migrateClaudeWeeklyWindowIds();
+  }
+
+  /**
+   * Idempotently merges pre-upgrade Claude `weekly` rows into `seven_day` so each account
+   * keeps a single Weekly series across upgrades. Collision-safe on exact timestamps.
+   */
+  private migrateClaudeWeeklyWindowIds(): void {
+    const affectedRows = this.db
+      .prepare(
+        `SELECT DISTINCT account_key FROM quota_snapshots
+         WHERE provider = 'claude' AND window_id = 'weekly'
+         UNION
+         SELECT DISTINCT account_key FROM quota_resets
+         WHERE provider = 'claude' AND window_id = 'weekly'`,
+      )
+      .all() as unknown as Array<{ account_key: string }>;
+
+    if (affectedRows.length === 0) return;
+
+    this.db.exec("BEGIN");
+    try {
+      const preservedResets = this.db
+        .prepare(
+          `SELECT account_key, detected_at_ms, previous_resets_at_ms, new_resets_at_ms,
+                  before_remaining_pct, after_remaining_pct, reason
+           FROM quota_resets
+           WHERE provider = 'claude' AND window_id IN ('weekly', 'seven_day')
+             AND reason = 'credit_redeemed'
+           ORDER BY CASE WHEN window_id = 'seven_day' THEN 1 ELSE 0 END ASC`,
+        )
+        .all() as unknown as Array<{
+        account_key: string;
+        detected_at_ms: number;
+        previous_resets_at_ms: number | null;
+        new_resets_at_ms: number | null;
+        before_remaining_pct: number;
+        after_remaining_pct: number;
+        reason: QuotaResetReason;
+      }>;
+
+      this.db.exec(`
+        INSERT OR IGNORE INTO quota_snapshots (
+          provider, account_key, window_id, captured_at_ms,
+          account_label, plan_label, window_label, duration_seconds,
+          used_pct, remaining_pct, resets_at_ms, source
+        )
+        SELECT
+          provider, account_key, 'seven_day', captured_at_ms,
+          account_label, plan_label, window_label, duration_seconds,
+          used_pct, remaining_pct, resets_at_ms, source
+        FROM quota_snapshots
+        WHERE provider = 'claude' AND window_id = 'weekly';
+
+        DELETE FROM quota_snapshots
+        WHERE provider = 'claude' AND window_id = 'weekly';
+
+        INSERT OR IGNORE INTO quota_resets (
+          provider, account_key, window_id, detected_at_ms,
+          previous_resets_at_ms, new_resets_at_ms,
+          before_remaining_pct, after_remaining_pct, reason
+        )
+        SELECT
+          provider, account_key, 'seven_day', detected_at_ms,
+          previous_resets_at_ms, new_resets_at_ms,
+          before_remaining_pct, after_remaining_pct, reason
+        FROM quota_resets
+        WHERE provider = 'claude' AND window_id = 'weekly';
+
+        DELETE FROM quota_resets
+        WHERE provider = 'claude' AND window_id = 'weekly';
+      `);
+
+      const affectedKeys = new Set(affectedRows.map((row) => String(row.account_key)));
+      if (preservedResets.length > 0) {
+        const seedCreditRedemption = this.db.prepare(`
+          INSERT OR IGNORE INTO quota_credit_redemptions (provider, account_key, at_ms)
+          VALUES ('claude', ?, ?)
+        `);
+        for (const reset of preservedResets) {
+          const accountKey = String(reset.account_key);
+          if (!affectedKeys.has(accountKey)) continue;
+          seedCreditRedemption.run(accountKey, Number(reset.detected_at_ms));
+        }
+      }
+
+      for (const row of affectedRows) {
+        this.recomputeResetsForKey("claude", String(row.account_key), "seven_day");
+      }
+
+      if (preservedResets.length > 0) {
+        const restoreCreditReset = this.db.prepare(`
+          INSERT OR REPLACE INTO quota_resets (
+            provider, account_key, window_id, detected_at_ms,
+            previous_resets_at_ms, new_resets_at_ms,
+            before_remaining_pct, after_remaining_pct, reason
+          ) VALUES ('claude', ?, 'seven_day', ?, ?, ?, ?, ?, ?)
+        `);
+        for (const reset of preservedResets) {
+          const accountKey = String(reset.account_key);
+          if (!affectedKeys.has(accountKey)) continue;
+          restoreCreditReset.run(
+            accountKey,
+            Number(reset.detected_at_ms),
+            reset.previous_resets_at_ms == null ? null : Number(reset.previous_resets_at_ms),
+            reset.new_resets_at_ms == null ? null : Number(reset.new_resets_at_ms),
+            Number(reset.before_remaining_pct),
+            Number(reset.after_remaining_pct),
+            reset.reason,
+          );
+        }
+      }
+
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   close(): void {

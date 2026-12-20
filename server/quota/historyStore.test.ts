@@ -463,4 +463,147 @@ describe("createQuotaHistoryService fail-open", () => {
       await NodeFS.rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("idempotently migrates legacy claude weekly rows to seven_day on open and merges with new writes", async () => {
+    const tmpDir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-qmig-"));
+    const dbPath = NodePath.join(tmpDir, "quota-history.sqlite");
+    const t1 = Date.parse("2026-12-08T10:00:00Z");
+    const tCollision = Date.parse("2026-12-08T14:00:00Z");
+    const tCredit = Date.parse("2026-12-09T10:00:00Z");
+    const tNew = Date.parse("2026-12-10T10:00:00Z");
+    const nowMs = Date.parse("2026-12-10T12:00:00Z");
+
+    try {
+      // Seed a legacy DB with claude/weekly rows, a colliding seven_day row, and a credit_redeemed reset.
+      const seedStore = new QuotaHistoryStore(dbPath);
+      try {
+        seedStore.recordSnapshots([
+          snap({
+            provider: "claude",
+            accountKey: "dev@example.com",
+            accountLabel: "dev@example.com",
+            windowId: "weekly",
+            windowLabel: "Weekly",
+            capturedAtMs: t1,
+            usedPct: 90,
+            remainingPct: 10,
+            resetsAtMs: Date.parse("2026-12-14T00:00:00Z"),
+          }),
+          // Older weekly row at the exact collision timestamp (should lose to existing seven_day row).
+          snap({
+            provider: "claude",
+            accountKey: "dev@example.com",
+            accountLabel: "dev@example.com",
+            windowId: "weekly",
+            windowLabel: "Weekly",
+            capturedAtMs: tCollision,
+            usedPct: 70,
+            remainingPct: 30,
+            resetsAtMs: Date.parse("2026-12-14T00:00:00Z"),
+          }),
+          // Existing seven_day row at tCollision (must be preserved).
+          snap({
+            provider: "claude",
+            accountKey: "dev@example.com",
+            accountLabel: "dev@example.com",
+            windowId: "seven_day",
+            windowLabel: "Weekly",
+            capturedAtMs: tCollision,
+            usedPct: 55,
+            remainingPct: 45,
+            resetsAtMs: Date.parse("2026-12-14T00:00:00Z"),
+          }),
+          snap({
+            provider: "claude",
+            accountKey: "dev@example.com",
+            accountLabel: "dev@example.com",
+            windowId: "weekly",
+            windowLabel: "Weekly",
+            capturedAtMs: tCredit,
+            usedPct: 0,
+            remainingPct: 100,
+            resetsAtMs: Date.parse("2026-12-16T00:00:00Z"),
+          }),
+        ]);
+        // Seed a legacy credit_redeemed reset row directly on weekly (without quota_credit_redemptions entry).
+        const { DatabaseSync } = await import("node:sqlite");
+        const rawDb = new DatabaseSync(dbPath);
+        try {
+          rawDb
+            .prepare(
+              `INSERT OR REPLACE INTO quota_resets (
+                provider, account_key, window_id, detected_at_ms,
+                previous_resets_at_ms, new_resets_at_ms,
+                before_remaining_pct, after_remaining_pct, reason
+              ) VALUES ('claude', 'dev@example.com', 'weekly', ?, ?, ?, 45, 100, 'credit_redeemed')`,
+            )
+            .run(tCredit, Date.parse("2026-12-14T00:00:00Z"), Date.parse("2026-12-16T00:00:00Z"));
+        } finally {
+          rawDb.close();
+        }
+      } finally {
+        seedStore.close();
+      }
+
+      // Re-open store -> migration runs automatically.
+      const migratedStore = new QuotaHistoryStore(dbPath);
+      try {
+        migratedStore.recordSnapshots([
+          snap({
+            provider: "claude",
+            accountKey: "dev@example.com",
+            accountLabel: "dev@example.com",
+            windowId: "seven_day",
+            windowLabel: "Weekly",
+            capturedAtMs: tNew,
+            usedPct: 25,
+            remainingPct: 75,
+            resetsAtMs: Date.parse("2026-12-16T00:00:00Z"),
+          }),
+        ]);
+
+        const history = migratedStore.queryHistory({ nowMs, days: 7 });
+        expect(history.series).toHaveLength(1);
+        const series = history.series[0]!;
+        expect(series.windowId).toBe("seven_day");
+        expect(series.currentRemainingPct).toBe(75);
+        expect(series.resets.some((r) => r.reason === "credit_redeemed" && r.detectedAtMs === tCredit)).toBe(true);
+
+        // Verify raw table has zero leftover claude/weekly rows and preserved the seven_day collision row.
+        const { DatabaseSync } = await import("node:sqlite");
+        const verifyDb = new DatabaseSync(dbPath);
+        try {
+          const leftoverSnaps = verifyDb
+            .prepare(`SELECT COUNT(*) AS n FROM quota_snapshots WHERE provider = 'claude' AND window_id = 'weekly'`)
+            .get() as { n: number };
+          const leftoverResets = verifyDb
+            .prepare(`SELECT COUNT(*) AS n FROM quota_resets WHERE provider = 'claude' AND window_id = 'weekly'`)
+            .get() as { n: number };
+          const collisionRow = verifyDb
+            .prepare(
+              `SELECT remaining_pct FROM quota_snapshots
+               WHERE provider = 'claude' AND account_key = 'dev@example.com' AND window_id = 'seven_day' AND captured_at_ms = ?`,
+            )
+            .get(tCollision) as { remaining_pct: number };
+          expect(leftoverSnaps.n).toBe(0);
+          expect(leftoverResets.n).toBe(0);
+          expect(collisionRow.remaining_pct).toBe(45);
+        } finally {
+          verifyDb.close();
+        }
+      } finally {
+        migratedStore.close();
+      }
+
+      // Opening a third time is a clean idempotent no-op.
+      const reopened = new QuotaHistoryStore(dbPath);
+      try {
+        expect(reopened.queryHistory({ nowMs, days: 7 }).series).toHaveLength(1);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      await NodeFS.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

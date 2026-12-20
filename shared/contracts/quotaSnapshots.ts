@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { QuotaSnapshotInput, QuotaWindowSeries } from "./quota.js";
 import type { UsageProvider } from "./usage.js";
 
@@ -41,13 +42,52 @@ export interface QuotaProviderUsageLike {
   readonly providerId: string;
   readonly displayName: string;
   readonly status: string;
+  readonly stale?: boolean;
   readonly fetchedAt?: string | null;
+  readonly successfulAt?: string | null;
   readonly observedAt?: string | null;
   readonly planLabel?: string | null;
   readonly sourceLabel?: string | null;
   readonly error?: string | null;
   readonly windows: readonly QuotaProviderWindowLike[];
 }
+
+const UsageWindowSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  usedPct: z.number().nullable().optional(),
+  remainingPct: z.number().nullable().optional(),
+  resetsAt: z.string().nullable().optional(),
+  durationSeconds: z.number().nullable().optional(),
+});
+
+const UsageReportEntrySchema = z.object({
+  sourceId: z.string().min(1),
+  sourceLabel: z.string().optional(),
+  account: z
+    .object({
+      label: z.string().optional(),
+    })
+    .optional(),
+  stale: z.boolean().optional(),
+  fetchedAt: z.string().nullable().optional(),
+  successfulAt: z.string().nullable().optional(),
+  refreshDeferred: z.unknown().optional(),
+  report: z.object({
+    status: z.string(),
+    planLabel: z.string().nullable().optional(),
+    observedAt: z.string().nullable().optional(),
+    windows: z.array(UsageWindowSchema).default([]),
+  }),
+});
+
+const UsageReportChangedEventSchema = z.object({
+  type: z.literal("status"),
+  payload: z.object({
+    status: z.literal("usage_report_changed"),
+    report: z.unknown(),
+  }),
+});
 
 function extractEmail(displayName: string): string | undefined {
   const label = /\(([^()]*)\)\s*$/.exec(displayName)?.[1]?.trim();
@@ -60,6 +100,100 @@ function parsePositiveTimestampMs(value: string | null | undefined): number | nu
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
+function resolveAccountIdentity(provider: UsageProvider, displayName: string): {
+  accountKey: string;
+  accountLabel: string;
+} {
+  const email = extractEmail(displayName);
+  const trimmedName = displayName.trim();
+  const accountKey = email || trimmedName.toLowerCase() || provider;
+  const accountLabel = email || trimmedName || provider;
+  return { accountKey, accountLabel };
+}
+
+function windowsToQuotaSnapshots(args: {
+  readonly provider: UsageProvider;
+  readonly accountKey: string;
+  readonly accountLabel: string;
+  readonly planLabel: string | null;
+  readonly capturedAtMs: number;
+  readonly windows: readonly QuotaProviderWindowLike[];
+}): QuotaSnapshotInput[] {
+  const snapshots: QuotaSnapshotInput[] = [];
+  for (const win of args.windows) {
+    const used =
+      win.usedPct ??
+      (win.remainingPct == null ? null : Math.max(0, Math.min(100, 100 - win.remainingPct)));
+    if (used === null || !Number.isFinite(used)) continue;
+    const clampedUsed = Math.max(0, Math.min(100, used));
+    const remaining =
+      win.remainingPct != null && Number.isFinite(win.remainingPct)
+        ? Math.max(0, Math.min(100, win.remainingPct))
+        : Math.max(0, Math.min(100, 100 - clampedUsed));
+    const resetsAtMs = parsePositiveTimestampMs(win.resetsAt);
+    snapshots.push({
+      provider: args.provider,
+      accountKey: args.accountKey,
+      accountLabel: args.accountLabel,
+      planLabel: args.planLabel,
+      windowId: normalizeQuotaWindowId(args.provider, win.id),
+      windowLabel: win.label,
+      durationSeconds:
+        win.durationSeconds != null && win.durationSeconds > 0
+          ? Math.round(win.durationSeconds)
+          : null,
+      capturedAtMs: args.capturedAtMs,
+      usedPct: clampedUsed,
+      remainingPct: remaining,
+      resetsAtMs,
+      source: "paseo",
+    });
+  }
+  return snapshots;
+}
+
+/**
+ * Converts a single pushed Paseo `UsageReportEntry` (from `status.usage_report_changed`)
+ * into normalized quota snapshots. Strictly skips unavailable/stale entries and entries
+ * lacking a trustworthy per-report timestamp — never synthesizes `Date.now()`.
+ */
+export function usageReportToQuotaSnapshots(rawReport: unknown): QuotaSnapshotInput[] {
+  const parsed = UsageReportEntrySchema.safeParse(rawReport);
+  if (!parsed.success) return [];
+  const entry = parsed.data;
+  if (entry.stale === true) return [];
+  if (entry.report.status !== "available") return [];
+
+  const provider = knownProvider(entry.sourceId);
+  if (provider === null) return [];
+
+  const hasDeferredRefresh = entry.refreshDeferred !== undefined && entry.refreshDeferred !== null;
+  const capturedAtMs =
+    parsePositiveTimestampMs(entry.report.observedAt) ??
+    parsePositiveTimestampMs(entry.successfulAt) ??
+    (hasDeferredRefresh ? null : parsePositiveTimestampMs(entry.fetchedAt));
+  if (capturedAtMs === null) return [];
+
+  const rawDisplayName = entry.account?.label?.trim() || entry.sourceLabel?.trim() || provider;
+  const { accountKey, accountLabel } = resolveAccountIdentity(provider, rawDisplayName);
+
+  return windowsToQuotaSnapshots({
+    provider,
+    accountKey,
+    accountLabel,
+    planLabel: entry.report.planLabel ?? null,
+    capturedAtMs,
+    windows: entry.report.windows,
+  });
+}
+
+/** Parses a `status.usage_report_changed` outbound event into normalized quota snapshots. */
+export function parseUsageReportChangedEvent(message: unknown): QuotaSnapshotInput[] {
+  const parsed = UsageReportChangedEventSchema.safeParse(message);
+  if (!parsed.success) return [];
+  return usageReportToQuotaSnapshots(parsed.data.payload.report);
+}
+
 /** Converts Paseo's `ProviderUsage[]` (including Claude, Codex, Antigravity) into normalized quota history snapshots. */
 export function providerUsageToQuotaSnapshots(
   providers: readonly QuotaProviderUsageLike[],
@@ -67,47 +201,26 @@ export function providerUsageToQuotaSnapshots(
 ): QuotaSnapshotInput[] {
   const snapshots: QuotaSnapshotInput[] = [];
   for (const usage of providers) {
-    if (usage.status !== "available") continue;
+    if (usage.status !== "available" || usage.stale === true) continue;
     const provider = knownProvider(usage.providerId);
     if (provider === null) continue;
-    const email = extractEmail(usage.displayName);
-    const trimmedName = usage.displayName.trim();
-    const accountKey = email || trimmedName.toLowerCase() || provider;
-    const accountLabel = email || trimmedName || provider;
+    const { accountKey, accountLabel } = resolveAccountIdentity(provider, usage.displayName);
     const safeCapturedAt =
       parsePositiveTimestampMs(usage.observedAt) ??
+      parsePositiveTimestampMs(usage.successfulAt) ??
       parsePositiveTimestampMs(usage.fetchedAt) ??
       nowMs;
 
-    for (const win of usage.windows) {
-      const used =
-        win.usedPct ??
-        (win.remainingPct == null ? null : Math.max(0, Math.min(100, 100 - win.remainingPct)));
-      if (used === null || !Number.isFinite(used)) continue;
-      const clampedUsed = Math.max(0, Math.min(100, used));
-      const remaining =
-        win.remainingPct != null && Number.isFinite(win.remainingPct)
-          ? Math.max(0, Math.min(100, win.remainingPct))
-          : Math.max(0, Math.min(100, 100 - clampedUsed));
-      const resetsAtMs = parsePositiveTimestampMs(win.resetsAt);
-      snapshots.push({
+    snapshots.push(
+      ...windowsToQuotaSnapshots({
         provider,
         accountKey,
         accountLabel,
         planLabel: usage.planLabel ?? null,
-        windowId: normalizeQuotaWindowId(provider, win.id),
-        windowLabel: win.label,
-        durationSeconds:
-          win.durationSeconds != null && win.durationSeconds > 0
-            ? Math.round(win.durationSeconds)
-            : null,
         capturedAtMs: safeCapturedAt,
-        usedPct: clampedUsed,
-        remainingPct: remaining,
-        resetsAtMs,
-        source: "paseo",
-      });
-    }
+        windows: usage.windows,
+      }),
+    );
   }
   return snapshots;
 }

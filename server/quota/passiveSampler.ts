@@ -1,68 +1,102 @@
 import type { PaseoApi } from "@getpaseo/client";
 import type { QuotaSnapshotInput } from "../../shared/contracts/quota.js";
-import { providerUsageToQuotaSnapshots } from "../../shared/contracts/quotaSnapshots.js";
+import { parseUsageReportChangedEvent } from "../../shared/contracts/quotaSnapshots.js";
 
-export const PASSIVE_QUOTA_SAMPLE_INTERVAL_MS = 5 * 60 * 1000;
+const USAGE_REPORT_CHANGED_EVENT = "status.usage_report_changed" as const;
+
+export type PassiveQuotaHost = Partial<Pick<PaseoApi, "observeEvents">>;
 
 export interface PassiveQuotaSamplerOptions {
   readonly recordSnapshots: (snapshots: readonly QuotaSnapshotInput[]) => unknown;
-  readonly now?: () => number;
-  readonly minIntervalMs?: number;
 }
 
 export interface PassiveQuotaSampler {
-  sample(paseo: Pick<PaseoApi, "providers">): Promise<number>;
+  attach(paseo: PassiveQuotaHost | null | undefined): void;
+  dispose(): void;
+}
+
+interface EventSubscriptionHandle {
+  readonly ready?: Promise<unknown>;
+  subscribe(observer: {
+    snapshot(snapshot: unknown): void;
+    update(message: unknown): void;
+    error?(error: unknown): void;
+  }): () => void;
+  release(): Promise<unknown>;
 }
 
 /**
- * Passively captures host-cached quota readings on agent turns without spawning vendor CLIs
- * or running direct HTTP probes. Rate-limited with an in-flight lock and fully fail-open.
+ * Passively subscribes once to Paseo's `status.usage_report_changed` daemon event stream
+ * so quota history captures fresh turn/report updates without calling `providers.listUsage()`,
+ * spawning vendor CLIs, or synthesizing local timestamps. Fully fail-open.
  */
 export function createPassiveQuotaSampler(
   options: PassiveQuotaSamplerOptions,
 ): PassiveQuotaSampler {
-  const now = options.now ?? Date.now;
-  const minIntervalMs = Math.max(
-    PASSIVE_QUOTA_SAMPLE_INTERVAL_MS,
-    options.minIntervalMs ?? PASSIVE_QUOTA_SAMPLE_INTERVAL_MS,
-  );
-  let lastAttemptAtMs: number | null = null;
-  let inFlight = false;
+  let attached = false;
+  let disposed = false;
+  let subscription: EventSubscriptionHandle | null = null;
+  let unsubscribe: (() => void) | null = null;
+
+  function releaseHandle(handle: EventSubscriptionHandle | null, stop: (() => void) | null): void {
+    if (stop) {
+      try {
+        stop();
+      } catch {
+        // Ignore listener teardown failures.
+      }
+    }
+    if (handle) {
+      try {
+        void Promise.resolve(handle.release()).catch(() => {});
+      } catch {
+        // Ignore subscription release failures.
+      }
+    }
+  }
+
+  function handleMessage(message: unknown): void {
+    if (disposed) return;
+    try {
+      const snapshots = parseUsageReportChangedEvent(message);
+      if (snapshots.length === 0) return;
+      options.recordSnapshots(snapshots);
+    } catch {
+      // Passive event capture is strictly best-effort and must never crash the plugin process.
+    }
+  }
 
   return {
-    async sample(paseo) {
-      if (inFlight) return 0;
-      const startedAtMs = now();
-      if (lastAttemptAtMs !== null && startedAtMs - lastAttemptAtMs < minIntervalMs) {
-        return 0;
-      }
-      lastAttemptAtMs = startedAtMs;
-      inFlight = true;
+    attach(paseo) {
+      if (disposed || attached) return;
+      if (!paseo || typeof paseo.observeEvents !== "function") return;
+      attached = true;
+      let handle: EventSubscriptionHandle | null = null;
       try {
-        const result = await paseo.providers.listUsage();
-        const capturedAtMs = now();
-        // Do NOT pass the batch-level `result.fetchedAt` (which may be stale from cache):
-        // prefer a per-reading `fetchedAt` if provided, otherwise fall back to `capturedAtMs`.
-        const readings = result.providers.map((reading) => ({
-          providerId: reading.providerId,
-          displayName: reading.displayName,
-          status: reading.status,
-          planLabel: reading.planLabel,
-          sourceLabel: reading.sourceLabel ?? null,
-          fetchedAt: reading.fetchedAt ?? null,
-          error: reading.error ?? null,
-          windows: reading.windows,
-        }));
-        const snapshots = providerUsageToQuotaSnapshots(readings, capturedAtMs);
-        if (snapshots.length === 0) return 0;
-        options.recordSnapshots(snapshots);
-        return snapshots.length;
+        handle = paseo.observeEvents([USAGE_REPORT_CHANGED_EVENT]);
+        if (handle.ready && typeof handle.ready.catch === "function") {
+          handle.ready.catch(() => {});
+        }
+        unsubscribe = handle.subscribe({
+          snapshot: () => {},
+          update: handleMessage,
+          error: () => {},
+        });
+        subscription = handle;
       } catch {
-        // Passive background sampling is strictly best-effort and must never fail agent turns.
-        return 0;
-      } finally {
-        inFlight = false;
+        releaseHandle(handle, unsubscribe);
+        subscription = null;
+        unsubscribe = null;
       }
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      const handle = subscription;
+      const stop = unsubscribe;
+      subscription = null;
+      unsubscribe = null;
+      releaseHandle(handle, stop);
     },
   };
 }
