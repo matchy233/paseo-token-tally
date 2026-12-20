@@ -6,6 +6,7 @@ import type { AccountResetCredits } from "../shared/resetCredits.js";
 import { withAntigravityLogins } from "./antigravityLogins.js";
 import { limitAccounts } from "./limitAccounts.js";
 import { hatchSvg, hatchWidthPercent, paceMark } from "./limitBar.js";
+import { poolBarLayout } from "./limitCards.js";
 import {
   collectLimitPools,
   elapsedShare,
@@ -301,6 +302,35 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     expect(paceMark(50, 5)).toBeNull();
     expect(hatchWidthPercent(31, 69, true)).toBe(69);
     expect(findSvgIconProblem(hatchSvg(1024, 32, "#d97757"))).toBeNull();
+
+    const makeMember = (idx: number): LimitAccount => ({
+      ...acct,
+      key: `acct-${idx}`,
+      displayName: `Account ${idx}`,
+    });
+    const threePool = collectLimitPools([makeMember(1), makeMember(2), makeMember(3)], NOW)[0]!
+      .windows[0]!;
+    // All 3 fit on 1 row at 500px (compact) and 700px (roomy).
+    const wide3 = poolBarLayout(threePool, 500);
+    expect(wide3.columnsPerRow).toBe(3);
+    expect(wide3.rows).toHaveLength(1);
+    expect(wide3.legend).toHaveLength(3);
+    const roomy3 = poolBarLayout(threePool, 700);
+    expect(roomy3.roomy).toBe(true);
+    expect(roomy3.columnsPerRow).toBe(3);
+    expect(roomy3.legend).toEqual([]);
+    // Unmeasured width (0) stays on one row with no legend until layout fires.
+    expect(poolBarLayout(threePool, 0).columnsPerRow).toBe(3);
+    expect(poolBarLayout(threePool, 0).legend).toEqual([]);
+    // At 340px only 2 would fit; stack all 3 vertically (1 per row) instead of a 2+1 orphan wrap.
+    const narrow3 = poolBarLayout(threePool, 340);
+    expect(narrow3.columnsPerRow).toBe(1);
+    expect(narrow3.rows).toHaveLength(3);
+    expect(narrow3.rows.every((r) => r.length === 1)).toBe(true);
+    // 2 accounts still fit side-by-side at 340px, and stack when below 2*min+gap.
+    const twoPool = collectLimitPools([makeMember(1), makeMember(2)], NOW)[0]!.windows[0]!;
+    expect(poolBarLayout(twoPool, 340).columnsPerRow).toBe(2);
+    expect(poolBarLayout(twoPool, 240).columnsPerRow).toBe(1);
   });
 
   it("matches window history across IDs/durations, merges single-account passive backfill safely, and ensures line contrast", () => {

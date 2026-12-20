@@ -57,27 +57,21 @@ export function nextRefill(pool: LimitPoolWindow, now: number): LimitPoolReset |
 function poolBarRows(
   columns: readonly LimitPoolColumn[],
   columnsPerRow: number,
-): (readonly (PoolBarSlot | null)[])[] {
+): (readonly PoolBarSlot[])[] {
   const slots: PoolBarSlot[] = columns.map((column, position) => ({ column, position }));
-  const rows: (readonly (PoolBarSlot | null)[])[] = [];
-  for (let start = 0; start < slots.length; start += columnsPerRow) {
-    const slice = slots.slice(start, start + columnsPerRow);
-    if (!slice.some((slot) => slot.column.window !== null)) continue;
-    const padded: (PoolBarSlot | null)[] = [...slice];
-    while (padded.length < columnsPerRow) padded.push(null);
-    rows.push(padded);
+  if (columnsPerRow === 1) {
+    return slots.filter((slot) => slot.column.window !== null).map((slot) => [slot]);
   }
-  return rows;
+  return slots.some((slot) => slot.column.window !== null) ? [slots] : [];
 }
 
 export function poolBarLayout(pool: LimitPoolWindow, width: number) {
   const roomy = width >= ROOMY_POOL_WIDTH;
   const minSegmentWidth = roomy ? MIN_ROOMY_SEGMENT_WIDTH : MIN_SEGMENT_WIDTH;
-  const maxPerRow =
-    width > 0
-      ? Math.max(1, Math.floor((width + POOL_SEGMENT_GAP) / (minSegmentWidth + POOL_SEGMENT_GAP)))
-      : Math.max(1, pool.columns.length);
-  const columnsPerRow = pool.columns.length > 0 ? Math.min(pool.columns.length, maxPerRow) : 1;
+  const count = pool.columns.length;
+  const fitsSingleRow =
+    width === 0 || width >= count * minSegmentWidth + (count - 1) * POOL_SEGMENT_GAP;
+  const columnsPerRow = count > 1 && fitsSingleRow ? count : 1;
   const numbered = pool.columns.flatMap((column, position) =>
     column.window ? [{ member: column, index: position + 1 }] : [],
   );
@@ -85,7 +79,7 @@ export function poolBarLayout(pool: LimitPoolWindow, width: number) {
     roomy,
     height: roomy ? 32 : 20,
     // A single-account bar repeats the headline percentage.
-    showAccountName: pool.columns.length > 1,
+    showAccountName: count > 1,
     columnsPerRow,
     rows: poolBarRows(pool.columns, columnsPerRow),
     legend: roomy || width === 0 ? [] : numbered,

@@ -633,8 +633,8 @@ function PoolBar({
       <View style={{ gap: 4 }}>
         {layout.rows.map((slots, rowIndex) => (
           <View key={rowIndex} style={{ flexDirection: "row", gap: 4 }}>
-            {slots.map((slot, slotIndex) =>
-              slot?.column.window ? (
+            {slots.map((slot) =>
+              slot.column.window ? (
                 <PoolSegment
                   key={slot.column.account.key}
                   theme={theme}
@@ -648,10 +648,7 @@ function PoolBar({
                   showAccountName={layout.showAccountName}
                 />
               ) : (
-                <View
-                  key={slot ? slot.column.account.key : `spacer-${rowIndex}-${slotIndex}`}
-                  style={{ flex: 1, minWidth: 0 }}
-                />
+                <View key={slot.column.account.key} style={{ flex: 1, minWidth: 0 }} />
               ),
             )}
           </View>
