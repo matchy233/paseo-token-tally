@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
+import type { ActivityRecord } from "./activity.js";
 import type { TranscriptFormat, UsageRecord } from "./records.js";
 
 export interface TranscriptFile {
@@ -28,6 +29,8 @@ export interface TranscriptParseResult {
   readonly records: readonly UsageRecord[];
   /** Unterminated tail records stay outside records/position so the next scan rereads them. */
   readonly tailRecords: readonly UsageRecord[];
+  readonly activities: readonly ActivityRecord[];
+  readonly tailActivities: readonly ActivityRecord[];
   readonly malformedRecords: readonly number[];
   readonly position: TranscriptParsePosition;
   readonly resumed: boolean;
@@ -51,10 +54,89 @@ function fnv1a(buffer: Buffer): number {
   return hash >>> 0;
 }
 
+async function isLinkedDir(path: string): Promise<boolean> {
+  try {
+    return (await statFile(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 const isTranscriptName = (name: string, fileName: string | undefined) =>
   fileName === undefined
     ? name.endsWith(".jsonl") || name.endsWith(".jsonl.zst")
     : name === fileName || name === `${fileName}.zst`;
+
+interface PathsRead<T> {
+  readonly found: readonly T[];
+  readonly failedPaths: number;
+}
+
+/** Transcript paths below `root` in readdir order; a linked folder is walked once, by real path. */
+async function walkTranscriptPaths(
+  root: string,
+  fileName: string | undefined,
+): Promise<PathsRead<string>> {
+  let failedPaths = 0;
+  let reading = 0;
+  const waiting: Array<() => void> = [];
+  const walkedDirs = new Set<string>();
+  const walk = async (dir: string): Promise<readonly string[]> => {
+    if (reading < WALK_CONCURRENCY) reading += 1;
+    else await new Promise<void>((resume) => waiting.push(resume));
+    let entries;
+    try {
+      const real = await NodeFSP.realpath(dir);
+      if (walkedDirs.has(real)) return [];
+      walkedDirs.add(real);
+      entries = await NodeFSP.readdir(dir, { withFileTypes: true });
+    } catch {
+      failedPaths += 1;
+      return [];
+    } finally {
+      // A waiting directory takes over this slot, so the count only drops when none waits.
+      const next = waiting.shift();
+      if (next === undefined) reading -= 1;
+      else next();
+    }
+    const found = await Promise.all(
+      entries.map(async (entry) => {
+        const child = NodePath.join(dir, entry.name);
+        if (entry.isDirectory() || (entry.isSymbolicLink() && (await isLinkedDir(child)))) {
+          return walk(child);
+        }
+        return isTranscriptName(entry.name, fileName) ? [child] : [];
+      }),
+    );
+    return found.flat();
+  };
+  const found = await walk(root);
+  return { found, failedPaths };
+}
+
+/** Regular files modified at or after `sinceMs`, in the order of `paths`; a vanished one is skipped. */
+async function statTranscripts(
+  paths: readonly string[],
+  sinceMs: number,
+): Promise<PathsRead<TranscriptFile>> {
+  let failedPaths = 0;
+  const found: Array<TranscriptFile | undefined> = Array.from({ length: paths.length });
+  const queue = paths.entries();
+  const statQueued = async (): Promise<void> => {
+    for (const [index, path] of queue) {
+      try {
+        const stats = await statFile(path);
+        if (stats.isFile() && stats.mtimeMs >= sinceMs)
+          found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+          failedPaths += 1;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(STAT_CONCURRENCY, paths.length) }, statQueued));
+  return { found: found.filter((file) => file !== undefined), failedPaths };
+}
 
 /**
  * Lists transcripts below `root` modified at or after `sinceMs`. Keeps readdir order, since the
@@ -69,53 +151,13 @@ export async function listTranscriptFiles(
   readonly walked: readonly string[];
   readonly failedPaths: number;
 }> {
-  let failedPaths = 0;
-  let reading = 0;
-  const waiting: Array<() => void> = [];
-  const walk = async (dir: string): Promise<readonly string[]> => {
-    if (reading < WALK_CONCURRENCY) reading += 1;
-    else await new Promise<void>((resume) => waiting.push(resume));
-    let entries;
-    try {
-      entries = await NodeFSP.readdir(dir, { withFileTypes: true });
-    } catch {
-      failedPaths += 1;
-      return [];
-    } finally {
-      // A waiting directory takes over this slot, so the count only drops when none waits.
-      const next = waiting.shift();
-      if (next === undefined) reading -= 1;
-      else next();
-    }
-    const found = await Promise.all(
-      entries.map((entry) => {
-        const child = NodePath.join(dir, entry.name);
-        if (entry.isDirectory()) return walk(child);
-        return isTranscriptName(entry.name, fileName) ? [child] : [];
-      }),
-    );
-    return found.flat();
+  const walked = await walkTranscriptPaths(root, fileName);
+  const stated = await statTranscripts(walked.found, sinceMs);
+  return {
+    files: stated.found,
+    walked: walked.found,
+    failedPaths: walked.failedPaths + stated.failedPaths,
   };
-  const candidates = await walk(root);
-
-  const found: Array<TranscriptFile | undefined> = Array.from({ length: candidates.length });
-  const queue = candidates.entries();
-  const statQueued = async (): Promise<void> => {
-    for (const [index, path] of queue) {
-      try {
-        const stats = await statFile(path);
-        if (stats.mtimeMs >= sinceMs)
-          found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
-      } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
-          failedPaths += 1;
-      }
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(STAT_CONCURRENCY, candidates.length) }, statQueued),
-  );
-  return { files: found.filter((file) => file !== undefined), walked: candidates, failedPaths };
 }
 
 async function guardMatches(
@@ -203,13 +245,34 @@ export async function readTranscriptRecords<State>(
     }
 
     const mightCarryUsage = transcriptLineGate(format.usageMarkers);
-    const parseLine = (line: Buffer, lineState: State, out: UsageRecord[]) => {
-      if (!mightCarryUsage(line)) return;
+    const parseActivity = format.parseActivityLine;
+    const mightCarryActivity =
+      parseActivity && format.activityMarkers && format.activityMarkers.length > 0
+        ? transcriptLineGate(format.activityMarkers)
+        : null;
+    const parseLine = (
+      line: Buffer,
+      lineState: State,
+      out: UsageRecord[],
+      outActivity: ActivityRecord[],
+    ) => {
+      const checkUsage = mightCarryUsage(line);
+      const checkActivity = mightCarryActivity !== null && mightCarryActivity(line);
+      if (!checkUsage && !checkActivity) return;
       const content = line.at(-1) === CARRIAGE_RETURN ? line.subarray(0, -1) : line;
-      for (const record of format.parseLine(content.toString("utf8"), lineState)) out.push(record);
+      const text = content.toString("utf8");
+      if (checkUsage) {
+        for (const record of format.parseLine(text, lineState)) out.push(record);
+      }
+      if (checkActivity && parseActivity) {
+        for (const activity of parseActivity(text, lineState, filePath)) {
+          outActivity.push(activity);
+        }
+      }
     };
 
     const records: UsageRecord[] = [];
+    const activities: ActivityRecord[] = [];
     let resumeOffset = start;
     let scanOffset = start;
     let pending: Buffer[] = [];
@@ -227,6 +290,7 @@ export async function readTranscriptRecords<State>(
           pending.length === 0 ? segment : Buffer.concat([...pending, segment]),
           state,
           records,
+          activities,
         );
         pending = [];
         lineStart = newlineIndex + 1;
@@ -239,7 +303,10 @@ export async function readTranscriptRecords<State>(
     const committedState = format.state === undefined ? null : structuredClone(state);
     const tailState = format.state === undefined ? state : structuredClone(state);
     const tailRecords: UsageRecord[] = [];
-    if (pending.length > 0) parseLine(Buffer.concat(pending), tailState, tailRecords);
+    const tailActivities: ActivityRecord[] = [];
+    if (pending.length > 0) {
+      parseLine(Buffer.concat(pending), tailState, tailRecords, tailActivities);
+    }
 
     const guardLength = compressed ? 0 : Math.min(GUARD_LENGTH, resumeOffset);
     let guardHash = 0;
@@ -251,6 +318,8 @@ export async function readTranscriptRecords<State>(
     return {
       records,
       tailRecords,
+      activities,
+      tailActivities,
       malformedRecords: format.readMalformedRecords?.(tailState) ?? [],
       position: {
         resumeOffset: compressed ? 0 : resumeOffset,

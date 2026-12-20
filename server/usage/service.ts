@@ -4,14 +4,16 @@ import * as NodeFSSync from "node:fs";
 import * as NodePath from "node:path";
 import { performance } from "node:perf_hooks";
 
-import type { PriceSettings } from "../../shared/priceSettings.js";
-import type { UsageProvider, UsageSummary, UsageSummaryInput } from "../../shared/usage.js";
+import type { PriceSettings } from "../../shared/contracts/settings.js";
+import type { UsageProvider, UsageSummary, UsageSummaryInput } from "../../shared/contracts/usage.js";
 import {
   loadAgentDirectory,
   type AgentDirectoryClient,
   type AgentInfo,
 } from "../agentDirectory.js";
+import { ActivityAggregator } from "./activity.js";
 import { UsageAggregator } from "./aggregate.js";
+import { antigravityTranscriptFormat } from "./antigravityActivity.js";
 import { attribute, countSessions, type AttributionSession } from "./attribution.js";
 import { createAntigravityReader, type DatabaseEntry } from "./antigravity.js";
 import { ANTIGRAVITY_CACHE_FILE_NAME, ANTIGRAVITY_CODEC } from "./antigravityCache.js";
@@ -23,6 +25,7 @@ import type { TranscriptFormat } from "./records.js";
 import {
   decodeScanCache,
   encodeScanCache,
+  PREVIOUS_SCAN_CACHE_FILE_NAME,
   SCAN_CACHE_FILE_NAME,
   type ScanCache,
   type ScanState,
@@ -46,11 +49,12 @@ import { retainSinceMs, type HistorySettingsRead } from "./retention.js";
 import {
   createCursorScanner,
   scanAntigravity,
+  scanAntigravityActivity,
   scanOpenCode,
   transcriptSources,
 } from "./sources.js";
 import type { ProviderConfigClient } from "../claudeHomes.js";
-import { countUsage, providerSource, windowDirs } from "./tally.js";
+import { countActivity, countUsage, providerSource, windowDirs } from "./tally.js";
 import { scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
 import { windowsPathOfWsl } from "./wslPath.js";
 
@@ -74,6 +78,7 @@ const TRANSCRIPT_FORMATS = [
   piUsageFormat,
   grokUsageFormat,
   museUsageFormat,
+  antigravityTranscriptFormat,
 ] as readonly TranscriptFormat<unknown>[];
 const FORMATS = new Map(TRANSCRIPT_FORMATS.map((format) => [format.provider, format]));
 const HOLD_MS = 10_000;
@@ -256,7 +261,9 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     fetchJson: options.fetchJson,
     now: options.now,
   });
-  const cacheFile = new CacheFile(NodePath.join(options.dataDir, SCAN_CACHE_FILE_NAME), SCAN_CODEC);
+  const cacheFile = new CacheFile(NodePath.join(options.dataDir, SCAN_CACHE_FILE_NAME), SCAN_CODEC, [
+    NodePath.join(options.dataDir, PREVIOUS_SCAN_CACHE_FILE_NAME),
+  ]);
   const antigravityFile = new CacheFile(
     NodePath.join(options.dataDir, ANTIGRAVITY_CACHE_FILE_NAME),
     ANTIGRAVITY_CODEC,
@@ -299,15 +306,19 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     if (refresh) databases.clear();
     const read = createAntigravityReader(databases);
     const { files: cache, projects: projectMemory } = state;
-    // Antigravity has its own cache. Wait for both scans to settle before releasing the queue.
-    const [transcripts, antigravity] = await Promise.allSettled([
+    // Antigravity has its own cache. Wait for all scans to settle before releasing the queue.
+    const [transcripts, antigravity, antigravityActivity] = await Promise.allSettled([
       scanTranscripts(cache, windowStartMs, refresh, paseo),
-      scanAntigravity(read, options.environment, options.home, windowStartMs),
+      scanAntigravity(read, options.environment, options.home, windowStartMs, paseo),
+      scanAntigravityActivity(cache, options.environment, options.home, windowStartMs, refresh, paseo),
     ]);
     if (transcripts.status === "rejected") throw transcripts.reason;
     if (antigravity.status === "rejected") throw antigravity.reason;
     const scanned = [...transcripts.value, ...antigravity.value];
+    const extraActivity =
+      antigravityActivity.status === "fulfilled" ? antigravityActivity.value : [];
     const windowed = windowDirs(scanned, sinceMs, untilMs);
+    const windowedExtraActivity = windowDirs(extraActivity, sinceMs, untilMs);
 
     const { overrides, aliases, error } = await activePrices(options.readPriceSettings);
 
@@ -342,7 +353,18 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       (record) =>
         attributed.sessions.get(record.sessionId) ?? { project: null, agent: null },
     );
+    const activityAggregator = new ActivityAggregator(
+      {
+        timeZone: input.timeZone,
+        resolution: input.resolution,
+        sinceMs,
+        untilMs,
+      },
+      (record) =>
+        attributed.sessions.get(record.sessionId) ?? { project: null, agent: null },
+    );
     const tallies = countUsage(windowed, aggregator, SHARED_SESSION_PROVIDERS);
+    countActivity([...windowed, ...windowedExtraActivity], activityAggregator);
     const counted = countSessions(
       attributed,
       [...tallies.values()].flatMap((tally) => [...tally.sessions]),
@@ -352,6 +374,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       resolution: input.resolution,
       timeZone: input.timeZone,
       buckets: aggregator.finish(),
+      activityBuckets: activityAggregator.finish(),
       projects: counted.projects,
       agents: counted.agents,
       outsideSessions: counted.outsideSessions,

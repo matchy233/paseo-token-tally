@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/server/src/usage/usageAggregation.ts. Buckets here are local days or local hours
 // in the requested zone, cut from one exact [since, until) window.
-import type { CategoryCost, UsageBucket, UsageResolution } from "../../shared/usage.js";
+import type { CategoryCost, UsageBucket, UsageResolution } from "../../shared/contracts/usage.js";
 import { cacheSavingsUsd, lookupRate, priceUsage, type RateTable } from "./pricing.js";
 import { EMPTY_TOTALS, type UsageRecord } from "./records.js";
 
@@ -47,6 +47,10 @@ interface MutableBucket {
   totals: { -readonly [K in keyof UsageBucket["totals"]]: number };
   costUsd: number;
   cacheSavingsUsd: number;
+  pricedCachedInputTokens: number;
+  fastCostUsd: number;
+  ultrafastCostUsd: number;
+  speedPremiumUsd: number;
   categoryCostUsd: { -readonly [K in keyof CategoryCost]: number };
   records: number;
   unpricedRecords: number;
@@ -200,6 +204,10 @@ export class UsageAggregator {
         totals: { ...EMPTY_TOTALS },
         costUsd: 0,
         cacheSavingsUsd: 0,
+        pricedCachedInputTokens: 0,
+        fastCostUsd: 0,
+        ultrafastCostUsd: 0,
+        speedPremiumUsd: 0,
         categoryCostUsd: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
         records: 0,
         unpricedRecords: 0,
@@ -221,10 +229,14 @@ export class UsageAggregator {
         bucket.categoryCostUsd[key] += priced.categoryCostUsd[key];
       }
     }
-    bucket.cacheSavingsUsd += Math.max(
-      0,
-      cacheSavingsUsd(this.#options.rates, record, this.#options.priceOverrides),
-    );
+    if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
+    if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
+    bucket.speedPremiumUsd += priced.speedPremiumUsd;
+    const savings = cacheSavingsUsd(this.#options.rates, record, this.#options.priceOverrides);
+    if (savings !== null) {
+      bucket.cacheSavingsUsd += Math.max(0, savings);
+      bucket.pricedCachedInputTokens += record.totals.cachedInputTokens;
+    }
     bucket.records += 1;
     if (priced.costSource === "unpriced") {
       bucket.unpricedRecords += 1;
@@ -255,6 +267,9 @@ function finishedBucket(key: string, bucket: MutableBucket): UsageBucket {
   const [label = "", provider = "", model = "", project = "", agent = ""] =
     key.split(SEPARATOR);
   const category = bucket.categoryCostUsd;
+  const fastCostUsd = roundUsd(bucket.fastCostUsd);
+  const ultrafastCostUsd = roundUsd(bucket.ultrafastCostUsd);
+  const speedPremiumUsd = roundUsd(bucket.speedPremiumUsd);
   return {
     bucket: label,
     provider: provider as UsageBucket["provider"],
@@ -270,6 +285,10 @@ function finishedBucket(key: string, bucket: MutableBucket): UsageBucket {
       output: roundUsd(category.output),
     },
     cacheSavingsUsd: bucket.cacheSavingsUsd,
+    pricedCachedInputTokens: bucket.pricedCachedInputTokens,
+    ...(fastCostUsd === 0 ? {} : { fastCostUsd }),
+    ...(ultrafastCostUsd === 0 ? {} : { ultrafastCostUsd }),
+    ...(speedPremiumUsd === 0 ? {} : { speedPremiumUsd }),
     records: bucket.records,
     unpricedRecords: bucket.unpricedRecords,
     unpricedTokens: bucket.unpricedTokens,

@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/server/src/usage/usagePricing.ts.
-import type { ModelPriceOverride } from "../../shared/priceSettings.js";
-import type { CategoryCost, TokenTotals } from "../../shared/usage.js";
+import type { ModelPriceOverride } from "../../shared/contracts/settings.js";
+import type { CategoryCost, TokenTotals } from "../../shared/contracts/usage.js";
 import type { UsageRecord, UsageSpeed } from "./records.js";
 
 export type CostSource = "modelPriced" | "providerReported" | "unpriced";
@@ -9,7 +9,8 @@ export type CostSource = "modelPriced" | "providerReported" | "unpriced";
 export interface TokenRates {
   readonly inputCostPerToken: number;
   readonly outputCostPerToken: number;
-  readonly cacheReadCostPerToken: number;
+  /** Null when unpublished: billing falls back to the input rate, but cache savings are unknown. */
+  readonly cacheReadCostPerToken: number | null;
   readonly cacheCreationCostPerToken: number;
   /** Cache writes with a 1-hour TTL; the 5-minute rate when unpublished. */
   readonly cacheCreation1hCostPerToken: number;
@@ -66,7 +67,24 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-// Missing cache rates fall back to input pricing, and a missing 1-hour write rate to the 5-minute one.
+type CacheRateField =
+  | "cacheReadCostPerToken"
+  | "cacheCreationCostPerToken"
+  | "cacheCreation1hCostPerToken";
+
+/** A tier's unpublished cache rate keeps the standard rate's ratio to input. */
+function standardCacheRateAt(
+  standard: TokenRates | undefined,
+  field: CacheRateField,
+  input: number,
+): number | null {
+  const rate = standard?.[field] ?? null;
+  if (standard === undefined || rate === null || standard.inputCostPerToken <= 0) return null;
+  return (rate / standard.inputCostPerToken) * input;
+}
+
+// Missing cache-write rates fall back to input pricing, and a missing 1-hour write rate to the
+// 5-minute one; a missing cache-read rate stays unknown.
 function readTokenRates(
   entry: LiteLlmEntry,
   suffix: string,
@@ -76,23 +94,23 @@ function readTokenRates(
   const input = finiteNumber(entry[`input_cost_per_token${suffix}`]);
   const output = finiteNumber(entry[`output_cost_per_token${suffix}`]) ?? outputFallback ?? null;
   if (input === null || output === null) return null;
-  const cacheRate = (
+  const cacheRate = <Fallback extends number | null>(
     name: string,
-    field: "cacheReadCostPerToken" | "cacheCreationCostPerToken" | "cacheCreation1hCostPerToken",
-    fallback = input,
-  ) =>
+    field: CacheRateField,
+    fallback: Fallback,
+  ): number | Fallback =>
     finiteNumber(entry[`${name}${suffix}`]) ??
-    (standard !== undefined && standard.inputCostPerToken > 0
-      ? (standard[field] / standard.inputCostPerToken) * input
-      : fallback);
+    standardCacheRateAt(standard, field, input) ??
+    fallback;
   const cacheCreationCostPerToken = cacheRate(
     "cache_creation_input_token_cost",
     "cacheCreationCostPerToken",
+    input,
   );
   return {
     inputCostPerToken: input,
     outputCostPerToken: output,
-    cacheReadCostPerToken: cacheRate("cache_read_input_token_cost", "cacheReadCostPerToken"),
+    cacheReadCostPerToken: cacheRate("cache_read_input_token_cost", "cacheReadCostPerToken", null),
     cacheCreationCostPerToken,
     cacheCreation1hCostPerToken: cacheRate(
       "cache_creation_input_token_cost_above_1hr",
@@ -106,7 +124,8 @@ function scaleTokenRates(rates: TokenRates, multiple: number): TokenRates {
   return {
     inputCostPerToken: rates.inputCostPerToken * multiple,
     outputCostPerToken: rates.outputCostPerToken * multiple,
-    cacheReadCostPerToken: rates.cacheReadCostPerToken * multiple,
+    cacheReadCostPerToken:
+      rates.cacheReadCostPerToken === null ? null : rates.cacheReadCostPerToken * multiple,
     cacheCreationCostPerToken: rates.cacheCreationCostPerToken * multiple,
     cacheCreation1hCostPerToken: rates.cacheCreation1hCostPerToken * multiple,
   };
@@ -159,9 +178,12 @@ const FIRST_PARTY_PROVIDERS = new Set([
   "deepseek",
   "gemini",
   "meta",
+  "minimax",
   "mistral",
+  "moonshot",
   "openai",
   "xai",
+  "zai",
 ]);
 
 function readModelRate(raw: unknown): ModelRate | null {
@@ -175,15 +197,47 @@ function readModelRate(raw: unknown): ModelRate | null {
   };
 }
 
-function readListedRates(document: unknown): Map<string, ModelRate> {
-  const table = new Map<string, ModelRate>();
-  if (typeof document !== "object" || document === null) return table;
+interface ListedRates {
+  readonly table: Map<string, ModelRate>;
+  /** Unpriced entries that name another entry in `alias_of`, by normalized key. */
+  readonly aliasOf: Map<string, string>;
+}
+
+function aliasTarget(raw: unknown): string | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const target = (raw as LiteLlmEntry)["alias_of"];
+  if (typeof target !== "string") return null;
+  const key = normalizeRateKey(target);
+  return key.length > 0 ? key : null;
+}
+
+function readListedRates(document: unknown): ListedRates {
+  const listed: ListedRates = { table: new Map(), aliasOf: new Map() };
+  if (typeof document !== "object" || document === null) return listed;
   for (const [name, raw] of Object.entries(document as Record<string, unknown>)) {
-    const rate = readModelRate(raw);
     const key = normalizeRateKey(name);
-    if (rate !== null && key.length > 0) table.set(key, rate);
+    if (key.length === 0) continue;
+    const rate = readModelRate(raw);
+    const target = rate === null ? aliasTarget(raw) : null;
+    if (rate !== null) listed.table.set(key, rate);
+    else if (target !== null) listed.aliasOf.set(key, target);
   }
-  return table;
+  return listed;
+}
+
+// Runs after bare aliases so a target may be a bare name; a chain that loops stays unpriced.
+function addAliasOfRates(table: Map<string, ModelRate>, aliasOf: ReadonlyMap<string, string>) {
+  for (const key of aliasOf.keys()) {
+    if (table.has(key)) continue;
+    const seen = new Set<string>();
+    let target: string | undefined = key;
+    while (target !== undefined && !table.has(target) && !seen.has(target)) {
+      seen.add(target);
+      target = aliasOf.get(target);
+    }
+    const rate = target === undefined ? undefined : table.get(target);
+    if (rate !== undefined) table.set(key, rate);
+  }
 }
 
 interface AliasCandidate {
@@ -231,8 +285,9 @@ function addBareAliases(table: Map<string, ModelRate>): void {
 
 /** Drops models missing input or output rates to avoid understating cost. */
 export function parseRateTable(document: unknown): RateTable {
-  const table = readListedRates(document);
+  const { table, aliasOf } = readListedRates(document);
   addBareAliases(table);
+  addAliasOfRates(table, aliasOf);
   return table;
 }
 
@@ -398,7 +453,7 @@ function costByCategory(record: PricedRecord, rates: TokenRates): CategoryCost {
   const oneHour = Math.min(record.cacheCreation1hTokens ?? 0, totals.cacheCreationTokens);
   return {
     input: totals.uncachedInputTokens * rates.inputCostPerToken,
-    cacheRead: totals.cachedInputTokens * rates.cacheReadCostPerToken,
+    cacheRead: totals.cachedInputTokens * (rates.cacheReadCostPerToken ?? rates.inputCostPerToken),
     cacheWrite:
       (totals.cacheCreationTokens - oneHour) * rates.cacheCreationCostPerToken +
       oneHour * rates.cacheCreation1hCostPerToken,
@@ -428,7 +483,7 @@ function unsplitCost(costUsd: number, costSource: CostSource): PricedUsage {
 }
 
 function finiteCost(value: number | null): number | null {
-  return value !== null && Number.isFinite(value) ? value : null;
+  return value !== null && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 // A custom price replaces the provider's cost too.
@@ -471,13 +526,15 @@ export function priceUsage(
   };
 }
 
+/** Null when the model or its cache-read rate has no known price. */
 export function cacheSavingsUsd(
   table: RateTable,
   record: PricedRecord,
   overrides?: RateTable,
-): number {
+): number | null {
   const rate = recordRate(table, record, overrides);
-  if (rate === null) return 0;
+  if (rate === null) return null;
   const rates = ratesAt(rate, record.speed, record.totals, record.modelCalls);
+  if (rates.cacheReadCostPerToken === null) return null;
   return record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
 }

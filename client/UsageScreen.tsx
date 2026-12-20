@@ -3,19 +3,29 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
-import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import {
+  keepPreviousData,
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Platform, Pressable, Text, View, type ViewStyle } from "react-native";
+import { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
+import { getQuotaHistory, recordQuotaSnapshots } from "../shared/quotaHistory.js";
 import { listResetCredits } from "../shared/resetCredits.js";
 import type { UsageProvider } from "../shared/usage.js";
 import {
+  knownProvider,
   type MergedUsageSummary,
   PROVIDER_LABELS,
   PROVIDER_ORDER,
   type UsageMetric,
   usageNotices,
 } from "./aggregate.js";
+import { withAntigravityLogins } from "./antigravityLogins.js";
 import { DimensionMenu, FilterBar, offersModels } from "./FilterBar.js";
 import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
@@ -31,6 +41,8 @@ import { overrideNotices, priceTargets } from "./priceEditor.js";
 import type { PageSize } from "./pagination.js";
 import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
+import { providerUsageToQuotaSnapshots } from "./quotaSnapshots.js";
+import { accountEmail } from "./resetCredits.js";
 import { roles, space, TEXT, WEIGHT } from "./scale.js";
 import {
   allShown,
@@ -53,7 +65,7 @@ import {
   pageIsCompact,
   resolveHeaderMode,
 } from "./responsive.js";
-import { FilterMenu, Segmented, SelectMenu, textStyles } from "./ui.js";
+import { FilterMenu, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
 import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
@@ -116,6 +128,22 @@ function LoadingBlock({ theme }: { readonly theme: PluginTheme }) {
   );
 }
 
+const HEADER_ICON_BUTTON_STYLE = {
+  width: 28,
+  height: 28,
+  alignItems: "center",
+  justifyContent: "center",
+  flexShrink: 0,
+  borderRadius: 6,
+} as const;
+
+const HEADER_ICON_SLOT_STYLE = {
+  width: 16,
+  height: 16,
+  alignItems: "center",
+  justifyContent: "center",
+} as const;
+
 function RefreshButton({
   theme,
   busy,
@@ -133,16 +161,19 @@ function RefreshButton({
       disabled={busy}
       onPress={onPress}
       hitSlop={6}
-      style={{ padding: 6, borderRadius: 6 }}
+      style={HEADER_ICON_BUTTON_STYLE}
     >
-      {busy ? (
-        <ActivityIndicator
-          accessibilityLabel="Refreshing usage"
-          color={theme.colors.foregroundMuted}
-        />
-      ) : (
-        <Icon name="RefreshCw" size={16} color={theme.colors.foregroundMuted} />
-      )}
+      <View style={HEADER_ICON_SLOT_STYLE}>
+        {busy ? (
+          <ActivityIndicator
+            size={16}
+            accessibilityLabel="Refreshing usage"
+            color={theme.colors.foregroundMuted}
+          />
+        ) : (
+          <Icon name="RefreshCw" size={16} color={theme.colors.foregroundMuted} />
+        )}
+      </View>
     </Pressable>
   );
 }
@@ -160,14 +191,16 @@ function PricesButton({
       accessibilityLabel="Custom model prices"
       onPress={onPress}
       hitSlop={6}
-      style={{ padding: 6, borderRadius: 6 }}
+      style={HEADER_ICON_BUTTON_STYLE}
     >
-      <Icon name="Tag" size={16} color={theme.colors.foregroundMuted} />
+      <View style={HEADER_ICON_SLOT_STYLE}>
+        <Icon name="Tag" size={16} color={theme.colors.foregroundMuted} />
+      </View>
     </Pressable>
   );
 }
 
-function useLimitsData(onLimits: boolean) {
+function useLimitsData(onLimits: boolean, historyDays: 7 | 30) {
   const readLimits = limitsReader(usePaseo());
   const queryClient = useQueryClient();
   // Read the reports Paseo has already captured, as its own app does: from the host's cache, and
@@ -205,19 +238,140 @@ function useLimitsData(onLimits: boolean) {
     enabled: onLimits && Boolean(readLimits),
     retry: false,
   });
+  const listAntigravityLogins = useRpc(listAntigravityLoginLimits);
+  const antigravityLogins = useQuery({
+    queryKey: ["antigravity-logins"],
+    queryFn: () => listAntigravityLogins({}),
+    staleTime: 60_000,
+    gcTime: KEEP_MS,
+    enabled: onLimits && Boolean(readLimits),
+    retry: false,
+  });
+  const readHistory = useRpc(getQuotaHistory);
+  const recordSnapshots = useRpc(recordQuotaSnapshots);
+  const history = useQuery({
+    queryKey: ["quota-history", historyDays],
+    queryFn: () => readHistory({ days: historyDays }),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    gcTime: KEEP_MS,
+    enabled: onLimits && Boolean(readLimits),
+    retry: false,
+  });
+
+  // If a snapshot write completes while an initial/in-flight history query is still running,
+  // TanStack Query deduplicates invalidateQueries onto the stale in-flight promise. Defer the
+  // refresh until the active fetch settles so the newly persisted snapshot is always read.
+  const historyFetchingRef = useRef(false);
+  historyFetchingRef.current = history.isFetching;
+  const historyDirtyRef = useRef(false);
+  const requestHistoryRefresh = useCallback(() => {
+    if (historyFetchingRef.current) {
+      historyDirtyRef.current = true;
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
+  }, [queryClient]);
+
+  useEffect(() => {
+    if (!onLimits || history.isFetching || !historyDirtyRef.current) return;
+    historyDirtyRef.current = false;
+    void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
+  }, [onLimits, history.isFetching, queryClient]);
+
+  // Persist snapshots Paseo reports once the read settles (not mid-stream), updating the
+  // dedupe signature only after persistence succeeds so transient failures can retry.
+  // Hold bare Antigravity reports until `antigravityLogins` settles so they enrich with the
+  // default account email instead of creating a separate un-emailed `"antigravity"` series.
+  const lastRecordedSig = useRef<string>("");
+  const inFlightSig = useRef<string>("");
+  const limitsSettled = !limits.isFetching && !refreshLimits.isPending;
+  const snapshotProviders = useMemo(() => {
+    if (!limits.data) return [];
+    const accounts = antigravityLogins.data?.accounts;
+    if (accounts && accounts.length > 0) {
+      return withAntigravityLogins(limits.data.providers, accounts);
+    }
+    if (antigravityLogins.isPending) {
+      return limits.data.providers.filter(
+        (usage) =>
+          knownProvider(usage.providerId) !== "antigravity" ||
+          accountEmail(usage.displayName) !== undefined,
+      );
+    }
+    return limits.data.providers;
+  }, [limits.data, antigravityLogins.data, antigravityLogins.isPending]);
+  useEffect(() => {
+    if (!onLimits || !limitsSettled || !limits.data) return;
+    const snapshots = providerUsageToQuotaSnapshots(snapshotProviders, limits.data.now);
+    if (snapshots.length === 0) return;
+    const sig = snapshots
+      .map(
+        (s) =>
+          `${s.provider}:${s.accountKey}:${s.windowId}:${Math.round(s.capturedAtMs / 1000)}:${s.remainingPct}`,
+      )
+      .join("|");
+    if (sig === lastRecordedSig.current || sig === inFlightSig.current) return;
+    inFlightSig.current = sig;
+    void recordSnapshots({ snapshots })
+      .then(() => {
+        lastRecordedSig.current = sig;
+        if (inFlightSig.current === sig) inFlightSig.current = "";
+        requestHistoryRefresh();
+      })
+      .catch(() => {
+        if (inFlightSig.current === sig) inFlightSig.current = "";
+      });
+  }, [onLimits, limitsSettled, limits.data, snapshotProviders, recordSnapshots, requestHistoryRefresh]);
+
+  // Server-side Codex CLI, Claude OAuth & Antigravity CLI reads also persist snapshots into SQLite;
+  // refresh history once those queries finish so the chart stays in sync regardless of request order.
+  const lastServerSyncRef = useRef<string>("");
+  useEffect(() => {
+    if (!onLimits) return;
+    if (
+      credits.dataUpdatedAt === 0 &&
+      logins.dataUpdatedAt === 0 &&
+      antigravityLogins.dataUpdatedAt === 0
+    ) {
+      return;
+    }
+    const stamp = `${credits.dataUpdatedAt}:${logins.dataUpdatedAt}:${antigravityLogins.dataUpdatedAt}`;
+    if (stamp === lastServerSyncRef.current) return;
+    lastServerSyncRef.current = stamp;
+    requestHistoryRefresh();
+  }, [
+    onLimits,
+    credits.dataUpdatedAt,
+    logins.dataUpdatedAt,
+    antigravityLogins.dataUpdatedAt,
+    requestHistoryRefresh,
+  ]);
+
   return {
     unavailable: !readLimits,
     limits: limits.data,
     credits: credits.data,
     logins: logins.data?.accounts,
+    antigravityLogins: antigravityLogins.data?.accounts,
+    quotaHistory: history.data,
+    quotaHistoryLoading: history.isLoading,
+    quotaHistoryError: history.error,
     refreshing:
-      limits.isFetching || refreshLimits.isPending || credits.isFetching || logins.isFetching,
+      limits.isFetching ||
+      refreshLimits.isPending ||
+      credits.isFetching ||
+      logins.isFetching ||
+      antigravityLogins.isFetching ||
+      history.isFetching,
     error: limits.error ?? refreshLimits.error,
     refresh: () => {
       if (!readLimits) return;
       refreshLimits.mutate(readLimits);
       void credits.refetch();
       void logins.refetch();
+      void antigravityLogins.refetch();
+      void history.refetch();
     },
   };
 }
@@ -228,10 +382,11 @@ function useUsageData(
   range: UsageRange,
   timeZone: string,
   hiddenMachines: readonly string[],
+  historyDays: 7 | 30,
 ) {
   const onLimits = tab === "limits";
   const usage = useMachineUsage(host, range, timeZone, !onLimits, hiddenMachines);
-  const limits = useLimitsData(onLimits);
+  const limits = useLimitsData(onLimits, historyDays);
   return {
     usage: usage.usage,
     machines: usage,
@@ -239,6 +394,10 @@ function useUsageData(
     limits: limits.limits,
     credits: limits.credits,
     logins: limits.logins,
+    antigravityLogins: limits.antigravityLogins,
+    quotaHistory: limits.quotaHistory,
+    quotaHistoryLoading: limits.quotaHistoryLoading,
+    quotaHistoryError: limits.quotaHistoryError,
     stale: usage.stale,
     refreshing: onLimits ? limits.refreshing : usage.refreshing,
     error: onLimits ? limits.error : usage.error,
@@ -289,6 +448,8 @@ interface ContentProps {
   readonly onChartStyleChange: (chartStyle: ChartStyle) => void;
   readonly dayparts: DaypartBoundaries;
   readonly onDaypartsChange: (dayparts: DaypartBoundaries) => void;
+  readonly historyDays: 7 | 30;
+  readonly onHistoryDaysChange: (days: 7 | 30) => void;
   readonly data: UsageData;
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
@@ -341,6 +502,7 @@ function UsageFigures({
         compact={compact}
         overview={figures.overview}
         projects={figures.projects}
+        activity={figures.activity}
         machines={shown}
         metric={metric}
         resolution={usage.request.input.resolution}
@@ -397,6 +559,12 @@ function ScreenContent(props: ContentProps) {
         providers={data.limits.providers}
         credits={data.credits}
         logins={data.logins}
+        antigravityLogins={data.antigravityLogins}
+        quotaHistory={data.quotaHistory}
+        quotaHistoryLoading={data.quotaHistoryLoading}
+        quotaHistoryError={data.quotaHistoryError}
+        historyDays={props.historyDays}
+        onHistoryDaysChange={props.onHistoryDaysChange}
         visible={visible}
         now={data.limits.now}
         onRedeemed={data.refresh}
@@ -726,7 +894,7 @@ function screenMenus(
 
 export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const compact = layout.compact;
-  const [screenWidth, setScreenWidth] = useState(0);
+  const [screenWidth, onScreenLayout] = useMeasuredWidth("screen");
   const headerMode = resolveHeaderMode(screenWidth, compact);
   const compactPage = pageIsCompact(screenWidth, compact);
   const density = pageDensity(screenWidth, compact);
@@ -741,8 +909,9 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
   const setFilter = (next: ScreenFilter) => update({ filter: next });
   const visible = useMemo(() => visibleProviders(filter), [filter]);
   const [dialog, setDialog] = useState<ScreenDialogKind | null>(null);
+  const [historyDays, setHistoryDays] = useState<7 | 30>(30);
   const timeZone = useMemo(localTimeZone, []);
-  const data = useUsageData(host, tab, range, timeZone, filter.machines);
+  const data = useUsageData(host, tab, range, timeZone, filter.machines, historyDays);
   const { hosts, merged } = data.machines;
   const shown = hosts.filter((entry) => isShown(filter, "machines", entry.serverId));
   const onLimits = tab === "limits";
@@ -795,7 +964,7 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
     <OverlayHost>
       <View
         ref={root}
-        onLayout={(event) => setScreenWidth(Math.floor(event.nativeEvent.layout.width))}
+        onLayout={onScreenLayout}
         style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
       >
         <ScreenHeader
@@ -808,7 +977,13 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
           controls={controls}
           filters={menus.filters}
         />
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ alignItems: "center" }}>
+        <ScrollView
+          style={[
+            { flex: 1 },
+            Platform.OS === "web" ? ({ scrollbarGutter: "stable" } as unknown as ViewStyle) : null,
+          ]}
+          contentContainerStyle={{ alignItems: "center" }}
+        >
           <View
             style={{
               width: "100%",
@@ -834,6 +1009,8 @@ export function UsageScreen({ theme, layout, host }: PluginScreenProps) {
               onChartStyleChange={setChartStyle}
               dayparts={dayparts}
               onDaypartsChange={setDayparts}
+              historyDays={historyDays}
+              onHistoryDaysChange={setHistoryDays}
               data={data}
               caption={caption}
               shown={shown}

@@ -1,4 +1,4 @@
-import type { TokenTotals } from "../../shared/usage.js";
+import type { TokenTotals } from "../../shared/contracts/usage.js";
 import type { DatabaseEntry, DatabaseUsage, UsageCandidate } from "./antigravity.js";
 import { sameEntries, type CacheCodec } from "./cacheFile.js";
 import { nonEmptyString, optional, originFields } from "./records.js";

@@ -118,8 +118,11 @@ function makeOverview(
     cachedInputTokens: totalTokens * 0.4,
     cacheCreationTokens: totalTokens * 0.1,
     outputTokens: totalTokens * 0.1,
+    reasoningTokens: 0,
     cacheSavingsUsd: costUsd * 0.2,
+    cacheSavingsStatus: "available",
     categoryCost: { input: costUsd * 0.3, cacheRead: costUsd * 0.2, cacheWrite: costUsd * 0.2, output: costUsd * 0.3 },
+    speedCost: { standard: costUsd, fast: 0, ultrafast: 0, premium: 0 },
     records: models.length * 4,
     unpricedRecords: models.filter((entry) => entry.unpriced).length,
     sessions: 4,
@@ -155,7 +158,9 @@ function Harness({
   models = makeModels(2),
   projects = makeProjects(2),
   periods,
+  figures,
 }: {
+  readonly figures?: Partial<Overview>;
   readonly compact?: boolean;
   readonly initialView?: BreakdownView;
   readonly metric?: UsageMetric;
@@ -169,7 +174,7 @@ function Harness({
   const [breakdown, setBreakdown] = useState<BreakdownView>(initialView);
   const [chartStyle, setChartStyle] = useState<ChartStyle>("line");
   const [dayparts, setDayparts] = useState<DaypartBoundaries>(DEFAULT_DAYPARTS);
-  const overview = makeOverview(models, periods);
+  const overview = { ...makeOverview(models, periods), ...figures };
   return (
     <UsageOverview
       theme={THEME}
@@ -488,5 +493,82 @@ describe("UsageChart Line/Bar toggle, Hour daypart donut, and Day weekday chart"
     item.focus();
     fireEvent.keyDown(item, { key: " " });
     expect(screen.getByRole("dialog", { name: "model-1" })).toBeTruthy();
+  });
+});
+
+describe("Overview totals and share bars", () => {
+  const cacheSavings = () => {
+    const label = screen.getByText("Cache savings");
+    return label.nextElementSibling?.textContent;
+  };
+
+  it("reads cache savings as Unavailable or partial when cache-read prices are missing", () => {
+    const { unmount } = render(
+      <Harness figures={{ cacheSavingsUsd: 0, cacheSavingsStatus: "unavailable" }} />,
+    );
+    expect(cacheSavings()).toBe("Unavailable");
+    unmount();
+
+    render(<Harness figures={{ cacheSavingsUsd: 1.5, cacheSavingsStatus: "partial" }} />);
+    expect(cacheSavings()).toBe("$1.50 (partial)");
+  });
+
+  it("shows cost by speed with its premium beside cost by type, only for cost", () => {
+    const figures = {
+      speedCost: { standard: 20, fast: 8, ultrafast: 2, premium: 4 },
+    } satisfies Partial<Overview>;
+    const { unmount } = render(<Harness figures={figures} />);
+
+    expect(screen.getByText("Cost by type")).toBeTruthy();
+    expect(screen.getByText("Cost by speed")).toBeTruthy();
+    expect(screen.getByText("$4.00").parentElement?.textContent).toBe("Premium $4.00");
+    expect(screen.getByLabelText("Ultrafast $2.00, 6.7%")).toBeTruthy();
+    unmount();
+
+    render(<Harness figures={figures} metric="tokens" />);
+    expect(screen.queryByText("Cost by speed")).toBeNull();
+  });
+
+  it("shows a model's cost by speed and its unsplit cost in the model dialog", () => {
+    render(
+      <Harness
+        figures={{
+          costUsd: 50,
+          categoryCost: { input: 10, cacheRead: 10, cacheWrite: 10, output: 10 },
+          speedCost: { standard: 40, fast: 10, ultrafast: 0, premium: 5 },
+        }}
+      />,
+    );
+    const legend = screen.getByRole("list", { name: "Model share breakdown" });
+    fireEvent.keyDown(within(legend).getByRole("listitem", { name: /model-1/ }), { key: " " });
+
+    const dialog = screen.getByRole("dialog", { name: "model-1" });
+    expect(within(dialog).getByText("Cost by speed")).toBeTruthy();
+    expect(within(dialog).getByText("$5.00").parentElement?.textContent).toBe("Premium $5.00");
+    expect(within(dialog).getByLabelText("Other $10.00, 20.0%")).toBeTruthy();
+  });
+
+  it("leaves cost by speed out when every request ran at standard speed", () => {
+    render(<Harness />);
+    expect(screen.getByText("Cost by type")).toBeTruthy();
+    expect(screen.queryByText("Cost by speed")).toBeNull();
+  });
+
+  it("splits output tokens into thinking and other output", () => {
+    render(
+      <Harness
+        metric="tokens"
+        figures={{ outputTokens: 1_000, reasoningTokens: 400 }}
+      />,
+    );
+    expect(screen.getByLabelText(/^Thinking 400,/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Other output 600,/)).toBeTruthy();
+    expect(screen.queryByLabelText(/^Output /)).toBeNull();
+  });
+
+  it("keeps output whole when the model reported no reasoning", () => {
+    render(<Harness metric="tokens" figures={{ outputTokens: 1_000, reasoningTokens: 0 }} />);
+    expect(screen.getByLabelText(/^Output 1K,/)).toBeTruthy();
+    expect(screen.queryByLabelText(/^Thinking /)).toBeNull();
   });
 });

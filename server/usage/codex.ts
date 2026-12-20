@@ -4,7 +4,16 @@
 // history, so requests without a `thread_settings_applied` event bill at the standard tier.
 import * as NodePath from "node:path";
 
-import type { TokenTotals } from "../../shared/usage.js";
+import type { TokenTotals } from "../../shared/contracts/usage.js";
+import {
+  classifyToolCall,
+  estimatePayloadTokens,
+  isPendingToolMap,
+  rememberPendingTool,
+  skillNamesInText,
+  type ActivityRecord,
+  type PendingToolRef,
+} from "./activity.js";
 import {
   asObject,
   nonEmptyString,
@@ -168,6 +177,8 @@ export interface CodexScanState {
   sawSessionMeta: boolean;
   suppressingForkCopies: boolean;
   forkCopyAnchorMs: number;
+  /** Maps recent Codex tool call IDs to their classified tool for error matching. */
+  pendingTools?: Record<string, PendingToolRef>;
 }
 
 export function initialCodexScanState(): CodexScanState {
@@ -222,7 +233,8 @@ function isCodexScanState(value: unknown): value is CodexScanState {
     ) &&
     typeof state["sawSessionMeta"] === "boolean" &&
     typeof state["suppressingForkCopies"] === "boolean" &&
-    Number.isFinite(state["forkCopyAnchorMs"])
+    Number.isFinite(state["forkCopyAnchorMs"]) &&
+    optional(state["pendingTools"], isPendingToolMap)
   );
 }
 
@@ -536,6 +548,304 @@ function codexSpeed(serviceTier: unknown): UsageSpeed {
   return "standard";
 }
 
+function parseCodexToolArgs(payload: Record<string, unknown>): Record<string, unknown> | null {
+  const raw = payload["arguments"] ?? payload["input"];
+  if (typeof raw === "string") {
+    try {
+      return asObject(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  }
+  return asObject(raw);
+}
+
+function extractCodexOutputText(output: unknown): string | null {
+  if (typeof output === "string") return output;
+  if (Array.isArray(output)) {
+    const parts: string[] = [];
+    for (const item of output) {
+      if (typeof item === "string") {
+        parts.push(item);
+        continue;
+      }
+      const obj = asObject(item);
+      if (obj === null) continue;
+      if (typeof obj["text"] === "string") parts.push(obj["text"]);
+    }
+    return parts.length > 0 ? parts.join("\n") : null;
+  }
+  return null;
+}
+
+function isCodexToolOutputError(payload: Record<string, unknown>): boolean {
+  if (payload["is_error"] === true) return true;
+  const output = extractCodexOutputText(payload["output"]);
+  if (output === null) return false;
+  const trimmed = output.trimStart();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = asObject(JSON.parse(trimmed));
+      const exitCode = asObject(parsed?.["metadata"])?.["exit_code"];
+      if (typeof exitCode === "number" && exitCode !== 0) return true;
+      if (parsed?.["is_error"] === true) return true;
+    } catch {
+      // Fall through to text heuristics.
+    }
+  }
+  if (/^Script failed\b/i.test(trimmed)) return true;
+  return /(?:^|\n)(?:Process exited with code|Exit code:|Command failed with exit code)\s+[1-9]\d*/.test(
+    output,
+  );
+}
+
+function parseCodexDurationMs(item: Record<string, unknown>): number | undefined {
+  const direct = item["durationMs"] ?? item["duration_ms"];
+  if (typeof direct === "number" && Number.isFinite(direct) && direct >= 0) {
+    return Math.round(direct);
+  }
+  const duration = item["duration"];
+  if (typeof duration === "number" && Number.isFinite(duration) && duration >= 0) {
+    return Math.round(duration);
+  }
+  const obj = asObject(duration);
+  if (obj !== null) {
+    const secs = typeof obj["secs"] === "number" && Number.isFinite(obj["secs"]) ? obj["secs"] : 0;
+    const nanos =
+      typeof obj["nanos"] === "number" && Number.isFinite(obj["nanos"]) ? obj["nanos"] : 0;
+    const ms = Math.round(secs * 1000 + nanos / 1_000_000);
+    if (ms >= 0 && (obj["secs"] !== undefined || obj["nanos"] !== undefined)) return ms;
+  }
+  return undefined;
+}
+
+function classifyCodexMcpItem(
+  item: Record<string, unknown>,
+): { readonly namespace: string; readonly name: string } | null {
+  const server = nonEmptyString(item["server"]);
+  const rawTool = nonEmptyString(item["tool"]);
+  if (server === undefined && rawTool === undefined) return null;
+
+  // Codex Apps connectors (GitHub, Sites, ChatGPT Space, etc.) share server="codex_apps" and
+  // distinguish the connector via `appName` + `actionName` (or `tool: "<app>.<action>"`).
+  if (server === "codex_apps") {
+    const appName = nonEmptyString(item["appName"]);
+    const actionName = nonEmptyString(item["actionName"]);
+    if (appName !== undefined) {
+      const toolName =
+        actionName ??
+        (rawTool !== undefined && rawTool.includes(".")
+          ? rawTool.slice(rawTool.indexOf(".") + 1)
+          : rawTool) ??
+        appName;
+      return { namespace: appName, name: toolName };
+    }
+    if (rawTool !== undefined) {
+      const dot = rawTool.indexOf(".");
+      if (dot > 0 && dot < rawTool.length - 1) {
+        return { namespace: rawTool.slice(0, dot), name: rawTool.slice(dot + 1) };
+      }
+    }
+  }
+
+  return {
+    namespace: server ?? "mcp",
+    name: rawTool ?? server ?? "mcp",
+  };
+}
+
+function parseCodexCompletedItem(
+  item: Record<string, unknown>,
+  timestampMs: number,
+  state: CodexScanState,
+  origin: { readonly cwd?: string; readonly parentSessionId?: string },
+): readonly ActivityRecord[] {
+  const itemType = item["type"];
+  const itemId = nonEmptyString(item["id"]) ?? null;
+  // Share `codex:tool:<id>` with top-level `function_call` records so items that also appear as
+  // top-level calls (e.g. `cua_repl/js`, `clock.sleep`) merge instead of double-counting, while
+  // nested `exec-*` sub-calls inside JS `exec` get their own distinct keys.
+  const dedupeKey = itemId !== null ? `codex:tool:${itemId}` : null;
+  const durationMs = parseCodexDurationMs(item);
+
+  if (itemType === "McpToolCall") {
+    const classified = classifyCodexMcpItem(item);
+    if (classified === null) return [];
+    const result = asObject(item["result"]);
+    const isError =
+      item["status"] === "failed" ||
+      item["status"] === "error" ||
+      item["error"] != null ||
+      result?.["isError"] === true ||
+      result?.["is_error"] === true;
+    const estInputTokens = estimatePayloadTokens(item["arguments"]);
+    const estOutputTokens = estimatePayloadTokens(item["result"] ?? item["error"]);
+    if (itemId !== null && state.pendingTools && itemId in state.pendingTools) {
+      state.pendingTools[itemId] = {
+        kind: "mcp",
+        namespace: classified.namespace,
+        name: classified.name,
+      };
+    }
+    return [
+      {
+        provider: "codex",
+        timestampMs,
+        sessionId: state.sessionId,
+        ...origin,
+        kind: "mcp",
+        namespace: classified.namespace,
+        name: classified.name,
+        calls: 1,
+        errors: isError ? 1 : 0,
+        ...(durationMs === undefined ? {} : { durationMs }),
+        ...(estInputTokens > 0 ? { estInputTokens } : {}),
+        ...(estOutputTokens > 0 ? { estOutputTokens } : {}),
+        dedupeKey,
+      },
+    ];
+  }
+
+  if (itemType === "Extension") {
+    const extKind = nonEmptyString(item["kind"]);
+    if (extKind === undefined) return [];
+    const isError =
+      item["status"] === "failed" || item["status"] === "error" || item["error"] != null;
+    const estInputTokens = estimatePayloadTokens(item["query"] ?? item["action"]);
+    const estOutputTokens = estimatePayloadTokens(item["results"] ?? item["output"]);
+    return [
+      {
+        provider: "codex",
+        timestampMs,
+        sessionId: state.sessionId,
+        ...origin,
+        kind: "tool",
+        name: extKind,
+        calls: 1,
+        errors: isError ? 1 : 0,
+        ...(durationMs === undefined ? {} : { durationMs }),
+        ...(estInputTokens > 0 ? { estInputTokens } : {}),
+        ...(estOutputTokens > 0 ? { estOutputTokens } : {}),
+        dedupeKey,
+      },
+    ];
+  }
+
+  return [];
+}
+
+export function parseCodexActivityLine(
+  line: string,
+  state: CodexScanState,
+): readonly ActivityRecord[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  const record = asObject(parsed);
+  const payload = asObject(record?.["payload"]);
+  if (record === null || payload === null) return [];
+  const timestampMs = parseTimestampMs(record["timestamp"]);
+  if (timestampMs === null) return [];
+  if (state.suppressingForkCopies && timestampMs - state.forkCopyAnchorMs < FORK_COPY_MAX_GAP_MS) {
+    return [];
+  }
+
+  const origin = originFields(state.cwd, state.parentSessionId);
+
+  if (record["type"] === "event_msg" && payload["type"] === "item_completed") {
+    const item = asObject(payload["item"]);
+    if (item === null) return [];
+    return parseCodexCompletedItem(item, timestampMs, state, origin);
+  }
+
+  if (record["type"] !== "response_item") return [];
+
+  const payloadType = payload["type"];
+
+  if (payloadType === "function_call" || payloadType === "custom_tool_call") {
+    const rawName = nonEmptyString(payload["name"]);
+    if (rawName === undefined) return [];
+    const callId = nonEmptyString(payload["call_id"]) ?? null;
+    const argsObj = parseCodexToolArgs(payload);
+    const items = classifyToolCall(rawName, argsObj);
+    // Also detect SKILL.md references inside raw string inputs (e.g. apply_patch or non-JSON args).
+    const rawInput =
+      typeof payload["input"] === "string"
+        ? payload["input"]
+        : typeof payload["arguments"] === "string" && argsObj === null
+          ? payload["arguments"]
+          : null;
+    if (rawInput !== null) {
+      const seenSkills = new Set(
+        items.filter((item) => item.kind === "skill").map((item) => item.name),
+      );
+      for (const skill of skillNamesInText(rawInput)) {
+        if (!seenSkills.has(skill)) {
+          seenSkills.add(skill);
+          items.push({ kind: "skill", name: skill });
+        }
+      }
+    }
+    if (items.length === 0) return [];
+    const estInputTokens = estimatePayloadTokens(payload["arguments"] ?? payload["input"]);
+    if (callId !== null) {
+      const pending = (state.pendingTools ??= {});
+      rememberPendingTool(pending, callId, items[0]!);
+    }
+    return items.map((item, index) => ({
+      provider: "codex",
+      timestampMs,
+      sessionId: state.sessionId,
+      ...origin,
+      kind: item.kind,
+      ...(item.namespace === undefined ? {} : { namespace: item.namespace }),
+      name: item.name,
+      calls: 1,
+      errors: 0,
+      ...(index === 0 && estInputTokens > 0 ? { estInputTokens } : {}),
+      dedupeKey:
+        callId === null
+          ? null
+          : index === 0
+            ? `codex:tool:${callId}`
+            : `codex:tool:${callId}:${index}`,
+    }));
+  }
+
+  if (payloadType === "function_call_output" || payloadType === "custom_tool_call_output") {
+    const callId = nonEmptyString(payload["call_id"]);
+    if (callId === undefined) return [];
+    const ref = state.pendingTools?.[callId];
+    if (state.pendingTools && callId in state.pendingTools) {
+      delete state.pendingTools[callId];
+    }
+    if (ref === undefined) return [];
+    const isError = isCodexToolOutputError(payload);
+    const estOutputTokens = estimatePayloadTokens(payload["output"]);
+    if (!isError && estOutputTokens === 0) return [];
+    return [
+      {
+        provider: "codex",
+        timestampMs,
+        sessionId: state.sessionId,
+        ...origin,
+        kind: ref.kind,
+        ...(ref.namespace === undefined ? {} : { namespace: ref.namespace }),
+        name: ref.name,
+        calls: 0,
+        errors: isError ? 1 : 0,
+        ...(estOutputTokens > 0 ? { estOutputTokens } : {}),
+        dedupeKey: `codex:tool:${callId}`,
+      },
+    ];
+  }
+
+  return [];
+}
+
 export const codexUsageFormat: TranscriptFormat<CodexScanState> = {
   provider: "codex",
   // Metadata lines carry model, tier and session even without usage.
@@ -546,7 +856,16 @@ export const codexUsageFormat: TranscriptFormat<CodexScanState> = {
     '"thread_settings_applied"',
     '"session_meta"',
   ],
+  activityMarkers: [
+    '"function_call"',
+    '"custom_tool_call"',
+    '"function_call_output"',
+    '"custom_tool_call_output"',
+    '"McpToolCall"',
+    '"Extension"',
+  ],
   parseLine: parseCodexLine,
+  parseActivityLine: parseCodexActivityLine,
   state: { initial: initialCodexScanState, isValid: isCodexScanState },
   readMalformedRecords: (state) => state.malformedRecordTimestamps ?? [],
   // A rollout that moved after it was read leaves a copy in both places.

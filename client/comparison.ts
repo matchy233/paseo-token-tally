@@ -1,4 +1,4 @@
-import { DEFAULT_RETENTION_DAYS } from "../shared/historySettings.js";
+import { DEFAULT_RETENTION_DAYS } from "../shared/contracts/settings.js";
 import {
   type Amount,
   metricValue,

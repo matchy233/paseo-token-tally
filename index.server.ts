@@ -1,9 +1,12 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { listAntigravityLoginLimits } from "./shared/antigravityLimits.js";
 import { listClaudeLoginLimits } from "./shared/claudeLimits.js";
 import { historySettings } from "./shared/historySettings.js";
 import { priceSettings } from "./shared/priceSettings.js";
+import { getQuotaHistory, recordQuotaSnapshots } from "./shared/quotaHistory.js";
 import { listResetCredits, redeemResetCredit } from "./shared/resetCredits.js";
 import { getUsageSummary } from "./shared/usage.js";
+import { createQuotaHistoryService } from "./server/quota/service.js";
 import { createDaemonAccountServices } from "./server/resetCredits/daemon.js";
 import { createDaemonUsageService } from "./server/usageSummary.js";
 
@@ -14,10 +17,40 @@ export default function contribute(server: PluginServerContext) {
     () => prices.read(),
     () => history.read(),
   );
-  const { resetCredits, claudeLimits } = createDaemonAccountServices();
+  const quotaHistory = createQuotaHistoryService();
+  const { resetCredits, claudeLimits, antigravityLimits } = createDaemonAccountServices({
+    onQuotaSnapshots: (snapshots) => {
+      quotaHistory.recordSnapshots(snapshots);
+    },
+  });
   server.handle(getUsageSummary, (input, ctx) => usage.readSummary(input, ctx.paseo));
   server.handle(listResetCredits, (_input, ctx) => resetCredits.list(ctx.paseo));
-  server.handle(redeemResetCredit, (input, ctx) => resetCredits.use(input, ctx.paseo));
-  server.handle(listClaudeLoginLimits, (_input, ctx) => claudeLimits(ctx.paseo));
-  return () => {};
+  server.handle(redeemResetCredit, async (input, ctx) => {
+    const result = await resetCredits.use(input, ctx.paseo);
+    if (result.outcome === "reset") {
+      quotaHistory.recordCreditRedemption({
+        provider: input.provider,
+        accountKey: input.email ?? `${input.provider}-local`,
+        atMs: Date.now(),
+      });
+    }
+    return result;
+  });
+  server.handle(listClaudeLoginLimits, async (_input, ctx) => {
+    const result = await claudeLimits(ctx.paseo);
+    quotaHistory.recordClaudeLimits(result.accounts);
+    return result;
+  });
+  server.handle(listAntigravityLoginLimits, async (_input, ctx) => {
+    const result = await antigravityLimits(ctx.paseo);
+    quotaHistory.recordAntigravityLimits(result.accounts);
+    return result;
+  });
+  server.handle(recordQuotaSnapshots, (input) =>
+    quotaHistory.recordSnapshots(input.snapshots, input.creditRedeemed),
+  );
+  server.handle(getQuotaHistory, (input) => quotaHistory.getHistory(input));
+  return () => {
+    quotaHistory.close();
+  };
 }

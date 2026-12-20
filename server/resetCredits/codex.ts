@@ -8,7 +8,9 @@ import {
   ResetCreditOutcome,
   type AccountResetCredits,
   type ResetCreditOption,
-} from "../../shared/resetCredits.js";
+} from "../../shared/contracts/resetCredits.js";
+import type { QuotaSnapshotInput } from "../../shared/contracts/quota.js";
+import { parseCodexRateLimitsPayload } from "../quota/normalize.js";
 
 const REQUEST_TIMEOUT_MS = 20_000;
 
@@ -25,11 +27,18 @@ const ResetCreditsSummary = z.object({
 });
 const AccountResponse = z.object({
   account: z
-    .object({ type: z.string(), email: z.string().nullable().optional() })
+    .object({
+      type: z.string(),
+      email: z.string().nullable().optional(),
+      planType: z.string().nullable().optional(),
+    })
     .nullable()
     .optional(),
 });
-const RateLimitsResponse = z.object({ rateLimitResetCredits: z.unknown().optional() });
+const RateLimitsResponse = z.object({
+  rateLimits: z.unknown().optional(),
+  rateLimitResetCredits: z.unknown().optional(),
+});
 const ConsumeResponse = z.object({ outcome: ResetCreditOutcome });
 
 /** Codex's credit summary as one "next credit" option, as T3 offers it. */
@@ -151,6 +160,50 @@ async function withCodex<Value>(
   } finally {
     await rpc.close();
   }
+}
+
+/** Extracts normalized quota snapshots from Codex `account/rateLimits/read`'s `rateLimits` payload. */
+export function parseCodexRateLimits(
+  rawRateLimits: unknown,
+  meta: {
+    readonly email: string | null;
+    readonly planType?: string | null;
+    readonly capturedAtMs: number;
+  },
+): QuotaSnapshotInput[] {
+  return parseCodexRateLimitsPayload(rawRateLimits, {
+    accountKey: meta.email?.trim().toLowerCase() || "codex-local",
+    accountLabel: meta.email?.trim() || "Codex",
+    planType: meta.planType ?? null,
+    capturedAtMs: meta.capturedAtMs,
+    source: "cli",
+  });
+}
+
+/** Reads both banked reset credits and live rate-limit windows from Codex `app-server`. */
+export function readCodexQuotaSnapshot(
+  open: OpenCodexRpc,
+  nowMs = Date.now(),
+): Promise<{
+  readonly credits: AccountResetCredits | undefined;
+  readonly snapshots: QuotaSnapshotInput[];
+}> {
+  return withCodex(open, async (rpc) => {
+    const account = AccountResponse.parse(
+      await rpc.request("account/read", { refreshToken: false }),
+    ).account;
+    if (account?.type !== "chatgpt") return { credits: undefined, snapshots: [] };
+    const email = account.email?.trim() || null;
+    const limits = RateLimitsResponse.parse(await rpc.request("account/rateLimits/read", null));
+    return {
+      credits: codexResetCredits(limits.rateLimitResetCredits, email),
+      snapshots: parseCodexRateLimits(limits.rateLimits, {
+        email,
+        planType: account.planType ?? null,
+        capturedAtMs: nowMs,
+      }),
+    };
+  });
 }
 
 /** The signed-in ChatGPT account's banked resets; undefined for API-key and signed-out logins. */

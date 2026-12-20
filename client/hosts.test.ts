@@ -151,6 +151,30 @@ describe("mergeHostUsage", () => {
     expect(first.categoryCostUsd.input).toBe(1);
   });
 
+  it("adds speed costs and priced cache tokens from a newer host to an older one's bucket", () => {
+    const older = bucket(DAY, "claude", "sonnet", 10, 100);
+    const newer = {
+      ...bucket(DAY, "claude", "sonnet", 20, 200),
+      pricedCachedInputTokens: 0,
+      fastCostUsd: 8,
+      speedPremiumUsd: 4,
+      unpricedTokens: 50,
+    };
+
+    const [merged] = merge(host("one", summary([older])), host("two", summary([newer])))
+      .summary!.buckets;
+
+    expect(merged).toMatchObject({
+      costUsd: 30,
+      // The older host's savings covered all of its cached tokens.
+      pricedCachedInputTokens: older.totals.cachedInputTokens,
+      fastCostUsd: 8,
+      speedPremiumUsd: 4,
+      unpricedTokens: 50,
+    });
+    expect(merged).not.toHaveProperty("ultrafastCostUsd");
+  });
+
   it("sums sources per provider, keeps the worst status, and labels messages in host order", () => {
     const one = host(
       "one",

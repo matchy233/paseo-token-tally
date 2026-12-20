@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/web/src/components/usage/usageBreakdown.ts and UsageModelDialog.tsx.
-import type { ModelTotals, TokenSplit, UsageOverview } from "./aggregate.js";
+import type { CacheSavingsStatus, ModelTotals, TokenSplit, UsageOverview } from "./aggregate.js";
 import { formatPercent, formatTokens, formatUsd } from "./format.js";
 
 export interface ModelStat {
@@ -59,4 +59,14 @@ export function projectStats(usage: UsageOverview): readonly ModelStat[] {
     },
     usage,
   );
+}
+
+/** Unknown savings read Unavailable, never $0.00; savings missing some cached tokens say so. */
+export function cacheSavingsText(usage: {
+  readonly cacheSavingsUsd: number;
+  readonly cacheSavingsStatus: CacheSavingsStatus;
+}): string {
+  if (usage.cacheSavingsStatus === "unavailable") return "Unavailable";
+  const amount = formatUsd(usage.cacheSavingsUsd);
+  return usage.cacheSavingsStatus === "partial" ? `${amount} (partial)` : amount;
 }

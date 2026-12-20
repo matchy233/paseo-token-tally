@@ -1,6 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: packages/provider-core/src/server/usage.ts
-import type { TokenTotals, UsageProvider } from "../../shared/usage.js";
+import type { TokenTotals, UsageProvider } from "../../shared/contracts/usage.js";
+import type { ActivityRecord } from "./activity.js";
 
 export type UsageSpeed = "standard" | "fast" | "ultrafast";
 
@@ -84,6 +85,10 @@ export interface TranscriptFormat<State> {
   /** ASCII markers; a line without any of them is skipped without parsing. */
   readonly usageMarkers: readonly [string, ...string[]];
   parseLine(line: string, state: State): readonly UsageRecord[];
+  /** Optional ASCII markers for non-token activity lines (tool calls, MCP, skills, subagents). */
+  readonly activityMarkers?: readonly string[];
+  /** Extracts tool, MCP, skill, or subagent activity from a transcript line. */
+  parseActivityLine?(line: string, state: State, filePath?: string): readonly ActivityRecord[];
   /** Present for formats whose records depend on earlier lines. */
   readonly state?: {
     readonly initial: () => State;

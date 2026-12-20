@@ -1,6 +1,14 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/server/src/provider/Drivers/claudeUsage.ts
 import {
+  classifyToolCall,
+  estimatePayloadTokens,
+  isPendingToolMap,
+  rememberPendingTool,
+  type ActivityRecord,
+  type PendingToolRef,
+} from "./activity.js";
+import {
   asObject,
   nonEmptyString,
   originFields,
@@ -9,6 +17,19 @@ import {
   type TranscriptFormat,
   type UsageRecord,
 } from "./records.js";
+
+export interface ClaudeScanState {
+  pendingTools: Record<string, PendingToolRef>;
+}
+
+export function initialClaudeScanState(): ClaudeScanState {
+  return { pendingTools: {} };
+}
+
+function isClaudeScanState(value: unknown): value is ClaudeScanState {
+  const state = asObject(value);
+  return state !== null && isPendingToolMap(state["pendingTools"]);
+}
 
 // Claude Code uses this model for local placeholders that never reached the API.
 export const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
@@ -108,8 +129,103 @@ function advisorRecords(executor: UsageRecord, iterations: unknown): UsageRecord
   return records;
 }
 
-export const claudeUsageFormat: TranscriptFormat<void> = {
+export function parseClaudeActivityLine(
+  line: string,
+  state: ClaudeScanState = initialClaudeScanState(),
+): readonly ActivityRecord[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  const record = asObject(parsed);
+  if (record === null) return [];
+  const type = record["type"];
+  if (type !== "assistant" && type !== "user") return [];
+  const message = asObject(record["message"]);
+  const content = message?.["content"];
+  if (!Array.isArray(content)) return [];
+  const timestampMs = parseTimestampMs(record["timestamp"]);
+  if (timestampMs === null) return [];
+  const sessionId = stringOrNull(record["sessionId"]) ?? "";
+  const origin = originFields(nonEmptyString(record["cwd"]));
+  const activities: ActivityRecord[] = [];
+
+  if (type === "assistant") {
+    for (const rawBlock of content) {
+      const block = asObject(rawBlock);
+      if (block === null || block["type"] !== "tool_use") continue;
+      const rawName = stringOrNull(block["name"]);
+      if (rawName === null) continue;
+      const toolId = stringOrNull(block["id"]);
+      const inputObj = asObject(block["input"]);
+      const items = classifyToolCall(rawName, inputObj);
+      if (items.length === 0) continue;
+      const estInputTokens = estimatePayloadTokens(block["input"]);
+      if (toolId !== null) {
+        const pending = (state.pendingTools ??= {});
+        rememberPendingTool(pending, toolId, items[0]!);
+      }
+      for (const [index, item] of items.entries()) {
+        activities.push({
+          provider: "claude",
+          timestampMs,
+          sessionId,
+          ...origin,
+          kind: item.kind,
+          ...(item.namespace === undefined ? {} : { namespace: item.namespace }),
+          name: item.name,
+          calls: 1,
+          errors: 0,
+          ...(index === 0 && estInputTokens > 0 ? { estInputTokens } : {}),
+          dedupeKey:
+            toolId === null
+              ? null
+              : index === 0
+                ? `claude:tool:${toolId}`
+                : `claude:tool:${toolId}:${index}`,
+        });
+      }
+    }
+    return activities;
+  }
+
+  for (const rawBlock of content) {
+    const block = asObject(rawBlock);
+    if (block === null || block["type"] !== "tool_result") continue;
+    const toolUseId = stringOrNull(block["tool_use_id"]);
+    if (toolUseId === null) continue;
+    const ref = state.pendingTools?.[toolUseId];
+    if (state.pendingTools && toolUseId in state.pendingTools) {
+      delete state.pendingTools[toolUseId];
+    }
+    if (ref === undefined) continue;
+    const isError = block["is_error"] === true;
+    const estOutputTokens = estimatePayloadTokens(block["content"]);
+    if (!isError && estOutputTokens === 0) continue;
+    activities.push({
+      provider: "claude",
+      timestampMs,
+      sessionId,
+      ...origin,
+      kind: ref.kind,
+      ...(ref.namespace === undefined ? {} : { namespace: ref.namespace }),
+      name: ref.name,
+      calls: 0,
+      errors: isError ? 1 : 0,
+      ...(estOutputTokens > 0 ? { estOutputTokens } : {}),
+      dedupeKey: `claude:tool:${toolUseId}`,
+    });
+  }
+  return activities;
+}
+
+export const claudeUsageFormat: TranscriptFormat<ClaudeScanState> = {
   provider: "claude",
   usageMarkers: ['"usage"'],
+  activityMarkers: ['"tool_use"', '"tool_result"'],
   parseLine: (line) => parseClaudeLine(line),
+  parseActivityLine: (line, state) => parseClaudeActivityLine(line, state),
+  state: { initial: initialClaudeScanState, isValid: isClaudeScanState },
 };

@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: resolveModelAliases in apps/server/src/usage/usageAggregation.ts, and the
 // `rateModel` of the Pi, Cursor and Antigravity drivers (usage.rateModel).
-import type { UsageProvider } from "../../shared/usage.js";
+import type { UsageProvider } from "../../shared/contracts/usage.js";
 import { antigravityRateModel } from "./antigravity.js";
 import { cursorRateModel } from "./cursor.js";
 

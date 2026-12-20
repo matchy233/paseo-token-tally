@@ -1,5 +1,6 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/usage/
 // usageBreakdown.ts and usageProviders.ts, reshaped for this plugin's bucket contract.
+import type { ActivityBucket } from "../shared/activity.js";
 import type { CategoryCost, UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
 
 export type UsageMetric = "cost" | "tokens";
@@ -77,6 +78,10 @@ export interface MergedUsageBucket extends UsageBucket {
   readonly serverId: string;
 }
 
+export interface MergedActivityBucket extends ActivityBucket {
+  readonly serverId: string;
+}
+
 export type MergedUsageAgent = NonNullable<UsageSummary["agents"]>[string] & {
   /** The machine the agent runs on, and its id there; the merged key joins the two. */
   readonly serverId: string;
@@ -84,8 +89,9 @@ export type MergedUsageAgent = NonNullable<UsageSummary["agents"]>[string] & {
 };
 
 export interface MergedUsageSummary
-  extends Omit<UsageSummary, "buckets" | "projects" | "agents"> {
+  extends Omit<UsageSummary, "buckets" | "activityBuckets" | "projects" | "agents"> {
   buckets: MergedUsageBucket[];
+  activityBuckets?: MergedActivityBucket[];
   projects: Record<string, MergedUsageProject>;
   agents: Record<string, MergedUsageAgent>;
 }
@@ -105,6 +111,38 @@ function sumFields<T extends object>(left: T, right: T): T {
   return Object.fromEntries(
     Object.keys(values).map((key) => [key, values[key]! + (other[key] ?? 0)]),
   ) as T;
+}
+
+type BucketFigures = Omit<UsageBucket, "bucket" | "provider" | "model" | "project" | "agent">;
+
+const optionalFigure = (key: string, value: number | undefined) =>
+  value === undefined ? {} : { [key]: value };
+
+/** Adds two buckets' figures; an optional figure stays absent only when both lack it. */
+export function sumBucketFigures(prior: UsageBucket, entry: UsageBucket): BucketFigures {
+  // Older servers omit the priced count; their savings covered every cached token.
+  const pricedCached = (bucket: UsageBucket) =>
+    bucket.pricedCachedInputTokens ?? bucket.totals.cachedInputTokens;
+  const pricedCachedInputTokens =
+    prior.pricedCachedInputTokens === undefined && entry.pricedCachedInputTokens === undefined
+      ? undefined
+      : pricedCached(prior) + pricedCached(entry);
+  return {
+    totals: sumFields(prior.totals, entry.totals),
+    categoryCostUsd: sumFields(prior.categoryCostUsd, entry.categoryCostUsd),
+    costUsd: prior.costUsd + entry.costUsd,
+    cacheSavingsUsd: prior.cacheSavingsUsd + entry.cacheSavingsUsd,
+    records: prior.records + entry.records,
+    unpricedRecords: prior.unpricedRecords + entry.unpricedRecords,
+    ...optionalFigure("unpricedTokens", sumOptional(prior.unpricedTokens, entry.unpricedTokens)),
+    ...optionalFigure("pricedCachedInputTokens", pricedCachedInputTokens),
+    ...optionalFigure("fastCostUsd", sumOptional(prior.fastCostUsd, entry.fastCostUsd)),
+    ...optionalFigure(
+      "ultrafastCostUsd",
+      sumOptional(prior.ultrafastCostUsd, entry.ultrafastCostUsd),
+    ),
+    ...optionalFigure("speedPremiumUsd", sumOptional(prior.speedPremiumUsd, entry.speedPremiumUsd)),
+  };
 }
 
 function mergeAttributedBuckets(
@@ -128,19 +166,55 @@ function mergeAttributedBuckets(
         buckets.set(key, { ...entry, project, agent, serverId });
         continue;
       }
-      buckets.set(key, {
-        ...prior,
-        totals: sumFields(prior.totals, entry.totals),
-        categoryCostUsd: sumFields(prior.categoryCostUsd, entry.categoryCostUsd),
-        costUsd: prior.costUsd + entry.costUsd,
-        cacheSavingsUsd: prior.cacheSavingsUsd + entry.cacheSavingsUsd,
-        records: prior.records + entry.records,
-        unpricedRecords: prior.unpricedRecords + entry.unpricedRecords,
-        unpricedTokens: (prior.unpricedTokens ?? 0) + (entry.unpricedTokens ?? 0),
-      });
+      buckets.set(key, { ...prior, ...sumBucketFigures(prior, entry) });
     }
   }
   return [...buckets.values()];
+}
+
+function mergeAttributedActivityBuckets(
+  contributions: readonly MachineSummaryContribution[],
+): MergedActivityBucket[] | undefined {
+  let hasAny = false;
+  const buckets = new Map<string, MergedActivityBucket>();
+  for (const { serverId, summary } of contributions) {
+    if (summary.activityBuckets === undefined) continue;
+    hasAny = true;
+    for (const entry of summary.activityBuckets) {
+      const project = entry.project ?? null;
+      const agent = qualifiedAgentId(serverId, entry.agent);
+      const namespace = entry.namespace ?? null;
+      const key = JSON.stringify([
+        serverId,
+        entry.bucket,
+        entry.provider,
+        project,
+        agent,
+        entry.kind,
+        namespace,
+        entry.name,
+      ]);
+      const prior = buckets.get(key);
+      if (prior === undefined) {
+        buckets.set(key, { ...entry, project, agent, namespace, serverId });
+        continue;
+      }
+      const durationMs = sumOptional(prior.durationMs, entry.durationMs);
+      const durationCount = sumOptional(prior.durationCount, entry.durationCount);
+      const estInputTokens = sumOptional(prior.estInputTokens, entry.estInputTokens);
+      const estOutputTokens = sumOptional(prior.estOutputTokens, entry.estOutputTokens);
+      buckets.set(key, {
+        ...prior,
+        calls: prior.calls + entry.calls,
+        errors: prior.errors + entry.errors,
+        ...(durationMs === undefined ? {} : { durationMs }),
+        ...(durationCount === undefined ? {} : { durationCount }),
+        ...(estInputTokens === undefined ? {} : { estInputTokens }),
+        ...(estOutputTokens === undefined ? {} : { estOutputTokens }),
+      });
+    }
+  }
+  return hasAny ? [...buckets.values()] : undefined;
 }
 
 function sumOptional(left: number | undefined, right: number | undefined): number | undefined {
@@ -190,11 +264,13 @@ export function mergeMachineSummaries(
     (sum, { summary }) => sumOptional(sum, summary.outsideSessions),
     undefined,
   );
-  const { outsideSessions: _base, ...rest } = base;
+  const { outsideSessions: _base, activityBuckets: _baseActivity, ...rest } = base;
+  const activityBuckets = mergeAttributedActivityBuckets(contributions);
   return {
     ...rest,
     ...(outsideSessions === undefined ? {} : { outsideSessions }),
     buckets: mergeAttributedBuckets(contributions),
+    ...(activityBuckets === undefined ? {} : { activityBuckets }),
     projects: mergeProjects(contributions),
     agents: mergeAgents(contributions),
   };
@@ -229,17 +305,35 @@ export interface PeriodTotals extends Amount {
   readonly byProvider: Partial<Record<UsageProvider, Amount>>;
 }
 
+/** Reasoning is already inside output, so token counts leave it out. */
 export interface TokenSplit {
   readonly uncachedInputTokens: number;
   readonly cachedInputTokens: number;
   readonly cacheCreationTokens: number;
   readonly outputTokens: number;
+  readonly reasoningTokens: number;
+}
+
+/**
+ * Whether `cacheSavingsUsd` covers every cached token: some lacked a cache-read price when
+ * `partial`, and all of them when `unavailable`.
+ */
+export type CacheSavingsStatus = "available" | "partial" | "unavailable";
+
+/** Each speed's share of the cost; the premium is the part of fast and ultrafast over standard. */
+export interface SpeedCost {
+  readonly standard: number;
+  readonly fast: number;
+  readonly ultrafast: number;
+  readonly premium: number;
 }
 
 export interface UsageOverview extends Amount, TokenSplit {
   readonly sessions: number | null;
   readonly cacheSavingsUsd: number;
+  readonly cacheSavingsStatus: CacheSavingsStatus;
   readonly categoryCost: CategoryCost;
+  readonly speedCost: SpeedCost;
   readonly records: number;
   readonly unpricedRecords: number;
   readonly providers: readonly ProviderTotals[];
@@ -294,7 +388,9 @@ function amountIn<Key>(map: Map<Key, MutableAmount>, key: Key): MutableAmount {
 interface Running {
   readonly split: { -readonly [Key in keyof TokenSplit]: number };
   readonly categoryCost: { -readonly [Key in keyof CategoryCost]: number };
+  readonly speedCost: { -readonly [Key in Exclude<keyof SpeedCost, "standard">]: number };
   cacheSavingsUsd: number;
+  pricedCachedInputTokens: number;
   records: number;
   unpricedRecords: number;
 }
@@ -305,9 +401,19 @@ function addToRunning(running: Running, entry: UsageBucket) {
   for (const key of Object.keys(running.categoryCost) as (keyof CategoryCost)[]) {
     running.categoryCost[key] += entry.categoryCostUsd[key];
   }
+  running.speedCost.fast += entry.fastCostUsd ?? 0;
+  running.speedCost.ultrafast += entry.ultrafastCostUsd ?? 0;
+  running.speedCost.premium += entry.speedPremiumUsd ?? 0;
   running.cacheSavingsUsd += entry.cacheSavingsUsd;
+  running.pricedCachedInputTokens +=
+    entry.pricedCachedInputTokens ?? entry.totals.cachedInputTokens;
   running.records += entry.records;
   running.unpricedRecords += entry.unpricedRecords;
+}
+
+function cacheSavingsStatus(cachedTokens: number, pricedTokens: number): CacheSavingsStatus {
+  if (pricedTokens >= cachedTokens) return "available";
+  return pricedTokens > 0 ? "partial" : "unavailable";
 }
 
 function addToModel(byModel: Map<string, ModelAccumulator>, entry: UsageBucket, tokens: number) {
@@ -351,9 +457,12 @@ export function summarizeUsage(
       cachedInputTokens: 0,
       cacheCreationTokens: 0,
       outputTokens: 0,
+      reasoningTokens: 0,
     },
     categoryCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+    speedCost: { fast: 0, ultrafast: 0, premium: 0 },
     cacheSavingsUsd: 0,
+    pricedCachedInputTokens: 0,
     records: 0,
     unpricedRecords: 0,
   };
@@ -411,7 +520,15 @@ export function summarizeUsage(
     ...running.split,
     sessions: sessionCount(PROVIDER_ORDER.filter((provider) => visible.has(provider))),
     cacheSavingsUsd: running.cacheSavingsUsd,
+    cacheSavingsStatus: cacheSavingsStatus(
+      running.split.cachedInputTokens,
+      running.pricedCachedInputTokens,
+    ),
     categoryCost: running.categoryCost,
+    speedCost: {
+      ...running.speedCost,
+      standard: Math.max(0, total.costUsd - running.speedCost.fast - running.speedCost.ultrafast),
+    },
     records: running.records,
     unpricedRecords: running.unpricedRecords,
     providers,
@@ -465,27 +582,62 @@ export function breakdownPeriods(periods: readonly PeriodTotals[]): readonly Per
   return periods.filter((period) => period.totalTokens > 0 || period.costUsd > 0).reverse();
 }
 
-/** Input, cache read, cache write, output: labels and ink strengths shared by cost and tokens. */
-const TYPE_SEGMENTS = [
-  { label: "Input", ink: 0.6 },
-  { label: "Cache read", ink: 0.3 },
-  { label: "Cache write", ink: 0.72 },
-  { label: "Output", ink: 1 },
-] as const;
+/** Ink strengths over the page background, 0–1, shared by the cost and token splits. */
+const INK = {
+  input: 0.6,
+  cacheRead: 0.3,
+  cacheWrite: 0.72,
+  thinking: 0.86,
+  output: 1,
+  other: 0.44,
+} as const;
 
-function typeSegments(values: readonly [number, number, number, number]): readonly ShareSegment[] {
-  return TYPE_SEGMENTS.map((segment, index) => ({ ...segment, value: values[index] ?? 0 }));
-}
+const MIN_UNSPLIT_USD = 0.005;
 
-export function costTypeSegments(cost: CategoryCost): readonly ShareSegment[] {
-  return typeSegments([cost.input, cost.cacheRead, cost.cacheWrite, cost.output]);
+export function costTypeSegments(
+  usage: Pick<UsageOverview, "categoryCost" | "costUsd">,
+): readonly ShareSegment[] {
+  const cost = usage.categoryCost;
+  // Cost the categories leave out, such as a provider-reported cost without a token split.
+  const unsplit = Math.max(
+    0,
+    usage.costUsd - (cost.input + cost.cacheRead + cost.cacheWrite + cost.output),
+  );
+  return [
+    { label: "Input", value: cost.input, ink: INK.input },
+    { label: "Cache read", value: cost.cacheRead, ink: INK.cacheRead },
+    { label: "Cache write", value: cost.cacheWrite, ink: INK.cacheWrite },
+    { label: "Output", value: cost.output, ink: INK.output },
+    ...(unsplit >= MIN_UNSPLIT_USD ? [{ label: "Other", value: unsplit, ink: INK.other }] : []),
+  ];
 }
 
 export function tokenTypeSegments(tokens: TokenSplit): readonly ShareSegment[] {
-  return typeSegments([
-    tokens.uncachedInputTokens,
-    tokens.cachedInputTokens,
-    tokens.cacheCreationTokens,
-    tokens.outputTokens,
-  ]);
+  const thinking = Math.min(tokens.reasoningTokens, tokens.outputTokens);
+  const output: readonly ShareSegment[] =
+    thinking > 0
+      ? [
+          { label: "Thinking", value: thinking, ink: INK.thinking },
+          { label: "Other output", value: tokens.outputTokens - thinking, ink: INK.output },
+        ]
+      : [{ label: "Output", value: tokens.outputTokens, ink: INK.output }];
+  return [
+    { label: "Input", value: tokens.uncachedInputTokens, ink: INK.input },
+    { label: "Cache read", value: tokens.cachedInputTokens, ink: INK.cacheRead },
+    { label: "Cache write", value: tokens.cacheCreationTokens, ink: INK.cacheWrite },
+    ...output,
+  ];
+}
+
+export function speedCostSegments(cost: SpeedCost): readonly ShareSegment[] {
+  return [
+    { label: "Standard", value: cost.standard, ink: 0.34 },
+    { label: "Fast", value: cost.fast, ink: 0.66 },
+    { label: "Ultrafast", value: cost.ultrafast, ink: 1 },
+  ];
+}
+
+/** Speeds other than standard ran; old servers never report them. */
+export function hasSpeedCost(cost: SpeedCost): boolean {
+  return cost.fast + cost.ultrafast > 0;
 }

@@ -128,10 +128,11 @@ function aliasRow(
 
 function priceRow(settings: PriceSettings, label: string, draft: PriceDraft, plan: Plan) {
   const model = draft.model.trim();
-  if (modelAlias(settings, model) !== undefined) {
-    plan.changes.push({ model, alias: null });
-    if (!modelPrice(settings, model) && Object.values(draft.values).every(blank)) return;
-  }
+  const mapped = modelAlias(settings, model) !== undefined;
+  if (mapped) plan.changes.push({ model, alias: null });
+  // A saved row cleared on a machine that prices the model automatically leaves it automatic.
+  const automatic = !modelPrice(settings, model) && Object.values(draft.values).every(blank);
+  if (automatic && (mapped || !draft.isNew)) return;
   const original = priceForm(model, modelPrice(settings, model));
   const form = { ...original, ...draft.values };
   const parsed = parsePriceForm(form);
@@ -227,6 +228,36 @@ export function initialDrafts(
 ): PriceDraft[] {
   if (model === undefined || customModels(selected).includes(model)) return [];
   return [{ id: "new:initial", model, isNew: true, values: {} }];
+}
+
+/** A new row with a model ID but no price or mapping yet, as `Set price` opens the table with. */
+function isModelOnlyDraft(draft: PriceDraft): boolean {
+  return (
+    draft.isNew &&
+    !blank(draft.model) &&
+    blank(draft.alias) &&
+    Object.values(draft.values).every(blank)
+  );
+}
+
+/** Typed prices and mappings belong to the machines they were typed for, so those stay fixed. */
+export function locksTargets(drafts: readonly PriceDraft[]): boolean {
+  return drafts.some((draft) => !isEmptyDraft(draft) && !isModelOnlyDraft(draft));
+}
+
+/**
+ * After the machines change, a model-only row gives way to the model's saved row on machines that
+ * list it, and the row for the model the table was opened for comes back where none lists it.
+ */
+export function retargetDrafts(
+  drafts: readonly PriceDraft[],
+  model: string | undefined,
+  selected: readonly TableTarget[],
+): PriceDraft[] {
+  const listed = new Set(customModels(selected));
+  const kept = drafts.filter((draft) => !(isModelOnlyDraft(draft) && listed.has(draft.model.trim())));
+  if (kept.some((draft) => draft.model.trim() === model)) return kept;
+  return [...initialDrafts(model, selected), ...kept];
 }
 
 /**

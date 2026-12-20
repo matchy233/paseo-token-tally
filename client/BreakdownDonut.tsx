@@ -24,7 +24,7 @@ import { drawsSvgImages } from "./platform.js";
 import { pressOffset } from "./pointer.js";
 import { donutLegendBeside } from "./responsive.js";
 import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { textStyles } from "./ui.js";
+import { textStyles, useMeasuredWidth } from "./ui.js";
 
 const DONUT_SIZE = 184;
 const INNER_RATIO = 0.66;
@@ -425,14 +425,14 @@ export function BreakdownDonut(props: BreakdownDonutProps) {
     onClearActive = () => onActiveChange(null),
     onSelectItem,
   } = props;
-  const [width, setWidth] = useState(0);
+  const [width, onContainerLayout] = useMeasuredWidth("breakdown-donut");
   if (geometry.slices.length === 0 || geometry.total <= 0) return null;
   const activeSlice =
     activeId === null ? null : (geometry.slices.find((slice) => slice.id === activeId) ?? null);
   const layout = DONUT_LAYOUT[drawsSvgImages && donutLegendBeside(width) ? "beside" : "stacked"];
   return (
     <View
-      onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}
+      onLayout={onContainerLayout}
       style={layout.container}
     >
       {drawsSvgImages ? (

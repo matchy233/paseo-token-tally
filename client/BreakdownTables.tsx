@@ -16,7 +16,7 @@ import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.
 import { ProviderMark, providerColors } from "./providers.js";
 import { type TableColumns, tableColumns, tableMode } from "./responsive.js";
 import { ICON, roles, TABULAR, TEXT } from "./scale.js";
-import { ChangeNote, HoverRow, textStyles } from "./ui.js";
+import { ChangeNote, HoverRow, textStyles, useMeasuredWidth } from "./ui.js";
 
 export interface ProjectTableProps {
   readonly theme: PluginTheme;
@@ -48,11 +48,8 @@ export interface ModelBreakdownTableProps {
 }
 
 function useTableColumns(compact: boolean): [TableColumns, (event: LayoutChangeEvent) => void] {
-  const [width, setWidth] = useState(0);
-  return [
-    tableColumns(tableMode(width, compact)),
-    (event) => setWidth(Math.floor(event.nativeEvent.layout.width)),
-  ];
+  const [width, onLayout] = useMeasuredWidth("breakdown-table");
+  return [tableColumns(tableMode(width, compact)), onLayout];
 }
 
 const countLabel = (count: number, one: string, many: string) =>

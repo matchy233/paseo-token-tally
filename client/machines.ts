@@ -86,8 +86,16 @@ export function machineNotice(
 ): readonly string[] | null {
   if (hosts.length < 2) return null;
   const labels = new Map(hosts.map((host) => [host.serverId, host.label]));
-  const parts = [`${merged.counted.length} of ${hosts.length} machines counted`];
+  const loadingHosts = hosts.filter((host) => host.state === "loading");
+  const loadingSummary =
+    loadingHosts.length === 1
+      ? ` · ${loadingHosts[0]!.label} loading`
+      : loadingHosts.length > 1
+        ? ` · ${loadingHosts.length} loading`
+        : "";
+  const parts = [`${merged.counted.length} of ${hosts.length} machines counted${loadingSummary}`];
   for (const host of hosts) {
+    if (host.state === "loading") continue;
     const status = hostStatusText(host, timeZone);
     if (status) parts.push(`${host.label} ${status}`);
   }

@@ -118,7 +118,7 @@ describe("machineNotice", () => {
     expect(notice([host("a", "Desk")], ["a"])).toBeNull();
   });
 
-  it("counts the machines and gives each missing one its own line", () => {
+  it("counts the machines, summarizes loading inline, and lists non-loading issues", () => {
     expect(
       notice(
         [
@@ -132,13 +132,23 @@ describe("machineNotice", () => {
         ["a"],
       ),
     ).toEqual([
-      "1 of 6 machines counted",
+      "1 of 6 machines counted · Slow loading",
       "Laptop offline",
       "Pi has no Token Tally plugin",
       "Old needs a plugin update",
       "Box failed: disk full",
-      "Slow loading",
     ]);
+
+    expect(
+      notice(
+        [
+          host("a", "Desk"),
+          host("b", "SlowA", { state: "loading", summary: undefined }),
+          host("c", "SlowB", { state: "loading", summary: undefined }),
+        ],
+        ["a"],
+      ),
+    ).toEqual(["1 of 3 machines counted · 2 loading"]);
   });
 
   it("marks stale machines with their read time and names skipped duplicates", () => {

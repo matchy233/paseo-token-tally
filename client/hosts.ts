@@ -1,5 +1,6 @@
+import type { ActivityBucket } from "../shared/activity.js";
 import type { ProviderSource, UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
-import { PROVIDER_ORDER } from "./aggregate.js";
+import { PROVIDER_ORDER, sumBucketFigures } from "./aggregate.js";
 
 export type HostState = "ok" | "loading" | "offline" | "not-installed" | "incompatible" | "failed";
 
@@ -45,22 +46,40 @@ function addBucket(buckets: Map<string, UsageBucket>, entry: UsageBucket) {
     buckets.set(key, entry);
     return;
   }
-  const totals = { ...prior.totals };
-  const categoryCostUsd = { ...prior.categoryCostUsd };
-  for (const field of Object.keys(totals) as (keyof typeof totals)[]) {
-    totals[field] += entry.totals[field];
+  buckets.set(key, { ...prior, ...sumBucketFigures(prior, entry) });
+}
+
+function addActivityBucket(buckets: Map<string, ActivityBucket>, entry: ActivityBucket) {
+  const key = `${entry.bucket}:${entry.provider}:${entry.kind}:${entry.namespace ?? ""}:${entry.name}`;
+  const prior = buckets.get(key);
+  if (!prior) {
+    buckets.set(key, entry);
+    return;
   }
-  for (const field of Object.keys(categoryCostUsd) as (keyof typeof categoryCostUsd)[]) {
-    categoryCostUsd[field] += entry.categoryCostUsd[field];
-  }
+  const durationMs =
+    prior.durationMs === undefined && entry.durationMs === undefined
+      ? undefined
+      : (prior.durationMs ?? 0) + (entry.durationMs ?? 0);
+  const durationCount =
+    prior.durationCount === undefined && entry.durationCount === undefined
+      ? undefined
+      : (prior.durationCount ?? 0) + (entry.durationCount ?? 0);
+  const estInputTokens =
+    prior.estInputTokens === undefined && entry.estInputTokens === undefined
+      ? undefined
+      : (prior.estInputTokens ?? 0) + (entry.estInputTokens ?? 0);
+  const estOutputTokens =
+    prior.estOutputTokens === undefined && entry.estOutputTokens === undefined
+      ? undefined
+      : (prior.estOutputTokens ?? 0) + (entry.estOutputTokens ?? 0);
   buckets.set(key, {
     ...prior,
-    totals,
-    categoryCostUsd,
-    costUsd: prior.costUsd + entry.costUsd,
-    cacheSavingsUsd: prior.cacheSavingsUsd + entry.cacheSavingsUsd,
-    records: prior.records + entry.records,
-    unpricedRecords: prior.unpricedRecords + entry.unpricedRecords,
+    calls: prior.calls + entry.calls,
+    errors: prior.errors + entry.errors,
+    ...(durationMs === undefined ? {} : { durationMs }),
+    ...(durationCount === undefined ? {} : { durationCount }),
+    ...(estInputTokens === undefined ? {} : { estInputTokens }),
+    ...(estOutputTokens === undefined ? {} : { estOutputTokens }),
   });
 }
 
@@ -119,6 +138,8 @@ function combineSummaries(contributions: readonly HostContribution[]): UsageSumm
   if (contributions.length === 1) return first.summary;
 
   const buckets = new Map<string, UsageBucket>();
+  const activityBuckets = new Map<string, ActivityBucket>();
+  let hasActivity = false;
   const sources = new Map<UsageProvider, ProviderSource>();
   let { pricing, readAt, scanDurationMs } = first.summary;
   for (const { summary, label } of contributions) {
@@ -128,6 +149,10 @@ function combineSummaries(contributions: readonly HostContribution[]): UsageSumm
     if (summary.readAt > readAt) readAt = summary.readAt;
     scanDurationMs = Math.max(scanDurationMs, summary.scanDurationMs);
     for (const entry of summary.buckets) addBucket(buckets, entry);
+    if (summary.activityBuckets !== undefined) {
+      hasActivity = true;
+      for (const entry of summary.activityBuckets) addActivityBucket(activityBuckets, entry);
+    }
     for (const source of summary.sources) addSource(sources, source, label);
   }
   return {
@@ -136,6 +161,7 @@ function combineSummaries(contributions: readonly HostContribution[]): UsageSumm
     readAt,
     scanDurationMs,
     buckets: [...buckets.values()],
+    ...(hasActivity ? { activityBuckets: [...activityBuckets.values()] } : {}),
     sources: PROVIDER_ORDER.flatMap((provider) => {
       const source = sources.get(provider);
       return source ? [source] : [];
@@ -158,9 +184,17 @@ export function mergeHostUsage(
     const duplicates = duplicateProviders(summary.sources, host.serverId, storeOwners, skipped);
     if (duplicates.size > 0) {
       const buckets = summary.buckets.filter((entry) => !duplicates.has(entry.provider));
+      const activityBuckets = summary.activityBuckets?.filter(
+        (entry) => !duplicates.has(entry.provider),
+      );
       const sources = summary.sources.filter((source) => !duplicates.has(source.provider));
       if (buckets.length === 0 && sources.length === 0) continue;
-      summary = { ...summary, buckets, sources };
+      summary = {
+        ...summary,
+        buckets,
+        ...(activityBuckets === undefined ? {} : { activityBuckets }),
+        sources,
+      };
     }
     counted.push(host.serverId);
     contributions.push({ label: host.label, summary });

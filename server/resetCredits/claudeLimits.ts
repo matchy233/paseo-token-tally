@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { ClaudeLimitWindow, ClaudeLoginLimits } from "../../shared/claudeLimits.js";
+import type { ClaudeLimitWindow, ClaudeLoginLimits } from "../../shared/contracts/claudeLimits.js";
 import type { ClaudeLogin, ClaudeUsage, ClaudeUsageReader } from "./claude.js";
 
 // Sync: window ids, labels and plan label of Paseo's Claude usage source

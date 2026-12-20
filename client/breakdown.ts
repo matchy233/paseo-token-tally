@@ -9,6 +9,7 @@ import {
 } from "./aggregate.js";
 import { NONE_KEY, optionLabel, type ScreenFilter } from "./screenFilter.js";
 
+export type BreakdownView = "model" | "project" | "activity" | "time";
 export type BreakdownSource = Pick<MergedUsageSummary, "buckets" | "projects">;
 
 export interface BreakdownAmount extends Amount {

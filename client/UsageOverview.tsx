@@ -3,11 +3,20 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useEffect, useState } from "react";
-import { Platform, Pressable, ScrollView, Text, View, type TextStyle } from "react-native";
+import {
+  type LayoutChangeEvent,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+  type TextStyle,
+} from "react-native";
 import type { UsageResolution } from "../shared/usage.js";
 import {
   breakdownPeriods,
   costTypeSegments,
+  hasSpeedCost,
   metricValue,
   modelKey,
   rankProviders,
@@ -16,7 +25,14 @@ import {
   type UsageMetric,
   type UsageOverview as Overview,
 } from "./aggregate.js";
-import type { ProjectRow } from "./breakdown.js";
+import {
+  type ActivityKindFilter,
+  type ActivitySortBy,
+  type ActivitySummary,
+  EMPTY_ACTIVITY_SUMMARY,
+} from "./activity.js";
+import { ActivityBreakdownTable, ActivityKindSummary } from "./ActivityBreakdown.js";
+import type { BreakdownView, ProjectRow } from "./breakdown.js";
 import { BreakdownDonut, type DonutNoun } from "./BreakdownDonut.js";
 import { ModelBreakdownTable, ProjectTable } from "./BreakdownTables.js";
 import { DaypartEditor } from "./DaypartEditor.js";
@@ -56,13 +72,15 @@ import { type Comparison, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { overviewLayout, pageIsCompact } from "./responsive.js";
 import { UsageChart } from "./UsageChart.js";
+import type { ChartStyle } from "./chart.js";
 import { ICON, RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import type { ScreenFilter } from "./screenFilter.js";
 import { glassStyle } from "./glass.js";
 import { drawsSvgImages } from "./platform.js";
+import { cacheSavingsText } from "./modelDetails.js";
 import { ShareBar } from "./ShareBar.js";
-import { ChangeNote, HoverRow, Section, Segmented, textStyles } from "./ui.js";
-import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
+import { SpeedCostBar } from "./UsageDialogSections.js";
+import { ChangeNote, HoverRow, Section, Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 import { aggregateWeekdays, type WeekdaySummary } from "./weekday.js";
 import { bucketIdForKey, bucketItemKeys } from "./timeBuckets.js";
 import { TimeBarChart, type TimeBarRow, weekdayBarColor } from "./TimeBarChart.js";
@@ -73,6 +91,7 @@ interface OverviewProps {
   readonly compact: boolean;
   readonly overview: Overview;
   readonly projects: readonly ProjectRow[];
+  readonly activity?: ActivitySummary;
   readonly machines: readonly { readonly serverId: string; readonly label: string }[];
   readonly metric: UsageMetric;
   readonly resolution: UsageResolution;
@@ -159,14 +178,16 @@ function Headline({
       >
         {metric === "cost" ? formatUsd(overview.costUsd) : formatTokens(overview.totalTokens)}
       </Text>
-      <HeadlineChange
-        theme={theme}
-        overview={overview}
-        metric={metric}
-        comparison={comparison}
-        historyNote={historyNote}
-        onOpenHistory={onOpenHistory}
-      />
+      <View style={{ minHeight: TEXT.xs.lineHeight, justifyContent: "center" }}>
+        <HeadlineChange
+          theme={theme}
+          overview={overview}
+          metric={metric}
+          comparison={comparison}
+          historyNote={historyNote}
+          onOpenHistory={onOpenHistory}
+        />
+      </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Text style={text.label}>
           {[sessionsLabel(overview.sessions), metric === "cost" ? "API estimate" : ""]
@@ -293,6 +314,13 @@ function ProviderRows({
   );
 }
 
+interface TotalMetric {
+  readonly figure: (figures: Overview) => number;
+  readonly text: (figures: Overview) => string;
+  /** False when the figure is unknown, so no change against the earlier span is shown. */
+  readonly known?: (figures: Overview) => boolean;
+}
+
 function Totals({
   theme,
   columns,
@@ -304,17 +332,28 @@ function Totals({
   readonly spacious: boolean;
 }) {
   const text = textStyles(theme);
-  const metrics: readonly [string, (figures: Overview) => number, (value: number) => string][] = [
-    ["Processed tokens", (figures) => figures.totalTokens, formatTokens],
-    ["Cached input", (figures) => figures.cachedInputTokens, formatTokens],
-    ["Uncached input", (figures) => figures.uncachedInputTokens, formatTokens],
-    ["Output", (figures) => figures.outputTokens, formatTokens],
-    ["Cache savings", (figures) => figures.cacheSavingsUsd, formatUsd],
+  const tokens = (figure: (figures: Overview) => number): TotalMetric => ({
+    figure,
+    text: (figures) => formatTokens(figure(figures)),
+  });
+  const metrics: readonly (readonly [string, TotalMetric])[] = [
+    ["Processed tokens", tokens((figures) => figures.totalTokens)],
+    ["Cached input", tokens((figures) => figures.cachedInputTokens)],
+    ["Uncached input", tokens((figures) => figures.uncachedInputTokens)],
+    ["Output", tokens((figures) => figures.outputTokens)],
+    [
+      "Cache savings",
+      {
+        figure: (figures) => figures.cacheSavingsUsd,
+        text: cacheSavingsText,
+        known: (figures) => figures.cacheSavingsStatus !== "unavailable",
+      },
+    ],
   ];
   return (
     <Section theme={theme} title="Totals">
       <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 16, paddingVertical: 4 }}>
-        {metrics.map(([label, figure, format]) => (
+        {metrics.map(([label, { figure, text: figureText, known = () => true }]) => (
           <View
             key={label}
             style={{
@@ -325,8 +364,17 @@ function Totals({
             }}
           >
             <Text style={text.label}>{label}</Text>
-            <Text style={text.figure}>{format(figure(overview))}</Text>
-            <ChangeNote theme={theme} change={overviewChange(comparison, overview, figure)} />
+            <Text style={text.figure}>{figureText(overview)}</Text>
+            <View style={{ minHeight: TEXT.xs.lineHeight, justifyContent: "center" }}>
+              <ChangeNote
+                theme={theme}
+                change={
+                  known(overview) && (comparison === undefined || known(comparison.overview))
+                    ? overviewChange(comparison, overview, figure)
+                    : null
+                }
+              />
+            </View>
           </View>
         ))}
       </View>
@@ -359,7 +407,7 @@ function PeriodTable({
   readonly highlightedKeys: ReadonlySet<string>;
   readonly onHoverKeyChange: (key: string, hovered: boolean) => void;
 }) {
-  const [tableWidth, setTableWidth] = useState(0);
+  const [tableWidth, onTableLayout] = useMeasuredWidth("period-table");
   const cols =
     tableWidth > 0 && tableWidth < PERIOD_TABLE_WIDE_MIN_WIDTH
       ? PERIOD_COLUMNS_TIGHT
@@ -380,7 +428,7 @@ function PeriodTable({
   });
   const firstColumn = { minWidth: cols.firstMin, flexGrow: 1 } as const;
   return (
-    <View onLayout={(event) => setTableWidth(Math.floor(event.nativeEvent.layout.width))}>
+    <View onLayout={onTableLayout}>
       <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }} style={{ flexGrow: 0 }}>
         <View style={{ flexGrow: 1 }}>
           <View
@@ -461,6 +509,7 @@ type CompactDisplay = "table" | "chart";
 
 const DONUT_COLUMN_WIDTH = 248;
 const SPACIOUS_DONUT_COLUMN_WIDTH = 276;
+const MAX_STABLE_BREAKDOWN_HEIGHT = 1600;
 type ContentProps = OverviewProps & {
   readonly view: BreakdownView;
   readonly paging: BreakdownPaging;
@@ -470,6 +519,10 @@ type ContentProps = OverviewProps & {
   readonly onToggleProject: (key: string) => void;
   readonly onOpenModel: (key: string) => void;
   readonly onOpenProject: (key: string) => void;
+  readonly activityKind: ActivityKindFilter;
+  readonly onActivityKindChange: (kind: ActivityKindFilter) => void;
+  readonly activitySortBy: ActivitySortBy;
+  readonly onActivitySortByChange: (sortBy: ActivitySortBy) => void;
 };
 
 function BreakdownTableView({ view, ...props }: ContentProps) {
@@ -485,6 +538,21 @@ function BreakdownTableView({ view, ...props }: ContentProps) {
         highlightedKeys={props.highlightedKeys}
         onHoverKeyChange={props.onHoverKeyChange}
         onOpenModel={props.onOpenModel}
+      />
+    );
+  }
+  if (view === "activity") {
+    return (
+      <ActivityBreakdownTable
+        theme={props.theme}
+        compact={props.compact}
+        summary={props.activity ?? EMPTY_ACTIVITY_SUMMARY}
+        kindFilter={props.activityKind}
+        onKindFilterChange={props.onActivityKindChange}
+        sortBy={props.activitySortBy}
+        onSortByChange={props.onActivitySortByChange}
+        paging={props.paging}
+        modelFiltered={props.filter.models.length > 0}
       />
     );
   }
@@ -510,9 +578,13 @@ function BreakdownTableView({ view, ...props }: ContentProps) {
 type BreakdownVisual =
   | { readonly kind: "donut"; readonly noun: DonutNoun; readonly geometry: DonutGeometry }
   | { readonly kind: "daypart"; readonly summary: DaypartSummary }
-  | { readonly kind: "weekday"; readonly summary: WeekdaySummary };
+  | { readonly kind: "weekday"; readonly summary: WeekdaySummary }
+  | { readonly kind: "activity"; readonly summary: ActivitySummary };
 
 function breakdownVisual(view: BreakdownView, props: OverviewProps): BreakdownVisual {
+  if (view === "activity") {
+    return { kind: "activity", summary: props.activity ?? EMPTY_ACTIVITY_SUMMARY };
+  }
   if (view === "time") {
     if (props.resolution === "day") {
       return {
@@ -559,6 +631,7 @@ function breakdownVisual(view: BreakdownView, props: OverviewProps): BreakdownVi
 
 function visualHasData(visual: BreakdownVisual): boolean {
   if (visual.kind === "donut") return visual.geometry.slices.length > 0;
+  if (visual.kind === "activity") return visual.summary.totalCalls > 0;
   return visual.summary.rows.length > 0;
 }
 
@@ -566,6 +639,7 @@ function visualHighlightedKeys(
   visual: BreakdownVisual,
   activeId: string | null,
 ): ReadonlySet<string> {
+  if (visual.kind === "activity") return new Set();
   if (visual.kind !== "donut") return bucketItemKeys(visual.summary.rows, activeId);
   return activeItemKeys(visual.geometry, activeId);
 }
@@ -578,6 +652,9 @@ function renderBreakdownChart({
   onClearActive,
   onSelectModel,
   onSelectProject,
+  activityKind,
+  onActivityKindChange,
+  activitySortBy,
 }: {
   readonly visual: BreakdownVisual;
   readonly props: OverviewProps;
@@ -586,8 +663,22 @@ function renderBreakdownChart({
   readonly onClearActive: (id: string) => void;
   readonly onSelectModel: (key: string) => void;
   readonly onSelectProject: (key: string) => void;
+  readonly activityKind: ActivityKindFilter;
+  readonly onActivityKindChange: (kind: ActivityKindFilter) => void;
+  readonly activitySortBy: ActivitySortBy;
 }): ReactNode {
   if (!visualHasData(visual)) return null;
+  if (visual.kind === "activity") {
+    return (
+      <ActivityKindSummary
+        theme={props.theme}
+        summary={visual.summary}
+        activeKind={activityKind}
+        onSelectKind={onActivityKindChange}
+        sortBy={activitySortBy}
+      />
+    );
+  }
   if (visual.kind === "weekday") {
     const rows: readonly TimeBarRow[] = visual.summary.rows.map((row) => ({
       id: row.id,
@@ -756,6 +847,7 @@ function BreakdownAside({
         options={[
           { value: "model", label: "Model" },
           { value: "project", label: "Project" },
+          { value: "activity", label: "Tools" },
           { value: "time", label: resolution === "hour" ? "Hour" : "Day" },
         ]}
       />
@@ -774,6 +866,8 @@ function BreakdownBody({
   sideBySide,
   spacious,
   compactDisplay,
+  minHeight,
+  onContentLayout,
   chart,
   table,
 }: {
@@ -781,34 +875,44 @@ function BreakdownBody({
   readonly sideBySide: boolean;
   readonly spacious: boolean;
   readonly compactDisplay: CompactDisplay;
+  readonly minHeight: number;
+  readonly onContentLayout: (event: LayoutChangeEvent) => void;
   readonly chart: ReactNode;
   readonly table: ReactNode;
 }) {
-  if (compact) return chart && compactDisplay === "chart" ? chart : table;
-  const rowLayout = chart !== null && sideBySide;
-  const chartStyle = rowLayout
-    ? ({
-        width: spacious ? SPACIOUS_DONUT_COLUMN_WIDTH : DONUT_COLUMN_WIDTH,
-        flexShrink: 0,
-        paddingTop: 4,
-      } as const)
-    : ({ width: "100%" } as const);
-  return (
-    <View
-      style={{
-        flexDirection: rowLayout ? "row" : "column",
-        alignItems: rowLayout ? "flex-start" : "stretch",
-        gap: chart ? (spacious ? 32 : 24) : 0,
-      }}
-    >
-      {chart ? (
-        <View key="breakdown-chart" style={chartStyle}>
-          {chart}
+  const content = (() => {
+    if (compact) return chart && compactDisplay === "chart" ? chart : table;
+    const rowLayout = chart !== null && sideBySide;
+    const chartStyle = rowLayout
+      ? ({
+          width: spacious ? SPACIOUS_DONUT_COLUMN_WIDTH : DONUT_COLUMN_WIDTH,
+          flexShrink: 0,
+          paddingTop: 4,
+        } as const)
+      : ({ width: "100%" } as const);
+    return (
+      <View
+        style={{
+          flexDirection: rowLayout ? "row" : "column",
+          alignItems: rowLayout ? "flex-start" : "stretch",
+          gap: chart ? (spacious ? 32 : 24) : 0,
+        }}
+      >
+        {chart ? (
+          <View key="breakdown-chart" style={chartStyle}>
+            {chart}
+          </View>
+        ) : null}
+        <View key="breakdown-table" style={{ flex: rowLayout ? 1 : undefined, minWidth: 0 }}>
+          {table}
         </View>
-      ) : null}
-      <View key="breakdown-table" style={{ flex: rowLayout ? 1 : undefined, minWidth: 0 }}>
-        {table}
       </View>
+    );
+  })();
+
+  return (
+    <View style={minHeight > 0 ? { minHeight } : undefined}>
+      <View onLayout={onContentLayout}>{content}</View>
     </View>
   );
 }
@@ -830,14 +934,28 @@ function Breakdown({
   const [expandedProjects, setExpandedProjects] = useState<ReadonlySet<string>>(() => new Set());
   const [modelKey, setModelKey] = useState<string | null>(null);
   const [projectKey, setProjectKey] = useState<string | null>(null);
+  const [activityKind, setActivityKind] = useState<ActivityKindFilter>("all");
+  const [activitySortBy, setActivitySortBy] = useState<ActivitySortBy>("calls");
+  const [minBodyHeight, setMinBodyHeight] = useState(0);
   const filterKey = JSON.stringify(props.filter);
   const daypartKey = JSON.stringify(props.dayparts ?? DEFAULT_DAYPARTS);
   useEffect(() => {
     setPage(1);
-  }, [view, props.pageSize, props.range, filterKey]);
+  }, [view, activityKind, activitySortBy, props.pageSize, props.range, filterKey]);
   useEffect(() => {
     setActiveId(null);
   }, [view, compactDisplay, props.metric, props.pageSize, props.range, filterKey, daypartKey]);
+  useEffect(() => {
+    setMinBodyHeight(0);
+  }, [props.compact, sideBySide, props.pageSize]);
+  const handleBodyLayout = (event: LayoutChangeEvent) => {
+    const measured = Math.min(
+      MAX_STABLE_BREAKDOWN_HEIGHT,
+      Math.ceil(event.nativeEvent.layout.height),
+    );
+    if (measured <= 0) return;
+    setMinBodyHeight((current) => (measured > current ? measured : current));
+  };
   const toggleProject = (key: string) => setExpandedProjects((current) => toggleKey(current, key));
   const handleHoverKeyChange = (key: string, hovered: boolean) =>
     setActiveId((current) => (hovered ? key : current === key ? null : current));
@@ -864,6 +982,10 @@ function Breakdown({
       onToggleProject={toggleProject}
       onOpenModel={setModelKey}
       onOpenProject={setProjectKey}
+      activityKind={activityKind}
+      onActivityKindChange={setActivityKind}
+      activitySortBy={activitySortBy}
+      onActivitySortByChange={setActivitySortBy}
     />
   );
   const chart = renderBreakdownChart({
@@ -874,6 +996,9 @@ function Breakdown({
     onClearActive: clearActive,
     onSelectModel: setModelKey,
     onSelectProject: setProjectKey,
+    activityKind,
+    onActivityKindChange: setActivityKind,
+    activitySortBy,
   });
 
   return (
@@ -902,6 +1027,8 @@ function Breakdown({
         sideBySide={sideBySide}
         spacious={spacious}
         compactDisplay={compactDisplay}
+        minHeight={minBodyHeight}
+        onContentLayout={handleBodyLayout}
         chart={chart}
         table={table}
       />
@@ -923,14 +1050,18 @@ function Breakdown({
 
 export function UsageOverview(props: OverviewProps) {
   const { theme, compact, overview, metric, resolution } = props;
-  const [contentWidth, setContentWidth] = useState(0);
+  const [contentWidth, onContentLayout] = useMeasuredWidth("overview");
   const layout = overviewLayout(contentWidth, compact);
+  const shareBarStyle = {
+    width: layout.shareBarFullWidth ? "100%" : "50%",
+    paddingRight: layout.shareBarFullWidth ? 0 : layout.spacious ? 32 : 24,
+  } as const;
   const dialogCompact = pageIsCompact(contentWidth, compact);
   const text = textStyles(theme);
   const chartTitle = `${resolution === "hour" ? "Hourly" : "Daily"} ${metric === "tokens" ? "processed tokens" : "cost"}`;
   return (
     <View
-      onLayout={(event) => setContentWidth(Math.floor(event.nativeEvent.layout.width))}
+      onLayout={onContentLayout}
       style={{ gap: layout.spacious ? 32 : 24 }}
     >
       {props.notices.map((notice) => (
@@ -996,27 +1127,29 @@ export function UsageOverview(props: OverviewProps) {
         comparison={props.comparison}
       />
       {overview.totalTokens > 0 ? (
-        <View
-          style={{
-            width: layout.shareBarFullWidth ? "100%" : "50%",
-            paddingRight: layout.shareBarFullWidth ? 0 : layout.spacious ? 32 : 24,
-          }}
-        >
-          {metric === "tokens" ? (
-            <ShareBar
-              theme={theme}
-              title="Tokens by type"
-              segments={tokenTypeSegments(overview)}
-              format={formatTokens}
-            />
-          ) : (
-            <ShareBar
-              theme={theme}
-              title="Cost by type"
-              segments={costTypeSegments(overview.categoryCost)}
-              format={formatUsd}
-            />
-          )}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space(8) }}>
+          <View style={shareBarStyle}>
+            {metric === "tokens" ? (
+              <ShareBar
+                theme={theme}
+                title="Tokens by type"
+                segments={tokenTypeSegments(overview)}
+                format={formatTokens}
+              />
+            ) : (
+              <ShareBar
+                theme={theme}
+                title="Cost by type"
+                segments={costTypeSegments(overview)}
+                format={formatUsd}
+              />
+            )}
+          </View>
+          {metric === "cost" && hasSpeedCost(overview.speedCost) ? (
+            <View style={shareBarStyle}>
+              <SpeedCostBar theme={theme} cost={overview.speedCost} />
+            </View>
+          ) : null}
         </View>
       ) : null}
       <Breakdown

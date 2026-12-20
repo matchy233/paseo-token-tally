@@ -49,7 +49,7 @@ describe("usage pricing", () => {
 
     expect(cost("claude-opus-5-5", "fast")).toBeCloseTo(2 * cost("claude-opus-5-5", "standard"));
     expect(cacheSavingsUsd(table, record("claude-opus-5-5", null, "fast"))).toBeCloseTo(
-      2 * cacheSavingsUsd(table, record("claude-opus-5-5")),
+      2 * cacheSavingsUsd(table, record("claude-opus-5-5"))!,
     );
     expect(cost("claude-fable-5-1", "fast")).toBe(cost("claude-fable-5-1", "standard"));
   });
@@ -107,7 +107,7 @@ describe("usage pricing", () => {
     expect(cost("gpt-6-astra", "fast")).toBeCloseTo(2 * standard);
     expect(cost("gpt-6-astra", "ultrafast")).toBeCloseTo(6 * standard);
     expect(cacheSavingsUsd(table, record("gpt-6-astra", null, "ultrafast"))).toBeCloseTo(
-      6 * cacheSavingsUsd(table, record("gpt-6-astra")),
+      6 * cacheSavingsUsd(table, record("gpt-6-astra"))!,
     );
     expect(cost("gpt-6-sol", "ultrafast")).toBe(cost("gpt-6-sol", "standard"));
   });
@@ -231,9 +231,9 @@ describe("usage pricing", () => {
       const table = parseRateTable(Object.fromEntries(entries));
 
       expect(lookupRate(table, "claude-fable-5")?.cacheReadCostPerToken).toBe(1e-6);
-      expect(lookupRate(table, "deepinfra/anthropic/claude-fable-5")?.cacheReadCostPerToken).toBe(
-        1e-5,
-      );
+      expect(
+        lookupRate(table, "deepinfra/anthropic/claude-fable-5")?.cacheReadCostPerToken,
+      ).toBeNull();
       expect(lookupRate(table, "other/claude-fable-5")).toBeNull();
     }
   });
@@ -345,5 +345,85 @@ describe("usage pricing", () => {
     });
 
     expect(lookupRate(table, "example-model")).toBeNull();
+  });
+  it("prices a record with a negative reported cost from the rate table", () => {
+    const table = parseRateTable({ "example-model": rate(1e-6, 0.1e-6) });
+
+    expect(priceUsage(table, record("example-model", -5))).toMatchObject({
+      costUsd: expect.closeTo(7.1),
+      costSource: "modelPriced",
+    });
+    expect(priceUsage(parseRateTable({}), record("example-model", -5))).toMatchObject({
+      costUsd: 0,
+      costSource: "unpriced",
+    });
+  });
+
+  it("prices a bare name at the MiniMax, Moonshot, or Z.ai rate over a reseller's", () => {
+    for (const maker of ["minimax", "moonshot", "zai"]) {
+      const table = parseRateTable({
+        [`openrouter/${maker}-model`]: rate(9e-6),
+        [`${maker}/${maker}-model`]: rate(1e-6),
+      });
+      expect(lookupRate(table, `${maker}-model`)?.inputCostPerToken).toBe(1e-6);
+    }
+  });
+
+  it("prices an alias_of entry at its target's rate, through chains and bare names", () => {
+    const table = parseRateTable({
+      "openai/example-model-latest": { alias_of: "example-model" },
+      "openai/example-model": rate(2e-6, 2e-7),
+      "example-model-chained": { alias_of: "openai/example-model-latest" },
+      "example-model-priced": { alias_of: "openai/example-model", ...rate(5e-6) },
+    });
+
+    expect(lookupRate(table, "openai/example-model-latest")).toEqual(
+      lookupRate(table, "openai/example-model"),
+    );
+    expect(lookupRate(table, "example-model-chained")).toEqual(
+      lookupRate(table, "openai/example-model"),
+    );
+    expect(lookupRate(table, "example-model-priced")?.inputCostPerToken).toBe(5e-6);
+  });
+
+  it("leaves alias_of entries unpriced when they loop or name an unlisted model", () => {
+    const table = parseRateTable({
+      "loop-a": { alias_of: "loop-b" },
+      "loop-b": { alias_of: "loop-a" },
+      "self-loop": { alias_of: "self-loop" },
+      dangling: { alias_of: "nowhere" },
+      "not-a-name": { alias_of: 3 },
+    });
+
+    for (const model of ["loop-a", "loop-b", "self-loop", "dangling", "not-a-name"]) {
+      expect(lookupRate(table, model)).toBeNull();
+    }
+  });
+
+  it("bills unpublished cache reads at the input rate but leaves their savings unknown", () => {
+    const table = parseRateTable({ "example-model": rate(1e-6) });
+
+    expect(lookupRate(table, "example-model")?.cacheReadCostPerToken).toBeNull();
+    expect(priceUsage(table, record("example-model"))).toMatchObject({
+      costUsd: expect.closeTo(8),
+      categoryCostUsd: { cacheRead: expect.closeTo(1) },
+    });
+    expect(cacheSavingsUsd(table, record("example-model"))).toBeNull();
+    expect(cacheSavingsUsd(parseRateTable({}), record("example-model"))).toBeNull();
+  });
+
+  it("scales a published cache-read rate into fast and context tiers but not a missing one", () => {
+    const table = parseRateTable({
+      "example-model": {
+        ...rate(1e-6),
+        input_cost_per_token_priority: 2e-6,
+        output_cost_per_token_priority: 1e-5,
+        input_cost_per_token_above_200k_tokens: 2e-6,
+      },
+    });
+    const rates = lookupRate(table, "example-model")!;
+
+    expect(rates.fast?.cacheReadCostPerToken).toBeNull();
+    expect(rates.contextTiers[0]?.rate.cacheReadCostPerToken).toBeNull();
   });
 });

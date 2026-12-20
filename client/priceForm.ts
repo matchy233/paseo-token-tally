@@ -51,7 +51,9 @@ function readPrice(text: string): Reading {
   if (raw === "") return { value: null };
   if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return { error: "invalid" };
   const value = Number(raw);
-  return Number.isFinite(value) && value >= 0 ? { value } : { error: "invalid" };
+  // A positive mantissa that underflows to 0 would silently save the model as free.
+  const underflow = value === 0 && /[1-9]/.test(raw.split(/e/i)[0] ?? "");
+  return Number.isFinite(value) && value >= 0 && !underflow ? { value } : { error: "invalid" };
 }
 
 /** Blank cache prices use the input rate; explicit zero means free. */

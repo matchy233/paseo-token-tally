@@ -6,6 +6,7 @@ import {
   knownProvider,
   rankProviders,
   sortModels,
+  speedCostSegments,
   summarizeUsage,
   tokenTypeSegments,
   usageNotices,
@@ -245,13 +246,13 @@ describe("type segments", () => {
   const overview = summarizeUsage(data, periods, ALL_PROVIDERS);
 
   it("splits cost into input, cache read, cache write and output", () => {
-    expect(costTypeSegments(overview.categoryCost).map((segment) => segment.label)).toEqual([
+    expect(costTypeSegments(overview).map((segment) => segment.label)).toEqual([
       "Input",
       "Cache read",
       "Cache write",
       "Output",
     ]);
-    expect(costTypeSegments(overview.categoryCost)[3]?.value).toBeCloseTo(20);
+    expect(costTypeSegments(overview)[3]?.value).toBeCloseTo(20);
   });
 
   it("splits tokens the same way", () => {
@@ -260,6 +261,125 @@ describe("type segments", () => {
       overview.cachedInputTokens,
       overview.cacheCreationTokens,
       overview.outputTokens,
+    ]);
+  });
+
+  it("shows cost the categories do not explain as Other, from half a cent", () => {
+    const unsplit = (costUsd: number) =>
+      costTypeSegments(
+        summarizeUsage(
+          summary([
+            bucket("2026-11-26", "claude", "claude-opus-5-5", costUsd, 1000, {
+              categoryCostUsd: { input: 1, cacheRead: 0, cacheWrite: 0, output: 1 },
+            }),
+          ]),
+          periods,
+          ALL_PROVIDERS,
+        ),
+      ).map((segment) => [segment.label, segment.value]);
+
+    expect(unsplit(5)).toContainEqual(["Other", 3]);
+    expect(unsplit(2.004).map(([label]) => label)).not.toContain("Other");
+    expect(unsplit(1).map(([label]) => label)).not.toContain("Other");
+  });
+
+  it("splits output into thinking and other output when the model reported reasoning", () => {
+    const reasoning = (reasoningTokens: number) =>
+      tokenTypeSegments(
+        summarizeUsage(
+          summary([
+            bucket("2026-11-26", "codex", "gpt-6.2-sol", 1, 1000, {
+              totals: {
+                uncachedInputTokens: 600,
+                cachedInputTokens: 200,
+                cacheCreationTokens: 0,
+                outputTokens: 200,
+                reasoningTokens,
+              },
+            }),
+          ]),
+          periods,
+          ALL_PROVIDERS,
+        ),
+      ).map((segment) => [segment.label, segment.value]);
+
+    expect(reasoning(150)).toEqual([
+      ["Input", 600],
+      ["Cache read", 200],
+      ["Cache write", 0],
+      ["Thinking", 150],
+      ["Other output", 50],
+    ]);
+    expect(reasoning(500).slice(3)).toEqual([
+      ["Thinking", 200],
+      ["Other output", 0],
+    ]);
+    expect(reasoning(0).slice(3)).toEqual([["Output", 200]]);
+  });
+});
+
+describe("cache savings status", () => {
+  const status = (...priced: (number | undefined)[]) =>
+    summarizeUsage(
+      summary(
+        priced.map((pricedCachedInputTokens, index) =>
+          bucket("2026-11-26", "claude", `model-${index}`, 1, 1000, {
+            ...(pricedCachedInputTokens === undefined ? {} : { pricedCachedInputTokens }),
+          }),
+        ),
+      ),
+      periods,
+      ALL_PROVIDERS,
+    ).cacheSavingsStatus;
+
+  it("is available when every cached token had a cache-read price or a server predates the count", () => {
+    expect(status(600, 600)).toBe("available");
+    expect(status(undefined, 600)).toBe("available");
+  });
+
+  it("is partial when only some cached tokens had a cache-read price", () => {
+    expect(status(600, 0)).toBe("partial");
+  });
+
+  it("is unavailable when no cached token had a cache-read price", () => {
+    expect(status(0, 0)).toBe("unavailable");
+  });
+
+  it("is available when nothing was read from cache", () => {
+    const overview = summarizeUsage(
+      summary([
+        bucket("2026-11-26", "claude", "model", 1, 0, { pricedCachedInputTokens: 0 }),
+      ]),
+      periods,
+      ALL_PROVIDERS,
+    );
+    expect(overview.cacheSavingsStatus).toBe("available");
+  });
+});
+
+describe("speed cost", () => {
+  it("splits cost into standard, fast and ultrafast and sums the premium", () => {
+    const overview = summarizeUsage(
+      summary([
+        bucket("2026-11-26", "claude", "claude-opus-5-5", 10, 1000, {
+          fastCostUsd: 4,
+          speedPremiumUsd: 2,
+        }),
+        bucket("2026-11-26", "codex", "gpt-6.2-sol", 5, 1000, {
+          ultrafastCostUsd: 3,
+          speedPremiumUsd: 1.5,
+        }),
+        bucket("2026-11-25", "codex", "gpt-6.2-sol", 1, 1000),
+      ]),
+      periods,
+      ALL_PROVIDERS,
+    );
+
+    expect(overview.speedCost).toEqual({ standard: 9, fast: 4, ultrafast: 3, premium: 3.5 });
+    expect(speedCostSegments(overview.speedCost).map((segment) => segment.label)).toEqual([
+      "Standard",
+      "Fast",
+      "Ultrafast",
     ]);
   });
 });

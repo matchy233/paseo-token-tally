@@ -4,16 +4,29 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
+import { getQuotaHistory, recordQuotaSnapshots } from "../shared/quotaHistory.js";
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, UsageSummary } from "../shared/usage.js";
 import type { UsageReportsApi } from "./forkSdk.js";
 import { UsageScreen } from "./UsageScreen.js";
 
-const { summarizeHere, listCredits, listLogins, usePaseo } = vi.hoisted(() => ({
+const {
+  summarizeHere,
+  listCredits,
+  listLogins,
+  listAntigravityLogins,
+  readHistory,
+  recordSnapshots,
+  usePaseo,
+} = vi.hoisted(() => ({
   summarizeHere: vi.fn(),
   listCredits: vi.fn(),
   listLogins: vi.fn(),
+  listAntigravityLogins: vi.fn(),
+  readHistory: vi.fn(),
+  recordSnapshots: vi.fn(),
   usePaseo: vi.fn<() => Partial<PluginPaseoApi> & { usage?: UsageReportsApi }>(),
 }));
 
@@ -34,6 +47,9 @@ vi.mock("@getpaseo/plugin/client", () => ({
     if (name === getUsageSummary.name) return summarizeHere;
     if (name === listResetCredits.name) return listCredits;
     if (name === listClaudeLoginLimits.name) return listLogins;
+    if (name === listAntigravityLoginLimits.name) return listAntigravityLogins;
+    if (name === getQuotaHistory.name) return readHistory;
+    if (name === recordQuotaSnapshots.name) return recordSnapshots;
     if (name.startsWith("settings.history."))
       return async () => ({ status: "ready", revision: "missing", values: { retentionDays: 90 } });
     if (name === redeemResetCredit.name)
@@ -86,6 +102,14 @@ function renderUsage(
   usePaseo.mockReturnValue(paseo);
   listCredits.mockResolvedValue({ accounts: [], errors: [] });
   listLogins.mockResolvedValue({ accounts: [] });
+  listAntigravityLogins.mockResolvedValue({ accounts: [] });
+  readHistory.mockResolvedValue({
+    generatedAt: "2026-11-28T12:00:00Z",
+    days: 30,
+    bucketHours: 12,
+    series: [],
+  });
+  recordSnapshots.mockResolvedValue({ recorded: 0, resetsDetected: 0 });
   summarizeHere.mockResolvedValue(
     UsageSummary.parse({
       readAt: "2026-11-28T12:00:00Z",
@@ -222,6 +246,36 @@ it("shows Limits as usual on a host whose plugin cannot list Claude logins", asy
   expect(listLogins).toHaveBeenCalledOnce();
 });
 
+it("shows and refreshes the Antigravity logins read from --gemini_dir accounts", async () => {
+  listAntigravityLogins.mockResolvedValueOnce({
+    accounts: [
+      {
+        email: "extra@example.com",
+        isDefault: false,
+        planLabel: null,
+        windows: [],
+        fetchedAt: null,
+        error: "Antigravity quota read failed.",
+      },
+    ],
+  });
+  showLimitsWithoutReports();
+
+  await screen.findByText("Antigravity quota read failed.");
+  fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+
+  await waitFor(() => expect(listAntigravityLogins).toHaveBeenCalledTimes(2));
+});
+
+it("shows Limits as usual on a host whose plugin cannot list Antigravity logins", async () => {
+  listAntigravityLogins.mockRejectedValueOnce(new Error("Unknown RPC: limits.antigravity-logins"));
+  showLimitsWithoutReports();
+
+  await screen.findByText("No provider reports subscription limits.");
+  expect(screen.queryByText(/limits\.antigravity-logins/)).toBeNull();
+  expect(listAntigravityLogins).toHaveBeenCalledOnce();
+});
+
 it("keeps the chosen Breakdown tab when the period or the metric changes", async () => {
   renderUsage();
   fireEvent.click(await screen.findByRole("tab", { name: "Project" }));
@@ -286,4 +340,92 @@ it("renders inline segmented period and metric controls and puts All models in t
   // Limits hides the model filter from the breadcrumb.
   fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
   expect(within(breadcrumbNav).queryByRole("button", { name: "Filter models" })).toBeNull();
+});
+
+it("refetches quota history after an initial delayed history response when snapshots finish persisting mid-flight", async () => {
+  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
+  listUsage.mockResolvedValue({
+    requestId: "limits",
+    fetchedAt: "2026-11-28T12:00:00Z",
+    providers: [
+      {
+        providerId: "claude",
+        displayName: "Claude",
+        status: "available",
+        planLabel: "Max",
+        windows: [
+          {
+            id: "weekly",
+            label: "Weekly",
+            usedPct: 25,
+            resetsAt: "2026-12-05T12:00:00Z",
+            durationSeconds: 7 * 24 * 3600,
+          },
+        ],
+      },
+    ],
+  });
+
+  let resolveInitialHistory!: (value: unknown) => void;
+  const initialHistoryPromise = new Promise((resolve) => {
+    resolveInitialHistory = resolve;
+  });
+
+  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] });
+  readHistory
+    .mockReset()
+    .mockReturnValueOnce(initialHistoryPromise)
+    .mockResolvedValueOnce({
+      generatedAt: "2026-11-28T12:00:05Z",
+      days: 30,
+      bucketHours: 12,
+      series: [
+        {
+          provider: "claude",
+          accountKey: "claude",
+          accountLabel: "Claude",
+          planLabel: "Max",
+          windowId: "weekly",
+          windowLabel: "Weekly",
+          durationSeconds: 7 * 24 * 3600,
+          currentRemainingPct: 75,
+          historyThroughMs: Date.parse("2026-11-28T12:00:00Z"),
+          mostRecentResetAtMs: null,
+          mostRecentResetReason: null,
+          mostRecentResetObserved: false,
+          nextResetAtMs: Date.parse("2026-12-05T12:00:00Z"),
+          bars: [
+            {
+              bucketStartMs: Date.parse("2026-11-28T00:00:00Z"),
+              bucketEndMs: Date.parse("2026-11-28T12:00:00Z"),
+              remainingPct: 75,
+              minRemainingPct: 75,
+              maxRemainingPct: 75,
+              sampleCount: 1,
+              hasReset: false,
+              resetReasons: [],
+            },
+          ],
+          resets: [],
+        },
+      ],
+    });
+
+  chooseHeaderOption("Usage metric", "Limits");
+
+  // Wait for snapshots to finish persisting WHILE the initial history read is still in flight.
+  await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(1));
+  expect(readHistory).toHaveBeenCalledTimes(1);
+
+  // Now let the stale initial empty history resolve; the deferred refresh must fetch the new data.
+  resolveInitialHistory({
+    generatedAt: "2026-11-28T12:00:00Z",
+    days: 30,
+    bucketHours: 12,
+    series: [],
+  });
+
+  await waitFor(() => expect(readHistory).toHaveBeenCalledTimes(2));
+  await screen.findByText(/History through/);
+  expect(screen.getAllByText("75%").length).toBeGreaterThanOrEqual(2);
 });

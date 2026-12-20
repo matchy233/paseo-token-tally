@@ -1,15 +1,15 @@
-import type {
-  AccountResetCredits,
-  ResetCreditOutcome,
-  ResetCreditProvider,
-  listResetCredits,
-  redeemResetCredit,
-} from "../../shared/resetCredits.js";
+import {
+  RESET_CREDITS_FRESH_MS,
+  type AccountResetCredits,
+  type ResetCreditOutcome,
+  type ResetCreditProvider,
+} from "../../shared/contracts/resetCredits.js";
+import type { listResetCredits, redeemResetCredit } from "../../shared/resetCredits.js";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { ProviderConfigClient } from "../claudeHomes.js";
 
 /** Paseo's own Claude usage source polls the same endpoint, and a 429 there lasts tens of minutes. */
-export const FRESH_MS = 5 * 60_000;
+export const FRESH_MS = RESET_CREDITS_FRESH_MS;
 const PROVIDER_NAMES: Record<ResetCreditProvider, string> = { claude: "Claude", codex: "Codex" };
 
 export interface ResetCreditReader {

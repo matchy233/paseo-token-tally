@@ -4,7 +4,7 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { TokenTotals } from "../../shared/usage.js";
+import type { TokenTotals } from "../../shared/contracts/usage.js";
 import { nonEmptyString, originFields, type UsageRecord } from "./records.js";
 
 type FieldValue = number | bigint | Uint8Array;

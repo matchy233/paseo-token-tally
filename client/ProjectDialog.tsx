@@ -9,9 +9,9 @@ import { formatCount, formatPercent } from "./format.js";
 import { isAllUnpriced, projectStats } from "./modelDetails.js";
 import { space } from "./scale.js";
 import { Section } from "./ui.js";
+import type { ChartStyle } from "./chart.js";
 import { UsageChart } from "./UsageChart.js";
 import { UsageStats, UsageTypeBars } from "./UsageDialogSections.js";
-import type { ChartStyle } from "./usagePreferences.js";
 
 export interface ProjectDialogProps {
   readonly theme: PluginTheme;

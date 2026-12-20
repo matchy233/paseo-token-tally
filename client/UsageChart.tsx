@@ -14,6 +14,7 @@ import {
   PLOT_TOP,
   stackedColumns,
   tooltipPlacement,
+  type ChartStyle,
 } from "./chart.js";
 import { formatMetric, formatPeriod } from "./format.js";
 import { glassStyle, withAlpha } from "./glass.js";
@@ -21,8 +22,7 @@ import { drawsSvgImages } from "./platform.js";
 import { pressOffset } from "./pointer.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { TABULAR, TEXT } from "./scale.js";
-import { textStyles } from "./ui.js";
-import type { ChartStyle } from "./usagePreferences.js";
+import { textStyles, useMeasuredWidth } from "./ui.js";
 
 const PLOT_HEIGHT = 224;
 const AXIS_WIDTH = 56;
@@ -381,7 +381,7 @@ function useChartPointer(width: number, count: number, layout: "points" | "slots
 
 export function UsageChart(props: ChartProps) {
   const { theme, periods } = props;
-  const [width, setWidth] = useState(0);
+  const [width, onPlotLayout] = useMeasuredWidth("usage-chart");
   const mode: ChartStyle = !drawsSvgImages || props.chartStyle === "bar" ? "bar" : "line";
   const pointer = useChartPointer(width, periods.length, mode === "bar" ? "slots" : "points");
   const shown = pointer.shown;
@@ -400,7 +400,7 @@ export function UsageChart(props: ChartProps) {
           ref={pointer.plotRef}
           accessibilityRole="image"
           accessibilityLabel="Usage chart. Point at or tap a day to see its values."
-          onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}
+          onLayout={onPlotLayout}
           {...pointer.handlers}
           style={{ flex: 1, height: PLOT_HEIGHT, cursor: "auto" }}
         >

@@ -8,6 +8,24 @@
     "url": "git+https://github.com/matchy233/paseo-token-tally.git"
   },
   "type": "module",
+  "exports": {
+    "./contracts": {
+      "types": "./dist/lib/contracts.d.ts",
+      "import": "./dist/lib/contracts.js"
+    },
+    "./core": {
+      "types": "./dist/lib/core.d.ts",
+      "import": "./dist/lib/core.js"
+    },
+    "./quota": {
+      "types": "./dist/lib/quota.d.ts",
+      "import": "./dist/lib/quota.js"
+    },
+    "./ui": {
+      "types": "./dist/client/publicUi.d.ts",
+      "import": "./dist/client/publicUi.js"
+    }
+  },
   "keywords": [
     "paseo",
     "paseo-plugin",
@@ -34,6 +52,7 @@
     "client/",
     "server/",
     "shared/",
+    "dist/",
     "THIRD_PARTY_NOTICES.md",
     "!**/*.test.ts",
     "!**/*.test.tsx",
@@ -42,9 +61,30 @@
     "!assets/preview.png"
   ],
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.server.json && tsc -p tsconfig.e2e.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.server.json && tsc -p tsconfig.lib.json --noEmit && tsc -p tsconfig.ui.json --noEmit && tsc -p tsconfig.e2e.json",
+    "build:lib": "tsc -p tsconfig.lib.json && tsc -p tsconfig.ui.json",
+    "prepare": "npm run build:lib",
     "test": "vitest run",
     "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "zod": "^4.0.0"
+  },
+  "peerDependencies": {
+    "@getpaseo/plugin": ">=0.18.0",
+    "react": "^19.0.0",
+    "react-native": ">=0.79.0"
+  },
+  "peerDependenciesMeta": {
+    "@getpaseo/plugin": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-native": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@getpaseo/cli": "^0.18.2",
@@ -60,7 +100,6 @@
     "react-native": "0.81.5",
     "react-native-web": "0.21.4",
     "typescript": "5.9.3",
-    "vitest": "4.1.12",
-    "zod": "4.6.7"
+    "vitest": "4.1.12"
   }
 }

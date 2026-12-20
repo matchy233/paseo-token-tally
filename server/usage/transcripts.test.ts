@@ -73,6 +73,65 @@ describe("listTranscriptFiles", () => {
     ).toEqual(names);
   });
 
+  // Junctions need no privilege on Windows; elsewhere the type is ignored and a symlink is made.
+  const linkDir = (target: string, path: string) => NodeFS.symlink(target, path, "junction");
+  const listedNames = async (root: string) => {
+    const listed = await listTranscriptFiles(root, 0);
+    return {
+      names: listed.files.map((file) => NodePath.relative(root, file.path)).sort(),
+      failedPaths: listed.failedPaths,
+    };
+  };
+
+  it("walks a linked folder that points outside the root", async () => {
+    const outside = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "usage-outside-"));
+    try {
+      await NodeFS.writeFile(NodePath.join(outside, "one.jsonl"), "");
+      await linkDir(outside, NodePath.join(dir, "linked"));
+
+      expect(await listedNames(dir)).toEqual({
+        names: [NodePath.join("linked", "one.jsonl")],
+        failedPaths: 0,
+      });
+    } finally {
+      await NodeFS.rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("lists a folder reached by a link and by its own path once, and stops at a link loop", async () => {
+    await NodeFS.mkdir(NodePath.join(dir, "real"));
+    await NodeFS.writeFile(NodePath.join(dir, "real", "one.jsonl"), "");
+    await linkDir(NodePath.join(dir, "real"), NodePath.join(dir, "same"));
+    await linkDir(dir, NodePath.join(dir, "real", "loop"));
+
+    const { names, failedPaths } = await listedNames(dir);
+    expect(names).toHaveLength(1);
+    expect(names[0]).toMatch(/one\.jsonl$/);
+    expect(failedPaths).toBe(0);
+  });
+
+  it("skips broken links without counting them as unread", async () => {
+    await linkDir(NodePath.join(dir, "gone"), NodePath.join(dir, "broken"));
+    await linkDir(NodePath.join(dir, "gone"), NodePath.join(dir, "broken.jsonl"));
+    await NodeFS.writeFile(NodePath.join(dir, "one.jsonl"), "");
+
+    const listed = await listTranscriptFiles(dir, 0);
+    expect(listed.files.map((file) => NodePath.basename(file.path))).toEqual(["one.jsonl"]);
+    expect(listed.walked.map((path) => NodePath.basename(path)).sort()).toEqual([
+      "broken.jsonl",
+      "one.jsonl",
+    ]);
+    expect(listed.failedPaths).toBe(0);
+  });
+
+  it.skipIf(process.platform === "win32")("lists only regular files", async () => {
+    const { execFileSync } = await import("node:child_process");
+    execFileSync("mkfifo", [NodePath.join(dir, "pipe.jsonl")]);
+    await NodeFS.writeFile(NodePath.join(dir, "one.jsonl"), "");
+
+    expect(await listedNames(dir)).toEqual({ names: ["one.jsonl"], failedPaths: 0 });
+  });
+
   it("reports a missing root as unread, not as an error", async () => {
     const listed = await listTranscriptFiles(NodePath.join(dir, "absent"), 0);
     expect(listed).toEqual({ files: [], walked: [], failedPaths: 1 });

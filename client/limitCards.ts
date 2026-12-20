@@ -1,10 +1,12 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): layout decisions of
 // apps/web/src/components/usage/UsageLimitsPooled.tsx (PoolWindowCard, PoolBar, SegmentTriggers).
 import type { RpcOutput } from "@getpaseo/plugin";
+import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { listResetCredits } from "../shared/resetCredits.js";
 import type { UsageProvider } from "../shared/usage.js";
 import { knownProvider } from "./aggregate.js";
+import { withAntigravityLogins } from "./antigravityLogins.js";
 import { withClaudeLogins } from "./claudeLogins.js";
 import { limitAccounts, type ProviderUsage } from "./limitAccounts.js";
 import {
@@ -98,8 +100,12 @@ export function limitsModel(
   now: number,
   credits: ResetCreditList = { accounts: [], errors: [] },
   logins: readonly ClaudeLoginLimits[] = [],
+  antigravityLogins: readonly AntigravityLoginLimits[] = [],
 ) {
-  const shown = withClaudeLogins(providers, logins).filter((usage) => {
+  const shown = withAntigravityLogins(
+    withClaudeLogins(providers, logins),
+    antigravityLogins,
+  ).filter((usage) => {
     const provider = knownProvider(usage.providerId);
     return provider === null || visible.has(provider);
   });

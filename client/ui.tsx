@@ -3,9 +3,11 @@ import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
 import { webDocument, webElement } from "./dom.js";
+import { withAlpha } from "./glass.js";
 import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
 import {
+  type LayoutChangeEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -15,6 +17,26 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
+
+const measuredWidths = new Map<string, number>();
+
+/**
+ * Measures a container's width via `onLayout` and remembers the last non-zero value by key so
+ * remounting a tab or screen renders with its real responsive layout on frame 0 without flashing.
+ */
+export function useMeasuredWidth(key: string): [number, (event: LayoutChangeEvent) => void] {
+  const [width, setWidth] = useState(() => measuredWidths.get(key) ?? 0);
+  const onLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const next = Math.floor(event.nativeEvent.layout.width);
+      if (next <= 0) return;
+      measuredWidths.set(key, next);
+      setWidth((current) => (current === next ? current : next));
+    },
+    [key],
+  );
+  return [width, onLayout];
+}
 
 export function textStyles(theme: PluginTheme) {
   const { foreground, foregroundMuted } = theme.colors;
@@ -81,7 +103,7 @@ export function Segmented<Value extends string>({
               style={{
                 ...TEXT.xs,
                 color: selected ? theme.colors.foreground : theme.colors.foregroundMuted,
-                fontWeight: selected ? WEIGHT.medium : WEIGHT.normal,
+                fontWeight: WEIGHT.medium,
               }}
             >
               {option.label}
@@ -840,5 +862,68 @@ export function ChangeNote({
         {long ? `${text} vs ${change.span}` : text}
       </Text>
     </View>
+  );
+}
+
+/** Ported from T3 Code's `Button` (`apps/web/src/components/ui/button.tsx`), default size. */
+export function Button({
+  theme,
+  label,
+  onPress,
+  disabled = false,
+  variant = "default",
+  accessibilityLabel,
+}: {
+  readonly theme: PluginTheme;
+  readonly label: string;
+  readonly onPress: () => void;
+  readonly disabled?: boolean;
+  readonly variant?: "default" | "ghost";
+  readonly accessibilityLabel?: string;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const { colors } = theme;
+  const role = roles(theme);
+  const primary = variant === "default";
+  const active = hovered && !disabled;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      disabled={disabled}
+      onPress={onPress}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
+      hitSlop={4}
+      style={{
+        height: space(8),
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: space(2),
+        paddingHorizontal: space(3) - 1,
+        borderRadius: RADIUS.lg,
+        borderWidth: 1,
+        borderColor: primary ? colors.accent : "transparent",
+        backgroundColor: primary
+          ? active
+            ? withAlpha(colors.accent, 0.9)
+            : colors.accent
+          : active
+            ? role.highlight
+            : "transparent",
+        opacity: disabled ? 0.64 : 1,
+      }}
+    >
+      <Text
+        style={{
+          ...TEXT.sm,
+          fontWeight: WEIGHT.medium,
+          color: primary ? colors.accentForeground : role.foreground,
+        }}
+      >
+        {label}
+      </Text>
+    </Pressable>
   );
 }

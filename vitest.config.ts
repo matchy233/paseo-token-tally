@@ -11,6 +11,6 @@ export default defineConfig({
     alias: [{ find: /^react-native$/, replacement: require.resolve("react-native-web") }],
   },
   test: {
-    exclude: [...configDefaults.exclude, "e2e/**"],
+    exclude: [...configDefaults.exclude, "e2e/**", "dist/**"],
   },
 });

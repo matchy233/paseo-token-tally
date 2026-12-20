@@ -3,12 +3,12 @@
 import * as NodePath from "node:path";
 import { z } from "zod";
 
-import type {
-  AccountResetCredits,
-  ResetCreditOption,
-  ResetCreditOutcome,
-} from "../../shared/resetCredits.js";
-import { FRESH_MS } from "./service.js";
+import {
+  RESET_CREDITS_FRESH_MS as FRESH_MS,
+  type AccountResetCredits,
+  type ResetCreditOption,
+  type ResetCreditOutcome,
+} from "../../shared/contracts/resetCredits.js";
 
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
@@ -30,7 +30,13 @@ const Credentials = z.object({
 });
 const AccountConfig = z.object({
   oauthAccount: z
-    .object({ organizationUuid: z.string().optional(), emailAddress: z.string().optional() })
+    .object({
+      organizationUuid: z.string().optional(),
+      emailAddress: z.string().optional(),
+      organizationType: z.string().nullish(),
+      organizationRateLimitTier: z.string().nullish(),
+      userRateLimitTier: z.string().nullish(),
+    })
     .optional(),
 });
 const Grant = z.object({
@@ -242,9 +248,21 @@ async function requestUsage(deps: ClaudeDeps, token: string): Promise<UsageAnswe
   return { body, fetchedAt: new Date(deps.now()).toISOString() };
 }
 
-async function accountEmail(deps: ClaudeDeps, login: ClaudeLogin): Promise<string | null> {
+function normalizeOrgSubscriptionType(organizationType: string | null | undefined): string | null {
+  const raw = organizationType?.trim().toLowerCase();
+  if (!raw) return null;
+  const stripped = raw.replace(/^claude_/, "");
+  return stripped.length > 0 ? stripped : null;
+}
+
+async function accountProfile(deps: ClaudeDeps, login: ClaudeLogin) {
   const account = (await readJson(deps, AccountConfig, login.accountConfigPath))?.oauthAccount;
-  return account?.emailAddress?.trim() || null;
+  return {
+    email: account?.emailAddress?.trim() || null,
+    organizationType: normalizeOrgSubscriptionType(account?.organizationType),
+    rateLimitTier:
+      account?.userRateLimitTier?.trim() || account?.organizationRateLimitTier?.trim() || null,
+  };
 }
 
 async function answerOf(usage: Promise<ClaudeUsage> | undefined) {
@@ -276,11 +294,18 @@ export function claudeUsageReader(deps: ClaudeDeps) {
   async function read(login: ClaudeLogin): Promise<ClaudeUsage | undefined> {
     const signedIn = await oauthLogin(deps, login);
     if (!signedIn) return undefined;
-    const email = await accountEmail(deps, login);
+    const profile = await accountProfile(deps, login);
+    const email = profile.email;
     // No await between this lookup and the `set`, so concurrent reads share one request.
     const cached = requests.get(login.configDir);
     const last = cached?.email === email ? cached : undefined;
-    const account = { email, subscription: signedIn.subscription };
+    // `.credentials.json` can retain stale sign-in subscription metadata after a plan upgrade,
+    // whereas `.claude.json`'s `oauthAccount` is refreshed by Claude Code's profile fetch.
+    const subscription = {
+      type: profile.organizationType ?? signedIn.subscription.type,
+      tier: profile.rateLimitTier ?? signedIn.subscription.tier,
+    };
+    const account = { email, subscription };
     if (signedIn.expired) {
       return { ...account, failure: "expired", answer: await answerOf(last?.usage) };
     }

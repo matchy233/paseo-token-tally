@@ -7,6 +7,8 @@ import {
   antigravityRoots,
   type createAntigravityReader,
 } from "./antigravity.js";
+import { antigravityBrainDirs, antigravityTranscriptFormat } from "./antigravityActivity.js";
+import { antigravityHomes } from "../antigravityHomes.js";
 import { claudeHomes, type ProviderConfigClient } from "../claudeHomes.js";
 import { claudeUsageFormat } from "./claude.js";
 import { codexDirectories, codexUsageFormat } from "./codex.js";
@@ -16,7 +18,8 @@ import { grokDirectories, grokUsageFormat } from "./grok.js";
 import { museDirectories, museUsageFormat } from "./muse.js";
 import { piDirectories, piUsageFormat } from "./pi.js";
 import type { TranscriptFormat } from "./records.js";
-import { exists, isWithinDirectory, type ScannedDir } from "./transcriptScan.js";
+import type { ScanCache } from "./scanCache.js";
+import { exists, isWithinDirectory, scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
 
 async function realDirectories(dirs: readonly string[]): Promise<string[]> {
   const resolved = await Promise.all(dirs.map((dir) => NodeFS.realpath(dir).catch(() => dir)));
@@ -58,13 +61,33 @@ async function t3AntigravityProfiles(home: string): Promise<string[]> {
   return names.map((name) => NodePath.join(profiles, name, "antigravity-acp"));
 }
 
+async function extraAntigravityRoots(
+  environment: NodeJS.ProcessEnv,
+  home: string,
+  paseo?: ProviderConfigClient,
+): Promise<string[]> {
+  if (environment["ANTIGRAVITY_DATA_DIR"]?.trim()) return [];
+  const discovered = await antigravityHomes({ environment, home, paseo });
+  return discovered
+    .filter((entry) => !entry.isDefault)
+    .flatMap((entry) => [
+      NodePath.join(entry.geminiDir, "antigravity-cli"),
+      NodePath.join(entry.geminiDir, "antigravity"),
+    ]);
+}
+
 export async function scanAntigravity(
   read: ReturnType<typeof createAntigravityReader>,
   environment: NodeJS.ProcessEnv,
   home: string,
   windowStartMs: number,
+  paseo?: ProviderConfigClient,
 ): Promise<ScannedDir[]> {
-  const roots = [...antigravityRoots(environment, home), ...(await t3AntigravityProfiles(home))];
+  const roots = [
+    ...antigravityRoots(environment, home),
+    ...(await extraAntigravityRoots(environment, home, paseo)),
+    ...(await t3AntigravityProfiles(home)),
+  ];
   const dirs = await antigravityConversationDirs(roots);
   const { files, errors } = await read(dirs, windowStartMs);
   return Promise.all(
@@ -87,6 +110,36 @@ export async function scanAntigravity(
   );
 }
 
+/** Scans Antigravity's brain conversation `transcript.jsonl` logs for tool and skill activity. */
+export async function scanAntigravityActivity(
+  cache: ScanCache,
+  environment: NodeJS.ProcessEnv,
+  home: string,
+  windowStartMs: number,
+  refresh: boolean,
+  paseo?: ProviderConfigClient,
+): Promise<ScannedDir[]> {
+  const roots = [
+    ...antigravityRoots(environment, home),
+    ...(await extraAntigravityRoots(environment, home, paseo)),
+    ...(await t3AntigravityProfiles(home)),
+  ];
+  const dirs = await antigravityBrainDirs(roots, environment, home);
+  const scanned: ScannedDir[] = [];
+  for (const dir of dirs) {
+    scanned.push(
+      await scanTranscriptDir(
+        cache,
+        antigravityTranscriptFormat as TranscriptFormat<unknown>,
+        dir,
+        windowStartMs,
+        refresh,
+      ),
+    );
+  }
+  return scanned;
+}
+
 /** OpenCode keeps messages in SQLite databases, and in one JSON file each in older versions. */
 export async function scanOpenCode(
   environment: NodeJS.ProcessEnv,
@@ -100,6 +153,7 @@ export async function scanOpenCode(
       const files = read.files.map((file) => ({
         path: file.path,
         records: file.records,
+        ...(file.activities?.length ? { activities: file.activities } : {}),
         malformedRecords: [],
       }));
       return {

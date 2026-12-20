@@ -1,6 +1,13 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Text, View } from "react-native";
-import { costTypeSegments, tokenTypeSegments, type UsageOverview } from "./aggregate.js";
+import {
+  costTypeSegments,
+  hasSpeedCost,
+  type SpeedCost,
+  speedCostSegments,
+  tokenTypeSegments,
+  type UsageOverview,
+} from "./aggregate.js";
 import { formatTokens, formatUsd } from "./format.js";
 import type { ModelStat } from "./modelDetails.js";
 import { space, TABULAR, TEXT, WEIGHT } from "./scale.js";
@@ -57,7 +64,7 @@ export function UsageTypeBars({
           <ShareBar
             theme={theme}
             title="Cost by type"
-            segments={costTypeSegments(usage.categoryCost)}
+            segments={costTypeSegments(usage)}
             format={formatUsd}
           />
         </View>
@@ -70,6 +77,37 @@ export function UsageTypeBars({
           format={formatTokens}
         />
       </View>
+      {!unpriced && hasSpeedCost(usage.speedCost) ? (
+        <View style={half}>
+          <SpeedCostBar theme={theme} cost={usage.speedCost} />
+        </View>
+      ) : null}
     </View>
+  );
+}
+
+export function SpeedCostBar({
+  theme,
+  cost,
+}: {
+  readonly theme: PluginTheme;
+  readonly cost: SpeedCost;
+}) {
+  const text = textStyles(theme);
+  return (
+    <ShareBar
+      theme={theme}
+      title="Cost by speed"
+      segments={speedCostSegments(cost)}
+      format={formatUsd}
+      aside={
+        <Text style={text.label}>
+          {"Premium "}
+          <Text style={{ color: theme.colors.foreground, fontVariant: TABULAR }}>
+            {formatUsd(cost.premium)}
+          </Text>
+        </Text>
+      }
+    />
   );
 }

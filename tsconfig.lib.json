@@ -1,0 +1,27 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "noEmit": false,
+    "declaration": true,
+    "rootDir": ".",
+    "outDir": "./dist"
+  },
+  "include": [
+    "lib/**/*.ts",
+    "shared/contracts/**/*.ts",
+    "server/usage/**/*.ts",
+    "server/quota/**/*.ts",
+    "server/claudeHomes.ts",
+    "server/paseoHome.ts",
+    "server/resetCredits/claude.ts",
+    "server/resetCredits/claudeLimits.ts",
+    "server/resetCredits/codex.ts"
+  ],
+  "exclude": [
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/*.fixtures.ts"
+  ]
+}

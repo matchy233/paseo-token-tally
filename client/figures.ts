@@ -5,12 +5,14 @@ import {
   summarizeUsage,
   type UsageOverview,
 } from "./aggregate.js";
+import { type ActivitySummary, summarizeActivity } from "./activity.js";
 import { type ProjectRow, projectBreakdown, sessionsKnown } from "./breakdown.js";
 import { filterBuckets, narrowsSessions, NONE_KEY, type ScreenFilter } from "./screenFilter.js";
 
 export interface ScreenFigures {
   readonly overview: UsageOverview;
   readonly projects: readonly ProjectRow[];
+  readonly activity: ActivitySummary;
 }
 
 /** Everything the Cost and Tokens tabs show, after the screen filter. */
@@ -24,6 +26,7 @@ export function screenFigures(
   return {
     overview: summarizeUsage(filtered, periods, visible, !narrowsSessions(filter)),
     projects: projectBreakdown(filtered, sessionsKnown(filter)),
+    activity: summarizeActivity(summary, visible, filter),
   };
 }
 

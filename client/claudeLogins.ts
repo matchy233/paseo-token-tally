@@ -31,7 +31,10 @@ export function withClaudeLogins(
     const mine = email && own.get(email);
     if (!email || !mine) return usage;
     own.delete(email);
-    if (usage.windows.length > 0 || mine.windows.length === 0) return usage;
+    if (usage.windows.length > 0 || mine.windows.length === 0) {
+      // Prefer our `.claude.json`-aware plan label when Paseo's report is missing or stale.
+      return mine.planLabel ? { ...usage, planLabel: mine.planLabel } : usage;
+    }
     return { ...mine, providerId: usage.providerId, displayName: usage.displayName };
   });
   return [...merged, ...own.values()];

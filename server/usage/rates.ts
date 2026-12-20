@@ -3,7 +3,7 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { UsageSummary } from "../../shared/usage.js";
+import type { UsageSummary } from "../../shared/contracts/usage.js";
 import { isUnlistedModel, parseRateTable, type RateTable } from "./pricing.js";
 
 export const LITELLM_RATES_URL =

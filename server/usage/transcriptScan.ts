@@ -3,7 +3,8 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { UsageProvider } from "../../shared/usage.js";
+import type { UsageProvider } from "../../shared/contracts/usage.js";
+import { dedupeActivityWithinFile, type ActivityRecord } from "./activity.js";
 import type { TranscriptFormat, UsageRecord } from "./records.js";
 import { dedupeWithinFile, type CachedFile, type ScanCache } from "./scanCache.js";
 import { listTranscriptFiles, readTranscriptRecords, type TranscriptFile } from "./transcripts.js";
@@ -13,6 +14,7 @@ const TRANSCRIPT_READ_CONCURRENCY = 4;
 export interface ScannedFile {
   readonly path: string;
   readonly records: readonly UsageRecord[];
+  readonly activities?: readonly ActivityRecord[];
   readonly malformedRecords: readonly number[];
 }
 
@@ -55,6 +57,10 @@ async function mapLimit<T, R>(
 }
 
 const savedRecords = (entry: CachedFile) => [...entry.records, ...entry.tailRecords];
+const savedActivities = (entry: CachedFile) => [
+  ...(entry.activities ?? []),
+  ...(entry.tailActivities ?? []),
+];
 
 interface FileRead extends ScannedFile {
   readonly failed: boolean;
@@ -69,11 +75,17 @@ async function readFileRecords(
 ): Promise<FileRead> {
   const saved = cache.get(file.path);
   // Provider is part of the identity: another parser's read must not be reused.
-  const cached = saved?.provider === format.provider && !refresh ? saved : undefined;
+  // Entries migrated from v4 re-read live files once to backfill activity while keeping deleted files intact.
+  const cached =
+    saved?.provider === format.provider && !refresh && !saved.needsActivityBackfill
+      ? saved
+      : undefined;
   if (cached !== undefined && cached.size === file.size && cached.mtimeMs === file.mtimeMs) {
+    const activities = savedActivities(cached);
     return {
       path: file.path,
       records: savedRecords(cached),
+      ...(activities.length > 0 ? { activities } : {}),
       malformedRecords: cached.malformedRecords,
       failed: false,
     };
@@ -84,9 +96,11 @@ async function readFileRecords(
   // A read failure is not an empty transcript: caching it would drop the file's usage until it changes.
   if (parsed === null) {
     const kept = saved?.provider === format.provider ? saved : undefined;
+    const activities = kept === undefined ? [] : savedActivities(kept);
     return {
       path: file.path,
       records: kept === undefined ? [] : savedRecords(kept),
+      ...(activities.length > 0 ? { activities } : {}),
       malformedRecords: kept?.malformedRecords ?? [],
       failed: true,
     };
@@ -95,18 +109,26 @@ async function readFileRecords(
     ...(parsed.resumed && cached ? cached.records : []),
     ...parsed.records,
   ]);
+  const activities = dedupeActivityWithinFile([
+    ...(parsed.resumed && cached ? (cached.activities ?? []) : []),
+    ...parsed.activities,
+  ]);
+  const allActivities = [...activities, ...parsed.tailActivities];
   cache.set(file.path, {
     size: file.size,
     mtimeMs: file.mtimeMs,
     provider: format.provider,
     records,
     tailRecords: parsed.tailRecords,
+    ...(activities.length > 0 ? { activities } : {}),
+    ...(parsed.tailActivities.length > 0 ? { tailActivities: parsed.tailActivities } : {}),
     malformedRecords: parsed.malformedRecords,
     position: parsed.position,
   });
   return {
     path: file.path,
     records: [...records, ...parsed.tailRecords],
+    ...(allActivities.length > 0 ? { activities: allActivities } : {}),
     malformedRecords: parsed.malformedRecords,
     failed: false,
   };
@@ -124,7 +146,13 @@ function retainedFiles(
   for (const [path, entry] of cache) {
     if (entry.provider !== provider || entry.mtimeMs < windowStartMs || live.has(path)) continue;
     if (!isWithinDirectory(path, dir)) continue;
-    retained.push({ path, records: savedRecords(entry), malformedRecords: entry.malformedRecords });
+    const activities = savedActivities(entry);
+    retained.push({
+      path,
+      records: savedRecords(entry),
+      ...(activities.length > 0 ? { activities } : {}),
+      malformedRecords: entry.malformedRecords,
+    });
   }
   return retained;
 }

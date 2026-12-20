@@ -4,9 +4,12 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Text, View, type LayoutChangeEvent } from "react-native";
+import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
+import type { QuotaHistoryOutput } from "../shared/quotaHistory.js";
 import type { UsageProvider } from "../shared/usage.js";
 import { ArrangedCards } from "./ArrangedCards.js";
+import { PlanUsageHistoryChart } from "./PlanUsageHistoryChart.js";
 import type { LimitBalance, LimitProblem, ProviderUsage } from "./limitAccounts.js";
 import {
   cardLayout,
@@ -895,6 +898,12 @@ export function LimitsView({
   providers,
   credits,
   logins,
+  antigravityLogins,
+  quotaHistory,
+  quotaHistoryLoading = false,
+  quotaHistoryError,
+  historyDays = 30,
+  onHistoryDaysChange,
   visible,
   now,
   onRedeemed,
@@ -904,14 +913,33 @@ export function LimitsView({
   readonly providers: readonly ProviderUsage[];
   readonly credits: ResetCreditList | undefined;
   readonly logins: readonly ClaudeLoginLimits[] | undefined;
+  readonly antigravityLogins?: readonly AntigravityLoginLimits[] | undefined;
+  readonly quotaHistory?: QuotaHistoryOutput;
+  readonly quotaHistoryLoading?: boolean;
+  readonly quotaHistoryError?: unknown;
+  readonly historyDays?: 7 | 30;
+  readonly onHistoryDaysChange?: (days: 7 | 30) => void;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly now: number;
   readonly onRedeemed: () => void;
 }) {
   const { pools, balances, problems, notices, empty } = useMemo(
-    () => limitsModel(providers, visible, now, credits, logins),
-    [providers, visible, now, credits, logins],
+    () => limitsModel(providers, visible, now, credits, logins, antigravityLogins),
+    [providers, visible, now, credits, logins, antigravityLogins],
   );
+  const accountProfiles = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const pool of pools) {
+      const provider = knownProvider(pool.driver) ?? pool.driver;
+      pool.accounts.forEach((account, index) => {
+        const email = account.email?.toLowerCase();
+        if (!email) return;
+        const key = `${provider}\0${email}`;
+        if (!map.has(key)) map.set(key, index + 1);
+      });
+    }
+    return map;
+  }, [pools]);
   const cards = useMemo(() => limitCards(pools, balances, problems), [pools, balances, problems]);
   const renderCard = useCallback(
     (card: LimitCard, handle: ReactNode) => {
@@ -928,6 +956,20 @@ export function LimitsView({
   return (
     <SegmentPopoverRoot theme={theme} now={now} onRedeemed={onRedeemed}>
       <View style={{ gap: CARD_GAP }}>
+        {onHistoryDaysChange ? (
+          <PlanUsageHistoryChart
+            theme={theme}
+            compact={compact}
+            series={quotaHistory?.series ?? []}
+            visible={visible}
+            days={historyDays}
+            onDaysChange={onHistoryDaysChange}
+            now={now}
+            loading={quotaHistoryLoading}
+            error={quotaHistoryError}
+            accountProfiles={accountProfiles}
+          />
+        ) : null}
         {empty ? (
           <Text style={textStyles(theme).muted}>No provider reports subscription limits.</Text>
         ) : null}

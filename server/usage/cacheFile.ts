@@ -30,29 +30,77 @@ export function sameEntries(
 export class CacheFile<State> {
   readonly #path: string;
   readonly #codec: CacheCodec<State>;
+  readonly #fallbackPaths: readonly string[];
+  readonly #readFile: (path: string, encoding: BufferEncoding) => Promise<string>;
   #loaded: Promise<State> | null = null;
   #saved: State | null = null;
+  #canWrite = true;
   #writing: Promise<void> = Promise.resolve();
 
-  constructor(path: string, codec: CacheCodec<State>) {
+  constructor(
+    path: string,
+    codec: CacheCodec<State>,
+    fallbackPaths: readonly string[] = [],
+    readFile: (path: string, encoding: BufferEncoding) => Promise<string> = NodeFS.readFile,
+  ) {
     this.#path = path;
     this.#codec = codec;
+    this.#fallbackPaths = fallbackPaths;
+    this.#readFile = readFile;
   }
 
   load(): Promise<State> {
-    return (this.#loaded ??= NodeFS.readFile(this.#path, "utf8")
-      .then(
-        (text) => this.#codec.decode(text),
-        () => this.#codec.empty(),
-      )
-      .then((state) => {
-        this.#saved = this.#codec.copy(state);
-        return state;
-      }));
+    if (this.#loaded !== null) return this.#loaded;
+    const pending = this.#loadFromDisk().then((result) => {
+      if (!result.cacheable && this.#loaded === pending) this.#loaded = null;
+      return result.state;
+    });
+    this.#loaded = pending;
+    return pending;
+  }
+
+  async #loadFromDisk(): Promise<{ readonly state: State; readonly cacheable: boolean }> {
+    let primaryMissing = false;
+    try {
+      const text = await this.#readFile(this.#path, "utf8");
+      const state = this.#codec.decode(text);
+      this.#canWrite = true;
+      this.#saved = this.#codec.copy(state);
+      return { state, cacheable: true };
+    } catch (error) {
+      primaryMissing = (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+    }
+    if (!primaryMissing) {
+      // Transient read error (e.g. EBUSY/EACCES): keep the existing cache intact on disk and
+      // allow later load() calls to retry instead of overwriting the file with empty state.
+      this.#canWrite = false;
+      this.#saved = null;
+      return { state: this.#codec.empty(), cacheable: false };
+    }
+    for (const fallback of this.#fallbackPaths) {
+      try {
+        const text = await this.#readFile(fallback, "utf8");
+        const state = this.#codec.decode(text);
+        // Keep #saved null so the next save writes out the migrated primary cache file.
+        this.#canWrite = true;
+        this.#saved = null;
+        return { state, cacheable: true };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") continue;
+        this.#canWrite = false;
+        this.#saved = null;
+        return { state: this.#codec.empty(), cacheable: false };
+      }
+    }
+    const empty = this.#codec.empty();
+    this.#canWrite = true;
+    this.#saved = this.#codec.copy(empty);
+    return { state: empty, cacheable: true };
   }
 
   /** Writes the state once the answer has gone out; `flush` waits for it. */
   saveLater(state: State, settle: (state: State) => void = () => undefined): void {
+    if (!this.#canWrite) return;
     this.#writing = this.#writing.then(async () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       await this.#save(state, settle);
@@ -65,6 +113,7 @@ export class CacheFile<State> {
 
   async #save(state: State, settle: (state: State) => void): Promise<void> {
     settle(state);
+    if (!this.#canWrite) return;
     const saved = this.#saved;
     if (saved !== null && this.#codec.same(state, saved)) return;
     this.#saved = this.#codec.copy(state);

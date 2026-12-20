@@ -3,15 +3,21 @@ import * as NodeOS from "node:os";
 
 import { execCommand, spawnProcess, terminateProcess } from "@getpaseo/plugin/server";
 
+import type { QuotaSnapshotInput } from "../../shared/contracts/quota.js";
 import { claudeLogins } from "./claude.js";
 import { createClaudeAccounts } from "./claudeAccounts.js";
 import {
   connectCodexRpc,
-  readCodexResetCredits,
+  readCodexQuotaSnapshot,
   redeemCodexResetCredit,
   type OpenCodexRpc,
 } from "./codex.js";
+import { antigravityHomes } from "../antigravityHomes.js";
 import { claudeHomes, type ProviderConfigClient } from "../claudeHomes.js";
+import {
+  antigravityUsageEnv,
+  createAntigravityLimitsReader,
+} from "./antigravityLimits.js";
 import { createResetCreditService } from "./service.js";
 
 const FALLBACK_CLAUDE_VERSION = "2.1.0";
@@ -71,7 +77,23 @@ async function currentClaudeLogins(paseo: ProviderConfigClient | undefined) {
   return claudeLogins(home, await claudeHomes({ environment: process.env, home, paseo }));
 }
 
-export function createDaemonAccountServices() {
+async function currentAntigravityHomes(paseo: ProviderConfigClient | undefined) {
+  return antigravityHomes({ environment: process.env, home: NodeOS.homedir(), paseo });
+}
+
+async function runAntigravityUsage(geminiDir: string): Promise<string> {
+  const { command, shell } = windowlessLaunch("agy", process.platform);
+  const { stdout } = await execCommand(command, [`--gemini_dir=${geminiDir}`, "usage", "--json"], {
+    timeout: 15_000,
+    shell,
+    env: antigravityUsageEnv(process.env),
+  });
+  return stdout;
+}
+
+export function createDaemonAccountServices(options?: {
+  readonly onQuotaSnapshots?: (snapshots: readonly QuotaSnapshotInput[]) => void;
+}) {
   const claude = createClaudeAccounts(
     {
       platform: process.platform,
@@ -82,6 +104,14 @@ export function createDaemonAccountServices() {
     },
     currentClaudeLogins,
   );
+  const antigravityLimits = createAntigravityLimitsReader(
+    {
+      now: Date.now,
+      readText,
+      runUsage: runAntigravityUsage,
+    },
+    currentAntigravityHomes,
+  );
   const resetCredits = createResetCreditService({
     now: Date.now,
     log: (message) => console.warn(message),
@@ -89,12 +119,13 @@ export function createDaemonAccountServices() {
       claude: claude.resetCredits,
       codex: {
         read: async () => {
-          const account = await readCodexResetCredits(openCodex);
-          return account ? [account] : [];
+          const { credits, snapshots } = await readCodexQuotaSnapshot(openCodex, Date.now());
+          if (snapshots.length > 0) options?.onQuotaSnapshots?.(snapshots);
+          return credits ? [credits] : [];
         },
         use: (_email, _creditId, requestId) => redeemCodexResetCredit(openCodex, requestId),
       },
     },
   });
-  return { resetCredits, claudeLimits: claude.limits };
+  return { resetCredits, claudeLimits: claude.limits, antigravityLimits };
 }

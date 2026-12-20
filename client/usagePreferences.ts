@@ -4,6 +4,8 @@ import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import { UsageProvider } from "../shared/usage.js";
 import { PROVIDER_ORDER } from "./aggregate.js";
+import type { BreakdownView } from "./breakdown.js";
+import type { ChartStyle } from "./chart.js";
 import {
   type DaypartBoundaries,
   DEFAULT_DAYPARTS,
@@ -36,7 +38,7 @@ export const UsagePreferencesSchema = z
     metric: z.enum(["cost", "tokens", "limits"]).catch("cost"),
     range: z.enum(["24h", "7d", "30d", "90d"]).catch("24h"),
     pageSize: PageSizeSchema,
-    breakdown: z.enum(["model", "project", "time"]).catch("model"),
+    breakdown: z.enum(["model", "project", "activity", "time"]).catch("model"),
     chartStyle: z.enum(["line", "bar"]).catch("line"),
     dayparts: DaypartsSchema,
     filter: z
@@ -58,8 +60,7 @@ export const UsagePreferencesSchema = z
     filter: noFilter(),
   } satisfies UsagePreferences));
 
-export type BreakdownView = "model" | "project" | "time";
-export type ChartStyle = "line" | "bar";
+export type { BreakdownView, ChartStyle };
 
 export interface UsagePreferences {
   readonly metric: "cost" | "tokens" | "limits";

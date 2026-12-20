@@ -2,7 +2,8 @@
 // Source: the aggregation loop and source reporting in apps/server/src/usage/UsageService.ts.
 import { createHash } from "node:crypto";
 
-import type { ProviderSource, UsageProvider } from "../../shared/usage.js";
+import type { ProviderSource, UsageProvider } from "../../shared/contracts/usage.js";
+import type { ActivityAggregator } from "./activity.js";
 import type { UsageAggregator } from "./aggregate.js";
 import type { UsageRecord } from "./records.js";
 import type { ScannedDir, ScannedFile } from "./transcriptScan.js";
@@ -30,13 +31,19 @@ export function windowDirs(
   const inWindow = (timestampMs: number) => timestampMs >= sinceMs && timestampMs < untilMs;
   return scanned.map((dir) => ({
     ...dir,
-    files: (dir.files ?? []).map((file) => ({
-      ...file,
-      records: file.records.filter(
+    files: (dir.files ?? []).map((file) => {
+      const activities = file.activities?.filter(
         (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
-      ),
-      malformedRecords: file.malformedRecords.filter(inWindow),
-    })),
+      );
+      return {
+        ...file,
+        records: file.records.filter(
+          (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
+        ),
+        ...(activities && activities.length > 0 ? { activities } : {}),
+        malformedRecords: file.malformedRecords.filter(inWindow),
+      };
+    }),
   }));
 }
 
@@ -113,6 +120,20 @@ export function countUsage(
     }
   }
   return tallies;
+}
+
+/** Adds every windowed activity record to `aggregator` in scan order. */
+export function countActivity(
+  dirs: readonly ScannedDir[],
+  aggregator: ActivityAggregator,
+): void {
+  for (const dir of dirs) {
+    for (const file of dir.files ?? []) {
+      for (const activity of file.activities ?? []) {
+        aggregator.add(activity);
+      }
+    }
+  }
 }
 
 function sourceStatus(

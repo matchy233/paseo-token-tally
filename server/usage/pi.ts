@@ -3,6 +3,14 @@
 import * as NodePath from "node:path";
 
 import {
+  classifyToolCall,
+  estimatePayloadTokens,
+  isPendingToolMap,
+  rememberPendingTool,
+  type ActivityRecord,
+  type PendingToolRef,
+} from "./activity.js";
+import {
   asObject,
   optional,
   originFields,
@@ -17,11 +25,16 @@ interface PiState {
   sessionId: string;
   /** Absent in states saved before the header's cwd was kept. */
   cwd?: string;
+  pendingTools?: Record<string, PendingToolRef>;
 }
 
 const isPiState = (value: unknown): value is PiState => {
   const state = asObject(value);
-  return typeof state?.["sessionId"] === "string" && optional(state["cwd"], (v) => typeof v === "string");
+  return (
+    typeof state?.["sessionId"] === "string" &&
+    optional(state["cwd"], (v) => typeof v === "string") &&
+    optional(state["pendingTools"], isPendingToolMap)
+  );
 };
 
 const text = (value: unknown): string | null =>
@@ -98,12 +111,101 @@ function parsePiRecord(parsed: unknown, state: PiState): readonly UsageRecord[] 
   ];
 }
 
+function parsePiActivity(parsed: unknown, state: PiState): readonly ActivityRecord[] {
+  const entry = asObject(parsed);
+  if (entry === null || entry["type"] !== "message") return [];
+  const message = asObject(entry["message"]);
+  const timestampMs = parseTimestampMs(text(entry["timestamp"]));
+  if (message === null || timestampMs === null) return [];
+  const origin = originFields(state.cwd);
+
+  if (message["role"] === "assistant" && Array.isArray(message["content"])) {
+    const activities: ActivityRecord[] = [];
+    for (const rawBlock of message["content"]) {
+      const block = asObject(rawBlock);
+      if (block === null || (block["type"] !== "toolCall" && block["type"] !== "tool_use")) {
+        continue;
+      }
+      const rawName = text(block["name"]);
+      if (rawName === null) continue;
+      const callId = text(block["id"]);
+      const args = asObject(block["arguments"] ?? block["input"]);
+      const items = classifyToolCall(rawName, args);
+      if (items.length === 0) continue;
+      const estInputTokens = estimatePayloadTokens(block["arguments"] ?? block["input"]);
+      if (callId !== null) {
+        const pending = (state.pendingTools ??= {});
+        rememberPendingTool(pending, callId, items[0]!);
+      }
+      for (const [index, item] of items.entries()) {
+        activities.push({
+          provider: "pi",
+          timestampMs,
+          sessionId: state.sessionId,
+          ...origin,
+          kind: item.kind,
+          ...(item.namespace === undefined ? {} : { namespace: item.namespace }),
+          name: item.name,
+          calls: 1,
+          errors: 0,
+          ...(index === 0 && estInputTokens > 0 ? { estInputTokens } : {}),
+          dedupeKey:
+            callId === null
+              ? null
+              : index === 0
+                ? `pi:tool:${callId}`
+                : `pi:tool:${callId}:${index}`,
+        });
+      }
+    }
+    return activities;
+  }
+
+  if (message["role"] === "toolResult") {
+    const callId = text(message["toolCallId"]) ?? text(message["tool_use_id"]);
+    const pendingRef = callId !== null ? state.pendingTools?.[callId] : undefined;
+    if (callId !== null && state.pendingTools && callId in state.pendingTools) {
+      delete state.pendingTools[callId];
+    }
+    const isError = message["isError"] === true || message["is_error"] === true;
+    const estOutputTokens = estimatePayloadTokens(message["content"] ?? message["output"]);
+    if (!isError && estOutputTokens === 0) return [];
+    const ref = pendingRef ?? classifyToolCall(text(message["toolName"]) ?? "")[0];
+    if (ref === undefined) return [];
+    return [
+      {
+        provider: "pi",
+        timestampMs,
+        sessionId: state.sessionId,
+        ...origin,
+        kind: ref.kind,
+        ...(ref.namespace === undefined ? {} : { namespace: ref.namespace }),
+        name: ref.name,
+        calls: 0,
+        errors: isError ? 1 : 0,
+        ...(estOutputTokens > 0 ? { estOutputTokens } : {}),
+        dedupeKey: callId === null ? null : `pi:tool:${callId}`,
+      },
+    ];
+  }
+
+  return [];
+}
+
 export const piUsageFormat: TranscriptFormat<PiState> = {
   provider: "pi",
   usageMarkers: ['"usage"', '"session"'],
+  activityMarkers: ['"toolCall"', '"tool_use"', '"toolResult"'],
   parseLine: (line, state) => {
     try {
       return parsePiRecord(JSON.parse(line), state);
+    } catch {
+      return [];
+    }
+  },
+  parseActivityLine: (line, state) => {
+    try {
+      return parsePiActivity(JSON.parse(line), state);
     } catch {
       return [];
     }

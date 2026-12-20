@@ -7,6 +7,7 @@ import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js
 
 export const TICK_COUNT = 4;
 export const PLOT_TOP = 8;
+export type ChartStyle = "line" | "bar";
 
 interface Point {
   readonly x: number;

@@ -2,7 +2,7 @@
 // Source: packages/provider-grok/src/server/usage.ts
 import * as NodePath from "node:path";
 
-import type { TokenTotals } from "../../shared/usage.js";
+import type { TokenTotals } from "../../shared/contracts/usage.js";
 import {
   asObject,
   tokenCount,

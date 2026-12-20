@@ -1,4 +1,4 @@
-import { DEFAULT_RETENTION_DAYS, type HistorySettings } from "../../shared/historySettings.js";
+import { DEFAULT_RETENTION_DAYS, type HistorySettings } from "../../shared/contracts/settings.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Transcripts touched just before the cutoff can still hold records inside a window that opens

@@ -92,6 +92,13 @@ function countedSummaries(
       summary: {
         ...answer.summary,
         buckets: answer.summary.buckets.filter((entry) => !skipped.has(entry.provider)),
+        ...(answer.summary.activityBuckets === undefined
+          ? {}
+          : {
+              activityBuckets: answer.summary.activityBuckets.filter(
+                (entry) => !skipped.has(entry.provider),
+              ),
+            }),
       },
     });
   }

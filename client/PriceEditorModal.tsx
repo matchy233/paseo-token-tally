@@ -18,7 +18,9 @@ import {
   failedTargets,
   initialDrafts,
   isEmptyDraft,
+  locksTargets,
   type PriceDraft,
+  retargetDrafts,
   selectionLabel,
   startAttempt,
   type TableTarget,
@@ -189,9 +191,9 @@ function PriceTable({
   readonly onSaved: (serverId: string) => void;
 }) {
   const [selectedIds, setSelectedIds] = useState(initialSelected);
-  const selected = targets.filter(
-    (target) => selectedIds === null || selectedIds.has(target.serverId),
-  );
+  const targetsIn = (ids: ReadonlySet<string> | null) =>
+    targets.filter((target) => ids === null || ids.has(target.serverId));
+  const selected = targetsIn(selectedIds);
   const [drafts, setDrafts] = useState<readonly PriceDraft[]>(() =>
     initialDrafts(initialModel, selected),
   );
@@ -219,15 +221,15 @@ function PriceTable({
     <>
       <DialogPanel beforeFooter>
         {notices}
-          <ApplyTo
+        <ApplyTo
           theme={theme}
           targets={targets}
           selectedIds={selectedIds}
           selected={selected}
-          disabled={pending || hasChanges}
+          disabled={pending || locksTargets(drafts)}
           onChange={(ids) => {
             setSelectedIds(ids);
-            setAttempt(null);
+            changeDrafts(retargetDrafts(drafts, initialModel, targetsIn(ids)));
           }}
         />
         {selected.length === 0 ? (

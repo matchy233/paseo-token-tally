@@ -66,6 +66,7 @@ describe("UsageAggregator", () => {
         costUsd: 5,
         categoryCostUsd: { input: 5, cacheRead: 0, cacheWrite: 0, output: 0 },
         cacheSavingsUsd: 0,
+        pricedCachedInputTokens: 0,
         records: 1,
         unpricedRecords: 0,
         unpricedTokens: 0,
@@ -164,7 +165,86 @@ describe("UsageAggregator", () => {
         },
       }),
     );
-    expect(usage.finish()[0]).toMatchObject({ costUsd: 0.5, cacheSavingsUsd: 4.5 });
+    expect(usage.finish()[0]).toMatchObject({
+      costUsd: 0.5,
+      cacheSavingsUsd: 4.5,
+      pricedCachedInputTokens: 1_000_000,
+    });
+  });
+
+  it("leaves cached input out of the priced count when its savings are unknown", () => {
+    const usage = new UsageAggregator({
+      timeZone: "UTC",
+      resolution: "day",
+      sinceMs: Date.parse("2026-11-19T00:00:00Z"),
+      untilMs: Date.parse("2026-11-21T00:00:00Z"),
+      rates: parseRateTable({
+        "no-cache-rate": { input_cost_per_token: 1e-6, output_cost_per_token: 2e-6 },
+      }),
+    });
+    const cached = {
+      uncachedInputTokens: 0,
+      cachedInputTokens: 1_000_000,
+      cacheCreationTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
+    };
+    usage.add(record({ at: "2026-11-20T00:00:00Z", model: "no-cache-rate", totals: cached }));
+    usage.add(record({ at: "2026-11-20T00:00:00Z", model: "unlisted-model", totals: cached }));
+
+    expect(usage.finish()).toEqual([
+      expect.objectContaining({
+        model: "no-cache-rate",
+        costUsd: 1,
+        cacheSavingsUsd: 0,
+        pricedCachedInputTokens: 0,
+      }),
+      expect.objectContaining({
+        model: "unlisted-model",
+        cacheSavingsUsd: 0,
+        pricedCachedInputTokens: 0,
+      }),
+    ]);
+  });
+
+  it("splits a bucket's cost by speed without adding the premium again", () => {
+    const usage = new UsageAggregator({
+      timeZone: "UTC",
+      resolution: "day",
+      sinceMs: Date.parse("2026-11-19T00:00:00Z"),
+      untilMs: Date.parse("2026-11-21T00:00:00Z"),
+      rates: parseRateTable({
+        "claude-opus-5-5": {
+          input_cost_per_token: 5e-6,
+          output_cost_per_token: 25e-6,
+          input_cost_per_token_ultrafast: 20e-6,
+          output_cost_per_token_ultrafast: 100e-6,
+          provider_specific_entry: { fast: 2 },
+        },
+      }),
+    });
+    for (const speed of ["standard", "fast", "ultrafast"] as const) {
+      usage.add(record({ at: "2026-11-20T00:00:00Z", speed }));
+    }
+
+    expect(usage.finish()).toEqual([
+      expect.objectContaining({
+        costUsd: 5 + 10 + 20,
+        fastCostUsd: 10,
+        ultrafastCostUsd: 20,
+        speedPremiumUsd: 5 + 15,
+      }),
+    ]);
+  });
+
+  it("leaves speed figures out of a bucket with only standard requests", () => {
+    const usage = aggregator("day");
+    usage.add(record({ at: "2026-11-20T00:00:00Z" }));
+
+    const [bucket] = usage.finish();
+    expect(bucket).not.toHaveProperty("fastCostUsd");
+    expect(bucket).not.toHaveProperty("ultrafastCostUsd");
+    expect(bucket).not.toHaveProperty("speedPremiumUsd");
   });
 
   it("merges copies to the larger reported cost and 1-hour cache writes", () => {

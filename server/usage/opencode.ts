@@ -5,6 +5,7 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { classifyToolCall, type ActivityRecord } from "./activity.js";
 import { asObject, originFields, totalTokens, type UsageRecord } from "./records.js";
 
 const tokens = (value: unknown): number =>
@@ -68,6 +69,7 @@ export function parseOpenCodeMessage(
 export interface OpenCodeFile {
   readonly path: string;
   readonly records: UsageRecord[];
+  readonly activities?: ActivityRecord[];
 }
 
 export interface OpenCodeRead {
@@ -158,7 +160,106 @@ function forkLineage(db: Database, tables: ReadonlySet<string>) {
   return forks;
 }
 
-function readDatabase(sqlite: Sqlite, path: string, sinceMs: number): UsageRecord[] {
+interface OpenCodeDatabaseRead {
+  readonly records: UsageRecord[];
+  readonly activities: ActivityRecord[];
+}
+
+function readDatabaseParts(
+  db: Database,
+  tables: ReadonlySet<string>,
+  origins: ReadonlyMap<string, SessionOrigin>,
+  sinceMs: number,
+): ActivityRecord[] {
+  if (!tables.has("part")) return [];
+  const columns = tableColumns(db, "part");
+  if (!columns.has("data") || !columns.has("session_id")) return [];
+  const idExpr = columns.has("id") ? "id" : "CAST(rowid AS TEXT) AS id";
+  const timestamp = columns.has("time_created") ? "time_created" : "NULL";
+  const predicates = ["typeof(data) = 'text'", "json_valid(data)", "data ->> '$.type' = 'tool'"];
+  if (timestamp !== "NULL") predicates.push("time_created >= ?");
+  const orderExpr = columns.has("time_created")
+    ? "time_created"
+    : columns.has("id")
+      ? "id"
+      : "rowid";
+  const rows = db
+    .prepare(
+      `SELECT ${idExpr}, session_id, ${timestamp} AS created, json_object(
+         'tool', data ->> '$.tool',
+         'callID', data ->> '$.callID',
+         'status', data ->> '$.state.status',
+         'start', data -> '$.state.time.start',
+         'end', data -> '$.state.time.end',
+         'name', data ->> '$.state.input.name',
+         'skill', data ->> '$.state.input.skill',
+         'filePath', COALESCE(data ->> '$.state.input.filePath', data ->> '$.state.input.file_path', data ->> '$.state.input.path'),
+         'command', data ->> '$.state.input.command',
+         'subagent_type', data ->> '$.state.input.subagent_type',
+         'inputLen', COALESCE(length(CAST(data -> '$.state.input' AS TEXT)), 0),
+         'outputLen', COALESCE(length(CAST(data -> '$.state.output' AS TEXT)), 0)
+       ) AS data
+       FROM part
+       WHERE ${predicates.join(" AND ")}
+       ORDER BY ${orderExpr}`,
+    )
+    .all(...(timestamp === "NULL" ? [] : [sinceMs])) as Row[];
+
+  const activities: ActivityRecord[] = [];
+  for (const row of rows) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text(row["data"]));
+    } catch {
+      continue;
+    }
+    const obj = asObject(parsed);
+    const toolName = text(obj?.["tool"]);
+    if (obj === null || !toolName) continue;
+    const start = typeof obj["start"] === "number" && Number.isFinite(obj["start"]) ? obj["start"] : null;
+    const end = typeof obj["end"] === "number" && Number.isFinite(obj["end"]) ? obj["end"] : null;
+    const created = typeof row["created"] === "number" && Number.isFinite(row["created"]) ? row["created"] : null;
+    const timestampMs = start ?? created;
+    if (timestampMs === null || timestampMs < sinceMs) continue;
+    const durationMs =
+      start !== null && end !== null && end >= start ? Math.trunc(end - start) : undefined;
+    const inputLen =
+      typeof obj["inputLen"] === "number" && obj["inputLen"] > 0 ? obj["inputLen"] : 0;
+    const outputLen =
+      typeof obj["outputLen"] === "number" && obj["outputLen"] > 0 ? obj["outputLen"] : 0;
+    const estInputTokens = inputLen > 0 ? Math.ceil(inputLen / 4) : 0;
+    const estOutputTokens = outputLen > 0 ? Math.ceil(outputLen / 4) : 0;
+    const sessionId = text(row["session_id"]);
+    const callKey = text(obj["callID"]) || text(row["id"]);
+    const errors = obj["status"] === "error" ? 1 : 0;
+    const items = classifyToolCall(toolName, obj);
+    const origin = origins.get(sessionId);
+    for (const [index, item] of items.entries()) {
+      activities.push({
+        provider: "opencode",
+        timestampMs,
+        sessionId,
+        ...origin,
+        kind: item.kind,
+        ...(item.namespace === undefined ? {} : { namespace: item.namespace }),
+        name: item.name,
+        calls: 1,
+        errors: index === 0 ? errors : 0,
+        ...(index === 0 && durationMs !== undefined ? { durationMs } : {}),
+        ...(index === 0 && estInputTokens > 0 ? { estInputTokens } : {}),
+        ...(index === 0 && estOutputTokens > 0 ? { estOutputTokens } : {}),
+        dedupeKey: callKey
+          ? index === 0
+            ? `opencode:tool:${callKey}`
+            : `opencode:tool:${callKey}:${index}`
+          : null,
+      });
+    }
+  }
+  return activities;
+}
+
+function readDatabase(sqlite: Sqlite, path: string, sinceMs: number): OpenCodeDatabaseRead {
   const db = new sqlite.DatabaseSync(path, { readOnly: true });
   try {
     db.exec("PRAGMA busy_timeout = 100");
@@ -229,7 +330,14 @@ function readDatabase(sqlite: Sqlite, path: string, sinceMs: number): UsageRecor
         records.push({ ...record, ...origins.get(record.sessionId) });
       }
     }
-    return records;
+    let activities: ActivityRecord[] = [];
+    try {
+      activities = readDatabaseParts(db, tables, origins, sinceMs);
+    } catch {
+      // Optional tool activity extraction must never discard already-parsed token usage.
+      activities = [];
+    }
+    return { records, activities };
   } finally {
     db.close();
   }
@@ -292,18 +400,25 @@ export async function readOpenCodeUsage(root: string, sinceMs: number): Promise<
     )
       continue;
     state.found = true;
-    const file: OpenCodeFile = { path, records: [] };
+    const file: OpenCodeFile = { path, records: [], activities: [] };
     files.push(file);
     try {
       if (sqlite === null) throw new Error("node:sqlite is unavailable");
-      for (const record of readDatabase(sqlite, path, sinceMs)) {
+      const dbRead = readDatabase(sqlite, path, sinceMs);
+      for (const record of dbRead.records) {
         if (record.dedupeKey !== null) {
           if (seen.has(record.dedupeKey)) continue;
           seen.add(record.dedupeKey);
         }
         file.records.push(record);
       }
+      if (dbRead.activities.length > 0) {
+        file.activities?.push(...dbRead.activities);
+      } else {
+        delete (file as { activities?: ActivityRecord[] }).activities;
+      }
     } catch {
+      delete (file as { activities?: ActivityRecord[] }).activities;
       state.error = true;
     }
   }

@@ -9,11 +9,10 @@ import { formatPercent, formatTokenCount } from "./format.js";
 import { modelStats } from "./modelDetails.js";
 import { PROVIDER_LABELS, ProviderMark } from "./providers.js";
 import { space } from "./scale.js";
-import { Button } from "./SettingsControls.js";
+import type { ChartStyle } from "./chart.js";
 import { UsageChart } from "./UsageChart.js";
 import { UsageStats, UsageTypeBars } from "./UsageDialogSections.js";
-import { textStyles } from "./ui.js";
-import type { ChartStyle } from "./usagePreferences.js";
+import { Button, textStyles } from "./ui.js";
 
 type DialogProps = {
   readonly theme: PluginTheme;

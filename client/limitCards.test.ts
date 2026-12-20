@@ -237,6 +237,8 @@ describe("limitsModel with the Claude logins this plugin reads", () => {
     expect(emails(model)).toEqual(["me@x.com", "work@x.com"]);
     const [mine, work] = model.pools[0]!.accounts;
     expect(mine!.windows[0]!.usedPercent).toBe(10);
+    // Fresh planLabel from listClaudeLoginLimits upgrades stale/null Paseo planLabel.
+    expect(mine!.planLabel).toBe("Max 20x");
     expect(work).toMatchObject({
       displayName: "Claude (work@x.com)",
       planLabel: "Max 20x",

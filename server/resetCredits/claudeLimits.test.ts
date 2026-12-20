@@ -10,14 +10,20 @@ const DEFAULT = NodePath.join(HOME, ".claude");
 const WORK = NodePath.join(HOME, "work");
 const RESET = "2026-12-09T00:00:00Z";
 
-function files(dir: string, token: string, email: string, oauth: object = {}) {
+function files(
+  dir: string,
+  token: string,
+  email: string,
+  oauth: object = {},
+  oauthAccount: object = {},
+) {
   const account = dir === DEFAULT ? HOME : dir;
   return {
     [NodePath.join(dir, ".credentials.json")]: JSON.stringify({
       claudeAiOauth: { accessToken: token, ...oauth },
     }),
     [NodePath.join(account, ".claude.json")]: JSON.stringify({
-      oauthAccount: { emailAddress: email, organizationUuid: "org" },
+      oauthAccount: { emailAddress: email, organizationUuid: "org", ...oauthAccount },
     }),
   };
 }
@@ -92,6 +98,19 @@ describe("Claude login limits", () => {
         { ...window("weekly_model_fable", "Weekly · Fable", 70), resetsAt: null },
       ],
     });
+  });
+
+  it("prefers fresh oauthAccount organizationType and rateLimitTier from .claude.json over stale .credentials.json", async () => {
+    const upgraded = files(
+      WORK,
+      "work-token",
+      "upgraded@example.com",
+      { subscriptionType: "pro", rateLimitTier: "default_claude_ai" },
+      { organizationType: "claude_max", organizationRateLimitTier: "default_claude_max_5x" },
+    );
+    const { accounts } = machine(upgraded, {}, [WORK]);
+    const [entry] = (await accounts.limits()).accounts;
+    expect(entry).toMatchObject({ email: "upgraded@example.com", planLabel: "Max 5x" });
   });
 
   it("names scoped limits as Paseo does while the API migrates to limits[]", async () => {
