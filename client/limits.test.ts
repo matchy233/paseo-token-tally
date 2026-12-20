@@ -440,6 +440,35 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     ]);
     expect(findSvgIconProblem(quotaChartSvg(geom, "#d97757"))).toBeNull();
 
+    // Post-reset empty gap (observed -> estimated -> Reset + empty -> observed) fills at 100% without bridging across the reset.
+    const gapBars = [
+      makeBar(0, 92),
+      makeBar(1, null),
+      makeBar(2, null, { hasReset: true }),
+      makeBar(3, null),
+      makeBar(4, 98),
+    ];
+    const gapGeom = quotaChartGeometry(gapBars, [], 400);
+    expect(gapGeom.slots.map((s) => (s.kind === "empty" ? "empty" : `${s.kind}:${s.remainingPct}`))).toEqual([
+      "observed:92",
+      "estimated:92",
+      "estimated:100",
+      "estimated:100",
+      "observed:98",
+    ]);
+    expect(gapGeom.estimatedRuns).toHaveLength(2);
+    expect(gapGeom.estimatedRuns[0]?.points.map((p) => [p.index, p.remainingPct])).toEqual([
+      [0, 92],
+      [1, 92],
+      [2, 92],
+    ]);
+    expect(gapGeom.estimatedRuns[1]?.points.map((p) => [p.index, p.remainingPct])).toEqual([
+      [2, 100],
+      [3, 100],
+      [4, 98],
+    ]);
+    expect(findSvgIconProblem(quotaChartSvg(gapGeom, "#7c6bf5"))).toBeNull();
+
     const xs = Array.from({ length: 60 }, (_, i) => (i / 59) * 600);
     const wide = resetLabelPlacements({
       resetIndices: [5, 7, 18, 20, 58, 59],

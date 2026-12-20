@@ -243,6 +243,19 @@ function isPastScheduledReset(
   return startMs !== null && startMs >= nextResetAtMs;
 }
 
+function isResetBucket(
+  bars: readonly QuotaBarPoint[],
+  index: number,
+  resetTimes: readonly number[],
+): boolean {
+  const bar = bars[index]!;
+  if (index > 0) return hasResetBoundaryBetween(bars[index - 1]!, bar, resetTimes);
+  if (bar.hasReset) return true;
+  const start = finiteMs(bar.bucketStartMs);
+  const end = finiteMs(bar.bucketEndMs);
+  return start !== null && end !== null && resetTimes.some((ms) => ms >= start && ms < end);
+}
+
 function buildQuotaSlots(
   bars: readonly QuotaBarPoint[],
   values: readonly (number | null)[],
@@ -257,8 +270,9 @@ function buildQuotaSlots(
   let carriedPct: number | null = null;
 
   for (let i = 0; i < bars.length; i += 1) {
-    if (i > 0 && hasResetBoundaryBetween(bars[i - 1]!, bars[i]!, resetTimes)) {
-      carriedPct = null;
+    if (isResetBucket(bars, i, resetTimes)) {
+      // A confirmed reset restores remaining quota to 100% until the next observed drop.
+      carriedPct = i <= lastObservedIndex ? 100 : null;
     }
     const raw = values[i]!;
     if (raw !== null) {
@@ -357,7 +371,13 @@ function collectEstimatedRuns(
       continue;
     }
     const start = i;
-    while (i + 1 < slots.length && slots[i + 1]!.kind === "estimated") i += 1;
+    while (
+      i + 1 < slots.length &&
+      slots[i + 1]!.kind === "estimated" &&
+      !hasResetBoundaryBetween(bars[i]!, bars[i + 1]!, resetTimes)
+    ) {
+      i += 1;
+    }
     const run = buildEstimatedRun(bars, slots, start, i, resetTimes, baselineY);
     if (run) runs.push(run);
     i += 1;
