@@ -213,6 +213,7 @@ describe("PlanUsageHistoryChart", () => {
       now,
     );
     expect(emptyNameSnapshots[0]?.accountKey).toBe("claude");
+    expect(emptyNameSnapshots[0]?.windowId).toBe("seven_day");
   });
 
   it("disambiguates multiple accounts using readable non-PII labels and aligns Profile numbers with accountProfiles", () => {
@@ -317,6 +318,6 @@ describe("PlanUsageHistoryChart", () => {
         now={now}
       />,
     );
-    expect(screen.getByText(/History builds automatically/)).toBeTruthy();
+    expect(screen.getByText(/Quota history records automatically as agents run/)).toBeTruthy();
   });
 });

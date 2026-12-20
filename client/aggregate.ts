@@ -29,26 +29,7 @@ export const PROVIDER_LABELS: Record<UsageProvider, string> = {
   muse: "Muse Code",
 };
 
-const PROVIDER_MARKERS = [
-  ["claude", ["claude", "anthropic"]],
-  ["codex", ["codex", "openai"]],
-  ["antigravity", ["antigravity", "gemini"]],
-  ["grok", ["grok"]],
-  ["cursor", ["cursor"]],
-  ["opencode", ["opencode"]],
-  ["muse", ["muse"]],
-] as const satisfies readonly (readonly [UsageProvider, readonly string[]])[];
-
-/** Maps a Paseo provider ID (e.g. from listUsage) onto a known usage provider. */
-export function knownProvider(providerId: string): UsageProvider | null {
-  const id = providerId.toLowerCase();
-  if (id === "pi") return "pi";
-  return (
-    PROVIDER_MARKERS.find(([, markers]) =>
-      markers.some((marker) => id.includes(marker)),
-    )?.[0] ?? null
-  );
-}
+export { knownProvider } from "../shared/contracts/quotaSnapshots.js";
 
 /** Read problems worth showing above the overview. Missing CLIs are normal and stay quiet. */
 export function usageNotices(summary: UsageSummary, visible: ReadonlySet<UsageProvider>): string[] {

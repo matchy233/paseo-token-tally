@@ -6,6 +6,7 @@ import { priceSettings } from "./shared/priceSettings.js";
 import { getQuotaHistory, recordQuotaSnapshots } from "./shared/quotaHistory.js";
 import { listResetCredits, redeemResetCredit } from "./shared/resetCredits.js";
 import { getUsageSummary } from "./shared/usage.js";
+import { createPassiveQuotaSampler } from "./server/quota/passiveSampler.js";
 import { createQuotaHistoryService } from "./server/quota/service.js";
 import { createDaemonAccountServices } from "./server/resetCredits/daemon.js";
 import { createDaemonUsageService } from "./server/usageSummary.js";
@@ -18,6 +19,12 @@ export default function contribute(server: PluginServerContext) {
     () => history.read(),
   );
   const quotaHistory = createQuotaHistoryService();
+  const passiveSampler = createPassiveQuotaSampler({
+    recordSnapshots: (snapshots) => quotaHistory.recordSnapshots(snapshots),
+  });
+  const stopTurnSampling = server.addHook("agent.turn.after", async (_payload, ctx) => {
+    await passiveSampler.sample(ctx.paseo);
+  });
   const { resetCredits, claudeLimits, antigravityLimits } = createDaemonAccountServices({
     onQuotaSnapshots: (snapshots) => {
       quotaHistory.recordSnapshots(snapshots);
@@ -51,6 +58,7 @@ export default function contribute(server: PluginServerContext) {
   );
   server.handle(getQuotaHistory, (input) => quotaHistory.getHistory(input));
   return () => {
+    stopTurnSampling();
     quotaHistory.close();
   };
 }

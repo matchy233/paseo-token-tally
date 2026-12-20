@@ -1,6 +1,7 @@
 import type { AntigravityLoginLimits } from "../../shared/contracts/antigravityLimits.js";
 import type { ClaudeLoginLimits } from "../../shared/contracts/claudeLimits.js";
 import type { QuotaSnapshotInput, QuotaSnapshotSource } from "../../shared/contracts/quota.js";
+import { normalizeQuotaWindowId } from "../../shared/contracts/quotaSnapshots.js";
 
 function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -170,7 +171,7 @@ export function claudeLimitsToSnapshots(
         accountKey: account.email.trim().toLowerCase() || "claude",
         accountLabel: account.email.trim() || "Claude",
         planLabel: account.planLabel,
-        windowId: win.id,
+        windowId: normalizeQuotaWindowId("claude", win.id),
         windowLabel: win.label,
         durationSeconds: win.durationSeconds,
         capturedAtMs: safeCapturedAt,

@@ -462,7 +462,7 @@ export function PlanUsageHistoryChart({
             </Text>
           ) : (
             <Text style={[text.label, { textAlign: "center" }]}>
-              History builds automatically as you open Limits or use Codex locally.
+              Quota history records automatically as agents run and when Limits is opened.
             </Text>
           )}
         </View>
