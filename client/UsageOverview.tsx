@@ -4,6 +4,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   type LayoutChangeEvent,
   Platform,
   Pressable,
@@ -109,6 +110,8 @@ interface OverviewProps {
   readonly onBreakdownHeightChange?: (key: string, height: number) => void;
   readonly chartStyle?: ChartStyle;
   readonly onChartStyleChange?: (style: ChartStyle) => void;
+  /** True when refreshed figures for a newly selected range are still loading. */
+  readonly pending?: boolean;
   readonly dayparts?: DaypartBoundaries;
   readonly onDaypartsChange?: (dayparts: DaypartBoundaries) => void;
   readonly notices: readonly string[];
@@ -1146,9 +1149,33 @@ export function UsageOverview(props: OverviewProps) {
               gap: 8,
             }}
           >
-            <Text accessibilityRole="header" style={text.sectionTitle}>
-              {chartTitle}
-            </Text>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                flexShrink: 1,
+                minWidth: 0,
+              }}
+            >
+              <Text
+                accessibilityRole="header"
+                numberOfLines={1}
+                style={[text.sectionTitle, { flexShrink: 1 }]}
+              >
+                {chartTitle}
+              </Text>
+              {props.pending ? (
+                <View
+                  pointerEvents="none"
+                  accessibilityLiveRegion="polite"
+                  style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}
+                >
+                  <ActivityIndicator size={12} color={theme.colors.foregroundMuted} />
+                  <Text style={text.label}>Updating…</Text>
+                </View>
+              ) : null}
+            </View>
             {drawsSvgImages && props.onChartStyleChange ? (
               <Segmented
                 theme={theme}

@@ -624,25 +624,7 @@ function UsageFigures({
   );
   const showPending = useDelayedFlag(data.stale, 300);
   return (
-    <View style={{ position: "relative", gap: 24 }}>
-      {showPending ? (
-        <View
-          pointerEvents="none"
-          accessibilityLiveRegion="polite"
-          style={{
-            position: "absolute",
-            top: 0,
-            right: 0,
-            zIndex: 5,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-          }}
-        >
-          <ActivityIndicator size={12} color={theme.colors.foregroundMuted} />
-          <Text style={textStyles(theme).label}>Updating…</Text>
-        </View>
-      ) : null}
+    <View style={{ gap: 24 }}>
       <UsageOverview
         theme={theme}
         compact={compact}
@@ -664,6 +646,7 @@ function UsageFigures({
         onBreakdownHeightChange={props.onBreakdownHeightChange}
         chartStyle={props.chartStyle}
         onChartStyleChange={props.onChartStyleChange}
+        pending={showPending}
         dayparts={props.dayparts}
         onDaypartsChange={props.onDaypartsChange}
         notices={notices}
