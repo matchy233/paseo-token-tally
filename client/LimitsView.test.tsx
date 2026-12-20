@@ -1180,4 +1180,138 @@ describe("LimitsView balances", () => {
     expect(screen.queryByTestId("window-history-loading-session")).toBeNull();
     expect(screen.getByText(/Pace 50% \(-12%\)/)).toBeTruthy();
   });
+
+  it("color-codes scheduled, provider/early, and credit reset lines, labels, and legend in 30d history", () => {
+    const providers: ProviderUsage[] = [
+      {
+        providerId: "codex",
+        displayName: "Codex (solo@example.com)",
+        status: "available",
+        planLabel: "Pro",
+        sourceLabel: "Codex",
+        fetchedAt: "2026-12-20T11:55:00Z",
+        windows: [
+          {
+            id: "weekly",
+            label: "Weekly",
+            usedPct: 11,
+            remainingPct: 89,
+            resetsAt: "2026-12-27T12:00:00Z",
+            durationSeconds: 7 * 24 * 3600,
+          },
+        ],
+        error: null,
+      },
+    ];
+    const base = Date.parse("2026-11-20T00:00:00Z");
+    const bucketMs = 12 * 3_600_000;
+    const makeBars = (mixed: boolean) =>
+      Array.from({ length: 60 }, (_, idx) => {
+        const isScheduled = idx === 8;
+        const isRebound = mixed && idx === 28;
+        const isCredit = mixed && idx === 48;
+        const resetReasons: ("scheduled" | "rebound" | "credit_redeemed")[] = isScheduled
+          ? ["scheduled"]
+          : isRebound
+            ? ["rebound"]
+            : isCredit
+              ? ["credit_redeemed"]
+              : [];
+        return {
+          bucketStartMs: base + idx * bucketMs,
+          bucketEndMs: base + (idx + 1) * bucketMs,
+          remainingPct: resetReasons.length > 0 ? 100 : 60,
+          minRemainingPct: resetReasons.length > 0 ? 100 : 60,
+          maxRemainingPct: resetReasons.length > 0 ? 100 : 60,
+          sampleCount: 1,
+          hasReset: resetReasons.length > 0,
+          resetReasons,
+        };
+      });
+
+    const makeHistory = (mixed: boolean) => ({
+      30: {
+        loading: false,
+        data: {
+          generatedAt: "2026-12-20T12:00:00Z",
+          days: 30,
+          bucketHours: 12,
+          series: [
+            {
+              provider: "codex" as const,
+              accountKey: "solo@example.com",
+              accountLabel: "solo@example.com",
+              planLabel: "Pro",
+              windowId: "weekly",
+              windowLabel: "Weekly",
+              durationSeconds: 7 * 24 * 3600,
+              currentRemainingPct: 89,
+              historyThroughMs: base + 60 * bucketMs,
+              mostRecentResetAtMs: null,
+              mostRecentResetReason: null,
+              mostRecentResetObserved: false,
+              nextResetAtMs: Date.parse("2026-12-27T12:00:00Z"),
+              bars: makeBars(mixed),
+              resets: [],
+            },
+          ],
+        },
+      },
+    });
+
+    const queryClient = new QueryClient();
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <LimitsView
+          theme={theme}
+          compact={false}
+          providers={providers}
+          credits={{ accounts: [], errors: [] }}
+          logins={[]}
+          quotaHistoryByDays={makeHistory(false)}
+          visible={ALL_PROVIDERS}
+          now={now}
+          onRedeemed={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Line" }));
+    fireEvent.click(screen.getByRole("tab", { name: "30d" }));
+    // Scheduled-only charts stay uncluttered without a reset legend.
+    expect(screen.getByTestId("reset-line-scheduled-8")).toBeTruthy();
+    expect(screen.queryByTestId("reset-reason-legend")).toBeNull();
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <LimitsView
+          theme={theme}
+          compact={false}
+          providers={providers}
+          credits={{ accounts: [], errors: [] }}
+          logins={[]}
+          quotaHistoryByDays={makeHistory(true)}
+          visible={ALL_PROVIDERS}
+          now={now}
+          onRedeemed={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    const scheduledLine = screen.getByTestId("reset-line-scheduled-8");
+    const reboundLine = screen.getByTestId("reset-line-rebound-28");
+    const creditLine = screen.getByTestId("reset-line-credit_redeemed-48");
+    expect(getComputedStyle(scheduledLine).borderLeftColor).toBe("rgb(102, 102, 102)");
+    expect(getComputedStyle(reboundLine).borderLeftColor).toBe("rgb(21, 128, 61)");
+    expect(getComputedStyle(creditLine).borderLeftColor).toBe("rgb(107, 76, 230)");
+
+    expect(screen.getByText("Reset")).toBeTruthy();
+    expect(screen.getByText("Bonus")).toBeTruthy();
+    expect(screen.getByText("Credit")).toBeTruthy();
+
+    const legend = screen.getByTestId("reset-reason-legend");
+    expect(legend.textContent).toContain("Scheduled reset");
+    expect(legend.textContent).toContain("Provider / early reset");
+    expect(legend.textContent).toContain("Reset credit");
+  });
 });

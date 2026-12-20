@@ -26,10 +26,13 @@ import {
 } from "./limits.js";
 import {
   contrastRatio,
+  presentResetReasons,
   quotaChartGeometry,
   quotaChartSvg,
   resetLabelPlacements,
   resetMarkerIndices,
+  resetReasonByBucket,
+  resetReasonVisual,
 } from "./quotaChart.js";
 import { redactedPlaceholder, sensitiveParts } from "./redaction.js";
 import { accountEmail, withResetCredits } from "./resetCredits.js";
@@ -698,5 +701,170 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     const roundedNowX = Math.round(weeklyGeom.nowX * 10) / 10;
     const expectedNowX = Number.isInteger(roundedNowX) ? String(roundedNowX) : roundedNowX.toFixed(1);
     expect(weeklySvg).toContain(`d="M${expectedNowX},0 L${expectedNowX},136"`);
+  });
+
+  it("distinguishes scheduled, provider/early, and credit reset reasons across helpers, passive backfill, and cycle SVGs", () => {
+    const bars = [
+      makeBar(0, 60),
+      makeBar(1, 100, { hasReset: true, resetReasons: ["scheduled"] }),
+      makeBar(2, 100, { hasReset: true, resetReasons: ["rebound"] }),
+      makeBar(3, 100, { hasReset: true, resetReasons: ["scheduled", "rebound", "credit_redeemed"] }),
+    ];
+    const reasons = resetReasonByBucket(bars, [
+      {
+        provider: "codex",
+        accountKey: "a",
+        windowId: "weekly",
+        detectedAtMs: bars[0]!.bucketStartMs + HOUR,
+        reason: "rebound",
+        beforeRemainingPct: 20,
+        afterRemainingPct: 100,
+        previousResetsAtMs: null,
+        newResetsAtMs: null,
+      },
+    ]);
+    expect(reasons.get(0)).toBe("rebound");
+    expect(reasons.get(1)).toBe("scheduled");
+    expect(reasons.get(2)).toBe("rebound");
+    expect(reasons.get(3)).toBe("credit_redeemed");
+    expect(presentResetReasons(reasons)).toEqual(["scheduled", "rebound", "credit_redeemed"]);
+
+    const scheduledOnly = resetReasonByBucket([bars[0]!, bars[1]!], []);
+    expect(presentResetReasons(scheduledOnly)).toEqual([]);
+
+    expect(resetReasonVisual("scheduled", LIGHT_THEME)).toEqual({
+      color: LIGHT_THEME.colors.foregroundMuted,
+      shortLabel: "Reset",
+      legendLabel: "Scheduled reset",
+    });
+    expect(resetReasonVisual("rebound", LIGHT_THEME)).toEqual({
+      color: LIGHT_THEME.colors.statusSuccess,
+      shortLabel: "Bonus",
+      legendLabel: "Provider / early reset",
+    });
+    expect(resetReasonVisual("credit_redeemed", LIGHT_THEME)).toEqual({
+      color: LIGHT_THEME.colors.accent,
+      shortLabel: "Credit",
+      legendLabel: "Reset credit",
+    });
+
+    // Passive Codex backfill preserves fallback reset metadata even when the primary bucket is populated.
+    const merged = mergePassiveCodexBackfill(
+      makeSeries({
+        bars: [makeBar(0, 100, { hasReset: false, resetReasons: [] })],
+        resets: [],
+      }),
+      makeSeries({
+        accountKey: "codex-passive",
+        bars: [makeBar(0, 100, { hasReset: true, resetReasons: ["rebound"] })],
+        resets: [],
+      }),
+    );
+    expect(merged.bars[0]?.hasReset).toBe(true);
+    expect(merged.bars[0]?.resetReasons).toEqual(["rebound"]);
+
+    // Cycle SVG colors rebound vs credit_redeemed mid-cycle markers distinctly.
+    const nowMs = Date.parse("2026-12-20T15:30:00Z");
+    const cycleStart = Date.parse("2026-12-20T13:00:00Z");
+    const cycleEnd = Date.parse("2026-12-20T18:00:00Z");
+    const min = 60_000;
+    const member = {
+      account: {
+        key: "a",
+        driver: "codex",
+        providerLabel: "Codex",
+        displayName: "Codex (a@example.com)",
+        email: "a@example.com",
+        plan: undefined,
+        planLabel: undefined,
+        source: undefined,
+        checkedAt: "2026-12-20T15:30:00Z",
+        windows: [],
+      },
+      window: {
+        id: "session",
+        kind: "session" as const,
+        label: "Session",
+        usedPercent: 30,
+        resetsAt: new Date(cycleEnd).toISOString(),
+        windowDurationMins: 300,
+      },
+      refillPercent: 100,
+    };
+    const geom = cycleChartGeometry({
+      bars: [
+        {
+          bucketStartMs: cycleStart,
+          bucketEndMs: cycleStart + 10 * min,
+          remainingPct: 80,
+          minRemainingPct: 80,
+          maxRemainingPct: 80,
+          sampleCount: 1,
+          hasReset: false,
+          resetReasons: [],
+        },
+        {
+          bucketStartMs: cycleStart + 40 * min,
+          bucketEndMs: cycleStart + 50 * min,
+          remainingPct: 100,
+          minRemainingPct: 100,
+          maxRemainingPct: 100,
+          sampleCount: 1,
+          hasReset: true,
+          resetReasons: ["rebound"],
+        },
+        {
+          bucketStartMs: cycleStart + 90 * min,
+          bucketEndMs: cycleStart + 100 * min,
+          remainingPct: 100,
+          minRemainingPct: 100,
+          maxRemainingPct: 100,
+          sampleCount: 1,
+          hasReset: true,
+          resetReasons: ["credit_redeemed"],
+        },
+      ],
+      resets: [
+        {
+          provider: "codex",
+          accountKey: "a",
+          windowId: "session",
+          detectedAtMs: cycleStart + 45 * min,
+          reason: "rebound",
+          beforeRemainingPct: 40,
+          afterRemainingPct: 100,
+          previousResetsAtMs: null,
+          newResetsAtMs: null,
+        },
+        {
+          provider: "codex",
+          accountKey: "a",
+          windowId: "session",
+          detectedAtMs: cycleStart + 95 * min,
+          reason: "credit_redeemed",
+          beforeRemainingPct: 30,
+          afterRemainingPct: 100,
+          previousResetsAtMs: null,
+          newResetsAtMs: null,
+        },
+      ],
+      member,
+      nowMs,
+      width: 400,
+      height: 136,
+      displayMode: "remaining",
+    })!;
+    expect(geom.reboundMarkers.map((m) => m.reason)).toEqual(["rebound", "credit_redeemed"]);
+    const svg = cycleChartSvg(geom, {
+      series: "#111111",
+      foreground: "#111111",
+      warning: "#b45309",
+      surface: "#ffffff",
+      bonus: LIGHT_THEME.colors.statusSuccess,
+      credit: LIGHT_THEME.colors.accent,
+    });
+    expect(svg).toContain(`stroke="${LIGHT_THEME.colors.statusSuccess}"`);
+    expect(svg).toContain(`stroke="${LIGHT_THEME.colors.accent}"`);
+    expect(findSvgIconProblem(svg)).toBeNull();
   });
 });

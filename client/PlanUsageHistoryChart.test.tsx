@@ -312,4 +312,70 @@ describe("PlanUsageHistoryChart & snapshot conversion", () => {
     expect(new TextEncoder().encode(svg).length).toBeLessThan(55_000);
     expect(findSvgIconProblem(svg)).toBeNull();
   });
+
+  it("color-codes scheduled, provider/early, and credit reset lines, labels, and legend", () => {
+    const base = Date.parse("2026-11-20T00:00:00Z");
+    const bucketMs = 12 * 3_600_000;
+    const makeBars = (mixed: boolean) =>
+      Array.from({ length: 60 }, (_, idx) => {
+        const reason =
+          idx === 8
+            ? ("scheduled" as const)
+            : mixed && idx === 28
+              ? ("rebound" as const)
+              : mixed && idx === 48
+                ? ("credit_redeemed" as const)
+                : null;
+        return {
+          bucketStartMs: base + idx * bucketMs,
+          bucketEndMs: base + (idx + 1) * bucketMs,
+          remainingPct: reason ? 100 : 55,
+          minRemainingPct: reason ? 100 : 55,
+          maxRemainingPct: reason ? 100 : 55,
+          sampleCount: 1,
+          hasReset: reason !== null,
+          resetReasons: reason ? [reason] : [],
+        };
+      });
+
+    const { rerender } = render(
+      <PlanUsageHistoryChart
+        theme={theme}
+        compact={false}
+        series={[{ ...sampleSeries[0]!, bars: makeBars(false), resets: [] }]}
+        visible={ALL_PROVIDERS}
+        days={30}
+        now={now}
+      />,
+    );
+    expect(screen.getByTestId("plan-reset-line-scheduled-8")).toBeTruthy();
+    expect(screen.queryByTestId("plan-reset-reason-legend")).toBeNull();
+
+    rerender(
+      <PlanUsageHistoryChart
+        theme={theme}
+        compact={false}
+        series={[{ ...sampleSeries[0]!, bars: makeBars(true), resets: [] }]}
+        visible={ALL_PROVIDERS}
+        days={30}
+        now={now}
+      />,
+    );
+    expect(
+      getComputedStyle(screen.getByTestId("plan-reset-line-scheduled-8")).borderLeftColor,
+    ).toBe("rgb(102, 102, 102)");
+    expect(
+      getComputedStyle(screen.getByTestId("plan-reset-line-rebound-28")).borderLeftColor,
+    ).toBe("rgb(21, 128, 61)");
+    expect(
+      getComputedStyle(screen.getByTestId("plan-reset-line-credit_redeemed-48")).borderLeftColor,
+    ).toBe("rgb(107, 76, 230)");
+    expect(screen.getByText("Reset")).toBeTruthy();
+    expect(screen.getByText("Bonus")).toBeTruthy();
+    expect(screen.getByText("Credit")).toBeTruthy();
+    const legend = screen.getByTestId("plan-reset-reason-legend");
+    expect(legend.textContent).toContain("Scheduled reset");
+    expect(legend.textContent).toContain("Provider / early reset");
+    expect(legend.textContent).toContain("Reset credit");
+  });
 });

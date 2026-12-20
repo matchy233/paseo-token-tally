@@ -1,6 +1,6 @@
 // Pure geometry and SVG renderer for single-cycle burndown/burn-up charts (with Pace diagonal,
 // runs-out/headroom projection, and per-bar Pace ticks) plus multi-cycle Pace sawtooth overlays.
-import type { QuotaBarPoint, QuotaResetEvent } from "../shared/contracts/quota.js";
+import type { QuotaBarPoint, QuotaResetEvent, QuotaResetReason } from "../shared/contracts/quota.js";
 import { chartCanvasSide, compactCoord } from "./chart.js";
 import {
   limitDisplayPercent,
@@ -87,6 +87,7 @@ export interface CycleBarSlot {
   readonly paceRemainingPct: number;
   readonly aheadOfPace: boolean;
   readonly hasReset: boolean;
+  readonly resetReason: QuotaResetReason | null;
 }
 
 export interface CycleChartGeometry {
@@ -116,6 +117,8 @@ export interface CycleSvgColors {
   readonly foreground: string;
   readonly warning: string;
   readonly surface: string;
+  readonly bonus?: string;
+  readonly credit?: string;
 }
 
 function clampPct(value: number): number {
@@ -336,6 +339,7 @@ function buildCycleSlots(
     let projectedRemainingPct: number | null = null;
     let estimated = false;
     let hasReset = false;
+    let resetReason: QuotaResetReason | null = null;
 
     if (isFuture) {
       projectedRemainingPct = projectedRemainingAt(
@@ -358,10 +362,24 @@ function buildCycleSlots(
         if (typeof bar.remainingPct === "number" && Number.isFinite(bar.remainingPct)) {
           observedPct = clampPct(bar.remainingPct);
         }
-        if (bar.hasReset) hasReset = true;
+        if (bar.hasReset) {
+          hasReset = true;
+          if (bar.resetReasons.includes("credit_redeemed")) resetReason = "credit_redeemed";
+          else if (resetReason !== "credit_redeemed" && bar.resetReasons.includes("rebound")) {
+            resetReason = "rebound";
+          } else if (resetReason === null) {
+            resetReason = "scheduled";
+          }
+        }
       }
-      if (!hasReset && rebounds.length > 0) {
-        hasReset = rebounds.some((e) => e.detectedAtMs >= startMs && e.detectedAtMs < endMs);
+      if (rebounds.length > 0) {
+        for (const event of rebounds) {
+          if (event.detectedAtMs >= startMs && event.detectedAtMs < endMs) {
+            hasReset = true;
+            if (event.reason === "credit_redeemed") resetReason = "credit_redeemed";
+            else if (resetReason !== "credit_redeemed") resetReason = event.reason;
+          }
+        }
       }
       const actual = isCurrent ? liveRemainingPct : observedPct;
       if (actual !== null) {
@@ -390,6 +408,7 @@ function buildCycleSlots(
       paceRemainingPct: paceRemaining,
       aheadOfPace,
       hasReset,
+      resetReason,
     };
   }
   return slots;
@@ -593,8 +612,12 @@ export function cycleChartSvg(geometry: CycleChartGeometry, colors: CycleSvgColo
     );
   }
   for (const marker of geometry.reboundMarkers) {
+    const stroke =
+      marker.reason === "credit_redeemed"
+        ? (colors.credit ?? colors.series)
+        : (colors.bonus ?? colors.series);
     parts.push(
-      `<circle cx="${compactCoord(marker.x)}" cy="${compactCoord(marker.y)}" r="3" fill="${colors.surface}" stroke="${colors.series}" stroke-width="1.75"/>`,
+      `<circle cx="${compactCoord(marker.x)}" cy="${compactCoord(marker.y)}" r="3" fill="${colors.surface}" stroke="${stroke}" stroke-width="1.75"/>`,
     );
   }
   if (geometry.projection) {

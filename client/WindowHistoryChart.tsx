@@ -1,7 +1,11 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
-import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota.js";
+import type {
+  QuotaBarPoint,
+  QuotaResetReason,
+  QuotaWindowSeries,
+} from "../shared/contracts/quota.js";
 import { chartCanvasSide, tooltipPlacement } from "./chart.js";
 import { cycleChartGeometry, multiCycleResetSummaries } from "./cycleChart.js";
 import {
@@ -29,10 +33,13 @@ import { drawsSvgImages } from "./platform.js";
 import { knownProvider, providerColors } from "./providers.js";
 import {
   ensureChartContrast,
+  presentResetReasons,
   quotaChartGeometry,
   quotaChartSvg,
   resetLabelPlacements,
   resetMarkerIndices,
+  resetReasonByBucket,
+  resetReasonVisual,
   type QuotaChartGeometry,
   type QuotaSlot,
 } from "./quotaChart.js";
@@ -181,6 +188,7 @@ const ProfileChips = memo(function ProfileChips({
 const ResetLines = memo(function ResetLines({
   theme,
   resetIndices,
+  resetReasons,
   count,
   mode,
   xs,
@@ -188,6 +196,7 @@ const ResetLines = memo(function ResetLines({
 }: {
   readonly theme: PluginTheme;
   readonly resetIndices: readonly number[];
+  readonly resetReasons: ReadonlyMap<number, QuotaResetReason>;
   readonly count: number;
   readonly mode: "line" | "bar";
   readonly xs: readonly number[];
@@ -205,9 +214,12 @@ const ResetLines = memo(function ResetLines({
             : count <= 0
               ? 0
               : idx / count;
+        const reason = resetReasons.get(idx) ?? "scheduled";
+        const visual = resetReasonVisual(reason, theme);
         return (
           <View
             key={`reset-${idx}`}
+            testID={`reset-line-${reason}-${idx}`}
             pointerEvents="none"
             style={{
               position: "absolute",
@@ -217,12 +229,54 @@ const ResetLines = memo(function ResetLines({
               width: 0,
               borderLeftWidth: 1,
               borderStyle: "dashed",
-              borderColor: theme.colors.foregroundMuted,
+              borderColor: visual.color,
             }}
           />
         );
       })}
     </>
+  );
+});
+
+const ResetLegend = memo(function ResetLegend({
+  theme,
+  reasons,
+}: {
+  readonly theme: PluginTheme;
+  readonly reasons: readonly QuotaResetReason[];
+}) {
+  if (reasons.length === 0) return null;
+  return (
+    <View
+      testID="reset-reason-legend"
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 12,
+        paddingTop: 2,
+      }}
+    >
+      {reasons.map((reason) => {
+        const visual = resetReasonVisual(reason, theme);
+        return (
+          <View key={reason} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+            <View
+              style={{
+                width: 10,
+                height: 0,
+                borderTopWidth: 1.5,
+                borderStyle: "dashed",
+                borderColor: visual.color,
+              }}
+            />
+            <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>
+              {visual.legendLabel}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
   );
 });
 
@@ -232,6 +286,7 @@ const InlineTooltip = memo(function InlineTooltip({
   displayMode,
   index,
   bar,
+  resetReason,
   resetSummary,
   pointer,
   plotWidth,
@@ -241,6 +296,7 @@ const InlineTooltip = memo(function InlineTooltip({
   readonly displayMode: LimitDisplayMode;
   readonly index: number;
   readonly bar: QuotaBarPoint;
+  readonly resetReason?: QuotaResetReason;
   readonly resetSummary?: string;
   readonly pointer: Pointer;
   readonly plotWidth: number;
@@ -256,7 +312,8 @@ const InlineTooltip = memo(function InlineTooltip({
   const rawRemaining = slotRemainingPct(bar, slot);
   const pct = rawRemaining === null ? null : limitDisplayPercent(rawRemaining, displayMode);
   const estimated = slot?.kind === "estimated";
-  const resetHere = bar.hasReset;
+  const resetHere = bar.hasReset || resetReason !== undefined;
+  const resetVisual = resetHere ? resetReasonVisual(resetReason ?? "scheduled", theme) : null;
 
   return (
     <View
@@ -311,9 +368,9 @@ const InlineTooltip = memo(function InlineTooltip({
           <Text style={muted}>{displayMode === "used" ? "Used" : "Remaining"}</Text>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-          {resetHere ? (
-            <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>
-              {resetSummary ? `Reset · ${resetSummary}` : "Reset"}
+          {resetVisual ? (
+            <Text style={{ color: resetVisual.color, ...TEXT["2xs"], fontWeight: WEIGHT.medium }}>
+              {resetSummary ? `${resetVisual.shortLabel} · ${resetSummary}` : resetVisual.shortLabel}
             </Text>
           ) : null}
           <Text
@@ -461,6 +518,7 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
   resolvedSelection,
   activeLayer,
   resetIndices,
+  resetReasons,
   resetSummaries,
   svgMarkup,
   svgSide,
@@ -476,6 +534,7 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
   readonly resolvedSelection: number;
   readonly activeLayer: ActiveAccountLayer;
   readonly resetIndices: readonly number[];
+  readonly resetReasons: ReadonlyMap<number, QuotaResetReason>;
   readonly resetSummaries: ReadonlyMap<number, string>;
   readonly svgMarkup: string | null;
   readonly svgSide: number;
@@ -523,6 +582,7 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
       <ResetLines
         theme={theme}
         resetIndices={resetIndices}
+        resetReasons={resetReasons}
         count={barCount}
         mode={effectiveMode}
         xs={activeLayer.geometry.xs}
@@ -608,6 +668,7 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
           displayMode={displayMode}
           index={activeIndex}
           bar={referenceHoveredBar}
+          resetReason={resetReasons.get(activeIndex)}
           resetSummary={resetSummaries.get(activeIndex)}
           pointer={pointer}
           plotWidth={plotWidth}
@@ -747,6 +808,13 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
     if (!activeLayer) return [];
     return resetMarkerIndices(activeLayer.series.bars, activeLayer.series.resets);
   }, [activeLayer]);
+
+  const resetReasons = useMemo(() => {
+    if (!activeLayer) return new Map<number, QuotaResetReason>();
+    return resetReasonByBucket(activeLayer.series.bars, activeLayer.series.resets);
+  }, [activeLayer]);
+
+  const legendReasons = useMemo(() => presentResetReasons(resetReasons), [resetReasons]);
 
   const resetLabels = useMemo(
     () =>
@@ -991,6 +1059,8 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
             <View style={{ flex: 1, position: "relative" }}>
               {resetLabels.map((item, i) => {
                 const summary = resetSummaries.get(item.index);
+                const reason = resetReasons.get(item.index) ?? "scheduled";
+                const visual = resetReasonVisual(reason, theme);
                 const nextItem = resetLabels[i + 1];
                 const roomPx =
                   !compact && item.leftPx !== undefined
@@ -998,7 +1068,10 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
                       ? nextItem.leftPx - item.leftPx
                       : plotWidth - item.leftPx
                     : 0;
-                const labelText = summary && roomPx >= 115 ? `Reset · ${summary}` : "Reset";
+                const labelText =
+                  summary && roomPx >= 115
+                    ? `${visual.shortLabel} · ${summary}`
+                    : visual.shortLabel;
                 return (
                   <Text
                     key={`reset-lbl-${item.index}`}
@@ -1007,7 +1080,8 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
                       position: "absolute",
                       left: item.leftPx !== undefined ? item.leftPx : `${item.leftPct}%`,
                       top: 0,
-                      color: theme.colors.foregroundMuted,
+                      color: visual.color,
+                      fontWeight: reason === "scheduled" ? WEIGHT.normal : WEIGHT.medium,
                       ...TEXT["2xs"],
                     }}
                   >
@@ -1031,6 +1105,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
               resolvedSelection={resolvedSelection}
               activeLayer={activeLayer}
               resetIndices={resetIndices}
+              resetReasons={resetReasons}
               resetSummaries={resetSummaries}
               svgMarkup={svgMarkup}
               svgSide={svgSide}
@@ -1056,6 +1131,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
             </View>
             <View style={{ width: Y_AXIS_WIDTH }} />
           </View>
+          <ResetLegend theme={theme} reasons={legendReasons} />
         </View>
       )}
     </View>

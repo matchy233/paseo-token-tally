@@ -1,7 +1,11 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
-import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota.js";
+import type {
+  QuotaBarPoint,
+  QuotaResetReason,
+  QuotaWindowSeries,
+} from "../shared/contracts/quota.js";
 import type { UsageProvider } from "../shared/contracts/usage.js";
 import { PROVIDER_LABELS } from "./aggregate.js";
 import {
@@ -14,11 +18,14 @@ import { drawsSvgImages } from "./platform.js";
 import { ProviderMark, providerColors } from "./providers.js";
 import {
   ensureChartContrast,
+  presentResetReasons,
   QUOTA_PLOT_HEIGHT,
   quotaChartGeometry,
   quotaChartSvg,
   resetLabelPlacements,
   resetMarkerIndices,
+  resetReasonByBucket,
+  resetReasonVisual,
   type QuotaChartGeometry,
   type QuotaSlot,
 } from "./quotaChart.js";
@@ -76,7 +83,7 @@ function resetReasonSuffix(
 ): string {
   if (!observed) return " (est.)";
   if (reason === "credit_redeemed") return " · credit";
-  if (reason === "rebound") return " · rebound";
+  if (reason === "rebound") return " · bonus";
   return "";
 }
 
@@ -198,6 +205,7 @@ const QuotaTooltip = memo(function QuotaTooltip({
   bar,
   slot,
   color,
+  resetReason,
   pointer,
   plotWidth,
 }: {
@@ -205,6 +213,7 @@ const QuotaTooltip = memo(function QuotaTooltip({
   readonly bar: QuotaBarPoint;
   readonly slot: QuotaSlot | null;
   readonly color: string;
+  readonly resetReason?: QuotaResetReason;
   readonly pointer: Pointer;
   readonly plotWidth: number;
 }) {
@@ -274,7 +283,17 @@ const QuotaTooltip = memo(function QuotaTooltip({
       {isEstimated ? (
         <Text style={[muted, { ...TEXT["2xs"] }]}>Estimated · no snapshots in period</Text>
       ) : null}
-      {bar.hasReset ? <Text style={[muted, { ...TEXT["2xs"] }]}>Reset detected</Text> : null}
+      {bar.hasReset || resetReason !== undefined ? (
+        <Text
+          style={{
+            color: resetReasonVisual(resetReason ?? "scheduled", theme).color,
+            ...TEXT["2xs"],
+            fontWeight: WEIGHT.medium,
+          }}
+        >
+          {resetReasonVisual(resetReason ?? "scheduled", theme).legendLabel}
+        </Text>
+      ) : null}
     </View>
   );
 });
@@ -304,6 +323,7 @@ const GridLines = memo(function GridLines({ theme }: { readonly theme: PluginThe
 const ResetLines = memo(function ResetLines({
   theme,
   resetIndices,
+  resetReasons,
   count,
   mode,
   xs,
@@ -311,6 +331,7 @@ const ResetLines = memo(function ResetLines({
 }: {
   readonly theme: PluginTheme;
   readonly resetIndices: readonly number[];
+  readonly resetReasons: ReadonlyMap<number, QuotaResetReason>;
   readonly count: number;
   readonly mode: ChartStyle;
   readonly xs: readonly number[];
@@ -328,9 +349,12 @@ const ResetLines = memo(function ResetLines({
             : count <= 0
               ? 0
               : idx / count;
+        const reason = resetReasons.get(idx) ?? "scheduled";
+        const visual = resetReasonVisual(reason, theme);
         return (
           <View
             key={`reset-line-${idx}`}
+            testID={`plan-reset-line-${reason}-${idx}`}
             pointerEvents="none"
             style={{
               position: "absolute",
@@ -340,7 +364,7 @@ const ResetLines = memo(function ResetLines({
               width: 0,
               borderLeftWidth: 1,
               borderStyle: "dashed",
-              borderColor: theme.colors.foregroundMuted,
+              borderColor: visual.color,
             }}
           />
         );
@@ -568,6 +592,7 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
   bars,
   geometry,
   resetIndices,
+  resetReasons,
   seriesColor,
   svgMarkup,
   svgSide,
@@ -582,6 +607,7 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
   readonly bars: readonly QuotaBarPoint[];
   readonly geometry: QuotaChartGeometry;
   readonly resetIndices: readonly number[];
+  readonly resetReasons: ReadonlyMap<number, QuotaResetReason>;
   readonly seriesColor: string;
   readonly svgMarkup: string | null;
   readonly svgSide: number;
@@ -647,6 +673,7 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
       <ResetLines
         theme={theme}
         resetIndices={resetIndices}
+        resetReasons={resetReasons}
         count={bars.length}
         mode={mode}
         xs={geometry.xs}
@@ -706,6 +733,7 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
             bar={hoveredBar}
             slot={hoveredSlot}
             color={seriesColor}
+            resetReason={hoveredIndex !== null ? resetReasons.get(hoveredIndex) : undefined}
             pointer={shownPointer}
             plotWidth={plotWidth}
           />
@@ -827,6 +855,13 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
     () => (active ? resetMarkerIndices(bars, active.resets) : []),
     [active, bars],
   );
+
+  const resetReasons = useMemo(
+    () => (active ? resetReasonByBucket(bars, active.resets) : new Map<number, QuotaResetReason>()),
+    [active, bars],
+  );
+
+  const legendReasons = useMemo(() => presentResetReasons(resetReasons), [resetReasons]);
 
   const resetLabels = useMemo(
     () =>
@@ -988,22 +1023,28 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
         {/* Reset label strip above top gridline */}
         <View style={{ flexDirection: "row", alignItems: "flex-end", height: 18 }}>
           <View style={{ flex: 1, position: "relative", height: 18 }}>
-            {resetLabels.map((item) => (
-              <Text
-                key={`reset-label-${item.index}`}
-                style={[
-                  text.label,
-                  {
-                    position: "absolute",
-                    left: item.leftPx !== undefined ? item.leftPx : `${item.leftPct}%`,
-                    bottom: 0,
-                    ...TEXT["2xs"],
-                  },
-                ]}
-              >
-                Reset
-              </Text>
-            ))}
+            {resetLabels.map((item) => {
+              const reason = resetReasons.get(item.index) ?? "scheduled";
+              const visual = resetReasonVisual(reason, theme);
+              return (
+                <Text
+                  key={`reset-label-${item.index}`}
+                  style={[
+                    text.label,
+                    {
+                      position: "absolute",
+                      left: item.leftPx !== undefined ? item.leftPx : `${item.leftPct}%`,
+                      bottom: 0,
+                      color: visual.color,
+                      fontWeight: reason === "scheduled" ? WEIGHT.normal : WEIGHT.medium,
+                      ...TEXT["2xs"],
+                    },
+                  ]}
+                >
+                  {visual.shortLabel}
+                </Text>
+              );
+            })}
           </View>
           <View style={{ width: Y_AXIS_WIDTH }} />
         </View>
@@ -1019,6 +1060,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
             bars={bars}
             geometry={geometry}
             resetIndices={resetIndices}
+            resetReasons={resetReasons}
             seriesColor={seriesColor}
             svgMarkup={svgMarkup}
             svgSide={svgSide}
@@ -1056,6 +1098,36 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
           </View>
           <View style={{ width: Y_AXIS_WIDTH }} />
         </View>
+        {legendReasons.length > 0 ? (
+          <View
+            testID="plan-reset-reason-legend"
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 12,
+              paddingTop: 2,
+            }}
+          >
+            {legendReasons.map((reason) => {
+              const visual = resetReasonVisual(reason, theme);
+              return (
+                <View key={reason} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                  <View
+                    style={{
+                      width: 10,
+                      height: 0,
+                      borderTopWidth: 1.5,
+                      borderStyle: "dashed",
+                      borderColor: visual.color,
+                    }}
+                  />
+                  <Text style={[text.label, { ...TEXT["2xs"] }]}>{visual.legendLabel}</Text>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
       </View>
     </HistoryCardFrame>
   );

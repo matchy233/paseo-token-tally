@@ -216,7 +216,11 @@ function mergeResetEvents(
 
 function mergeBar(primary: QuotaBarPoint, fallback: QuotaBarPoint | undefined): QuotaBarPoint {
   if (!fallback) return primary;
-  if (primary.remainingPct !== null) return primary;
+  if (primary.remainingPct !== null) {
+    if (!fallback.hasReset) return primary;
+    const reasons = new Set([...primary.resetReasons, ...fallback.resetReasons]);
+    return { ...primary, hasReset: true, resetReasons: [...reasons] };
+  }
   return fallback;
 }
 

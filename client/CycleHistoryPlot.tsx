@@ -10,6 +10,7 @@ import {
 } from "./cycleChart.js";
 import { glassStyle, withAlpha } from "./glass.js";
 import { limitDisplayPercent, type LimitDisplayMode } from "./limits.js";
+import { resetReasonVisual } from "./quotaChart.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HatchFill, SvgIconLeaf } from "./SvgIconLeaf.js";
@@ -517,6 +518,17 @@ const CycleTooltip = memo(function CycleTooltip({
           ) : null}
         </View>
       </View>
+      {slot.hasReset && slot.resetReason ? (
+        <Text
+          style={{
+            color: resetReasonVisual(slot.resetReason, theme).color,
+            ...TEXT["2xs"],
+            fontWeight: WEIGHT.medium,
+          }}
+        >
+          {resetReasonVisual(slot.resetReason, theme).legendLabel}
+        </Text>
+      ) : null}
       {slot.isFuture ? (
         <Text style={[muted, { ...TEXT["2xs"] }]}>
           {shownProjected !== null ? "Projected at current pace" : "Upcoming in current cycle"}
@@ -824,6 +836,8 @@ export const CycleHistoryPlot = memo(function CycleHistoryPlot({
       foreground: theme.colors.foreground,
       warning: theme.colors.statusWarning,
       surface: theme.colors.surface0,
+      bonus: theme.colors.statusSuccess,
+      credit: theme.colors.accent,
     });
   }, [
     mode,
@@ -833,6 +847,8 @@ export const CycleHistoryPlot = memo(function CycleHistoryPlot({
     theme.colors.foreground,
     theme.colors.statusWarning,
     theme.colors.surface0,
+    theme.colors.statusSuccess,
+    theme.colors.accent,
   ]);
 
   const svgSide = Math.max(1, chartCanvasSide({ width: plotWidth, height: INLINE_PLOT_HEIGHT }));

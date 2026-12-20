@@ -1,7 +1,12 @@
 // Pure geometry and SVG generator for PlanUsageHistoryChart (0–100% remaining quota).
 // Follows client/chart.ts conventions: finite-number guards, straight <path> segments,
 // square viewBox for Paseo's Icon renderer, and no <defs>, gradients, or id attributes.
-import type { QuotaBarPoint, QuotaResetEvent } from "../shared/contracts/quota.js";
+import type { PluginTheme } from "@getpaseo/plugin";
+import type {
+  QuotaBarPoint,
+  QuotaResetEvent,
+  QuotaResetReason,
+} from "../shared/contracts/quota.js";
 import { chartCanvasSide, compactCoord } from "./chart.js";
 import { parseRgb, type Rgb } from "./glass.js";
 import type { LimitDisplayMode } from "./limits.js";
@@ -77,6 +82,120 @@ function collectResetTimes(resets: readonly QuotaResetEvent[]): number[] {
     if (ms !== null) times.push(ms);
   }
   return times;
+}
+
+const RESET_REASON_ORDER: readonly QuotaResetReason[] = [
+  "scheduled",
+  "rebound",
+  "credit_redeemed",
+];
+
+export interface ResetReasonVisual {
+  readonly color: string;
+  readonly shortLabel: string;
+  readonly legendLabel: string;
+}
+
+export function resetReasonVisual(
+  reason: QuotaResetReason,
+  theme: PluginTheme,
+): ResetReasonVisual {
+  switch (reason) {
+    case "scheduled":
+      return {
+        color: theme.colors.foregroundMuted,
+        shortLabel: "Reset",
+        legendLabel: "Scheduled reset",
+      };
+    case "rebound":
+      return {
+        color: theme.colors.statusSuccess,
+        shortLabel: "Bonus",
+        legendLabel: "Provider / early reset",
+      };
+    case "credit_redeemed":
+      return {
+        color: theme.colors.accent,
+        shortLabel: "Credit",
+        legendLabel: "Reset credit",
+      };
+    default: {
+      const _exhaustive: never = reason;
+      return _exhaustive;
+    }
+  }
+}
+
+const RESET_REASON_PRIORITY: Record<QuotaResetReason, number> = {
+  scheduled: 1,
+  rebound: 2,
+  credit_redeemed: 3,
+};
+
+function higherPriorityReason(
+  current: QuotaResetReason | undefined,
+  candidate: QuotaResetReason,
+): QuotaResetReason {
+  if (!current || RESET_REASON_PRIORITY[candidate] > RESET_REASON_PRIORITY[current]) {
+    return candidate;
+  }
+  return current;
+}
+
+function findResetBucketIndex(bars: readonly QuotaBarPoint[], detectedAtMs: number): number {
+  for (let i = 0; i < bars.length; i += 1) {
+    const bar = bars[i]!;
+    const start = finiteMs(bar.bucketStartMs);
+    const end = finiteMs(bar.bucketEndMs);
+    if (start !== null && end !== null && detectedAtMs >= start && detectedAtMs < end) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Resolves the dominant `QuotaResetReason` for each reset bucket index, combining both
+ * `series.resets` timestamps and `bar.resetReasons`.
+ */
+export function resetReasonByBucket(
+  bars: readonly QuotaBarPoint[],
+  resets: readonly QuotaResetEvent[] = [],
+): ReadonlyMap<number, QuotaResetReason> {
+  const resolved = new Map<number, QuotaResetReason>();
+  const record = (idx: number, reason: QuotaResetReason) => {
+    resolved.set(idx, higherPriorityReason(resolved.get(idx), reason));
+  };
+
+  for (let i = 0; i < bars.length; i += 1) {
+    const bar = bars[i]!;
+    if (bar.resetReasons.length > 0) {
+      for (const reason of bar.resetReasons) record(i, reason);
+    } else if (bar.hasReset) {
+      record(i, "scheduled");
+    }
+  }
+
+  for (const reset of resets) {
+    const ms = finiteMs(reset.detectedAtMs);
+    if (ms === null) continue;
+    const idx = findResetBucketIndex(bars, ms);
+    if (idx >= 0) record(idx, reset.reason);
+  }
+
+  return resolved;
+}
+
+/**
+ * Returns present reset reasons in canonical order when at least one non-scheduled reset
+ * exists in the chart, so standard scheduled-only charts stay uncluttered.
+ */
+export function presentResetReasons(
+  reasonByBucket: ReadonlyMap<number, QuotaResetReason>,
+): QuotaResetReason[] {
+  const seen = new Set<QuotaResetReason>(reasonByBucket.values());
+  if (!seen.has("rebound") && !seen.has("credit_redeemed")) return [];
+  return RESET_REASON_ORDER.filter((reason) => seen.has(reason));
 }
 
 /**
