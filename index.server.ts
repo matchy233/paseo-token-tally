@@ -6,12 +6,14 @@ import { priceSettings } from "./shared/priceSettings.js";
 import { getQuotaHistory, recordQuotaSnapshots } from "./shared/quotaHistory.js";
 import { listResetCredits, redeemResetCredit } from "./shared/resetCredits.js";
 import { getUsageSummary } from "./shared/usage.js";
+import { createPiUsageSource } from "./server/piUsageSource.js";
 import { createPassiveQuotaSampler } from "./server/quota/passiveSampler.js";
 import { createQuotaHistoryService } from "./server/quota/service.js";
 import { createDaemonAccountServices } from "./server/resetCredits/daemon.js";
 import { createDaemonUsageService } from "./server/usageSummary.js";
 
 export default function contribute(server: PluginServerContext) {
+  server.registerUsageSource(createPiUsageSource());
   const prices = server.registerSettings(priceSettings);
   const history = server.registerSettings(historySettings);
   const usage = createDaemonUsageService(
