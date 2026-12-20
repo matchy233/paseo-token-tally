@@ -82,6 +82,7 @@ export const QuotaHistoryOutput = z.object({
   days: z.number().int().positive(),
   bucketHours: z.number().int().positive(),
   bucketMinutes: z.number().int().positive().optional(),
+  passiveScanPending: z.boolean().optional(),
   series: z.array(QuotaWindowSeries),
 });
 export type QuotaHistoryOutput = z.infer<typeof QuotaHistoryOutput>;

@@ -270,4 +270,329 @@ describe("QuotaHistoryStore & service", () => {
       store.close();
     }
   });
+
+  it("skips redundant updates when recording identical snapshots and serves populated SQLite non-blockingly", async () => {
+    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-nonblock-"));
+    const nowMs = Date.parse("2026-12-20T15:00:00Z");
+    const dbPath = NodePath.join(home, "quota-history.sqlite");
+    const service = createQuotaHistoryService({
+      home,
+      environment: { HOME: home },
+      dbPath,
+      now: () => nowMs,
+      enablePassiveCodexScan: true,
+    });
+    try {
+      const seed = snap({
+        capturedAtMs: Date.parse("2026-12-20T14:00:00Z"),
+        usedPct: 35,
+        remainingPct: 65,
+        resetsAtMs: Date.parse("2026-12-24T00:00:00Z"),
+      });
+      expect(service.recordSnapshots([seed])).toEqual({ recorded: 1, resetsDetected: 0 });
+      // Recording the exact same snapshot again should be a no-op.
+      expect(service.recordSnapshots([seed])).toEqual({ recorded: 0, resetsDetected: 0 });
+
+      // Add a passive Codex rollout file after seeding SQLite.
+      const passiveTs = Date.parse("2026-12-20T14:20:00Z");
+      const sessionsDir = NodePath.join(home, ".codex", "sessions", "2026", "12", "20");
+      await NodeFS.mkdir(sessionsDir, { recursive: true });
+      await NodeFS.writeFile(
+        NodePath.join(sessionsDir, "rollout-bg.jsonl"),
+        `${JSON.stringify({
+          timestamp: new Date(passiveTs).toISOString(),
+          type: "event_msg",
+          payload: {
+            type: "token_count",
+            rate_limits: {
+              plan_type: "pro",
+              secondary: {
+                used_percent: 44,
+                window_minutes: 10080,
+                resets_at: Math.floor(passiveTs / 1000) + 3600,
+              },
+            },
+          },
+        })}\n`,
+      );
+
+      // First read returns the already-persisted SQLite series immediately while signaling
+      // `passiveScanPending: true` as the background scan runs.
+      const immediate = await service.getHistory({ days: 7 });
+      expect(immediate.series.some((s) => s.accountKey === "me@example.com")).toBe(true);
+      expect(immediate.passiveScanPending).toBe(true);
+
+      // Allow the background scan to settle, then confirm passive history was ingested and
+      // `passiveScanPending` clears.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const afterScan = await service.getHistory({ days: 7 });
+      expect(afterScan.passiveScanPending).toBeUndefined();
+      expect(afterScan.series.some((s) => s.accountKey === "codex-passive")).toBe(true);
+    } finally {
+      service.close();
+      await NodeFS.rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("stages rollout fingerprints until persistence succeeds, widens coverage on 90d reads, and scans resumed sessions in older directories", async () => {
+    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-fp-"));
+    const nowMs = Date.parse("2026-12-20T15:00:00Z");
+    const dbPath = NodePath.join(home, "quota-history.sqlite");
+    const oldSampleMs = Date.parse("2026-11-05T10:00:00Z"); // 45 days before nowMs
+    const recentSampleMs = Date.parse("2026-12-20T14:00:00Z");
+
+    // Put a resumed session file in an old YYYY/MM/DD folder with recent mtime.
+    const oldDir = NodePath.join(home, ".codex", "sessions", "2025", "01", "05");
+    await NodeFS.mkdir(oldDir, { recursive: true });
+    const makeLine = (ts: number, used: number) =>
+      JSON.stringify({
+        timestamp: new Date(ts).toISOString(),
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          rate_limits: {
+            plan_type: "pro",
+            secondary: {
+              used_percent: used,
+              window_minutes: 10080,
+              resets_at: Math.floor(ts / 1000) + 3600,
+            },
+          },
+        },
+      });
+    const rolloutPath = NodePath.join(oldDir, "rollout-resumed.jsonl");
+    await NodeFS.writeFile(
+      rolloutPath,
+      `${makeLine(oldSampleMs, 70)}\n${makeLine(recentSampleMs, 30)}\n`,
+    );
+
+    const { DatabaseSync } = await import("node:sqlite");
+    let clockMs = nowMs;
+    const service = createQuotaHistoryService({
+      home,
+      environment: { HOME: home },
+      dbPath,
+      now: () => clockMs,
+      enablePassiveCodexScan: true,
+      onStorageError: () => {},
+    });
+    try {
+      // Force initial SQLite insert failure via a temporary trigger.
+      const blocker = new DatabaseSync(dbPath);
+      blocker.exec(
+        "CREATE TRIGGER fail_once BEFORE INSERT ON quota_snapshots BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+      );
+      blocker.close();
+
+      const failed = await service.getHistory({ days: 30 });
+      expect(failed.series).toHaveLength(0);
+
+      // Remove trigger; after failure backoff expires, retry must re-import because fingerprints
+      // did not advance on failure.
+      const unblocker = new DatabaseSync(dbPath);
+      unblocker.exec("DROP TRIGGER fail_once;");
+      unblocker.close();
+
+      clockMs += 20_000;
+      const recovered30 = await service.getHistory({ days: 30 });
+      const passive30 = recovered30.series.find((s) => s.accountKey === "codex-passive");
+      expect(passive30?.currentRemainingPct).toBe(70); // 100 - 30 from resumed old-dir file
+
+      // Widening from 30d to 90d must still pick up the 45-day-old sample from the unchanged file.
+      await service.warmPassiveScan(90);
+      const history90 = await service.getHistory({ days: 90 });
+      const passive90 = history90.series.find((s) => s.accountKey === "codex-passive");
+      const observed90 = (passive90?.bars ?? []).filter((b) => b.remainingPct !== null);
+      expect(observed90.some((b) => b.remainingPct === 30)).toBe(true); // 100 - 70 from 45d ago
+      expect(observed90.some((b) => b.remainingPct === 70)).toBe(true);
+    } finally {
+      service.close();
+      await NodeFS.rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("stops immediate polling on persistent ingestion failure and recovers older samples after retention narrows and restores", async () => {
+    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-r2-"));
+    let clockMs = Date.parse("2026-12-20T15:00:00Z");
+    const dbPath = NodePath.join(home, "quota-history.sqlite");
+    const threeDaysAgo = clockMs - 3 * 24 * 3600 * 1000;
+    const sixHoursAgo = clockMs - 6 * 3600 * 1000;
+    const recentTs = clockMs - 30 * 60 * 1000;
+
+    const sessionsDir = NodePath.join(home, ".codex", "sessions", "2026", "12", "20");
+    await NodeFS.mkdir(sessionsDir, { recursive: true });
+    const makeLine = (ts: number, used: number) =>
+      JSON.stringify({
+        timestamp: new Date(ts).toISOString(),
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          rate_limits: {
+            plan_type: "pro",
+            secondary: {
+              used_percent: used,
+              window_minutes: 10080,
+              resets_at: Math.floor(ts / 1000) + 3600,
+            },
+          },
+        },
+      });
+    await NodeFS.writeFile(
+      NodePath.join(sessionsDir, "rollout-edge.jsonl"),
+      `${makeLine(threeDaysAgo, 80)}\n${makeLine(sixHoursAgo, 50)}\n${makeLine(recentTs, 25)}\n`,
+    );
+
+    const { DatabaseSync } = await import("node:sqlite");
+    let retentionDays: number | null = 90;
+    let storageErrors = 0;
+    const service = createQuotaHistoryService({
+      home,
+      environment: { HOME: home },
+      dbPath,
+      now: () => clockMs,
+      enablePassiveCodexScan: true,
+      getRetentionDays: () => retentionDays,
+      onStorageError: () => {
+        storageErrors += 1;
+      },
+    });
+    try {
+      // Seed unrelated history so passive backfill runs in the background.
+      service.recordSnapshots([
+        snap({
+          provider: "claude",
+          accountKey: "c@example.com",
+          capturedAtMs: recentTs,
+          usedPct: 10,
+          remainingPct: 90,
+        }),
+      ]);
+
+      // 1. Persistent SQLite failure trigger: polling every 350ms must terminate after 1 failure.
+      const blocker = new DatabaseSync(dbPath);
+      blocker.exec(
+        "CREATE TRIGGER fail_codex BEFORE INSERT ON quota_snapshots WHEN NEW.provider = 'codex' BEGIN SELECT RAISE(ABORT, 'persistent fail'); END;",
+      );
+      blocker.close();
+
+      const first = await service.getHistory({ days: 7 });
+      expect(first.passiveScanPending).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(storageErrors).toBe(1);
+
+      for (let i = 0; i < 5; i += 1) {
+        clockMs += 350;
+        const poll = await service.getHistory({ days: 7 });
+        expect(poll.passiveScanPending).toBeUndefined();
+      }
+      expect(storageErrors).toBe(1);
+
+      // Remove failure trigger and advance past backoff -> retry succeeds.
+      const unblocker = new DatabaseSync(dbPath);
+      unblocker.exec("DROP TRIGGER fail_codex;");
+      unblocker.close();
+      clockMs += 20_000;
+
+      // 2. Narrow retention from 90d -> 1d mid-flight during ingestion, then restore to 90d.
+      const narrowStart = await service.getHistory({ days: 30 });
+      retentionDays = 1;
+      expect(narrowStart.passiveScanPending).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      const narrowed = await service.getHistory({ days: 30 });
+      const passiveNarrowed = narrowed.series.find((s) => s.accountKey === "codex-passive");
+      const observedNarrowed = (passiveNarrowed?.bars ?? [])
+        .filter((b) => b.remainingPct !== null)
+        .map((b) => b.remainingPct);
+      expect(observedNarrowed).toEqual([50, 75]); // 3-day-old sample excluded by 1-day retention
+
+      // Restore 90-day retention and rescan in the same service instance -> 3-day-old sample recovers!
+      retentionDays = 90;
+      clockMs += 6 * 60 * 1000;
+      const restoreKick = await service.getHistory({ days: 30 });
+      if (restoreKick.passiveScanPending) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      const restored = await service.getHistory({ days: 30 });
+      const passiveRestored = restored.series.find((s) => s.accountKey === "codex-passive");
+      const observedRestored = (passiveRestored?.bars ?? [])
+        .filter((b) => b.remainingPct !== null)
+        .map((b) => b.remainingPct);
+      expect(observedRestored).toEqual([20, 50, 75]);
+    } finally {
+      service.close();
+      await NodeFS.rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("rechecks disabled settings and enforces retention during background passive ingestion", async () => {
+    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-ret-"));
+    const nowMs = Date.parse("2026-12-20T15:00:00Z");
+    const dbPath = NodePath.join(home, "quota-history.sqlite");
+    const threeDaysAgo = nowMs - 3 * 24 * 3600 * 1000;
+    const recentTs = nowMs - 30 * 60 * 1000;
+
+    const sessionsDir = NodePath.join(home, ".codex", "sessions", "2026", "12", "20");
+    await NodeFS.mkdir(sessionsDir, { recursive: true });
+    const makeLine = (ts: number, used: number) =>
+      JSON.stringify({
+        timestamp: new Date(ts).toISOString(),
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          rate_limits: {
+            plan_type: "pro",
+            secondary: {
+              used_percent: used,
+              window_minutes: 10080,
+              resets_at: Math.floor(ts / 1000) + 3600,
+            },
+          },
+        },
+      });
+    await NodeFS.writeFile(
+      NodePath.join(sessionsDir, "rollout-ret.jsonl"),
+      `${makeLine(threeDaysAgo, 80)}\n${makeLine(recentTs, 25)}\n`,
+    );
+
+    let passiveEnabled = true;
+    const service = createQuotaHistoryService({
+      home,
+      environment: { HOME: home },
+      dbPath,
+      now: () => nowMs,
+      isPassiveCodexScanEnabled: () => passiveEnabled,
+      getRetentionDays: () => 1,
+    });
+    try {
+      // Seed an unrelated snapshot so foreground prune runs before background scan commits.
+      service.recordSnapshots([
+        snap({
+          provider: "claude",
+          accountKey: "c@example.com",
+          capturedAtMs: recentTs,
+          usedPct: 10,
+          remainingPct: 90,
+        }),
+      ]);
+      // Start background scan then immediately disable passive scanning mid-flight.
+      const first = await service.getHistory({ days: 7 });
+      passiveEnabled = false;
+      expect(first.passiveScanPending).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const afterDisable = await service.getHistory({ days: 7 });
+      expect(afterDisable.series.some((s) => s.accountKey === "codex-passive")).toBe(false);
+
+      // Re-enable passive scanning: 3-day-old sample must NOT survive 1-day retention policy.
+      passiveEnabled = true;
+      await service.warmPassiveScan(7);
+      const afterRetention = await service.getHistory({ days: 7 });
+      const passive = afterRetention.series.find((s) => s.accountKey === "codex-passive");
+      const observed = (passive?.bars ?? []).filter((b) => b.remainingPct !== null);
+      expect(observed.map((b) => b.remainingPct)).toEqual([75]); // only recentTs (100 - 25), not threeDaysAgo (20)
+    } finally {
+      service.close();
+      await NodeFS.rm(home, { recursive: true, force: true });
+    }
+  });
 });

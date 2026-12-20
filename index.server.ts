@@ -25,24 +25,33 @@ export default function contribute(server: PluginServerContext) {
 
   let currentLimits: LimitsSettings = { ...DEFAULT_LIMITS_SETTINGS };
   let currentRetentionDays: number | null = DEFAULT_RETENTION_DAYS;
+  let limitsConfigLoaded = false;
 
   const stopHistorySub = history.subscribe((state) => {
     currentRetentionDays = state.status === "ready" ? state.values.retentionDays : DEFAULT_RETENTION_DAYS;
   });
   const stopLimitsSub = limitsConfig.subscribe((state) => {
     currentLimits = state.status === "ready" ? state.values : { ...DEFAULT_LIMITS_SETTINGS };
+    limitsConfigLoaded = true;
   });
   void history.read().then((state) => {
     if (state.status === "ready") currentRetentionDays = state.values.retentionDays;
   });
-  void limitsConfig.read().then((state) => {
-    if (state.status === "ready") currentLimits = state.values;
-  });
+  const limitsConfigReady = limitsConfig
+    .read()
+    .then((state) => {
+      if (state.status === "ready") currentLimits = state.values;
+      limitsConfigLoaded = true;
+      return currentLimits;
+    })
+    .catch(() => {
+      limitsConfigLoaded = true;
+      return currentLimits;
+    });
 
   async function readLimitsConfig(): Promise<LimitsSettings> {
-    const state = await limitsConfig.read();
-    currentLimits = state.status === "ready" ? state.values : { ...DEFAULT_LIMITS_SETTINGS };
-    return currentLimits;
+    if (limitsConfigLoaded) return currentLimits;
+    return limitsConfigReady;
   }
 
   server.registerUsageSource(
@@ -60,6 +69,9 @@ export default function contribute(server: PluginServerContext) {
     isPassiveCodexScanEnabled: () => currentLimits.passiveCodexScan,
     getRetentionDays: () => currentRetentionDays,
   });
+  // Warm passive Codex rollout history asynchronously at daemon boot so foreground chart reads
+  // hit committed SQLite immediately without waiting on rollout directory scans.
+  void limitsConfigReady.then(() => quotaHistory.warmPassiveScan(30));
   const passiveSampler = createPassiveQuotaSampler({
     recordSnapshots: (snapshots) => quotaHistory.recordSnapshots(snapshots),
   });

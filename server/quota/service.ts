@@ -9,7 +9,10 @@ import type {
   QuotaSnapshotInput,
 } from "../../shared/contracts/quota.js";
 import { paseoHome } from "../paseoHome.js";
-import { scanCodexRolloutRateLimits } from "./codexRolloutQuota.js";
+import {
+  type FileFingerprint,
+  scanCodexRolloutRateLimitsWithFingerprints,
+} from "./codexRolloutQuota.js";
 import {
   type CreditRedemptionMarker,
   defaultBucketHoursForDays,
@@ -21,7 +24,10 @@ import { antigravityLimitsToSnapshots, claudeLimitsToSnapshots } from "./normali
 export { antigravityLimitsToSnapshots, claudeLimitsToSnapshots } from "./normalize.js";
 
 const PASSIVE_SCAN_COOLDOWN_MS = 5 * 60 * 1000;
+const PASSIVE_SCAN_FAILURE_BACKOFF_MS = 15 * 1000;
+const PRUNE_INTERVAL_MS = 30 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_KNOWN_ROLLOUT_FILES = 4096;
 
 export interface QuotaHistoryServiceOptions {
   readonly dbPath?: string;
@@ -45,6 +51,7 @@ export interface QuotaHistoryService {
   recordClaudeLimits(accounts: readonly ClaudeLoginLimits[]): void;
   recordAntigravityLimits(accounts: readonly AntigravityLoginLimits[]): void;
   recordCreditRedemption(marker: CreditRedemptionMarker): void;
+  warmPassiveScan(days?: number): Promise<void>;
   getHistory(input?: QuotaHistoryInput): Promise<QuotaHistoryOutput>;
   close(): void;
 }
@@ -102,20 +109,222 @@ export function createQuotaHistoryService(
     store = null;
   }
 
-  let lastPassiveScanAt = 0;
+  let lastPassiveScanCompletedAt = 0;
+  let lastPassiveScanDays = 0;
+  let consecutivePassiveScanFailures = 0;
+  let passiveScanBackoffUntil = 0;
+  let inFlightPassiveScan: Promise<void> | null = null;
+  let inFlightTargetDays = 0;
+  let queuedWiderDays = 0;
+  let lastPruneAt = 0;
+  let lastPruneRetention: number | null | undefined = undefined;
+  const knownRolloutFiles = new Map<string, FileFingerprint>();
 
-  async function maybeScanPassiveCodex(days: number): Promise<void> {
-    if (!isEnabled() || !isPassiveCodexScanEnabled() || store === null) return;
-    const currentMs = now();
-    if (currentMs - lastPassiveScanAt < PASSIVE_SCAN_COOLDOWN_MS) return;
-    lastPassiveScanAt = currentMs;
-    try {
-      const sinceMs = currentMs - Math.max(30, days) * DAY_MS;
-      const snapshots = await scanCodexRolloutRateLimits({ environment, home, sinceMs });
-      if (snapshots.length > 0) store.recordSnapshots(snapshots);
-    } catch {
-      // Passive backfill is best-effort and must never fail history reads.
+  function recordPassiveScanFailure(atMs: number): void {
+    consecutivePassiveScanFailures += 1;
+    const backoffMs = Math.min(
+      PASSIVE_SCAN_COOLDOWN_MS,
+      PASSIVE_SCAN_FAILURE_BACKOFF_MS * 2 ** Math.min(4, consecutivePassiveScanFailures - 1),
+    );
+    passiveScanBackoffUntil = atMs + backoffMs;
+  }
+
+  function clearPassiveScanFailure(): void {
+    consecutivePassiveScanFailures = 0;
+    passiveScanBackoffUntil = 0;
+  }
+
+  function clampFingerprintCoverage(cutoffMs: number, retentionDays: number): void {
+    const clampedDays = Math.max(1, Math.round(retentionDays));
+    if (lastPassiveScanDays > clampedDays) {
+      lastPassiveScanDays = clampedDays;
     }
+    for (const [filePath, fp] of knownRolloutFiles) {
+      if (fp.coveredSinceMs < cutoffMs) {
+        knownRolloutFiles.set(filePath, {
+          mtimeMs: fp.mtimeMs,
+          size: fp.size,
+          coveredSinceMs: cutoffMs,
+        });
+      }
+    }
+  }
+
+  function publishFingerprints(
+    scannedFingerprints: ReadonlyMap<string, FileFingerprint>,
+    seenPaths: ReadonlySet<string>,
+    minCoveredSinceMs: number,
+  ): void {
+    // Reconcile vanished files first so deleted rollouts do not pin stale cache slots.
+    for (const existingPath of knownRolloutFiles.keys()) {
+      if (!seenPaths.has(existingPath)) {
+        knownRolloutFiles.delete(existingPath);
+      }
+    }
+    for (const [filePath, fp] of scannedFingerprints) {
+      const clampedFp: FileFingerprint =
+        fp.coveredSinceMs < minCoveredSinceMs
+          ? { mtimeMs: fp.mtimeMs, size: fp.size, coveredSinceMs: minCoveredSinceMs }
+          : fp;
+      if (knownRolloutFiles.has(filePath)) {
+        knownRolloutFiles.delete(filePath);
+      } else if (knownRolloutFiles.size >= MAX_KNOWN_ROLLOUT_FILES) {
+        const oldestKey = knownRolloutFiles.keys().next().value;
+        if (oldestKey !== undefined) knownRolloutFiles.delete(oldestKey);
+      }
+      knownRolloutFiles.set(filePath, clampedFp);
+    }
+  }
+
+  function schedulePassiveCodexScan(
+    days: number,
+    opts?: { readonly bypassFailureBackoff?: boolean },
+  ): Promise<void> {
+    if (!isEnabled() || !isPassiveCodexScanEnabled() || store === null) {
+      return Promise.resolve();
+    }
+    const requestedDays = Math.max(30, Math.round(days));
+    const initialRetention = getRetentionDays?.();
+    const effectiveScanDays =
+      initialRetention == null
+        ? requestedDays
+        : Math.min(requestedDays, Math.max(1, initialRetention));
+
+    if (inFlightPassiveScan !== null) {
+      // Queue a follow-up wider pass if a narrower scan is currently in flight.
+      if (effectiveScanDays > inFlightTargetDays) {
+        queuedWiderDays = Math.max(queuedWiderDays, effectiveScanDays);
+      }
+      return inFlightPassiveScan;
+    }
+
+    const currentMs = now();
+    if (
+      !opts?.bypassFailureBackoff &&
+      passiveScanBackoffUntil > 0 &&
+      currentMs < passiveScanBackoffUntil
+    ) {
+      return Promise.resolve();
+    }
+
+    if (
+      lastPassiveScanCompletedAt > 0 &&
+      currentMs - lastPassiveScanCompletedAt < PASSIVE_SCAN_COOLDOWN_MS &&
+      effectiveScanDays <= lastPassiveScanDays
+    ) {
+      return Promise.resolve();
+    }
+
+    const activeStore = store;
+    inFlightTargetDays = effectiveScanDays;
+    let scanPromise: Promise<void> | null = null;
+    scanPromise = (async () => {
+      try {
+        const sinceMs = currentMs - effectiveScanDays * DAY_MS;
+
+        const scanResult = await scanCodexRolloutRateLimitsWithFingerprints({
+          environment,
+          home,
+          sinceMs,
+          knownFiles: knownRolloutFiles,
+        });
+
+        // Re-verify service/settings state immediately before committing to SQLite so
+        // mid-flight shutdown or disabling passive scan/history never persists snapshots.
+        if (store !== activeStore || !isEnabled() || !isPassiveCodexScanEnabled()) return;
+
+        const commitNowMs = now();
+        const currentRetention = getRetentionDays?.();
+        const retentionCutoffMs =
+          currentRetention == null
+            ? null
+            : commitNowMs - Math.max(1, currentRetention) * DAY_MS;
+        const persistable =
+          retentionCutoffMs === null
+            ? scanResult.snapshots
+            : scanResult.snapshots.filter((snap) => snap.capturedAtMs >= retentionCutoffMs);
+
+        if (persistable.length > 0) {
+          activeStore.recordSnapshots(persistable);
+        }
+        // Apply retention immediately after background ingestion and keep prune throttle coherent.
+        if (currentRetention != null) {
+          activeStore.prune(commitNowMs, currentRetention);
+          lastPruneAt = commitNowMs;
+          lastPruneRetention = currentRetention;
+        } else if (persistable.length > 0) {
+          lastPruneAt = 0;
+        }
+
+        // Clamp published fingerprints to the actual persisted cutoff so mid-flight retention
+        // narrowing never overstates what was durably stored in SQLite.
+        const persistedSinceMs =
+          retentionCutoffMs === null ? sinceMs : Math.max(sinceMs, retentionCutoffMs);
+        publishFingerprints(scanResult.scannedFingerprints, scanResult.seenPaths, persistedSinceMs);
+        if (currentRetention != null && retentionCutoffMs !== null) {
+          clampFingerprintCoverage(retentionCutoffMs, currentRetention);
+        }
+
+        const committedScanDays =
+          currentRetention == null
+            ? effectiveScanDays
+            : Math.min(effectiveScanDays, Math.max(1, currentRetention));
+        if (!scanResult.hadReadErrors) {
+          clearPassiveScanFailure();
+          lastPassiveScanCompletedAt = commitNowMs;
+          lastPassiveScanDays = Math.max(lastPassiveScanDays, committedScanDays);
+        } else {
+          recordPassiveScanFailure(commitNowMs);
+        }
+      } catch (error) {
+        // Passive backfill is best-effort and must never fail history reads or advance fingerprints.
+        // Back off retries so persistent storage failures terminate client polling instead of looping.
+        recordPassiveScanFailure(now());
+        onStorageError?.(error);
+      } finally {
+        if (inFlightPassiveScan === scanPromise) {
+          inFlightPassiveScan = null;
+          inFlightTargetDays = 0;
+          const nextDays = queuedWiderDays;
+          queuedWiderDays = 0;
+          const canChainNext =
+            nextDays > 0 &&
+            store === activeStore &&
+            isEnabled() &&
+            isPassiveCodexScanEnabled() &&
+            (passiveScanBackoffUntil === 0 || now() >= passiveScanBackoffUntil);
+          if (canChainNext) {
+            void schedulePassiveCodexScan(nextDays);
+          }
+        }
+      }
+    })();
+
+    inFlightPassiveScan = scanPromise;
+    return scanPromise;
+  }
+
+  function hasPendingPassiveScan(): boolean {
+    return inFlightPassiveScan !== null || queuedWiderDays > 0;
+  }
+
+  function maybePrune(currentMs: number): void {
+    if (store === null) return;
+    const retention = getRetentionDays?.();
+    if (
+      lastPruneAt > 0 &&
+      currentMs - lastPruneAt < PRUNE_INTERVAL_MS &&
+      retention === lastPruneRetention
+    ) {
+      return;
+    }
+    store.prune(currentMs, retention);
+    if (retention !== null && retention !== undefined) {
+      const clampedDays = Math.max(1, Math.round(retention));
+      clampFingerprintCoverage(currentMs - clampedDays * DAY_MS, clampedDays);
+    }
+    lastPruneAt = currentMs;
+    lastPruneRetention = retention;
   }
 
   return {
@@ -159,19 +368,36 @@ export function createQuotaHistoryService(
         onStorageError?.(error);
       }
     },
+    warmPassiveScan(days = 30) {
+      return schedulePassiveCodexScan(days, { bypassFailureBackoff: true });
+    },
     async getHistory(input = {}) {
       if (store === null || !isEnabled()) return emptyHistory(now(), input);
       const days = input.days ?? 30;
-      await maybeScanPassiveCodex(days);
+      // Never block foreground history reads on Codex rollout scanning when SQLite already has
+      // committed history; only await initial backfill on a genuinely empty database.
+      const passivePromise = schedulePassiveCodexScan(days);
+      if (!store.hasAnySnapshots()) {
+        await passivePromise;
+        // If a wider pass was queued behind the initial scan, await it on an empty DB too.
+        while (inFlightPassiveScan !== null) {
+          await inFlightPassiveScan;
+        }
+      } else {
+        void passivePromise;
+      }
+      if (store === null) return emptyHistory(now(), input);
       try {
-        store.prune(now(), getRetentionDays?.());
-        return store.queryHistory({
-          nowMs: now(),
+        const currentMs = now();
+        maybePrune(currentMs);
+        const result = store.queryHistory({
+          nowMs: currentMs,
           days,
           ...(input.bucketHours === undefined ? {} : { bucketHours: input.bucketHours }),
           ...(input.bucketMinutes === undefined ? {} : { bucketMinutes: input.bucketMinutes }),
           ...(input.provider === undefined ? {} : { provider: input.provider }),
         });
+        return hasPendingPassiveScan() ? { ...result, passiveScanPending: true } : result;
       } catch (error) {
         onStorageError?.(error);
         return emptyHistory(now(), input);

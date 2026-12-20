@@ -1,6 +1,9 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import type { DatabaseSync as NodeDatabaseSync } from "node:sqlite";
+import type {
+  DatabaseSync as NodeDatabaseSync,
+  StatementSync as NodeStatementSync,
+} from "node:sqlite";
 
 import type {
   QuotaBarPoint,
@@ -143,10 +146,34 @@ export function detectQuotaResetTransition(
   };
 }
 
+interface CachedStatements {
+  readonly hasAnySnapshot: NodeStatementSync;
+  readonly insertCreditRedemption: NodeStatementSync;
+  readonly upsertSnapshot: NodeStatementSync;
+  readonly selectSnapshotsForKey: NodeStatementSync;
+  readonly selectCreditsForKey: NodeStatementSync;
+  readonly deleteResetsForKey: NodeStatementSync;
+  readonly insertReset: NodeStatementSync;
+  readonly pruneSnapshots: NodeStatementSync;
+  readonly pruneResets: NodeStatementSync;
+  readonly pruneCredits: NodeStatementSync;
+  readonly selectWindowIdsForAccount: NodeStatementSync;
+  readonly rangeSnapshotsAll: NodeStatementSync;
+  readonly rangeSnapshotsProvider: NodeStatementSync;
+  readonly latestSnapshotsAll: NodeStatementSync;
+  readonly latestSnapshotsProvider: NodeStatementSync;
+  readonly rangeResetsAll: NodeStatementSync;
+  readonly rangeResetsProvider: NodeStatementSync;
+  readonly latestResetsAll: NodeStatementSync;
+  readonly latestResetsProvider: NodeStatementSync;
+}
+
 export class QuotaHistoryStore {
   private readonly db: NodeDatabaseSync;
   private readonly ownsDb: boolean;
   private readonly retentionDays: number;
+  private readonly stmts: CachedStatements;
+  private cachedHasSnapshots: boolean | null = null;
 
   constructor(
     dbOrPath:
@@ -176,6 +203,166 @@ export class QuotaHistoryStore {
       this.ownsDb = dbOrPath.ownsDb ?? false;
     }
     this.initSchema();
+    this.stmts = this.prepareStatements();
+  }
+
+  private prepareStatements(): CachedStatements {
+    return {
+      hasAnySnapshot: this.db.prepare(`SELECT 1 FROM quota_snapshots LIMIT 1`),
+      insertCreditRedemption: this.db.prepare(`
+        INSERT OR IGNORE INTO quota_credit_redemptions (provider, account_key, at_ms)
+        VALUES (?, ?, ?)
+      `),
+      upsertSnapshot: this.db.prepare(`
+        INSERT INTO quota_snapshots (
+          provider, account_key, window_id, captured_at_ms,
+          account_label, plan_label, window_label, duration_seconds,
+          used_pct, remaining_pct, resets_at_ms, source
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(provider, account_key, window_id, captured_at_ms) DO UPDATE SET
+          account_label = COALESCE(excluded.account_label, quota_snapshots.account_label),
+          plan_label = COALESCE(excluded.plan_label, quota_snapshots.plan_label),
+          window_label = excluded.window_label,
+          duration_seconds = COALESCE(excluded.duration_seconds, quota_snapshots.duration_seconds),
+          used_pct = excluded.used_pct,
+          remaining_pct = excluded.remaining_pct,
+          resets_at_ms = excluded.resets_at_ms,
+          source = excluded.source
+        WHERE
+          COALESCE(excluded.account_label, quota_snapshots.account_label) IS NOT quota_snapshots.account_label
+          OR COALESCE(excluded.plan_label, quota_snapshots.plan_label) IS NOT quota_snapshots.plan_label
+          OR excluded.window_label IS NOT quota_snapshots.window_label
+          OR COALESCE(excluded.duration_seconds, quota_snapshots.duration_seconds) IS NOT quota_snapshots.duration_seconds
+          OR excluded.used_pct IS NOT quota_snapshots.used_pct
+          OR excluded.remaining_pct IS NOT quota_snapshots.remaining_pct
+          OR excluded.resets_at_ms IS NOT quota_snapshots.resets_at_ms
+          OR excluded.source IS NOT quota_snapshots.source
+      `),
+      selectSnapshotsForKey: this.db.prepare(`
+        SELECT provider, account_key, account_label, plan_label, window_id, window_label,
+               duration_seconds, captured_at_ms, used_pct, remaining_pct, resets_at_ms, source
+        FROM quota_snapshots
+        WHERE provider = ? AND account_key = ? AND window_id = ?
+        ORDER BY captured_at_ms ASC
+      `),
+      selectCreditsForKey: this.db.prepare(`
+        SELECT at_ms FROM quota_credit_redemptions
+        WHERE provider = ? AND account_key = ?
+        ORDER BY at_ms ASC
+      `),
+      deleteResetsForKey: this.db.prepare(
+        `DELETE FROM quota_resets WHERE provider = ? AND account_key = ? AND window_id = ?`,
+      ),
+      insertReset: this.db.prepare(`
+        INSERT OR REPLACE INTO quota_resets (
+          provider, account_key, window_id, detected_at_ms,
+          previous_resets_at_ms, new_resets_at_ms,
+          before_remaining_pct, after_remaining_pct, reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+      pruneSnapshots: this.db.prepare(`DELETE FROM quota_snapshots WHERE captured_at_ms < ?`),
+      pruneResets: this.db.prepare(`DELETE FROM quota_resets WHERE detected_at_ms < ?`),
+      pruneCredits: this.db.prepare(`DELETE FROM quota_credit_redemptions WHERE at_ms < ?`),
+      selectWindowIdsForAccount: this.db.prepare(`
+        SELECT DISTINCT window_id FROM quota_snapshots
+        WHERE provider = ? AND account_key = ?
+      `),
+      rangeSnapshotsAll: this.db.prepare(`
+        SELECT provider, account_key, window_id,
+               captured_at_ms, remaining_pct
+        FROM quota_snapshots
+        WHERE captured_at_ms >= ? AND captured_at_ms <= ?
+        ORDER BY provider ASC, account_key ASC, window_id ASC, captured_at_ms ASC
+      `),
+      rangeSnapshotsProvider: this.db.prepare(`
+        SELECT provider, account_key, window_id,
+               captured_at_ms, remaining_pct
+        FROM quota_snapshots
+        WHERE provider = ? AND captured_at_ms >= ? AND captured_at_ms <= ?
+        ORDER BY provider ASC, account_key ASC, window_id ASC, captured_at_ms ASC
+      `),
+      latestSnapshotsAll: this.db.prepare(`
+        SELECT provider, account_key, window_id,
+               account_label, plan_label, window_label, duration_seconds,
+               captured_at_ms, remaining_pct, resets_at_ms
+        FROM (
+          SELECT provider, account_key, window_id,
+                 account_label, plan_label, window_label, duration_seconds,
+                 captured_at_ms, remaining_pct, resets_at_ms,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY provider, account_key, window_id
+                   ORDER BY captured_at_ms DESC
+                 ) AS rn
+          FROM quota_snapshots
+        )
+        WHERE rn = 1
+      `),
+      latestSnapshotsProvider: this.db.prepare(`
+        SELECT provider, account_key, window_id,
+               account_label, plan_label, window_label, duration_seconds,
+               captured_at_ms, remaining_pct, resets_at_ms
+        FROM (
+          SELECT provider, account_key, window_id,
+                 account_label, plan_label, window_label, duration_seconds,
+                 captured_at_ms, remaining_pct, resets_at_ms,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY provider, account_key, window_id
+                   ORDER BY captured_at_ms DESC
+                 ) AS rn
+          FROM quota_snapshots
+          WHERE provider = ?
+        )
+        WHERE rn = 1
+      `),
+      rangeResetsAll: this.db.prepare(`
+        SELECT provider, account_key, window_id, detected_at_ms,
+               previous_resets_at_ms, new_resets_at_ms,
+               before_remaining_pct, after_remaining_pct, reason
+        FROM quota_resets
+        WHERE detected_at_ms >= ? AND detected_at_ms <= ?
+        ORDER BY provider ASC, account_key ASC, window_id ASC, detected_at_ms ASC
+      `),
+      rangeResetsProvider: this.db.prepare(`
+        SELECT provider, account_key, window_id, detected_at_ms,
+               previous_resets_at_ms, new_resets_at_ms,
+               before_remaining_pct, after_remaining_pct, reason
+        FROM quota_resets
+        WHERE provider = ? AND detected_at_ms >= ? AND detected_at_ms <= ?
+        ORDER BY provider ASC, account_key ASC, window_id ASC, detected_at_ms ASC
+      `),
+      latestResetsAll: this.db.prepare(`
+        SELECT provider, account_key, window_id, detected_at_ms, reason
+        FROM (
+          SELECT provider, account_key, window_id, detected_at_ms, reason,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY provider, account_key, window_id
+                   ORDER BY detected_at_ms DESC
+                 ) AS rn
+          FROM quota_resets
+        )
+        WHERE rn = 1
+      `),
+      latestResetsProvider: this.db.prepare(`
+        SELECT provider, account_key, window_id, detected_at_ms, reason
+        FROM (
+          SELECT provider, account_key, window_id, detected_at_ms, reason,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY provider, account_key, window_id
+                   ORDER BY detected_at_ms DESC
+                 ) AS rn
+          FROM quota_resets
+          WHERE provider = ?
+        )
+        WHERE rn = 1
+      `),
+    };
+  }
+
+  hasAnySnapshots(): boolean {
+    if (this.cachedHasSnapshots === true) return true;
+    const found = this.stmts.hasAnySnapshot.get() !== undefined;
+    if (found) this.cachedHasSnapshots = true;
+    return found;
   }
 
   private initSchema(): void {
@@ -218,6 +405,8 @@ export class QuotaHistoryStore {
       );
       CREATE INDEX IF NOT EXISTS idx_quota_resets_lookup
         ON quota_resets (provider, account_key, window_id, detected_at_ms);
+      CREATE INDEX IF NOT EXISTS idx_quota_resets_detected
+        ON quota_resets (detected_at_ms);
 
       CREATE TABLE IF NOT EXISTS quota_credit_redemptions (
         provider TEXT NOT NULL,
@@ -225,6 +414,8 @@ export class QuotaHistoryStore {
         at_ms INTEGER NOT NULL,
         PRIMARY KEY (provider, account_key, at_ms)
       );
+      CREATE INDEX IF NOT EXISTS idx_quota_credit_redemptions_at
+        ON quota_credit_redemptions (at_ms);
     `);
 
     this.migrateClaudeWeeklyWindowIds();
@@ -314,7 +505,7 @@ export class QuotaHistoryStore {
       }
 
       for (const row of affectedRows) {
-        this.recomputeResetsForKey("claude", String(row.account_key), "seven_day");
+        this.recomputeResetsForKeyDirect("claude", String(row.account_key), "seven_day");
       }
 
       if (preservedResets.length > 0) {
@@ -352,17 +543,27 @@ export class QuotaHistoryStore {
   }
 
   recordCreditRedemption(marker: CreditRedemptionMarker): void {
-    const stmt = this.db.prepare(`
-      INSERT OR IGNORE INTO quota_credit_redemptions (provider, account_key, at_ms)
-      VALUES (?, ?, ?)
-    `);
-    stmt.run(marker.provider, normalizeAccountKey(marker.accountKey), Math.round(marker.atMs));
+    const accountKey = normalizeAccountKey(marker.accountKey);
+    const result = this.stmts.insertCreditRedemption.run(
+      marker.provider,
+      accountKey,
+      Math.round(marker.atMs),
+    );
+    if (Number(result.changes) > 0) {
+      const windows = this.stmts.selectWindowIdsForAccount.all(
+        marker.provider,
+        accountKey,
+      ) as unknown as Array<{ window_id: string }>;
+      for (const row of windows) {
+        this.recomputeResetsForKey(marker.provider, accountKey, String(row.window_id));
+      }
+    }
   }
 
   /**
    * Inserts quota snapshots at their exact capture timestamps (idempotent per exact timestamp so
    * out-of-order replays and same-minute resets produce identical history) and recomputes reset
-   * transitions for affected series.
+   * transitions only for series whose stored rows actually changed.
    */
   recordSnapshots(
     snapshots: readonly QuotaSnapshotInput[],
@@ -370,23 +571,6 @@ export class QuotaHistoryStore {
   ): { recorded: number; resetsDetected: number } {
     if (creditRedeemed) this.recordCreditRedemption(creditRedeemed);
     if (snapshots.length === 0) return { recorded: 0, resetsDetected: 0 };
-
-    const upsert = this.db.prepare(`
-      INSERT INTO quota_snapshots (
-        provider, account_key, window_id, captured_at_ms,
-        account_label, plan_label, window_label, duration_seconds,
-        used_pct, remaining_pct, resets_at_ms, source
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(provider, account_key, window_id, captured_at_ms) DO UPDATE SET
-        account_label = COALESCE(excluded.account_label, quota_snapshots.account_label),
-        plan_label = COALESCE(excluded.plan_label, quota_snapshots.plan_label),
-        window_label = excluded.window_label,
-        duration_seconds = COALESCE(excluded.duration_seconds, quota_snapshots.duration_seconds),
-        used_pct = excluded.used_pct,
-        remaining_pct = excluded.remaining_pct,
-        resets_at_ms = excluded.resets_at_ms,
-        source = excluded.source
-    `);
 
     const affectedKeys = new Map<
       string,
@@ -404,7 +588,7 @@ export class QuotaHistoryStore {
         const remainingPct = clampPct(raw.remainingPct);
         const resetsAtMs = sanitizePositiveMs(raw.resetsAtMs);
 
-        upsert.run(
+        const result = this.stmts.upsertSnapshot.run(
           raw.provider,
           accountKey,
           raw.windowId,
@@ -420,12 +604,14 @@ export class QuotaHistoryStore {
           resetsAtMs,
           raw.source,
         );
-        recorded += 1;
-        affectedKeys.set(`${raw.provider}\0${accountKey}\0${raw.windowId}`, {
-          provider: raw.provider,
-          accountKey,
-          windowId: raw.windowId,
-        });
+        if (Number(result.changes) > 0) {
+          recorded += 1;
+          affectedKeys.set(`${raw.provider}\0${accountKey}\0${raw.windowId}`, {
+            provider: raw.provider,
+            accountKey,
+            windowId: raw.windowId,
+          });
+        }
       }
 
       let resetsDetected = 0;
@@ -433,6 +619,7 @@ export class QuotaHistoryStore {
         resetsDetected += this.recomputeResetsForKey(key.provider, key.accountKey, key.windowId);
       }
       this.db.exec("COMMIT");
+      if (recorded > 0) this.cachedHasSnapshots = true;
       return { recorded, resetsDetected };
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -440,7 +627,8 @@ export class QuotaHistoryStore {
     }
   }
 
-  private recomputeResetsForKey(
+  /** Used inside `initSchema` before prepared statements are initialized. */
+  private recomputeResetsForKeyDirect(
     provider: UsageProvider,
     accountKey: string,
     windowId: string,
@@ -462,8 +650,61 @@ export class QuotaHistoryStore {
          ORDER BY at_ms ASC`,
       )
       .all(provider, accountKey) as unknown as Array<{ at_ms: number }>;
-    const credits = creditRows.map((row) => Number(row.at_ms));
 
+    return this.rebuildResetsFromRows(
+      provider,
+      accountKey,
+      windowId,
+      rows,
+      creditRows,
+      this.db.prepare(
+        `DELETE FROM quota_resets WHERE provider = ? AND account_key = ? AND window_id = ?`,
+      ),
+      this.db.prepare(`
+        INSERT OR REPLACE INTO quota_resets (
+          provider, account_key, window_id, detected_at_ms,
+          previous_resets_at_ms, new_resets_at_ms,
+          before_remaining_pct, after_remaining_pct, reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+    );
+  }
+
+  private recomputeResetsForKey(
+    provider: UsageProvider,
+    accountKey: string,
+    windowId: string,
+  ): number {
+    const rows = this.stmts.selectSnapshotsForKey.all(
+      provider,
+      accountKey,
+      windowId,
+    ) as unknown as Array<Record<string, unknown>>;
+    const creditRows = this.stmts.selectCreditsForKey.all(
+      provider,
+      accountKey,
+    ) as unknown as Array<{ at_ms: number }>;
+    return this.rebuildResetsFromRows(
+      provider,
+      accountKey,
+      windowId,
+      rows,
+      creditRows,
+      this.stmts.deleteResetsForKey,
+      this.stmts.insertReset,
+    );
+  }
+
+  private rebuildResetsFromRows(
+    provider: UsageProvider,
+    accountKey: string,
+    windowId: string,
+    rows: readonly Record<string, unknown>[],
+    creditRows: readonly { at_ms: number }[],
+    deleteStmt: NodeStatementSync,
+    insertStmt: NodeStatementSync,
+  ): number {
+    const credits = creditRows.map((row) => Number(row.at_ms));
     const snapshots: StoredSnapshot[] = rows.map((row) => ({
       provider: row["provider"] as UsageProvider,
       accountKey: String(row["account_key"]),
@@ -481,25 +722,15 @@ export class QuotaHistoryStore {
       source: String(row["source"]),
     }));
 
-    this.db
-      .prepare(`DELETE FROM quota_resets WHERE provider = ? AND account_key = ? AND window_id = ?`)
-      .run(provider, accountKey, windowId);
+    deleteStmt.run(provider, accountKey, windowId);
 
     if (snapshots.length < 2) return 0;
-
-    const insertReset = this.db.prepare(`
-      INSERT OR REPLACE INTO quota_resets (
-        provider, account_key, window_id, detected_at_ms,
-        previous_resets_at_ms, new_resets_at_ms,
-        before_remaining_pct, after_remaining_pct, reason
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
 
     let count = 0;
     for (let i = 1; i < snapshots.length; i += 1) {
       const event = detectQuotaResetTransition(snapshots[i - 1]!, snapshots[i]!, credits);
       if (event === null) continue;
-      insertReset.run(
+      insertStmt.run(
         event.provider,
         event.accountKey,
         event.windowId,
@@ -519,12 +750,16 @@ export class QuotaHistoryStore {
     const effective = retentionDays === undefined ? this.retentionDays : retentionDays;
     if (effective === null) return;
     const cutoffMs = nowMs - Math.max(1, effective) * DAY_MS;
-    this.db.prepare(`DELETE FROM quota_snapshots WHERE captured_at_ms < ?`).run(cutoffMs);
-    this.db.prepare(`DELETE FROM quota_resets WHERE detected_at_ms < ?`).run(cutoffMs);
-    this.db.prepare(`DELETE FROM quota_credit_redemptions WHERE at_ms < ?`).run(cutoffMs);
+    const deleted = this.stmts.pruneSnapshots.run(cutoffMs);
+    this.stmts.pruneResets.run(cutoffMs);
+    this.stmts.pruneCredits.run(cutoffMs);
+    if (Number(deleted.changes) > 0) this.cachedHasSnapshots = null;
   }
 
-  /** Queries aligned drawdown bar series and reset markers for the "Recent plan usage" chart. */
+  /**
+   * Queries aligned drawdown bar series and reset markers for the "Recent plan usage" chart
+   * using 4 batched prepared statements instead of N+1 per-series lookups.
+   */
   queryHistory(options: {
     readonly nowMs: number;
     readonly days?: number;
@@ -544,39 +779,136 @@ export class QuotaHistoryStore {
     const bucketCount = Math.max(1, Math.ceil((days * DAY_MS) / bucketMs));
     const startMs = endMs - bucketCount * bucketMs;
 
-    const keyRows = (
+    const rangeRows = (
       options.provider
-        ? this.db
-            .prepare(
-              `SELECT DISTINCT provider, account_key, window_id
-               FROM quota_snapshots
-               WHERE provider = ? AND captured_at_ms >= ? AND captured_at_ms <= ?
-               ORDER BY provider ASC, account_key ASC, window_id ASC`,
-            )
-            .all(options.provider, startMs, endMs)
-        : this.db
-            .prepare(
-              `SELECT DISTINCT provider, account_key, window_id
-               FROM quota_snapshots
-               WHERE captured_at_ms >= ? AND captured_at_ms <= ?
-               ORDER BY provider ASC, account_key ASC, window_id ASC`,
-            )
-            .all(startMs, endMs)
-    ) as unknown as Array<{ provider: UsageProvider; account_key: string; window_id: string }>;
+        ? this.stmts.rangeSnapshotsProvider.all(options.provider, startMs, endMs)
+        : this.stmts.rangeSnapshotsAll.all(startMs, endMs)
+    ) as unknown as Array<{
+      provider: UsageProvider;
+      account_key: string;
+      window_id: string;
+      captured_at_ms: number;
+      remaining_pct: number;
+    }>;
+
+    if (rangeRows.length === 0) {
+      return {
+        generatedAt: new Date(options.nowMs).toISOString(),
+        days,
+        bucketHours,
+        bucketMinutes,
+        series: [],
+      };
+    }
+
+    const snapshotsByKey = new Map<
+      string,
+      {
+        provider: UsageProvider;
+        accountKey: string;
+        windowId: string;
+        rows: Array<{ capturedAtMs: number; remainingPct: number }>;
+      }
+    >();
+    for (const row of rangeRows) {
+      const provider = row.provider;
+      const accountKey = String(row.account_key);
+      const windowId = String(row.window_id);
+      const key = `${provider}\0${accountKey}\0${windowId}`;
+      let group = snapshotsByKey.get(key);
+      if (!group) {
+        group = { provider, accountKey, windowId, rows: [] };
+        snapshotsByKey.set(key, group);
+      }
+      group.rows.push({
+        capturedAtMs: Number(row.captured_at_ms),
+        remainingPct: Number(row.remaining_pct),
+      });
+    }
+
+    const latestRows = (
+      options.provider
+        ? this.stmts.latestSnapshotsProvider.all(options.provider)
+        : this.stmts.latestSnapshotsAll.all()
+    ) as unknown as Array<Record<string, unknown>>;
+    const latestByKey = new Map<string, Record<string, unknown>>();
+    for (const row of latestRows) {
+      const key = `${String(row["provider"])}\0${String(row["account_key"])}\0${String(row["window_id"])}`;
+      latestByKey.set(key, row);
+    }
+
+    const rangeResetRows = (
+      options.provider
+        ? this.stmts.rangeResetsProvider.all(options.provider, startMs, endMs)
+        : this.stmts.rangeResetsAll.all(startMs, endMs)
+    ) as unknown as Array<Record<string, unknown>>;
+    const resetsByKey = new Map<string, QuotaResetEvent[]>();
+    for (const row of rangeResetRows) {
+      const provider = row["provider"] as UsageProvider;
+      const accountKey = String(row["account_key"]);
+      const windowId = String(row["window_id"]);
+      const key = `${provider}\0${accountKey}\0${windowId}`;
+      let list = resetsByKey.get(key);
+      if (!list) {
+        list = [];
+        resetsByKey.set(key, list);
+      }
+      list.push({
+        provider,
+        accountKey,
+        windowId,
+        detectedAtMs: Number(row["detected_at_ms"]),
+        previousResetsAtMs: sanitizePositiveMs(
+          row["previous_resets_at_ms"] == null ? null : Number(row["previous_resets_at_ms"]),
+        ),
+        newResetsAtMs: sanitizePositiveMs(
+          row["new_resets_at_ms"] == null ? null : Number(row["new_resets_at_ms"]),
+        ),
+        beforeRemainingPct: Number(row["before_remaining_pct"]),
+        afterRemainingPct: Number(row["after_remaining_pct"]),
+        reason: row["reason"] as QuotaResetReason,
+      });
+    }
+
+    const latestResetRows = (
+      options.provider
+        ? this.stmts.latestResetsProvider.all(options.provider)
+        : this.stmts.latestResetsAll.all()
+    ) as unknown as Array<{
+      provider: string;
+      account_key: string;
+      window_id: string;
+      detected_at_ms: number;
+      reason: QuotaResetReason;
+    }>;
+    const latestResetByKey = new Map<string, { detected_at_ms: number; reason: QuotaResetReason }>();
+    for (const row of latestResetRows) {
+      const key = `${String(row.provider)}\0${String(row.account_key)}\0${String(row.window_id)}`;
+      latestResetByKey.set(key, {
+        detected_at_ms: Number(row.detected_at_ms),
+        reason: row.reason,
+      });
+    }
 
     const series: QuotaWindowSeries[] = [];
-    for (const key of keyRows) {
-      const built = this.buildWindowSeries(
-        key.provider,
-        key.account_key,
-        key.window_id,
-        startMs,
-        endMs,
-        bucketMs,
-        bucketCount,
-        options.nowMs,
+    for (const [key, group] of snapshotsByKey) {
+      const latestRow = latestByKey.get(key);
+      if (!latestRow) continue;
+      series.push(
+        this.assembleWindowSeries(
+          group.provider,
+          group.accountKey,
+          group.windowId,
+          group.rows,
+          latestRow,
+          resetsByKey.get(key) ?? [],
+          latestResetByKey.get(key),
+          startMs,
+          bucketMs,
+          bucketCount,
+          options.nowMs,
+        ),
       );
-      if (built) series.push(built);
     }
 
     return {
@@ -588,86 +920,19 @@ export class QuotaHistoryStore {
     };
   }
 
-  private buildWindowSeries(
+  private assembleWindowSeries(
     provider: UsageProvider,
     accountKey: string,
     windowId: string,
+    rows: readonly { capturedAtMs: number; remainingPct: number }[],
+    latestRow: Record<string, unknown>,
+    resets: readonly QuotaResetEvent[],
+    latestResetRow: { detected_at_ms: number; reason: QuotaResetReason } | undefined,
     startMs: number,
-    endMs: number,
     bucketMs: number,
     bucketCount: number,
     nowMs: number,
-  ): QuotaWindowSeries | null {
-    const rows = this.db
-      .prepare(
-        `SELECT account_label, plan_label, window_label, duration_seconds,
-                captured_at_ms, used_pct, remaining_pct, resets_at_ms
-         FROM quota_snapshots
-         WHERE provider = ? AND account_key = ? AND window_id = ?
-           AND captured_at_ms >= ? AND captured_at_ms <= ?
-         ORDER BY captured_at_ms ASC`,
-      )
-      .all(provider, accountKey, windowId, startMs, endMs) as unknown as Array<
-      Record<string, unknown>
-    >;
-
-    if (rows.length === 0) return null;
-
-    const latestRow = this.db
-      .prepare(
-        `SELECT account_label, plan_label, window_label, duration_seconds,
-                captured_at_ms, used_pct, remaining_pct, resets_at_ms
-         FROM quota_snapshots
-         WHERE provider = ? AND account_key = ? AND window_id = ?
-         ORDER BY captured_at_ms DESC
-         LIMIT 1`,
-      )
-      .get(provider, accountKey, windowId) as Record<string, unknown> | undefined;
-
-    if (!latestRow) return null;
-
-    const resetRows = this.db
-      .prepare(
-        `SELECT provider, account_key, window_id, detected_at_ms,
-                previous_resets_at_ms, new_resets_at_ms,
-                before_remaining_pct, after_remaining_pct, reason
-         FROM quota_resets
-         WHERE provider = ? AND account_key = ? AND window_id = ?
-           AND detected_at_ms >= ? AND detected_at_ms <= ?
-         ORDER BY detected_at_ms ASC`,
-      )
-      .all(provider, accountKey, windowId, startMs, endMs) as unknown as Array<
-      Record<string, unknown>
-    >;
-
-    const latestResetRow = this.db
-      .prepare(
-        `SELECT detected_at_ms, reason
-         FROM quota_resets
-         WHERE provider = ? AND account_key = ? AND window_id = ?
-         ORDER BY detected_at_ms DESC
-         LIMIT 1`,
-      )
-      .get(provider, accountKey, windowId) as
-      | { detected_at_ms: number; reason: QuotaResetReason }
-      | undefined;
-
-    const resets: QuotaResetEvent[] = resetRows.map((row) => ({
-      provider: row["provider"] as UsageProvider,
-      accountKey: String(row["account_key"]),
-      windowId: String(row["window_id"]),
-      detectedAtMs: Number(row["detected_at_ms"]),
-      previousResetsAtMs: sanitizePositiveMs(
-        row["previous_resets_at_ms"] == null ? null : Number(row["previous_resets_at_ms"]),
-      ),
-      newResetsAtMs: sanitizePositiveMs(
-        row["new_resets_at_ms"] == null ? null : Number(row["new_resets_at_ms"]),
-      ),
-      beforeRemainingPct: Number(row["before_remaining_pct"]),
-      afterRemainingPct: Number(row["after_remaining_pct"]),
-      reason: row["reason"] as QuotaResetReason,
-    }));
-
+  ): QuotaWindowSeries {
     const buckets: Array<{
       bucketStartMs: number;
       bucketEndMs: number;
@@ -689,20 +954,18 @@ export class QuotaHistoryStore {
     }));
 
     for (const row of rows) {
-      const capturedAtMs = Number(row["captured_at_ms"]);
-      const remainingPct = Number(row["remaining_pct"]);
-      const idx = Math.floor((capturedAtMs - startMs) / bucketMs);
+      const idx = Math.floor((row.capturedAtMs - startMs) / bucketMs);
       if (idx < 0 || idx >= bucketCount) continue;
       const bucket = buckets[idx]!;
-      bucket.remainingPct = remainingPct;
+      bucket.remainingPct = row.remainingPct;
       bucket.minRemainingPct =
         bucket.minRemainingPct === null
-          ? remainingPct
-          : Math.min(bucket.minRemainingPct, remainingPct);
+          ? row.remainingPct
+          : Math.min(bucket.minRemainingPct, row.remainingPct);
       bucket.maxRemainingPct =
         bucket.maxRemainingPct === null
-          ? remainingPct
-          : Math.max(bucket.maxRemainingPct, remainingPct);
+          ? row.remainingPct
+          : Math.max(bucket.maxRemainingPct, row.remainingPct);
       bucket.sampleCount += 1;
     }
 
@@ -780,7 +1043,7 @@ export class QuotaHistoryStore {
       mostRecentResetObserved,
       nextResetAtMs,
       bars,
-      resets,
+      resets: [...resets],
     };
   }
 }
