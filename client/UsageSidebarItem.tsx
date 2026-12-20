@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { type PluginSidebarItemProps, usePaseo, useSettings } from "@getpaseo/plugin/client";
-import { SidebarRow } from "@getpaseo/plugin/client/ui";
+import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { Fragment, memo, useCallback, useMemo, useRef, useState } from "react";
 import { type LayoutChangeEvent, Pressable, Text, View, type ViewStyle } from "react-native";
@@ -232,6 +232,29 @@ function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string) {
 }
 
 const MEASURE_BOX: ViewStyle = { position: "absolute", top: 0, left: 0, width: 10_000, opacity: 0 };
+const HOVER_NAME: ViewStyle = {
+  position: "absolute",
+  top: 0,
+  bottom: 0,
+  left: 8,
+  right: 8,
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 8,
+};
+
+/** Shown over the meters on hover, styled like a highlighted Paseo sidebar row. */
+function HoverName({ theme }: { readonly theme: PluginTheme }) {
+  const color = theme.colors.foreground;
+  return (
+    <View style={HOVER_NAME} pointerEvents="none">
+      <Icon name="ChartArea" size={16} color={color} />
+      <Text numberOfLines={1} style={{ flexShrink: 1, color, fontSize: theme.fontSize?.base ?? 14 }}>
+        {TITLE}
+      </Text>
+    </View>
+  );
+}
 const MEASURED_LINE: ViewStyle = {
   alignSelf: "flex-start",
   flexDirection: "row",
@@ -257,6 +280,9 @@ function SidebarSummary({
   const touch = hostLayout.platform !== "web";
   const hover = withAlpha(theme.colors.foreground, 0.06);
   const selected = withAlpha(theme.colors.foreground, 0.1);
+  const [hovered, setHovered] = useState(false);
+  const hoverIn = useCallback(() => setHovered(true), []);
+  const hoverOut = useCallback(() => setHovered(false), []);
   return (
     <View style={{ width: "100%", overflow: "hidden" }}>
       <Pressable
@@ -264,6 +290,8 @@ function SidebarSummary({
         accessibilityLabel={sidebarAccessibilityLabel(TITLE, sources)}
         accessibilityState={{ selected: active }}
         onPress={onPress}
+        onHoverIn={hoverIn}
+        onHoverOut={hoverOut}
         testID="token-tally-sidebar-usage"
         style={(state) => {
           const { pressed, hovered } = state as { pressed: boolean; hovered?: boolean };
@@ -287,7 +315,7 @@ function SidebarSummary({
         <View
           onLayout={measure.onAvailableLayout}
           pointerEvents="none"
-          style={
+          style={[
             wrapped
               ? {
                   flex: 1,
@@ -308,13 +336,15 @@ function SidebarSummary({
                   flexDirection: "row",
                   alignItems: "center",
                   overflow: "hidden",
-                }
-          }
+                },
+            hovered ? { opacity: 0 } : null,
+          ]}
         >
           {measure.layout ? (
             <SummaryLine theme={theme} sources={sources} layout={measure.layout} />
           ) : null}
         </View>
+        {hovered ? <HoverName theme={theme} /> : null}
       </Pressable>
       {measure.measured ? null : (
         <View
