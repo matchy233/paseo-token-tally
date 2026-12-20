@@ -82,6 +82,7 @@ export interface CycleBarSlot {
   readonly x: number;
   readonly isFuture: boolean;
   readonly remainingPct: number | null;
+  readonly projectedRemainingPct: number | null;
   readonly estimated: boolean;
   readonly paceRemainingPct: number;
   readonly aheadOfPace: boolean;
@@ -311,12 +312,32 @@ function observeSlotWindow(
   return { observedPct, hasReset };
 }
 
+function projectedRemainingAt(
+  timeMs: number,
+  bounds: CycleBounds,
+  nowMs: number,
+  liveRemainingPct: number,
+  projection: CycleProjection | null,
+): number | null {
+  if (!projection) return null;
+  if (projection.kind === "runs_out") {
+    if (timeMs >= projection.atMs) return 0;
+    const span = Math.max(1, projection.atMs - nowMs);
+    const frac = Math.max(0, Math.min(1, (timeMs - nowMs) / span));
+    return clampPct(liveRemainingPct * (1 - frac));
+  }
+  const span = Math.max(1, bounds.endMs - nowMs);
+  const frac = Math.max(0, Math.min(1, (timeMs - nowMs) / span));
+  return clampPct(liveRemainingPct + (projection.projectedRemainingPct - liveRemainingPct) * frac);
+}
+
 function buildCycleSlots(
   bars: readonly QuotaBarPoint[],
   rebounds: readonly QuotaResetEvent[],
   bounds: CycleBounds,
   nowMs: number,
   liveRemainingPct: number,
+  projection: CycleProjection | null,
   toX: (ms: number) => number,
 ): CycleBarSlot[] {
   const stepMs = chooseSlotDurationMs(bounds.durationMs);
@@ -331,10 +352,19 @@ function buildCycleSlots(
     const paceRemaining = paceRemainingAt(endMs, bounds);
 
     let remainingPct: number | null = null;
+    let projectedRemainingPct: number | null = null;
     let estimated = false;
     let hasReset = false;
 
-    if (!isFuture) {
+    if (isFuture) {
+      projectedRemainingPct = projectedRemainingAt(
+        (startMs + endMs) / 2,
+        bounds,
+        nowMs,
+        liveRemainingPct,
+        projection,
+      );
+    } else {
       const obs = observeSlotWindow(bars, rebounds, startMs, endMs);
       hasReset = obs.hasReset;
       const actual = endMs >= nowMs ? liveRemainingPct : obs.observedPct;
@@ -359,6 +389,7 @@ function buildCycleSlots(
       x: toX((startMs + endMs) / 2),
       isFuture,
       remainingPct,
+      projectedRemainingPct,
       estimated,
       paceRemainingPct: paceRemaining,
       aheadOfPace,
@@ -466,7 +497,7 @@ export function cycleChartGeometry(args: {
 
   const paceLinePath = `M${coord(toX(bounds.startMs), toY(100))} L${coord(toX(bounds.endMs), toY(0))}`;
   const projection = buildCycleProjection(member, bounds, nowMs, nowX, nowY, toX, toY);
-  const slots = buildCycleSlots(bars, rebounds, bounds, nowMs, liveRemainingPct, toX);
+  const slots = buildCycleSlots(bars, rebounds, bounds, nowMs, liveRemainingPct, projection, toX);
 
   return {
     bounds,

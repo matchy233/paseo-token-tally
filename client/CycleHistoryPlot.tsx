@@ -98,36 +98,206 @@ export function RightYAxis({ theme }: { readonly theme: PluginTheme }) {
 export function EstimatedBarFill({
   color,
   height,
+  backdropColor,
 }: {
   readonly color: string;
   readonly height: number;
+  readonly backdropColor?: string;
 }) {
   const [width, onLayout] = useMeasuredWidth("window-history-est-bar");
-  const side = width > 0 ? hatchCanvasSide(width, Math.max(4, height)) : 0;
+  const safeHeight = Math.max(4, height);
+  const side = width > 0 ? hatchCanvasSide(width, safeHeight) : 0;
   return (
     <View
       onLayout={onLayout}
       style={{
         width: "100%",
-        height: Math.max(4, height),
+        height: safeHeight,
         borderTopLeftRadius: 3,
         borderTopRightRadius: 3,
-        borderTopWidth: 1.5,
+        borderWidth: backdropColor ? 1 : 0,
+        borderBottomWidth: 0,
+        borderTopWidth: backdropColor ? 1.25 : 1.5,
         borderStyle: "dashed",
-        borderColor: withAlpha(color, 0.7),
-        backgroundColor: withAlpha(color, 0.08),
+        borderColor: withAlpha(color, backdropColor ? 0.62 : 0.7),
+        backgroundColor: backdropColor ?? withAlpha(color, 0.08),
         overflow: "hidden",
       }}
     >
+      {backdropColor ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+            backgroundColor: withAlpha(color, 0.04),
+          }}
+        />
+      ) : null}
       {side > 0 ? (
         <View
           pointerEvents="none"
-          style={{ position: "absolute", left: 0, top: 0, width: side, height: side, opacity: 0.25 }}
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: side,
+            height: side,
+            opacity: backdropColor ? 0.34 : 0.25,
+          }}
         >
           <Icon
-            icon={{ svg: hatchSvg(side, Math.max(4, height), color) }}
+            icon={{ svg: hatchSvg(side, safeHeight, color) }}
             size={side}
             color={color}
+          />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function FutureForecastBar({
+  color,
+  backdropColor,
+  shownPct,
+  hovered,
+}: {
+  readonly color: string;
+  readonly backdropColor: string;
+  readonly shownPct: number;
+  readonly hovered: boolean;
+}) {
+  if (shownPct <= 0) {
+    return (
+      <View
+        style={{
+          width: "72%",
+          height: 3,
+          borderRadius: 1.5,
+          backgroundColor: withAlpha(color, hovered ? 0.65 : 0.42),
+        }}
+      />
+    );
+  }
+  const heightPx = Math.max(4, Math.round((shownPct / 100) * INLINE_PLOT_HEIGHT));
+  return (
+    <View
+      style={{
+        width: "72%",
+        height: heightPx,
+        borderTopLeftRadius: 3,
+        borderTopRightRadius: 3,
+        borderWidth: 1.25,
+        borderBottomWidth: 0,
+        borderStyle: "dashed",
+        borderColor: withAlpha(color, hovered ? 0.85 : 0.6),
+        backgroundColor: backdropColor,
+        overflow: "hidden",
+      }}
+    >
+      <View
+        pointerEvents="none"
+        style={{
+          flex: 1,
+          backgroundColor: withAlpha(color, hovered ? 0.12 : 0.04),
+        }}
+      />
+    </View>
+  );
+}
+
+function CycleBarColumn({
+  theme,
+  slot,
+  displayMode,
+  color,
+  forecastColor,
+  dimmed,
+  hovered,
+}: {
+  readonly theme: PluginTheme;
+  readonly slot: CycleBarSlot;
+  readonly displayMode: LimitDisplayMode;
+  readonly color: string;
+  readonly forecastColor: string;
+  readonly dimmed: boolean;
+  readonly hovered: boolean;
+}) {
+  const barColor = slot.aheadOfPace ? theme.colors.statusWarning : color;
+  const shownPct =
+    !slot.isFuture && slot.remainingPct !== null
+      ? limitDisplayPercent(slot.remainingPct, displayMode)
+      : null;
+  const projectedShown =
+    slot.isFuture && slot.projectedRemainingPct !== null
+      ? limitDisplayPercent(slot.projectedRemainingPct, displayMode)
+      : null;
+  const paceShown = limitDisplayPercent(slot.paceRemainingPct, displayMode);
+  const paceHeightPx =
+    paceShown > 0 ? Math.max(2, Math.round((paceShown / 100) * INLINE_PLOT_HEIGHT)) : 0;
+  const actualHeightPx =
+    shownPct !== null ? Math.max(4, Math.round((shownPct / 100) * INLINE_PLOT_HEIGHT)) : 0;
+
+  return (
+    <View
+      style={{
+        flex: 1,
+        height: "100%",
+        position: "relative",
+        alignItems: "center",
+        justifyContent: "flex-end",
+        opacity: dimmed ? 0.55 : 1,
+      }}
+    >
+      {paceHeightPx > 0 ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: paceHeightPx,
+            borderTopLeftRadius: 2,
+            borderTopRightRadius: 2,
+            borderTopWidth: 1.5,
+            borderTopColor: withAlpha(theme.colors.foregroundMuted, slot.isFuture ? 0.3 : 0.48),
+            backgroundColor: withAlpha(theme.colors.foreground, slot.isFuture ? 0.065 : 0.1),
+          }}
+        />
+      ) : null}
+      {shownPct !== null ? (
+        <View style={{ width: "72%", zIndex: 1 }}>
+          {slot.estimated ? (
+            <EstimatedBarFill
+              color={barColor}
+              height={actualHeightPx}
+              backdropColor={theme.colors.surface0}
+            />
+          ) : (
+            <View
+              style={{
+                width: "100%",
+                height: actualHeightPx,
+                borderTopLeftRadius: 3,
+                borderTopRightRadius: 3,
+                backgroundColor: barColor,
+                opacity: hovered ? 0.96 : 0.82,
+              }}
+            />
+          )}
+        </View>
+      ) : projectedShown !== null ? (
+        <View style={{ width: "100%", alignItems: "center", zIndex: 1 }}>
+          <FutureForecastBar
+            color={forecastColor}
+            backdropColor={theme.colors.surface0}
+            shownPct={projectedShown}
+            hovered={hovered}
           />
         </View>
       ) : null}
@@ -240,9 +410,23 @@ function CycleTooltip({
     !slot.isFuture && slot.remainingPct !== null
       ? limitDisplayPercent(Math.round(slot.remainingPct), displayMode)
       : null;
+  const shownProjected =
+    slot.isFuture && slot.projectedRemainingPct !== null
+      ? limitDisplayPercent(Math.round(slot.projectedRemainingPct), displayMode)
+      : null;
   const delta =
-    shownActual !== null ? shownActual - shownPace : null;
-  const dotColor = slot.aheadOfPace ? theme.colors.statusWarning : color;
+    shownActual !== null
+      ? shownActual - shownPace
+      : shownProjected !== null
+        ? shownProjected - shownPace
+        : null;
+  const dotColor = slot.isFuture
+    ? geometry.projection?.kind === "runs_out"
+      ? theme.colors.statusWarning
+      : color
+    : slot.aheadOfPace
+      ? theme.colors.statusWarning
+      : color;
 
   return (
     <View
@@ -274,7 +458,7 @@ function CycleTooltip({
       <Text style={[muted, { ...TEXT["2xs"] }]}>
         {formatCycleRange(slot.startMs, slot.endMs, geometry.bounds.durationMs)}
       </Text>
-      {!slot.isFuture ? (
+      {!slot.isFuture || shownProjected !== null ? (
         <View
           style={{
             flexDirection: "row",
@@ -289,12 +473,20 @@ function CycleTooltip({
                 width: 8,
                 height: 8,
                 borderRadius: 4,
-                backgroundColor: slot.estimated ? theme.colors.surface0 : dotColor,
-                borderWidth: slot.estimated ? 1.5 : 0,
+                backgroundColor: slot.isFuture || slot.estimated ? theme.colors.surface0 : dotColor,
+                borderWidth: slot.isFuture || slot.estimated ? 1.5 : 0,
                 borderColor: dotColor,
               }}
             />
-            <Text style={muted}>{displayMode === "used" ? "Used" : "Remaining"}</Text>
+            <Text style={muted}>
+              {slot.isFuture
+                ? displayMode === "used"
+                  ? "Projected used"
+                  : "Projected left"
+                : displayMode === "used"
+                  ? "Used"
+                  : "Remaining"}
+            </Text>
           </View>
           <Text
             style={{
@@ -304,7 +496,13 @@ function CycleTooltip({
               fontVariant: TABULAR,
             }}
           >
-            {shownActual === null ? "—" : slot.estimated ? `~${shownActual}%` : `${shownActual}%`}
+            {slot.isFuture
+              ? `~${shownProjected}%`
+              : shownActual === null
+                ? "—"
+                : slot.estimated
+                  ? `~${shownActual}%`
+                  : `${shownActual}%`}
           </Text>
         </View>
       ) : null}
@@ -331,7 +529,9 @@ function CycleTooltip({
           {delta !== null && Math.abs(delta) > PACE_WARNING_DELTA_PCT ? (
             <Text
               style={{
-                color: slot.aheadOfPace ? theme.colors.statusWarning : theme.colors.foregroundMuted,
+                color: (slot.isFuture ? geometry.projection?.kind === "runs_out" : slot.aheadOfPace)
+                  ? theme.colors.statusWarning
+                  : theme.colors.foregroundMuted,
                 ...TEXT["2xs"],
                 fontWeight: WEIGHT.semibold,
                 fontVariant: TABULAR,
@@ -343,7 +543,9 @@ function CycleTooltip({
         </View>
       </View>
       {slot.isFuture ? (
-        <Text style={[muted, { ...TEXT["2xs"] }]}>Upcoming in current cycle</Text>
+        <Text style={[muted, { ...TEXT["2xs"] }]}>
+          {shownProjected !== null ? "Projected at current pace" : "Upcoming in current cycle"}
+        </Text>
       ) : slot.estimated ? (
         <Text style={[muted, { ...TEXT["2xs"] }]}>Estimated · no snapshots in period</Text>
       ) : null}
@@ -452,68 +654,20 @@ export function CycleHistoryPlot({
                   paddingHorizontal: 1,
                 }}
               >
-                {geometry.slots.map((slot) => {
-                  const hovered = activeIndex === slot.index;
-                  const barColor = slot.aheadOfPace ? theme.colors.statusWarning : color;
-                  const shownPct =
-                    !slot.isFuture && slot.remainingPct !== null
-                      ? limitDisplayPercent(slot.remainingPct, displayMode)
-                      : null;
-                  const heightPx =
-                    shownPct !== null
-                      ? Math.max(4, Math.round((shownPct / 100) * INLINE_PLOT_HEIGHT))
-                      : 0;
-                  const paceShown = limitDisplayPercent(slot.paceRemainingPct, displayMode);
-                  const paceTop = Math.max(
-                    0,
-                    Math.min(
-                      INLINE_PLOT_HEIGHT - 2,
-                      Math.round((1 - paceShown / 100) * (INLINE_PLOT_HEIGHT - 2)),
-                    ),
-                  );
-                  return (
-                    <View
-                      key={`cycle-bar-${slot.index}`}
-                      style={{
-                        flex: 1,
-                        height: "100%",
-                        position: "relative",
-                        justifyContent: "flex-end",
-                        opacity: activeIndex !== null && !hovered ? 0.55 : 1,
-                      }}
-                    >
-                      {shownPct !== null ? (
-                        slot.estimated ? (
-                          <EstimatedBarFill color={barColor} height={heightPx} />
-                        ) : (
-                          <View
-                            style={{
-                              width: "100%",
-                              height: heightPx,
-                              borderTopLeftRadius: 3,
-                              borderTopRightRadius: 3,
-                              backgroundColor: barColor,
-                              opacity: hovered ? 1 : 0.85,
-                            }}
-                          />
-                        )
-                      ) : null}
-                      <View
-                        pointerEvents="none"
-                        style={{
-                          position: "absolute",
-                          left: 0,
-                          right: 0,
-                          top: paceTop,
-                          height: 2,
-                          borderRadius: 1,
-                          backgroundColor: theme.colors.foreground,
-                          opacity: slot.isFuture ? 0.4 : 0.72,
-                        }}
-                      />
-                    </View>
-                  );
-                })}
+                {geometry.slots.map((slot) => (
+                  <CycleBarColumn
+                    key={`cycle-bar-${slot.index}`}
+                    theme={theme}
+                    slot={slot}
+                    displayMode={displayMode}
+                    color={color}
+                    forecastColor={
+                      geometry.projection?.kind === "runs_out" ? theme.colors.statusWarning : color
+                    }
+                    dimmed={activeIndex !== null && activeIndex !== slot.index}
+                    hovered={activeIndex === slot.index}
+                  />
+                ))}
               </View>
               {plotWidth > 0 ? (
                 <View

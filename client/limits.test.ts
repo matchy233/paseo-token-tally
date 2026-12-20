@@ -590,6 +590,10 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     expect(geom!.projection?.kind).toBe("runs_out");
     expect(geom!.slots.some((s) => s.isFuture)).toBe(true);
     expect(geom!.slots.some((s) => !s.isFuture && s.aheadOfPace)).toBe(true);
+    expect(geom!.slots.every((s) => s.isFuture || s.projectedRemainingPct === null)).toBe(true);
+    const runsOutFuture = geom!.slots.filter((s) => s.isFuture);
+    expect(runsOutFuture[0]?.projectedRemainingPct).toBeGreaterThan(0);
+    expect(runsOutFuture[runsOutFuture.length - 1]?.projectedRemainingPct).toBe(0);
     const svg = cycleChartSvg(geom!, colors);
     expect(findSvgIconProblem(svg)).toBeNull();
     expect(svg).not.toContain("NaN");
@@ -612,6 +616,11 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     if (slowGeom?.projection?.kind === "headroom") {
       expect(slowGeom.projection.projectedRemainingPct).toBe(60);
     }
+    const headroomFuture = slowGeom!.slots.filter((s) => s.isFuture);
+    expect(headroomFuture[0]?.projectedRemainingPct).toBeLessThan(80);
+    expect(headroomFuture[headroomFuture.length - 1]?.projectedRemainingPct).toBeGreaterThanOrEqual(
+      60,
+    );
     expect(findSvgIconProblem(cycleChartSvg(slowGeom!, colors))).toBeNull();
 
     // Multi-cycle reset summaries (without sawtooth Pace diagonals)

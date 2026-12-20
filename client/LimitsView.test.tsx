@@ -719,7 +719,8 @@ describe("LimitsView balances", () => {
 
       const cycleTarget = screen.getByRole("img", { name: "Weekly current cycle pace chart" });
       fireEvent.pointerMove(cycleTarget, { pointerType: "mouse", clientX: 460, clientY: 100 });
-      expect(await screen.findByText("Upcoming in current cycle")).toBeTruthy();
+      expect(await screen.findByText("Projected left")).toBeTruthy();
+      expect(await screen.findByText("Projected at current pace")).toBeTruthy();
 
       fireEvent.click(screen.getByRole("tab", { name: "7d" }));
       await triggerResize();
