@@ -1,19 +1,16 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useMemo } from "react";
 import type { ZodType } from "zod";
-import { getPluginRpc } from "./forkSdk.js";
 import {
   type SettingsApi,
   settingsApi,
   type SettingsRpcs,
-  transportFor,
   type WireValues,
 } from "./settingsApi.js";
 
 /**
- * One settings document on each machine: the app's own host (`localServerId`) goes through the
- * plugin's RPC channel, any other host through the fork's `getPluginRpc`. A machine the official
- * app cannot reach is missing from the map. `rpcs` and `schema` must be module constants.
+ * Settings API bound to the current host (`localServerId`) through the plugin RPC channel.
+ * `rpcs` and `schema` must be module constants.
  */
 export function useSettingsApis<Values extends WireValues>(
   rpcs: SettingsRpcs,
@@ -24,14 +21,10 @@ export function useSettingsApis<Values extends WireValues>(
   const read = useRpc(rpcs.read);
   const write = useRpc(rpcs.write);
   const reset = useRpc(rpcs.reset);
-  const key = serverIds.join("\n");
+  const includesLocal = serverIds.includes(localServerId);
   return useMemo(() => {
+    if (!includesLocal) return new Map();
     const local = { read: () => read({}), write, reset };
-    return new Map(
-      (key === "" ? [] : key.split("\n")).flatMap((serverId) => {
-        const transport = transportFor(rpcs, serverId, localServerId, local, getPluginRpc);
-        return transport === null ? [] : [[serverId, settingsApi(transport, schema)] as const];
-      }),
-    );
-  }, [rpcs, schema, key, localServerId, read, write, reset]);
+    return new Map([[localServerId, settingsApi(local, schema)]]);
+  }, [schema, includesLocal, localServerId, read, write, reset]);
 }

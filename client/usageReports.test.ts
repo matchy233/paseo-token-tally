@@ -1,24 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  readingToProviderUsage,
-  reportToProviderUsage,
-  type UsageReportEntry,
-} from "./usageReports.js";
-
-const NOW = Date.parse("2026-11-27T12:00:00Z");
-
-function entry(
-  overrides: Partial<UsageReportEntry> & Pick<UsageReportEntry, "report">,
-): UsageReportEntry {
-  return {
-    id: "claude:abc",
-    account: { label: "me@example.com" },
-    fetchedAt: "2026-11-27T11:59:00Z",
-    sourceId: "claude",
-    sourceLabel: "Claude",
-    ...overrides,
-  };
-}
+import { readingToProviderUsage } from "./usageReports.js";
 
 const WINDOW = {
   id: "weekly",
@@ -27,114 +8,6 @@ const WINDOW = {
   remainingPct: 60,
   resetsAt: "2026-12-01T00:00:00Z",
 };
-
-describe("reportToProviderUsage", () => {
-  it("names an account the way the legacy list does: source, then the account in brackets", () => {
-    const usage = reportToProviderUsage(
-      entry({ report: { status: "available", windows: [WINDOW], planLabel: "Max 5x" } }),
-      NOW,
-    );
-    expect(usage).toMatchObject({
-      providerId: "claude",
-      displayName: "Claude (me@example.com)",
-      status: "available",
-      planLabel: "Max 5x",
-      sourceLabel: "Claude",
-      fetchedAt: "2026-11-27T11:59:00Z",
-      error: null,
-    });
-    expect(usage.windows).toEqual([WINDOW]);
-  });
-
-  it("uses the source label alone when the account has no label", () => {
-    const usage = reportToProviderUsage(
-      entry({ account: {}, report: { status: "available", windows: [] } }),
-      NOW,
-    );
-    expect(usage.displayName).toBe("Claude");
-    expect(usage.planLabel).toBeNull();
-  });
-
-  it("carries a failed read as its error text and no windows", () => {
-    const usage = reportToProviderUsage(
-      entry({ report: { status: "error", error: "HTTP 500" } }),
-      NOW,
-    );
-    expect(usage).toMatchObject({ status: "error", error: "HTTP 500", windows: [] });
-  });
-
-  it("shows the last successful read under the latest failure, dated when it was read", () => {
-    const usage = reportToProviderUsage(
-      entry({
-        report: { status: "error", error: "Rate limited by Claude." },
-        lastSuccessful: {
-          fetchedAt: "2026-11-27T11:40:00Z",
-          report: {
-            status: "available",
-            windows: [WINDOW],
-            planLabel: "Max 5x",
-            details: [{ id: "extra_usage", label: "Extra usage", value: "Disabled" }],
-          },
-        },
-      }),
-      NOW,
-    );
-    expect(usage).toMatchObject({
-      status: "available",
-      planLabel: "Max 5x",
-      fetchedAt: "2026-11-27T11:40:00Z",
-      details: [{ id: "extra_usage", label: "Extra usage", value: "Disabled" }],
-      error: "Rate limited by Claude.",
-    });
-    expect(usage.windows).toEqual([WINDOW]);
-  });
-
-  it("ignores the last successful read once the latest read succeeds", () => {
-    const usage = reportToProviderUsage(
-      entry({
-        report: { status: "available", windows: [] },
-        lastSuccessful: {
-          fetchedAt: "2026-11-27T11:40:00Z",
-          report: { status: "available", windows: [WINDOW] },
-        },
-      }),
-      NOW,
-    );
-    expect(usage).toMatchObject({ fetchedAt: "2026-11-27T11:59:00Z", windows: [], error: null });
-  });
-
-  it("explains an unavailable report from its problem", () => {
-    const noQuota = reportToProviderUsage(
-      entry({
-        report: { status: "unavailable", problem: { kind: "no_quota", detail: "No plan." } },
-      }),
-      NOW,
-    );
-    expect(noQuota.error).toBe("No plan.");
-
-    const rejected = reportToProviderUsage(
-      entry({
-        report: {
-          status: "unavailable",
-          problem: { kind: "rejected", status: 401, refreshedBy: "claude login" },
-        },
-      }),
-      NOW,
-    );
-    expect(rejected.error).toBe("Login rejected (HTTP 401). Run claude login to refresh it.");
-
-    const expired = reportToProviderUsage(
-      entry({
-        report: {
-          status: "unavailable",
-          problem: { kind: "expired", expiresAt: "2026-11-27T09:00:00Z" },
-        },
-      }),
-      NOW,
-    );
-    expect(expired.error).toBe("Login expired 3h ago. Sign in again.");
-  });
-});
 
 describe("readingToProviderUsage", () => {
   it("takes the list's check time when the reading has none of its own", () => {
@@ -156,12 +29,22 @@ describe("readingToProviderUsage", () => {
       sourceLabel: null,
       fetchedAt: "2026-11-27T11:58:00Z",
       windows: [WINDOW],
+      balances: [],
       details: [],
       error: null,
     });
   });
 
-  it("keeps the reading's own source, check time, details and error", () => {
+  it("keeps the reading's own source, check time, balances, details and error", () => {
+    const balance = {
+      id: "credits",
+      label: "Credits",
+      used: 12,
+      limit: 50,
+      remaining: 38,
+      unit: "usd" as const,
+      resetsAt: "2026-12-01T00:00:00Z",
+    };
     const usage = readingToProviderUsage(
       {
         providerId: "pi",
@@ -171,6 +54,7 @@ describe("readingToProviderUsage", () => {
         sourceLabel: "Pi",
         fetchedAt: "2026-11-27T11:59:30Z",
         windows: [],
+        balances: [balance],
         details: [{ id: "balance", label: "Balance", value: "$4.20" }],
         error: "Key rejected.",
       },
@@ -179,6 +63,7 @@ describe("readingToProviderUsage", () => {
     expect(usage).toMatchObject({
       sourceLabel: "Pi",
       fetchedAt: "2026-11-27T11:59:30Z",
+      balances: [balance],
       details: [{ id: "balance", label: "Balance", value: "$4.20" }],
       error: "Key rejected.",
     });

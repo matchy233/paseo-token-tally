@@ -1,36 +1,16 @@
 import type { settingsRpc } from "@getpaseo/plugin";
 import type { ZodType, input, output } from "zod";
-import type { HostRpc } from "./forkSdk.js";
 
 /** The daemon's read, write and reset calls for one registered settings document. */
 export type SettingsRpcs = ReturnType<typeof settingsRpc>;
 type Answer<Name extends keyof SettingsRpcs> = output<SettingsRpcs[Name]["output"]>;
 export type WireValues = input<SettingsRpcs["write"]["input"]>["values"];
 
-/** The settings calls of one machine; either the app's own channel or a host's RPC. */
+/** The settings calls of the current daemon host. */
 export interface SettingsTransport {
   read(): Promise<Answer<"read">>;
   write(input: { revision: string; values: WireValues }): Promise<Answer<"write">>;
   reset(input: { revision: string }): Promise<Answer<"reset">>;
-}
-
-export function hostTransport(rpcs: SettingsRpcs, rpc: HostRpc): SettingsTransport {
-  return {
-    read: () => rpc(rpcs.read, {}),
-    write: (input) => rpc(rpcs.write, input),
-    reset: (input) => rpc(rpcs.reset, input),
-  };
-}
-
-export function transportFor(
-  rpcs: SettingsRpcs,
-  serverId: string,
-  localServerId: string,
-  local: SettingsTransport,
-  rpcFor?: (serverId: string) => HostRpc,
-): SettingsTransport | null {
-  if (serverId === localServerId) return local;
-  return rpcFor === undefined ? null : hostTransport(rpcs, rpcFor(serverId));
 }
 
 /** One machine's settings and the revision a write must name. */

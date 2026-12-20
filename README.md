@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Paseo-%E2%89%A5%200.17.0-7253b9?style=flat-square" alt="Paseo 0.17.0 or later">
+  <img src="https://img.shields.io/badge/Paseo-%E2%89%A5%200.22.0-7253b9?style=flat-square" alt="Paseo 0.22.0 or later">
   <img src="https://img.shields.io/badge/providers-8-d94b2b?style=flat-square" alt="8 coding agent providers">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1b7d50?style=flat-square" alt="MIT license"></a>
 </p>
@@ -88,7 +88,7 @@ Worktree-aware project attribution inspects workspace `.git/config` and `~/.ssh/
 
 ## Install
 
-Requires Paseo **0.17.0** or later on the daemon and app, with plugins enabled on the daemon (**Settings → Plugins**). No external CLI or build step is required.
+Requires Paseo **0.22.0** or later on the daemon and app, with plugins enabled on the daemon (**Settings → Plugins**). No external CLI or build step is required.
 
 ```bash
 paseo plugin add matchy233/token-tally
@@ -107,7 +107,7 @@ paseo plugin update token-tally
 paseo plugin remove token-tally
 ```
 
-Open **Usage** from the sidebar footer, or press `Cmd/Ctrl+K` and run **Open usage**.
+Open **Token Tally** from the sidebar footer, or press `Cmd/Ctrl+K` and run **Open usage**.
 
 ## Settings
 

@@ -6,7 +6,11 @@ import { USAGE_SCREEN_ID, UsageSidebarItem } from "./client/UsageSidebarItem.js"
 export default function contribute(client: PluginClientContext) {
   const cleanups = [
     client.addScreen({ id: USAGE_SCREEN_ID, title: "Usage", Component: UsageScreen }),
-    client.addSidebarFooterItem({ id: "usage", title: "Usage", Component: UsageSidebarItem }),
+    client.addSidebarFooterItem({
+      id: "usage",
+      title: "Token Tally",
+      Component: UsageSidebarItem,
+    }),
     client.addSettingsScreen({
       id: "history",
       title: "Usage history",

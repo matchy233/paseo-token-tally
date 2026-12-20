@@ -1,64 +1,28 @@
-import type {
-  ProviderUsageReading,
-  UsageDetailReading,
-  UsageReport,
-  UsageReportEntry,
-  UsageWindowReading,
-} from "./forkSdk.js";
-import { formatAgo } from "./limitsCopy.js";
+import type { PluginPaseoApi } from "@getpaseo/plugin/client";
 
-export type { UsageReportEntry };
+/** One provider account as the official `providers.listUsage()` answers it. */
+export type ProviderUsageReading = Awaited<
+  ReturnType<PluginPaseoApi["providers"]["listUsage"]>
+>["providers"][number];
+export type UsageWindowReading = ProviderUsageReading["windows"][number];
+export type UsageDetailReading = NonNullable<ProviderUsageReading["details"]>[number];
+export type UsageBalanceReading = NonNullable<ProviderUsageReading["balances"]>[number];
 
 /** What the limit cards read for one account. */
 export interface ProviderUsage {
   readonly providerId: string;
   /** "Claude (me@example.com)": the source, then the account. */
   readonly displayName: string;
-  readonly status: UsageReport["status"];
+  readonly status: ProviderUsageReading["status"];
   readonly planLabel: string | null;
   readonly sourceLabel: string | null;
   readonly fetchedAt: string | null;
   readonly windows: readonly UsageWindowReading[];
+  /** Structured metered balances (e.g. credits, extra usage) when reported by the host. */
+  readonly balances?: readonly UsageBalanceReading[];
   /** Figures a source reports as text, such as a prepaid balance. */
   readonly details?: readonly UsageDetailReading[];
   readonly error: string | null;
-}
-
-function problemText(
-  problem: Extract<UsageReport, { status: "unavailable" }>["problem"],
-  now: number,
-): string {
-  if (problem.kind === "no_quota") return problem.detail;
-  const remedy = problem.refreshedBy
-    ? `Run ${problem.refreshedBy} to refresh it.`
-    : "Sign in again.";
-  if (problem.kind === "rejected") return `Login rejected (HTTP ${problem.status}). ${remedy}`;
-  return `Login expired ${formatAgo(Math.max(0, now - Date.parse(problem.expiresAt)))}. ${remedy}`;
-}
-
-/** Why a report has no windows, in words; null for one that read fine. */
-function errorText(report: UsageReport, now: number): string | null {
-  if (report.status === "error") return report.error;
-  if (report.status === "unavailable") return problemText(report.problem, now);
-  return null;
-}
-
-/** The latest failure owns the error; only a successful read owns the figures and their date. */
-export function reportToProviderUsage(entry: UsageReportEntry, now: number): ProviderUsage {
-  const label = entry.account.label;
-  const kept = entry.report.status === "available" ? undefined : entry.lastSuccessful;
-  const { report, fetchedAt } = kept ?? entry;
-  return {
-    providerId: entry.sourceId,
-    displayName: label ? `${entry.sourceLabel} (${label})` : entry.sourceLabel,
-    status: report.status,
-    planLabel: report.status === "available" ? (report.planLabel ?? null) : null,
-    sourceLabel: entry.sourceLabel,
-    fetchedAt,
-    windows: report.status === "available" ? report.windows : [],
-    details: report.status === "available" ? (report.details ?? []) : [],
-    error: errorText(entry.report, now),
-  };
 }
 
 /** One account from the official `providers.listUsage()`, which dates the whole list at once. */
@@ -74,6 +38,7 @@ export function readingToProviderUsage(
     sourceLabel: reading.sourceLabel ?? null,
     fetchedAt: reading.fetchedAt ?? listFetchedAt,
     windows: reading.windows,
+    balances: reading.balances ?? [],
     details: reading.details ?? [],
     error: reading.error ?? null,
   };

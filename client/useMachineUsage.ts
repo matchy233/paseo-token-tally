@@ -1,4 +1,4 @@
-import { type PluginHostSummary, useHosts, useRpc } from "@getpaseo/plugin/client";
+import { type PluginHostSummary, useRpc } from "@getpaseo/plugin/client";
 import { type UseQueryResult, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { getUsageSummary, type UsageSummary } from "../shared/usage.js";
@@ -7,18 +7,12 @@ import {
   type MachineSummaryContribution,
   type MergedUsageSummary,
 } from "./aggregate.js";
-import { getPluginRpc } from "./forkSdk.js";
 import type { MergedUsage } from "./hosts.js";
 import { combineMachines, hostStateFromError, type MachineView } from "./machines.js";
 import { earlierWindow, usageWindow, type UsageRange, type UsageWindow } from "./window.js";
 
 /** Reopening Usage shows the last answer at once and refreshes behind it, as T3 does. */
 export const KEEP_MS = 30 * 60_000;
-
-// The official app supplies neither export to plugin bundles; the screen then reads its own host only.
-export const MULTI_HOST = typeof getPluginRpc === "function" && typeof useHosts === "function";
-const NO_HOSTS: readonly PluginHostSummary[] = [];
-const useHostList: () => readonly PluginHostSummary[] = MULTI_HOST ? useHosts : () => NO_HOSTS;
 
 interface HostAnswer {
   readonly request: UsageWindow;
@@ -46,11 +40,6 @@ export interface MachineUsage extends Omit<CurrentUsage, "fresh"> {
   readonly earlier: MergedUsageSummary | undefined;
 }
 
-function askOtherHost(serverId: string, input: UsageWindow["input"]): Promise<UsageSummary> {
-  if (!getPluginRpc) throw new Error("This Paseo app cannot read other hosts.");
-  return getPluginRpc(serverId)(getUsageSummary, input);
-}
-
 /** Prefix of one machine's summary queries; invalidating it reloads that machine's figures. */
 export function usageSummaryKey(serverId: string) {
   return ["usage-summary", serverId] as const;
@@ -64,13 +53,9 @@ const SUMMARY_QUERY = {
 };
 
 export function useMachineList(host: { id: string; label: string }): readonly PluginHostSummary[] {
-  const listed = useHostList();
   return useMemo(
-    () =>
-      listed.some((entry) => entry.serverId === host.id)
-        ? listed
-        : [{ serverId: host.id, label: host.label, status: "online" as const }, ...listed],
-    [listed, host.id, host.label],
+    () => [{ serverId: host.id, label: host.label, status: "online" as const }],
+    [host.id, host.label],
   );
 }
 
@@ -199,8 +184,7 @@ export function useMachineUsage(
     const answered = answeredRanges.current.get(serverId);
     return client.getQueryData<HostAnswer>([...usageSummaryKey(serverId), answered, timeZone]);
   };
-  const ask = (serverId: string, input: UsageWindow["input"]) =>
-    serverId === host.id ? summarizeHere(input) : askOtherHost(serverId, input);
+  const ask = (_serverId: string, input: UsageWindow["input"]) => summarizeHere(input);
   const combine = useCallback(
     (results: UseQueryResult<HostAnswer>[]) => combineResults(machines, host.id, hidden, results),
     [machines, host.id, hidden],

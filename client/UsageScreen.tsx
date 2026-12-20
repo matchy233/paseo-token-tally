@@ -203,20 +203,17 @@ function PricesButton({
 function useLimitsData(onLimits: boolean, historyDays: 7 | 30) {
   const readLimits = limitsReader(usePaseo());
   const queryClient = useQueryClient();
-  // Read the reports Paseo has already captured, as its own app does: from the host's cache, and
-  // each report as it arrives where the app streams them.
+  // Read the reports Paseo has already captured from the host's cache via `providers.listUsage()`.
   const limitsKey = ["usage-reports"] as const;
-  const fetchLimits = (read: LimitsReader, forceRefresh: boolean) =>
-    read(forceRefresh, (partial) => queryClient.setQueryData(limitsKey, partial));
   const limits = useQuery({
     queryKey: limitsKey,
-    queryFn: readLimits ? () => fetchLimits(readLimits, false) : skipToken,
+    queryFn: readLimits ?? skipToken,
     staleTime: 60_000,
     gcTime: KEEP_MS,
     enabled: onLimits,
   });
   const refreshLimits = useMutation({
-    mutationFn: (read: LimitsReader) => fetchLimits(read, true),
+    mutationFn: (read: LimitsReader) => read(),
     onSuccess: (data) => queryClient.setQueryData(limitsKey, data),
   });
   // Banked resets come from this plugin's daemon; the limits show without them while they load.

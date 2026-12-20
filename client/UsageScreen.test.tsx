@@ -9,7 +9,6 @@ import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import { getQuotaHistory, recordQuotaSnapshots } from "../shared/quotaHistory.js";
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, UsageSummary } from "../shared/usage.js";
-import type { UsageReportsApi } from "./forkSdk.js";
 import { UsageScreen } from "./UsageScreen.js";
 
 const {
@@ -27,19 +26,14 @@ const {
   listAntigravityLogins: vi.fn(),
   readHistory: vi.fn(),
   recordSnapshots: vi.fn(),
-  usePaseo: vi.fn<() => Partial<PluginPaseoApi> & { usage?: UsageReportsApi }>(),
+  usePaseo: vi.fn<() => Partial<PluginPaseoApi>>(),
 }));
 
 vi.mock("@getpaseo/plugin/client", () => ({
-  getPluginRpc: undefined,
-  useHosts: () => [
-    { serverId: "selected", label: "Selected host", status: "online" },
-    { serverId: "other", label: "Other host", status: "online" },
-  ],
   usePaseo,
   useSettings: () => ({
     status: "ready",
-    values: { cardOrder: [] },
+    values: {},
     revision: "missing",
     save: async () => true,
   }),
@@ -59,15 +53,13 @@ vi.mock("@getpaseo/plugin/client", () => ({
 }));
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({
-  DraggableList: undefined,
-  DraggableListHandle: undefined,
   Icon: () => null,
   Modal: () => null,
   ScrollView: ({ children }: { children: ReactNode }) => children,
   useToast: () => ({}),
 }));
 
-type Paseo = Partial<PluginPaseoApi> & { usage?: UsageReportsApi };
+type Paseo = Partial<PluginPaseoApi>;
 
 function chooseHeaderOption(control: "Usage period" | "Usage metric", option: string) {
   fireEvent.click(screen.getByRole("button", { name: control }));
@@ -157,29 +149,30 @@ it("shows an unavailable message on Limits when the app has no usage API", () =>
   expect(listCredits).not.toHaveBeenCalled();
 });
 
-it("loads and refreshes Limits when the app supplies the usage API", async () => {
-  const listReports = vi.fn<UsageReportsApi["listReports"]>();
-  listReports.mockResolvedValue({ requestId: "limits", reports: [] });
-  renderUsage({ usage: { listReports } });
+it("loads and refreshes Limits when the app supplies providers.listUsage()", async () => {
+  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
+  listUsage.mockResolvedValue({
+    requestId: "limits",
+    fetchedAt: "2026-11-28T12:00:00Z",
+    providers: [],
+  });
+  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] });
 
   chooseHeaderOption("Usage metric", "Limits");
 
   await screen.findByText("No provider reports subscription limits.");
-  expect(listReports).toHaveBeenCalledExactlyOnceWith(
-    { forceRefresh: false },
-    expect.any(Function),
-  );
+  expect(listUsage).toHaveBeenCalledOnce();
   expect(listCredits).toHaveBeenCalledExactlyOnceWith({});
 
   fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
 
   await waitFor(() => {
-    expect(listReports).toHaveBeenLastCalledWith({ forceRefresh: true }, expect.any(Function));
+    expect(listUsage).toHaveBeenCalledTimes(2);
     expect(listCredits).toHaveBeenCalledTimes(2);
   });
 });
 
-it("reads Limits through the providers usage list when the app has no usage reports API", async () => {
+it("renders errors returned by providers.listUsage()", async () => {
   const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
   listUsage.mockResolvedValue({
     requestId: "legacy",
@@ -212,9 +205,13 @@ it("reads Limits through the providers usage list when the app has no usage repo
 });
 
 function showLimitsWithoutReports() {
-  const listReports = vi.fn<UsageReportsApi["listReports"]>();
-  listReports.mockResolvedValue({ requestId: "limits", reports: [] });
-  renderUsage({ usage: { listReports } });
+  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
+  listUsage.mockResolvedValue({
+    requestId: "limits",
+    fetchedAt: "2026-11-28T12:00:00Z",
+    providers: [],
+  });
+  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] });
   chooseHeaderOption("Usage metric", "Limits");
 }
 
