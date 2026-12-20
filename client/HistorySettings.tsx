@@ -27,7 +27,7 @@ import {
   writeResultText,
 } from "./settingsApi.js";
 import { Button, ResetInvalid } from "./SettingsControls.js";
-import { Segmented } from "./ui.js";
+import { Segmented, singleLineInputStyle } from "./ui.js";
 import { useMachineList, usageSummaryKey } from "./useMachineUsage.js";
 import { useSettingsApis } from "./useSettingsApis.js";
 
@@ -72,11 +72,12 @@ function DaysForm({
         <TextInput
           accessibilityLabel={`Days of history on ${target.label}`}
           value={form.days}
+          underlineColorAndroid="transparent"
           inputMode="numeric"
           onChangeText={(days) => onChange({ ...form, days })}
           onSubmitEditing={onSave}
           style={{
-            ...TEXT.sm,
+            ...singleLineInputStyle(TEXT.sm.fontSize, TEXT.sm.lineHeight),
             color: colors.foreground,
             width: 80,
             height: space(8),

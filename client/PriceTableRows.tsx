@@ -18,6 +18,7 @@ import {
   toggleRow,
 } from "./priceTable.js";
 import { ICON, MONO, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { singleLineInputStyle } from "./ui.js";
 
 const MODEL: ViewStyle = { flexGrow: 0, flexShrink: 0, flexBasis: "22%" };
 const ALIAS: ViewStyle = { flexGrow: 0, flexShrink: 0, flexBasis: "18%" };
@@ -269,6 +270,7 @@ function CompactInput({
       value={value}
       placeholder={placeholder}
       placeholderTextColor={role.muted}
+      underlineColorAndroid="transparent"
       autoCapitalize="none"
       autoCorrect={false}
       autoComplete="off"
@@ -286,8 +288,7 @@ function CompactInput({
         borderColor: invalid ? role.destructive : role.border,
         backgroundColor: role.background,
         color: role.foreground,
-        ...TEXT.xs,
-        lineHeight: space(7) - 2,
+        ...singleLineInputStyle(TEXT.xs.fontSize, space(7) - 2),
         opacity: disabled ? 0.64 : 1,
         ...(mono ? { fontFamily: MONO, fontVariant: TABULAR } : null),
       }}

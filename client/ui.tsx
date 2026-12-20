@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, ScrollView as SheetScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
 import { webDocument, webElement } from "./dom.js";
@@ -352,6 +352,22 @@ function useOutsidePress(open: boolean, containerRef: RefObject<View | null>, cl
   }, [open, containerRef, close]);
 }
 
+/**
+ * Clears Android EditText's default vertical padding and font padding so text is not clipped inside
+ * compact single-line inputs; avoids setting `lineHeight` on native single-line inputs where it
+ * shifts text downward.
+ */
+export function singleLineInputStyle(fontSize: number, webLineHeight: number): TextStyle {
+  return Platform.OS === "web"
+    ? { fontSize, lineHeight: webLineHeight, paddingVertical: 0 }
+    : {
+        fontSize,
+        paddingVertical: 0,
+        textAlignVertical: "center",
+        includeFontPadding: false,
+      };
+}
+
 function SelectOptionItem({
   theme,
   label,
@@ -380,7 +396,7 @@ function SelectOptionItem({
           flexDirection: "row",
           alignItems: "center",
           gap: space(2),
-          minHeight: space(7),
+          minHeight: Platform.OS === "web" ? space(7) : space(10),
           paddingVertical: space(1),
           paddingStart: space(2),
           paddingEnd: space(3),
@@ -533,36 +549,91 @@ export function SelectMenu<Value extends string>({
         </View>
       </Pressable>
       {open ? (
-        <View
-          ref={menuRef}
-          role="menu"
-          aria-label={label}
-          style={[
-            popupSurfaceStyle(role),
-            {
-              top: space(7) + space(1),
-              minWidth: menuMinWidth,
-              maxWidth: 340,
-              ...(align === "end" ? { right: 0 } : { left: 0 }),
-            },
-          ]}
-        >
-          {options.map((option) => (
-            <SelectOptionItem
-              key={option.value}
-              theme={theme}
-              label={option.label}
-              leading={option.leading}
-              selected={option.value === value}
-              onSelect={() => {
-                setOpen(false);
-                onChange(option.value);
-                webElement(triggerRef.current)?.focus();
-              }}
-            />
-          ))}
-        </View>
+        <SelectMenuSurface
+          theme={theme}
+          label={label}
+          options={options}
+          value={value}
+          align={align}
+          menuMinWidth={menuMinWidth}
+          menuRef={menuRef}
+          onClose={close}
+          onSelect={(next) => {
+            setOpen(false);
+            onChange(next);
+            webElement(triggerRef.current)?.focus();
+          }}
+        />
       ) : null}
+    </View>
+  );
+}
+
+function SelectMenuSurface<Value extends string>({
+  theme,
+  label,
+  options,
+  value,
+  align,
+  menuMinWidth,
+  menuRef,
+  onClose,
+  onSelect,
+}: {
+  readonly theme: PluginTheme;
+  readonly label: string;
+  readonly options: readonly SegmentOption<Value>[];
+  readonly value: Value;
+  readonly align: "start" | "end";
+  readonly menuMinWidth: number;
+  readonly menuRef: RefObject<View | null>;
+  readonly onClose: () => void;
+  readonly onSelect: (value: Value) => void;
+}) {
+  const role = roles(theme);
+  const items = options.map((option) => (
+    <SelectOptionItem
+      key={option.value}
+      theme={theme}
+      label={option.label}
+      leading={option.leading}
+      selected={option.value === value}
+      onSelect={() => onSelect(option.value)}
+    />
+  ));
+  if (Platform.OS !== "web") {
+    return (
+      <Modal
+        title={label}
+        open
+        onOpenChange={(next) => {
+          if (!next) onClose();
+        }}
+      >
+        <Modal.Content scrollable contentContainerStyle={{ padding: space(3), gap: space(0.5) }}>
+          <View role="menu" aria-label={label}>
+            {items}
+          </View>
+        </Modal.Content>
+      </Modal>
+    );
+  }
+  return (
+    <View
+      ref={menuRef}
+      role="menu"
+      aria-label={label}
+      style={[
+        popupSurfaceStyle(role),
+        {
+          top: space(7) + space(1),
+          minWidth: menuMinWidth,
+          maxWidth: 340,
+          ...(align === "end" ? { right: 0 } : { left: 0 }),
+        },
+      ]}
+    >
+      {items}
     </View>
   );
 }
@@ -625,45 +696,121 @@ export function FilterMenu({
         }}
       />
       {open ? (
-        <View
-          style={[
-            popupSurfaceStyle(role),
-            {
-              top: (outline ? space(7) : TEXT.sm.lineHeight) + space(1),
-              left: 0,
-              minWidth: hasDetail ? 240 : 180,
-              maxWidth: 340,
-            },
-          ]}
-        >
-          {searchable ? (
-            <MenuSearch theme={theme} label={searchable} value={query} onChange={setQuery} />
-          ) : null}
-          <MenuCheckboxItem theme={theme} option={{ ...all, key: "all" }} />
-          <MenuSeparator color={role.border} />
-          <ScrollView style={{ maxHeight: 320 }}>
-            {shown.map((option) => (
-              <MenuCheckboxItem key={option.key} theme={theme} option={option} />
-            ))}
-            {shown.length === 0 ? (
-              <Text style={{ color: role.muted, ...TEXT.xs, padding: space(2) }}>No matches.</Text>
-            ) : null}
-          </ScrollView>
-          {footer ? (
-            <>
-              <MenuSeparator color={role.border} />
-              <MenuActionItem
-                theme={theme}
-                action={footer}
-                onSelect={() => {
-                  setOpen(false);
-                  footer.onPress();
-                }}
-              />
-            </>
-          ) : null}
-        </View>
+        <FilterMenuSurface
+          theme={theme}
+          title={accessibilityLabel}
+          all={all}
+          shown={shown}
+          searchable={searchable}
+          query={query}
+          onQueryChange={setQuery}
+          footer={footer}
+          outline={outline}
+          hasDetail={hasDetail}
+          onClose={close}
+        />
       ) : null}
+    </View>
+  );
+}
+
+function FilterMenuSurface({
+  theme,
+  title,
+  all,
+  shown,
+  searchable,
+  query,
+  onQueryChange,
+  footer,
+  outline,
+  hasDetail,
+  onClose,
+}: {
+  readonly theme: PluginTheme;
+  readonly title: string;
+  readonly all: Omit<FilterOption, "key" | "leading" | "detail">;
+  readonly shown: readonly FilterOption[];
+  readonly searchable?: string;
+  readonly query: string;
+  readonly onQueryChange: (value: string) => void;
+  readonly footer?: MenuAction;
+  readonly outline: boolean;
+  readonly hasDetail: boolean;
+  readonly onClose: () => void;
+}) {
+  const role = roles(theme);
+  const header = (
+    <>
+      {searchable ? (
+        <MenuSearch theme={theme} label={searchable} value={query} onChange={onQueryChange} />
+      ) : null}
+      <MenuCheckboxItem theme={theme} option={{ ...all, key: "all" }} />
+      <MenuSeparator color={role.border} />
+    </>
+  );
+  const listItems = (
+    <>
+      {shown.map((option) => (
+        <MenuCheckboxItem key={option.key} theme={theme} option={option} />
+      ))}
+      {shown.length === 0 ? (
+        <Text style={{ color: role.muted, ...TEXT.xs, padding: space(2) }}>No matches.</Text>
+      ) : null}
+    </>
+  );
+  const footerNode = footer ? (
+    <>
+      <MenuSeparator color={role.border} />
+      <MenuActionItem
+        theme={theme}
+        action={footer}
+        onSelect={() => {
+          onClose();
+          footer.onPress();
+        }}
+      />
+    </>
+  ) : null;
+
+  if (Platform.OS !== "web") {
+    return (
+      <Modal
+        title={title}
+        open
+        onOpenChange={(next) => {
+          if (!next) onClose();
+        }}
+      >
+        <Modal.Content
+          scrollable={false}
+          contentContainerStyle={{ padding: space(3), gap: space(1), flex: 1, minHeight: 0 }}
+        >
+          {header}
+          <SheetScrollView style={{ flex: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled">
+            {listItems}
+          </SheetScrollView>
+          {footerNode}
+        </Modal.Content>
+      </Modal>
+    );
+  }
+
+  return (
+    <View
+      style={[
+        popupSurfaceStyle(role),
+        {
+          top: (outline ? space(7) : TEXT.sm.lineHeight) + space(1),
+          left: 0,
+          minWidth: hasDetail ? 240 : 180,
+          maxWidth: 340,
+        },
+      ]}
+    >
+      {header}
+      <ScrollView style={{ maxHeight: 320 }}>{listItems}</ScrollView>
+      {footerNode}
     </View>
   );
 }
@@ -705,7 +852,7 @@ function MenuActionItem({
         flexDirection: "row",
         alignItems: "center",
         gap: space(2),
-        minHeight: space(7),
+        minHeight: Platform.OS === "web" ? space(7) : space(10),
         paddingVertical: space(1),
         paddingHorizontal: space(2),
         borderRadius: RADIUS.sm,
@@ -781,7 +928,7 @@ function MenuCheckboxItem({
           flexDirection: "row",
           alignItems: hasDetail ? "flex-start" : "center",
           gap: space(2),
-          minHeight: space(7),
+          minHeight: Platform.OS === "web" ? space(7) : space(10),
           paddingVertical: hasDetail ? space(1.5) : space(1),
           paddingStart: space(2),
           paddingEnd: space(3),
@@ -842,15 +989,17 @@ function MenuSearch({
           value={value}
           placeholder="Search"
           placeholderTextColor={role.muted}
+          underlineColorAndroid="transparent"
           autoCapitalize="none"
           autoCorrect={false}
           onChangeText={onChange}
           style={{
             flex: 1,
-            height: space(6.5),
+            minWidth: 0,
+            height: Platform.OS === "web" ? space(6.5) : space(9),
+            paddingHorizontal: 0,
             color: role.foreground,
-            ...TEXT.sm,
-            lineHeight: space(6.5),
+            ...singleLineInputStyle(TEXT.sm.fontSize, space(6.5)),
           }}
         />
       </View>
