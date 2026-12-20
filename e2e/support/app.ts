@@ -18,7 +18,11 @@ export async function openUsageScreen(page: Page, baseUrl: string): Promise<AppS
   await dismissOnboardingIfShown(page);
   await allowPluginIfPrompted(page);
   await dismissLeftoverOverlay(page);
-  const usage = page.getByRole("button", { name: "Token Tally", exact: true }).first();
+  const usage = page
+    .getByRole("button", { name: "Token Tally", exact: true })
+    .or(page.getByRole("menuitem", { name: "Token Tally", exact: true }))
+    .and(page.locator(":visible"))
+    .first();
   const visible = await usage
     .waitFor({ state: "visible", timeout: 5_000 })
     .then(
@@ -27,6 +31,18 @@ export async function openUsageScreen(page: Page, baseUrl: string): Promise<AppS
     );
   if (!visible) {
     await page.getByRole("button", { name: /open menu|open sidebar/i }).first().click();
+    const inDrawer = await usage
+      .waitFor({ state: "visible", timeout: 2_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    if (!inDrawer) {
+      const more = page.getByRole("button", { name: "More", exact: true }).first();
+      if (await more.isVisible().catch(() => false)) {
+        await more.click();
+      }
+    }
   }
   await usage.click();
   await waitForUsageLoaded(page);

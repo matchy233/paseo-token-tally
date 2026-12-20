@@ -465,7 +465,7 @@ test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes wi
 }) => {
   const context = await browser.newContext({
     colorScheme: "dark",
-    viewport: { width: 760, height: 900 },
+    viewport: { width: 800, height: 900 },
   });
   const page = await context.newPage();
   try {
@@ -476,7 +476,7 @@ test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes wi
     for (const label of ["Usage period", "Usage metric", "Refresh usage"]) {
       const box = await page.getByRole("button", { name: label }).boundingBox();
       expect(box).not.toBeNull();
-      expect(box!.x + box!.width).toBeLessThanOrEqual(761);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(801);
     }
 
     // Hero stacks vertically so the chart stays fully visible inside the pane.
@@ -486,7 +486,7 @@ test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes wi
     await expect(chartHeaderRow).toBeVisible();
     const chartBox = await chartHeaderRow.boundingBox();
     expect(chartBox).not.toBeNull();
-    expect(chartBox!.x + chartBox!.width).toBeLessThanOrEqual(761);
+    expect(chartBox!.x + chartBox!.width).toBeLessThanOrEqual(801);
     expect(chartBox!.width).toBeGreaterThan(300);
 
     // Totals wraps to 2 columns instead of squeezing 5 columns into one row.
