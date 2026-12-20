@@ -286,43 +286,55 @@ function pooledPace(
   return paceOfShares(timedUsed, meanElapsed);
 }
 
+interface TimedBurnSample {
+  readonly used: number;
+  readonly durationMs: number;
+  readonly elapsedMs: number;
+  readonly remainingWindowMs: number;
+  readonly weight: number;
+}
+
+function collectTimedBurnSamples(
+  members: readonly LimitPoolMember[],
+  weightOf: Map<LimitPoolMember, number>,
+  now: number,
+): TimedBurnSample[] {
+  return members.flatMap((member) => {
+    const resetsAt = resetMillis(member.window);
+    const mins = member.window.windowDurationMins;
+    if (resetsAt === null || mins === undefined || mins <= 0 || resetsAt <= now) return [];
+    const durationMs = mins * MINUTE;
+    const remainingWindowMs = resetsAt - now;
+    return [
+      {
+        used: member.window.usedPercent,
+        durationMs,
+        elapsedMs: Math.max(0, durationMs - remainingWindowMs),
+        remainingWindowMs,
+        weight: weightOf.get(member)!,
+      },
+    ];
+  });
+}
+
 /** Projects time until exhaustion when average burn rate would run out before reset. */
 function pooledRunsOutInMs(
   members: readonly LimitPoolMember[],
   weightOf: Map<LimitPoolMember, number>,
   now: number,
 ): number | null {
-  const timed = members.flatMap((member) => {
-    const resetsAt = resetMillis(member.window);
-    const mins = member.window.windowDurationMins;
-    if (resetsAt === null || mins === undefined || mins <= 0 || resetsAt <= now) return [];
-    const durationMs = mins * MINUTE;
-    const remainingWindowMs = resetsAt - now;
-    const elapsedMs = Math.max(0, durationMs - remainingWindowMs);
-    return [
-      {
-        used: member.window.usedPercent,
-        durationMs,
-        elapsedMs,
-        remainingWindowMs,
-        weight: weightOf.get(member)!,
-      },
-    ];
-  });
+  const timed = collectTimedBurnSamples(members, weightOf, now);
   if (timed.length === 0) return null;
   const timedWeight = timed.reduce((sum, entry) => sum + entry.weight, 0);
-  const used = timed.reduce((sum, entry) => sum + entry.used * entry.weight, 0) / timedWeight;
+  const avg = (pick: (entry: TimedBurnSample) => number) =>
+    timed.reduce((sum, entry) => sum + pick(entry) * entry.weight, 0) / timedWeight;
+  const used = avg((entry) => entry.used);
   if (used <= 0 || used >= 100) return null;
-  const durationMs =
-    timed.reduce((sum, entry) => sum + entry.durationMs * entry.weight, 0) / timedWeight;
-  const elapsedMs =
-    timed.reduce((sum, entry) => sum + entry.elapsedMs * entry.weight, 0) / timedWeight;
-  const remainingWindowMs =
-    timed.reduce((sum, entry) => sum + entry.remainingWindowMs * entry.weight, 0) / timedWeight;
+  const durationMs = avg((entry) => entry.durationMs);
+  const elapsedMs = avg((entry) => entry.elapsedMs);
+  const remainingWindowMs = avg((entry) => entry.remainingWindowMs);
   const minimumElapsed = Math.max(MINUTE, Math.min(durationMs * 0.01, 60 * MINUTE));
-  if (elapsedMs < minimumElapsed) return null;
-  const projectedAtReset = (used / elapsedMs) * durationMs;
-  if (projectedAtReset <= 100) return null;
+  if (elapsedMs < minimumElapsed || (used / elapsedMs) * durationMs <= 100) return null;
   const runsOutInMs = ((100 - used) / used) * elapsedMs;
   if (!Number.isFinite(runsOutInMs) || runsOutInMs <= 0 || runsOutInMs >= remainingWindowMs) {
     return null;

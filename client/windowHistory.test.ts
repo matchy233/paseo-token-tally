@@ -253,6 +253,96 @@ describe("matchWindowHistory", () => {
     );
     expect(merged.resets).toHaveLength(1);
   });
+
+  it("matches Codex session/weekly/monthly series by kind and duration when window IDs differ", () => {
+    const account = makeAccount({});
+    const pool: LimitPool = { driver: "codex", label: "Codex", accounts: [account], windows: [] };
+    const sessionWindow = makePoolWindow([account], {
+      id: "session",
+      kind: "session",
+      label: "Session",
+      members: [
+        {
+          account,
+          window: { id: "slot-a", kind: "session", label: "Session", usedPercent: 10, windowDurationMins: 300 },
+          refillPercent: 10,
+        },
+      ],
+    });
+    const monthlyWindow = makePoolWindow([account], {
+      id: "monthly",
+      kind: "monthly",
+      label: "Monthly",
+      members: [
+        {
+          account,
+          window: { id: "slot-m", kind: "monthly", label: "Monthly", usedPercent: 10, windowDurationMins: 30 * 24 * 60 },
+          refillPercent: 10,
+        },
+      ],
+    });
+
+    const primarySeries = makeSeries({ windowId: "primary", durationSeconds: 5 * 3600 });
+    const scopedSeries = makeSeries({ windowId: "codex:spark", windowLabel: "Spark · 5h" });
+    const monthlySeries = makeSeries({ windowId: "custom-m", durationSeconds: 30 * 24 * 3600 });
+    const weeklyByDuration = makeSeries({ windowId: "custom-w", durationSeconds: 7 * 24 * 3600 });
+    const sessionByDuration = makeSeries({ windowId: "custom-s", durationSeconds: 5 * 3600 });
+    const unknownByDuration = makeSeries({ windowId: "custom-u", durationSeconds: null });
+    const weeklyWindow = makePoolWindow([account], {
+      id: "weekly",
+      kind: "weekly",
+      members: [
+        {
+          account,
+          window: { id: "slot-w", kind: "weekly", label: "Weekly", usedPercent: 10, windowDurationMins: 7 * 24 * 60 },
+          refillPercent: 10,
+        },
+      ],
+    });
+
+    expect(matchWindowHistory(pool, sessionWindow, [scopedSeries, primarySeries])[0]!.series?.windowId).toBe(
+      "primary",
+    );
+    expect(
+      matchWindowHistory(pool, sessionWindow, [unknownByDuration, sessionByDuration])[0]!.series?.windowId,
+    ).toBe("custom-s");
+    expect(matchWindowHistory(pool, weeklyWindow, [weeklyByDuration])[0]!.series?.windowId).toBe(
+      "custom-w",
+    );
+    expect(matchWindowHistory(pool, monthlyWindow, [monthlySeries])[0]!.series?.windowId).toBe(
+      "custom-m",
+    );
+  });
+
+  it("prefers newer or observed reset metadata and fills missing plan/timestamps when backfilling", () => {
+    const older = Date.parse("2026-12-12T00:00:00Z");
+    const newer = Date.parse("2026-12-19T00:00:00Z");
+    const merged = mergePassiveCodexBackfill(
+      makeSeries({
+        planLabel: null,
+        historyThroughMs: null,
+        nextResetAtMs: null,
+        mostRecentResetAtMs: newer,
+        mostRecentResetReason: "scheduled",
+        mostRecentResetObserved: false,
+      }),
+      makeSeries({
+        accountKey: "codex-passive",
+        planLabel: "Pro 100",
+        historyThroughMs: older,
+        nextResetAtMs: newer,
+        mostRecentResetAtMs: older,
+        mostRecentResetReason: "credit_redeemed",
+        mostRecentResetObserved: true,
+      }),
+    );
+    expect(merged.planLabel).toBe("Pro 100");
+    expect(merged.historyThroughMs).toBe(older);
+    expect(merged.nextResetAtMs).toBe(newer);
+    expect(merged.mostRecentResetAtMs).toBe(older);
+    expect(merged.mostRecentResetReason).toBe("credit_redeemed");
+    expect(merged.mostRecentResetObserved).toBe(true);
+  });
 });
 
 describe("accountLineColors", () => {

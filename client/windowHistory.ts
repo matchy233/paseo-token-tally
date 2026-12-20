@@ -94,22 +94,23 @@ function isCodexScopedSeries(series: QuotaWindowSeries): boolean {
   return series.windowId.includes(":") || series.windowLabel.includes(" · ");
 }
 
+const SESSION_WINDOW_IDS = new Set(["five_hour", "session", "primary"]);
+const WEEKLY_WINDOW_IDS = new Set(["weekly", "seven_day", "secondary"]);
+
+function seriesKindFromDuration(durationSeconds: number | null): "session" | "weekly" | "monthly" | "other" {
+  if (durationSeconds === null || durationSeconds <= 0) return "other";
+  if (durationSeconds >= MONTH_SECONDS) return "monthly";
+  if (durationSeconds >= WEEK_SECONDS) return "weekly";
+  if (durationSeconds <= SHORT_WINDOW_MAX_MINS * 60) return "session";
+  return "other";
+}
+
 function seriesKindFromMetadata(series: QuotaWindowSeries): "session" | "weekly" | "monthly" | "other" {
   const id = series.windowId.toLowerCase();
-  if (id === "five_hour" || id === "session" || id === "primary" || id.endsWith("-5h")) {
-    return "session";
-  }
-  if (id === "weekly" || id === "seven_day" || id === "secondary" || id.endsWith("-weekly")) {
-    return "weekly";
-  }
+  if (SESSION_WINDOW_IDS.has(id) || id.endsWith("-5h")) return "session";
+  if (WEEKLY_WINDOW_IDS.has(id) || id.endsWith("-weekly")) return "weekly";
   if (id === "monthly" || id.endsWith("-monthly")) return "monthly";
-  const dur = series.durationSeconds;
-  if (dur !== null && dur > 0) {
-    if (dur >= MONTH_SECONDS) return "monthly";
-    if (dur >= WEEK_SECONDS) return "weekly";
-    if (dur <= SHORT_WINDOW_MAX_MINS * 60) return "session";
-  }
-  return "other";
+  return seriesKindFromDuration(series.durationSeconds);
 }
 
 function seriesMatchesWindow(
@@ -195,6 +196,15 @@ function mergeBar(primary: QuotaBarPoint, fallback: QuotaBarPoint | undefined): 
   return fallback;
 }
 
+function shouldPreferPassiveReset(live: QuotaWindowSeries, passive: QuotaWindowSeries): boolean {
+  if (passive.mostRecentResetAtMs === null) return false;
+  if (live.mostRecentResetAtMs === null) return true;
+  if (live.mostRecentResetObserved !== passive.mostRecentResetObserved) {
+    return passive.mostRecentResetObserved;
+  }
+  return passive.mostRecentResetAtMs > live.mostRecentResetAtMs;
+}
+
 /**
  * Backfills empty buckets of a single live Codex account series using passive rollout history
  * (`codex-passive`), while keeping every live-captured bucket authoritative.
@@ -206,23 +216,7 @@ export function mergePassiveCodexBackfill(
   const passiveByStart = new Map(passive.bars.map((bar) => [bar.bucketStartMs, bar]));
   const bars = live.bars.map((bar) => mergeBar(bar, passiveByStart.get(bar.bucketStartMs)));
   const resets = mergeResetEvents(live.resets, passive.resets);
-
-  const liveResetMs = live.mostRecentResetAtMs;
-  const passiveResetMs = passive.mostRecentResetAtMs;
-  let mostRecentResetAtMs = liveResetMs;
-  let mostRecentResetReason = live.mostRecentResetReason;
-  let mostRecentResetObserved = live.mostRecentResetObserved;
-  if (
-    passiveResetMs !== null &&
-    ((liveResetMs === null) ||
-      (!live.mostRecentResetObserved && passive.mostRecentResetObserved) ||
-      (live.mostRecentResetObserved === passive.mostRecentResetObserved &&
-        passiveResetMs > liveResetMs))
-  ) {
-    mostRecentResetAtMs = passiveResetMs;
-    mostRecentResetReason = passive.mostRecentResetReason;
-    mostRecentResetObserved = passive.mostRecentResetObserved;
-  }
+  const resetSource = shouldPreferPassiveReset(live, passive) ? passive : live;
 
   const historyThroughMs =
     live.historyThroughMs !== null && passive.historyThroughMs !== null
@@ -233,9 +227,9 @@ export function mergePassiveCodexBackfill(
     ...live,
     planLabel: live.planLabel ?? passive.planLabel,
     historyThroughMs,
-    mostRecentResetAtMs,
-    mostRecentResetReason,
-    mostRecentResetObserved,
+    mostRecentResetAtMs: resetSource.mostRecentResetAtMs,
+    mostRecentResetReason: resetSource.mostRecentResetReason,
+    mostRecentResetObserved: resetSource.mostRecentResetObserved,
     nextResetAtMs: live.nextResetAtMs ?? passive.nextResetAtMs,
     bars,
     resets,
