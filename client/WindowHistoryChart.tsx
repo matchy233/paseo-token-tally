@@ -211,7 +211,7 @@ const ResetLines = memo(function ResetLines({
             pointerEvents="none"
             style={{
               position: "absolute",
-              left: px !== undefined ? px : `${Math.min(100, Math.max(0, fraction * 100))}%`,
+              left: px !== undefined ? px - 0.5 : `${Math.min(100, Math.max(0, fraction * 100))}%`,
               top: -4,
               bottom: 0,
               width: 0,
@@ -554,7 +554,7 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
               position: "absolute",
               top: 0,
               bottom: 0,
-              left: activeLayer.geometry.xs[activeIndex] ?? 0,
+              left: (activeLayer.geometry.xs[activeIndex] ?? 0) - 0.5,
               width: 1,
               backgroundColor: withAlpha(theme.colors.foregroundMuted, 0.45),
             }}

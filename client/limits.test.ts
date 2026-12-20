@@ -4,7 +4,12 @@ import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimi
 import type { QuotaBarPoint, QuotaResetEvent, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import type { AccountResetCredits } from "../shared/resetCredits.js";
 import { withAntigravityLogins } from "./antigravityLogins.js";
-import { cycleChartGeometry, cycleChartSvg, multiCycleResetSummaries } from "./cycleChart.js";
+import {
+  cycleChartGeometry,
+  cycleChartSvg,
+  cycleSlotIndexAt,
+  multiCycleResetSummaries,
+} from "./cycleChart.js";
 import { limitAccounts } from "./limitAccounts.js";
 import { hatchSvg, hatchWidthPercent, paceMark } from "./limitBar.js";
 import { poolBarLayout } from "./limitCards.js";
@@ -657,5 +662,41 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     expect(accountChipLabel({ profileNumber: 1, account: acctA }, all, false)).toBe("dev@work.io");
     expect(accountChipLabel({ profileNumber: 3, account: acctC }, all, false)).toBe("solo");
     expect(accountChipLabel({ profileNumber: 1, account: acctA }, all, true)).toBe("Profile 1");
+
+    // Current cycle slot snaps its hover X to geometry.nowX (even when nowMs is off-center in a 4h slot),
+    // cycleSlotIndexAt(nowX) lands on that exact slot, and the SVG Now line spans full plot height [0, height].
+    const weeklyCycleStart = Date.parse("2026-12-16T18:00:00Z");
+    const weeklyCycleEnd = weeklyCycleStart + 7 * 24 * HOUR;
+    const weeklyNowMs = Date.parse("2026-12-20T21:55:00Z"); // 2h55m into a 4h slot (off midpoint)
+    const weeklyMember = {
+      ...member,
+      window: {
+        ...member.window,
+        id: "weekly",
+        label: "Weekly",
+        usedPercent: 93,
+        windowDurationMins: 7 * 24 * 60,
+        resetsAt: new Date(weeklyCycleEnd).toISOString(),
+        kind: "weekly" as const,
+      },
+    };
+    const weeklyGeom = cycleChartGeometry({
+      bars: [],
+      resets: [],
+      member: weeklyMember,
+      nowMs: weeklyNowMs,
+      width: 500,
+      height: 136,
+      displayMode: "remaining",
+    })!;
+    const currentIdx = cycleSlotIndexAt(weeklyGeom.nowX, weeklyGeom);
+    expect(currentIdx).not.toBeNull();
+    const currentSlot = weeklyGeom.slots[currentIdx!]!;
+    expect(currentSlot.startMs <= weeklyNowMs && weeklyNowMs < currentSlot.endMs).toBe(true);
+    expect(currentSlot.x).toBe(weeklyGeom.nowX);
+    const weeklySvg = cycleChartSvg(weeklyGeom, colors);
+    const roundedNowX = Math.round(weeklyGeom.nowX * 10) / 10;
+    const expectedNowX = Number.isInteger(roundedNowX) ? String(roundedNowX) : roundedNowX.toFixed(1);
+    expect(weeklySvg).toContain(`d="M${expectedNowX},0 L${expectedNowX},136"`);
   });
 });

@@ -334,7 +334,7 @@ const ResetLines = memo(function ResetLines({
             pointerEvents="none"
             style={{
               position: "absolute",
-              left: px !== undefined ? px : `${Math.min(100, Math.max(0, fraction * 100))}%`,
+              left: px !== undefined ? px - 0.5 : `${Math.min(100, Math.max(0, fraction * 100))}%`,
               top: -4,
               bottom: 0,
               width: 0,
@@ -678,7 +678,7 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
             pointerEvents="none"
             style={{
               position: "absolute",
-              left: hoveredX,
+              left: hoveredX - 0.5,
               top: 0,
               bottom: 0,
               width: 1,

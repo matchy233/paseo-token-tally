@@ -4,6 +4,7 @@ import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-n
 import { chartCanvasSide, tooltipPlacement } from "./chart.js";
 import {
   cycleChartSvg,
+  cycleSlotIndexAt,
   type CycleBarSlot,
   type CycleChartGeometry,
 } from "./cycleChart.js";
@@ -605,7 +606,7 @@ const CycleBarTrack = memo(function CycleBarTrack({
           pointerEvents="none"
           style={{
             position: "absolute",
-            left: geometry.nowX,
+            left: Math.round(geometry.nowX * 10) / 10 - 0.5,
             top: 0,
             bottom: 0,
             width: 1,
@@ -664,7 +665,11 @@ const CyclePlotInteractive = memo(function CyclePlotInteractive({
   );
 
   const activeIndex =
-    pointer && slotCount > 0 ? Math.min(slotCount - 1, Math.max(0, pointer.index)) : null;
+    pointer && slotCount > 0
+      ? mode === "line"
+        ? cycleSlotIndexAt(pointer.x, geometry)
+        : Math.min(slotCount - 1, Math.max(0, pointer.index))
+      : null;
   const activeSlot = activeIndex !== null ? geometry.slots[activeIndex] ?? null : null;
 
   return (
@@ -692,11 +697,12 @@ const CyclePlotInteractive = memo(function CyclePlotInteractive({
       {mode === "line" && activeSlot && plotWidth > 0 ? (
         <View
           pointerEvents="none"
+          testID={`cycle-hover-guide-${windowId}`}
           style={{
             position: "absolute",
             top: 0,
             bottom: 0,
-            left: activeSlot.x,
+            left: Math.round(activeSlot.x * 10) / 10 - 0.5,
             width: 1,
             backgroundColor: withAlpha(theme.colors.foregroundMuted, 0.45),
           }}

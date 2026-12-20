@@ -347,7 +347,7 @@ function Selection(
           pointerEvents="none"
           style={{
             position: "absolute",
-            left: props.x,
+            left: props.x - 0.5,
             top: PLOT_TOP,
             bottom: 0,
             width: 1,

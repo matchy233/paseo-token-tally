@@ -329,6 +329,7 @@ function buildCycleSlots(
     const startMs = bounds.startMs + i * stepMs;
     const endMs = Math.min(bounds.endMs, startMs + stepMs);
     const isFuture = startMs > nowMs;
+    const isCurrent = !isFuture && (nowMs < endMs || i === count - 1);
     const paceRemaining = paceRemainingAt(endMs, bounds);
 
     let remainingPct: number | null = null;
@@ -362,7 +363,7 @@ function buildCycleSlots(
       if (!hasReset && rebounds.length > 0) {
         hasReset = rebounds.some((e) => e.detectedAtMs >= startMs && e.detectedAtMs < endMs);
       }
-      const actual = endMs >= nowMs ? liveRemainingPct : observedPct;
+      const actual = isCurrent ? liveRemainingPct : observedPct;
       if (actual !== null) {
         remainingPct = actual;
         carriedPct = actual;
@@ -381,7 +382,7 @@ function buildCycleSlots(
       index: i,
       startMs,
       endMs,
-      x: toX((startMs + endMs) / 2),
+      x: isCurrent ? toX(nowMs) : toX((startMs + endMs) / 2),
       isFuture,
       remainingPct,
       projectedRemainingPct,
@@ -536,6 +537,24 @@ function projectionPrimitives(
   ];
 }
 
+/**
+ * Maps a Line-mode plot X coordinate onto the cycle slot whose time span covers that pixel,
+ * using the same horizontal inset as `cycleChartGeometry`'s `toX` axis.
+ */
+export function cycleSlotIndexAt(x: number, geometry: CycleChartGeometry): number | null {
+  const count = geometry.slots.length;
+  if (count === 0 || geometry.width <= 0) return null;
+  const insetX = geometry.width > QUOTA_PLOT_INSET_X * 2 ? QUOTA_PLOT_INSET_X : 0;
+  const drawableWidth = Math.max(1, geometry.width - insetX * 2);
+  const frac = Math.max(0, Math.min(1, (x - insetX) / drawableWidth));
+  const timeMs = geometry.bounds.startMs + frac * geometry.bounds.durationMs;
+  for (let i = 0; i < count; i += 1) {
+    const slot = geometry.slots[i]!;
+    if (timeMs < slot.endMs || i === count - 1) return i;
+  }
+  return count - 1;
+}
+
 /** Renders the single-cycle burndown/burn-up chart into a square-viewBox SVG. */
 export function cycleChartSvg(geometry: CycleChartGeometry, colors: CycleSvgColors): string {
   const side = Math.max(1, chartCanvasSide({ width: geometry.width, height: geometry.height }));
@@ -553,7 +572,7 @@ export function cycleChartSvg(geometry: CycleChartGeometry, colors: CycleSvgColo
     `<path d="${geometry.paceLinePath}" fill="none" stroke="${colors.foreground}" stroke-width="1.25" stroke-dasharray="2 3" stroke-opacity="0.5" stroke-linecap="round"/>`,
   );
   parts.push(
-    `<path d="M${coord(geometry.nowX, QUOTA_PLOT_TOP)} L${coord(geometry.nowX, geometry.height - QUOTA_PLOT_BOTTOM)}" fill="none" stroke="${colors.foreground}" stroke-width="1" stroke-opacity="0.32"/>`,
+    `<path d="M${coord(geometry.nowX, 0)} L${coord(geometry.nowX, geometry.height)}" fill="none" stroke="${colors.foreground}" stroke-width="1" stroke-opacity="0.32"/>`,
   );
   if (Math.abs(geometry.aheadOfPacePct) > PACE_WARNING_DELTA_PCT) {
     const ahead = geometry.aheadOfPacePct > 0;

@@ -722,6 +722,17 @@ describe("LimitsView balances", () => {
       expect(await screen.findByText("Projected left")).toBeTruthy();
       expect(await screen.findByText("Projected at current pace")).toBeTruthy();
 
+      // Switch to Line mode on This week and hover on Now -> hover crosshair aligns with Now X - 0.5.
+      fireEvent.click(screen.getByRole("tab", { name: "Line" }));
+      await triggerResize();
+      const lineCycleTarget = screen.getByRole("img", { name: "Weekly current cycle pace chart" });
+      // Cycle is 7d ending 2026-12-26T12:00Z; now is 2026-12-20T12:00Z -> frac = 1/7.
+      // With width=400 and insetX=4, nowX = 4 + (1/7) * 392 = 60.0 -> clientX = 100 + 60 = 160.
+      fireEvent.pointerMove(lineCycleTarget, { pointerType: "mouse", clientX: 160, clientY: 100 });
+      const guide = await screen.findByTestId("cycle-hover-guide-weekly");
+      expect(guide.style.left).toBe("59.5px");
+
+      fireEvent.click(screen.getByRole("tab", { name: "Bar" }));
       fireEvent.click(screen.getByRole("tab", { name: "7d" }));
       await triggerResize();
 
