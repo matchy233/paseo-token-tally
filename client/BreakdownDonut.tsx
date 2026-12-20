@@ -244,7 +244,9 @@ function DonutRing({
         webCursor(canClickActive),
       ]}
     >
-      <Icon icon={{ svg }} size={DONUT_SIZE} color={theme.colors.foreground} />
+      <View pointerEvents="none">
+        <Icon icon={{ svg }} size={DONUT_SIZE} color={theme.colors.foreground} />
+      </View>
       {centerReadout({ theme, metric, total: geometry.total, activeSlice })}
     </Pressable>
   );

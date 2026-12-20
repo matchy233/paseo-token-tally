@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState } from "react";
-import { Text, View, Pressable } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import type { UsageProvider } from "../shared/contracts/usage.js";
 import { PROVIDER_LABELS } from "./aggregate.js";
@@ -233,7 +233,7 @@ function QuotaTooltip({
         borderRadius: 12,
         borderWidth: 1,
         borderColor: withAlpha(theme.colors.border, 0.5),
-        ...glassStyle(theme.colors.surface0, drawsSvgImages),
+        ...glassStyle(theme.colors.surface0, Platform.OS === "web"),
         shadowColor: "#000",
         shadowOpacity: 0.1,
         shadowRadius: 15,
@@ -690,12 +690,10 @@ export function PlanUsageHistoryChart({
               )}
               onLayout={onPlotLayout}
               {...pointer.handlers}
-              style={{
-                flex: 1,
-                height: QUOTA_PLOT_HEIGHT,
-                position: "relative",
-                cursor: "auto",
-              }}
+              style={[
+                { flex: 1, height: QUOTA_PLOT_HEIGHT, position: "relative" },
+                Platform.OS === "web" ? { cursor: "auto" } : null,
+              ]}
             >
               <GridLines theme={theme} />
               <ResetLines

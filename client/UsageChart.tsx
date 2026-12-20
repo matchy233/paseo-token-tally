@@ -3,7 +3,14 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { Pressable, Text, View, type GestureResponderEvent, type PointerEvent } from "react-native";
+import {
+  Platform,
+  Pressable,
+  Text,
+  View,
+  type GestureResponderEvent,
+  type PointerEvent,
+} from "react-native";
 import type { UsageProvider, UsageResolution } from "../shared/usage.js";
 import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js";
 import {
@@ -125,7 +132,7 @@ function Tooltip({
         borderRadius: 12,
         borderWidth: 1,
         borderColor: withAlpha(theme.colors.border, 0.5),
-        ...glassStyle(theme.colors.surface0, drawsSvgImages),
+        ...glassStyle(theme.colors.surface0, Platform.OS === "web"),
         shadowColor: "#000",
         shadowOpacity: 0.1,
         shadowRadius: 15,
@@ -179,7 +186,7 @@ function svgPlot({
     ticks: geometry.ticks,
     xs: geometry.xs,
     plot: (
-      <View style={{ width, height: PLOT_HEIGHT, overflow: "hidden" }}>
+      <View pointerEvents="none" style={{ width, height: PLOT_HEIGHT, overflow: "hidden" }}>
         {/* Absolute and fixed-size so the square canvas is cropped, not shrunk to the plot height. */}
         <View
           style={{
@@ -419,7 +426,10 @@ export function UsageChart(props: ChartProps) {
           accessibilityLabel="Usage chart. Point at or tap a day to see its values."
           onLayout={onPlotLayout}
           {...pointer.handlers}
-          style={{ flex: 1, height: PLOT_HEIGHT, cursor: "auto" }}
+          style={[
+            { flex: 1, height: PLOT_HEIGHT },
+            Platform.OS === "web" ? { cursor: "auto" } : null,
+          ]}
         >
           {drawn?.plot}
           {shown && shownPeriod && drawn ? (

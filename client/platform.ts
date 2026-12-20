@@ -1,7 +1,5 @@
-import { Platform } from "react-native";
-
 /**
- * React Native Web renders `data:image/svg+xml` image sources; iOS and Android Image components
- * do not, so native builds draw the chart from Views instead.
+ * Paseo's `Icon` renders inline SVG via `react-native-svg` (`SvgXml`) on iOS and Android as well as
+ * on Web, so SVG charts are available on all platforms.
  */
-export const drawsSvgImages = Platform.OS === "web";
+export const drawsSvgImages = true;

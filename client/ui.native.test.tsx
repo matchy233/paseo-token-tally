@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { forwardRef, useImperativeHandle, type ComponentProps, type ReactNode } from "react";
 import type { TextStyle } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { drawsSvgImages } from "./platform.js";
 import { FilterMenu, SelectMenu, singleLineInputStyle } from "./ui.js";
 
 /**
@@ -227,5 +228,9 @@ describe("Menus and single-line inputs on Android", () => {
       textAlignVertical: "center",
       includeFontPadding: false,
     });
+  });
+
+  it("enables SVG charts on Android via host Icon SvgXml", () => {
+    expect(drawsSvgImages).toBe(true);
   });
 });
