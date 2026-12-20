@@ -411,8 +411,15 @@ export function displayLimitWindows(pool: LimitPool): readonly LimitPoolWindow[]
   );
 }
 
+export type LimitDisplayMode = "remaining" | "used";
+
 export function remainingPercent(window: Pick<LimitWindow, "usedPercent">): number {
   return Math.round(100 - Math.max(0, Math.min(100, window.usedPercent)));
+}
+
+export function limitDisplayPercent(remainingPct: number, mode: LimitDisplayMode): number {
+  const clamped = Math.max(0, Math.min(100, remainingPct));
+  return Math.round(mode === "used" ? 100 - clamped : clamped);
 }
 
 function resetMillis(window: Pick<LimitWindow, "resetsAt">): number | null {
@@ -435,6 +442,17 @@ export function elapsedShare(window: Clock, now: number): number | null {
 export function paceRemainingPercent(window: Clock, now: number): number | null {
   const elapsed = elapsedShare(window, now);
   return elapsed === null ? null : Math.round((1 - elapsed) * 100);
+}
+
+/** Even pace position on the 0–100% bar in either remaining or used display mode. */
+export function paceDisplayPercent(
+  window: Clock,
+  now: number,
+  mode: LimitDisplayMode,
+): number | null {
+  const elapsed = elapsedShare(window, now);
+  if (elapsed === null) return null;
+  return Math.round((mode === "used" ? elapsed : 1 - elapsed) * 100);
 }
 
 export function paceOf(

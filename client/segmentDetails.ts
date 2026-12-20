@@ -1,8 +1,10 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): the rows of SegmentPopover in
 // apps/web/src/components/usage/UsageLimitsPooled.tsx.
 import {
-  paceRemainingPercent,
+  limitDisplayPercent,
+  paceDisplayPercent,
   remainingPercent,
+  type LimitDisplayMode,
   type LimitPoolMember,
   type LimitPoolReset,
 } from "./limits.js";
@@ -35,9 +37,12 @@ export function segmentDetails(
   member: LimitPoolMember,
   reset: LimitPoolReset | undefined,
   now: number,
+  displayMode: LimitDisplayMode = "remaining",
 ): SegmentDetailModel {
   const { account, window } = member;
-  const timeLeft = paceRemainingPercent(window, now);
+  const pacePct = paceDisplayPercent(window, now, displayMode);
+  const displayPct = limitDisplayPercent(remainingPercent(window), displayMode);
+  const used = displayMode === "used";
   const resetsIn = formatResetsIn(window, now, "in");
   const resets = window.resetsAt
     ? [formatUpcoming(window.resetsAt, now), resetsIn].filter(Boolean).join(" · ")
@@ -48,9 +53,12 @@ export function segmentDetails(
     email: account.email,
     account: [...row("Plan", account.planLabel), ...row("Via", account.source)],
     window: [
-      { label: "Left", value: `${remainingPercent(window)}%` },
+      { label: used ? "Used" : "Left", value: `${displayPct}%` },
       ...row("Resets", resets),
-      ...row("Even pace", timeLeft === null ? null : `${timeLeft}% left by now`),
+      ...row(
+        "Even pace",
+        pacePct === null ? null : `${pacePct}% ${used ? "used" : "left"} by now`,
+      ),
       ...row(
         "Restores",
         reset && reset.restoresPercent > 0 ? `+${reset.restoresPercent}% of pool` : null,

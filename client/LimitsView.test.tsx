@@ -685,4 +685,49 @@ describe("LimitsView balances", () => {
     );
     expect(screen.queryByText(/alice@example\.com/)).toBeNull();
   });
+
+  it("renders used percentages and elapsed pace when displayMode is used", () => {
+    const providers: ProviderUsage[] = [
+      {
+        providerId: "claude",
+        displayName: "Claude (dev@example.com)",
+        status: "available",
+        planLabel: "Max 5x",
+        sourceLabel: "Claude",
+        fetchedAt: "2026-12-20T11:55:00Z",
+        windows: [
+          {
+            id: "weekly",
+            label: "Weekly",
+            usedPct: 35,
+            remainingPct: 65,
+            resetsAt: "2026-12-25T12:00:00Z",
+            durationSeconds: 7 * 24 * 3600,
+          },
+        ],
+        error: null,
+      },
+    ];
+
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <LimitsView
+          theme={theme}
+          compact={false}
+          providers={providers}
+          credits={{ accounts: [], errors: [] }}
+          logins={[]}
+          visible={ALL_PROVIDERS}
+          now={now}
+          displayMode="used"
+          onRedeemed={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("35%")).toBeTruthy();
+    expect(screen.getByText("used")).toBeTruthy();
+    expect(screen.queryByText("left")).toBeNull();
+  });
 });

@@ -12,6 +12,7 @@ import {
   isValidDaypartBoundaries,
 } from "./dayparts.js";
 import { DEFAULT_PAGE_SIZE, type PageSize } from "./pagination.js";
+import type { LimitDisplayMode } from "./limits.js";
 import type { ScreenFilter } from "./screenFilter.js";
 import type { UsageRange } from "./window.js";
 
@@ -31,7 +32,7 @@ const DaypartsSchema = z
   .catch(() => DEFAULT_DAYPARTS);
 
 export type LimitsScope = "now" | 7 | 30;
-export type LimitDisplayMode = "remaining" | "used";
+export type { LimitDisplayMode };
 
 const LimitsScopeSchema = z
   .union([z.literal("now"), z.literal(7), z.literal(30)])

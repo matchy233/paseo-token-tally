@@ -11,8 +11,10 @@ import { withClaudeLogins } from "./claudeLogins.js";
 import { limitAccounts, type ProviderUsage } from "./limitAccounts.js";
 import {
   collectLimitPools,
-  paceRemainingPercent,
+  limitDisplayPercent,
+  paceDisplayPercent,
   remainingPercent,
+  type LimitDisplayMode,
   type LimitPool,
   type LimitPoolColumn,
   type LimitPoolMember,
@@ -90,13 +92,21 @@ export function poolBarLayout(pool: LimitPoolWindow, width: number) {
 export const creditCount = (member: LimitPoolMember) =>
   member.account.resetCredits?.availableCount ?? 0;
 
-export function segmentLabel(member: LimitPoolMember, now: number): string {
-  const timeLeft = paceRemainingPercent(member.window, now);
+export function segmentLabel(
+  member: LimitPoolMember,
+  now: number,
+  displayMode: LimitDisplayMode = "remaining",
+): string {
+  const pacePct = paceDisplayPercent(member.window, now, displayMode);
+  const pct = limitDisplayPercent(remainingPercent(member.window), displayMode);
   const credits = creditCount(member);
+  const used = displayMode === "used";
   return [
-    `${member.account.displayName}: ${remainingPercent(member.window)}% left`,
+    `${member.account.displayName}: ${pct}% ${used ? "used" : "left"}`,
     formatResetsIn(member.window, now),
-    timeLeft === null ? null : `${timeLeft}% of the window left`,
+    pacePct === null
+      ? null
+      : `${pacePct}% of the window ${used ? "elapsed" : "left"}`,
     credits ? `${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : null,
   ]
     .filter(Boolean)

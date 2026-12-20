@@ -6,7 +6,12 @@ import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota
 import { chartCanvasSide, tooltipPlacement } from "./chart.js";
 import { glassStyle, withAlpha } from "./glass.js";
 import { hatchCanvasSide, hatchSvg } from "./limitBar.js";
-import type { LimitPool, LimitPoolWindow } from "./limits.js";
+import {
+  limitDisplayPercent,
+  type LimitDisplayMode,
+  type LimitPool,
+  type LimitPoolWindow,
+} from "./limits.js";
 import { drawsSvgImages } from "./platform.js";
 import { knownProvider, providerColors } from "./providers.js";
 import {
@@ -42,6 +47,7 @@ export interface WindowHistoryChartProps {
   readonly pool: LimitPool;
   readonly window: LimitPoolWindow;
   readonly mode: "line" | "bar";
+  readonly displayMode?: LimitDisplayMode;
   readonly days: QuotaHistoryDays;
   readonly onDaysChange: (days: QuotaHistoryDays) => void;
   readonly series: readonly QuotaWindowSeries[];
@@ -228,6 +234,7 @@ function ResetLines({
 function InlineTooltip({
   theme,
   layer,
+  displayMode,
   index,
   bar,
   pointer,
@@ -235,6 +242,7 @@ function InlineTooltip({
 }: {
   readonly theme: PluginTheme;
   readonly layer: ActiveAccountLayer;
+  readonly displayMode: LimitDisplayMode;
   readonly index: number;
   readonly bar: QuotaBarPoint;
   readonly pointer: Pointer;
@@ -248,7 +256,8 @@ function InlineTooltip({
   );
   const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
   const slot = layer.geometry.slots[index];
-  const pct = slotRemainingPct(bar, slot);
+  const rawRemaining = slotRemainingPct(bar, slot);
+  const pct = rawRemaining === null ? null : limitDisplayPercent(rawRemaining, displayMode);
   const estimated = slot?.kind === "estimated";
   const resetHere = bar.hasReset;
 
@@ -301,7 +310,7 @@ function InlineTooltip({
               borderColor: layer.color,
             }}
           />
-          <Text style={muted}>Remaining</Text>
+          <Text style={muted}>{displayMode === "used" ? "Used" : "Remaining"}</Text>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
           {resetHere ? (
@@ -368,6 +377,7 @@ export function WindowHistoryChart({
   pool,
   window: limitWindow,
   mode,
+  displayMode = "remaining",
   days,
   onDaysChange,
   series,
@@ -412,9 +422,10 @@ export function WindowHistoryChart({
         plotWidth,
         INLINE_PLOT_HEIGHT,
         entry.series.nextResetAtMs,
+        displayMode,
       ),
     };
-  }, [matched, resolvedSelection, seriesColor, plotWidth]);
+  }, [matched, resolvedSelection, seriesColor, plotWidth, displayMode]);
 
   const referenceBars = activeLayer?.series.bars ?? [];
   const barCount = referenceBars.length;
@@ -634,7 +645,8 @@ export function WindowHistoryChart({
                     if (slot.kind === "empty") {
                       return <View key={`bar-${idx}`} style={{ flex: 1, height: "100%" }} />;
                     }
-                    const heightPx = Math.max(4, Math.round((slot.remainingPct / 100) * INLINE_PLOT_HEIGHT));
+                    const shownPct = limitDisplayPercent(slot.remainingPct, displayMode);
+                    const heightPx = Math.max(4, Math.round((shownPct / 100) * INLINE_PLOT_HEIGHT));
                     return (
                       <View
                         key={`bar-${idx}`}
@@ -725,6 +737,7 @@ export function WindowHistoryChart({
                 <InlineTooltip
                   theme={theme}
                   layer={activeLayer}
+                  displayMode={displayMode}
                   index={activeIndex}
                   bar={referenceHoveredBar}
                   pointer={pointer}

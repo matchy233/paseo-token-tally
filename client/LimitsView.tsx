@@ -27,9 +27,11 @@ import {
 } from "./limitBar.js";
 import {
   displayLimitWindows,
-  paceRemainingPercent,
+  limitDisplayPercent,
+  paceDisplayPercent,
   remainingPercent,
   type LimitBalanceEntry,
+  type LimitDisplayMode,
   type LimitPace,
   type LimitPool,
   type LimitPoolMember,
@@ -387,9 +389,11 @@ function ResetChip({
 function AccountShare({
   theme,
   member,
+  displayMode,
 }: {
   readonly theme: PluginTheme;
   readonly member: LimitPoolMember;
+  readonly displayMode: LimitDisplayMode;
 }) {
   const strong = { color: theme.colors.foreground, ...TEXT.xs } as const;
   return (
@@ -403,7 +407,7 @@ function AccountShare({
       <Text
         style={[strong, { fontWeight: WEIGHT.semibold, fontVariant: TABULAR, flexShrink: 0 }]}
       >
-        {remainingPercent(member.window)}%
+        {limitDisplayPercent(remainingPercent(member.window), displayMode)}%
       </Text>
     </>
   );
@@ -453,8 +457,9 @@ function SegmentContent(props: {
   readonly member: LimitPoolMember;
   readonly now: number;
   readonly showAccountName: boolean;
+  readonly displayMode: LimitDisplayMode;
 }) {
-  const { theme, member, now, showAccountName } = props;
+  const { theme, member, now, showAccountName, displayMode } = props;
   const refillIn = formatResetsIn(member.window, now, "refill");
   const credits = creditCount(member);
   return (
@@ -468,7 +473,9 @@ function SegmentContent(props: {
         overflow: "hidden",
       }}
     >
-      {showAccountName ? <AccountShare theme={theme} member={member} /> : null}
+      {showAccountName ? (
+        <AccountShare theme={theme} member={member} displayMode={displayMode} />
+      ) : null}
       {refillIn || credits ? (
         <ResetChip theme={theme} refillIn={refillIn} credits={credits} />
       ) : null}
@@ -486,21 +493,22 @@ function PoolSegment(props: {
   readonly roomy: boolean;
   readonly height: number;
   readonly showAccountName: boolean;
+  readonly displayMode: LimitDisplayMode;
 }) {
-  const { theme, payload, color, now, roomy, height, columnCount } = props;
+  const { theme, payload, color, now, roomy, height, columnCount, displayMode } = props;
   const { member } = payload;
   const [width, onLayout] = useMeasuredWidth(`limit-pool-segment:${columnCount}`);
   const remaining = remainingPercent(member.window);
-  const mark = paceMark(paceRemainingPercent(member.window, now), width);
-  const hatchPercent = hatchWidthPercent(
-    remaining,
-    member.refillPercent,
-    payload.reset !== undefined,
-  );
+  const fillPercent = limitDisplayPercent(remaining, displayMode);
+  const mark = paceMark(paceDisplayPercent(member.window, now, displayMode), width);
+  const hatchPercent =
+    displayMode === "remaining"
+      ? hatchWidthPercent(remaining, member.refillPercent, payload.reset !== undefined)
+      : 0;
   return (
     <SegmentTrigger
       payload={payload}
-      label={segmentLabel(member, now)}
+      label={segmentLabel(member, now, displayMode)}
       style={{
         flex: 1,
         minWidth: 0,
@@ -527,7 +535,7 @@ function PoolSegment(props: {
             color={color}
             width={width}
             height={height}
-            remaining={remaining}
+            remaining={fillPercent}
             hatchPercent={hatchPercent}
           />
         </Gapped>
@@ -539,6 +547,7 @@ function PoolSegment(props: {
           member={member}
           now={now}
           showAccountName={props.showAccountName}
+          displayMode={displayMode}
         />
       ) : (
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
@@ -556,8 +565,9 @@ function LegendRow(props: {
   readonly color: string;
   readonly now: number;
   readonly index: number;
+  readonly displayMode: LimitDisplayMode;
 }) {
-  const { theme, member, color, now, index } = props;
+  const { theme, member, color, now, index, displayMode } = props;
   const refillIn = formatResetsIn(member.window, now, "refill");
   return (
     <View
@@ -593,7 +603,7 @@ function LegendRow(props: {
         />
         <SegmentNumber theme={theme} index={index} />
       </View>
-      <AccountShare theme={theme} member={member} />
+      <AccountShare theme={theme} member={member} displayMode={displayMode} />
       <View
         style={{
           marginLeft: "auto",
@@ -620,11 +630,13 @@ function PoolBar({
   pool,
   color,
   now,
+  displayMode,
 }: {
   theme: PluginTheme;
   pool: LimitPoolWindow;
   color: string;
   now: number;
+  displayMode: LimitDisplayMode;
 }) {
   const [width, onLayout] = useMeasuredWidth(`limit-pool-bar:${pool.columns.length}`);
   const layout = poolBarLayout(pool, width);
@@ -650,6 +662,7 @@ function PoolBar({
                   roomy={layout.roomy}
                   height={layout.height}
                   showAccountName={layout.showAccountName}
+                  displayMode={displayMode}
                 />
               ) : (
                 <View key={slot.column.account.key} style={{ flex: 1, minWidth: 0 }} />
@@ -666,6 +679,7 @@ function PoolBar({
           color={color}
           now={now}
           index={index}
+          displayMode={displayMode}
         />
       ))}
     </View>
@@ -710,6 +724,7 @@ function PoolWindowCard(props: {
   readonly pool: LimitPoolWindow;
   readonly color: string;
   readonly now: number;
+  readonly displayMode: LimitDisplayMode;
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
   readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
 }) {
@@ -720,6 +735,7 @@ function PoolWindowCard(props: {
     pool,
     color,
     now,
+    displayMode,
     quotaHistoryByDays,
     onRequestHistoryDays,
   } = props;
@@ -799,10 +815,12 @@ function PoolWindowCard(props: {
                 fontVariant: TABULAR,
               }}
             >
-              {pool.remainingPercent}%
+              {displayMode === "used" ? pool.usedPercent : pool.remainingPercent}%
             </Text>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>left</Text>
+              <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>
+                {displayMode === "used" ? "used" : "left"}
+              </Text>
               <PaceIcon
                 theme={theme}
                 pace={pool.pace}
@@ -827,7 +845,7 @@ function PoolWindowCard(props: {
         </View>
         <View style={{ flex: layout.barFlex, minWidth: 0 }}>
           {viewMode === "now" ? (
-            <PoolBar theme={theme} pool={pool} color={color} now={now} />
+            <PoolBar theme={theme} pool={pool} color={color} now={now} displayMode={displayMode} />
           ) : (
             <WindowHistoryChart
               theme={theme}
@@ -835,6 +853,7 @@ function PoolWindowCard(props: {
               pool={parentPool}
               window={pool}
               mode={viewMode}
+              displayMode={displayMode}
               days={historyDays}
               onDaysChange={handleDaysChange}
               series={historySlice?.data?.series ?? []}
@@ -1109,6 +1128,7 @@ function PoolSection({
   compact,
   pool,
   now,
+  displayMode,
   quotaHistoryByDays,
   onRequestHistoryDays,
 }: {
@@ -1116,6 +1136,7 @@ function PoolSection({
   readonly compact: boolean;
   readonly pool: LimitPool;
   readonly now: number;
+  readonly displayMode: LimitDisplayMode;
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
   readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
 }) {
@@ -1135,6 +1156,7 @@ function PoolSection({
           pool={row}
           color={color}
           now={now}
+          displayMode={displayMode}
           quotaHistoryByDays={quotaHistoryByDays}
           onRequestHistoryDays={onRequestHistoryDays}
         />
@@ -1307,6 +1329,7 @@ export function LimitsView({
   onRequestHistoryDays,
   visible,
   now,
+  displayMode = "remaining",
   refreshing = false,
   onRedeemed,
 }: {
@@ -1320,6 +1343,7 @@ export function LimitsView({
   readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly now: number;
+  readonly displayMode?: LimitDisplayMode;
   readonly refreshing?: boolean;
   readonly onRedeemed: () => void;
 }) {
@@ -1350,7 +1374,7 @@ export function LimitsView({
   }
   const shown = lastCompleteRef.current;
   return (
-    <SegmentPopoverRoot theme={theme} now={now} onRedeemed={onRedeemed}>
+    <SegmentPopoverRoot theme={theme} now={now} displayMode={displayMode} onRedeemed={onRedeemed}>
       <View style={{ gap: CARD_GAP }}>
         {shown.readAt !== null && shown.cards.length > 0 ? (
           <Text
@@ -1376,6 +1400,7 @@ export function LimitsView({
                     compact={compact}
                     pool={card.pool}
                     now={now}
+                    displayMode={displayMode}
                     quotaHistoryByDays={quotaHistoryByDays}
                     onRequestHistoryDays={onRequestHistoryDays}
                   />

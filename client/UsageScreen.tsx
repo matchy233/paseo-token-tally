@@ -77,7 +77,7 @@ import {
 import { FilterMenu, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
-import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
+import type { BreakdownView, ChartStyle, LimitDisplayMode } from "./usagePreferences.js";
 import { useUsagePreferences } from "./useUsagePreferences.js";
 import { useRetentionShortfall } from "./useRetentionShortfall.js";
 import { useUsageShortcuts } from "./useUsageShortcuts.js";
@@ -561,6 +561,7 @@ interface ContentProps {
   readonly onChartStyleChange: (chartStyle: ChartStyle) => void;
   readonly dayparts: DaypartBoundaries;
   readonly onDaypartsChange: (dayparts: DaypartBoundaries) => void;
+  readonly limitDisplayMode: LimitDisplayMode;
   readonly data: UsageData;
   /** The machines the machine filter leaves selected. */
   readonly shown: readonly HostUsage[];
@@ -706,6 +707,7 @@ function ScreenContent(props: ContentProps) {
           onRequestHistoryDays={data.requestHistoryDays}
           visible={visible}
           now={data.limits.now}
+          displayMode={props.limitDisplayMode}
           refreshing={data.refreshing}
           onRedeemed={data.refresh}
         />
@@ -1084,6 +1086,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const {
     metric: tab,
     range,
+    limitDisplayMode,
     pageSize,
     breakdown,
     chartStyle,
@@ -1241,6 +1244,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
               onChartStyleChange={setChartStyle}
               dayparts={dayparts}
               onDaypartsChange={setDayparts}
+              limitDisplayMode={limitDisplayMode}
               data={data}
               caption={caption}
               shown={shown}

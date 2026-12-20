@@ -20,7 +20,7 @@ import { Platform, Pressable, Text, View, type StyleProp, type ViewStyle } from 
 import { redeemResetCredit } from "../shared/resetCredits.js";
 import { glassStyle, withAlpha } from "./glass.js";
 import { RedactedText } from "./RedactedText.js";
-import type { LimitPoolMember, LimitPoolReset } from "./limits.js";
+import type { LimitDisplayMode, LimitPoolMember, LimitPoolReset } from "./limits.js";
 import { knownProvider, ProviderMark } from "./providers.js";
 import {
   outcomeText,
@@ -163,11 +163,13 @@ function usePopover(rootRef: RefObject<View | null>, floatingRef: RefObject<View
 export function SegmentPopoverRoot({
   theme,
   now,
+  displayMode = "remaining",
   onRedeemed,
   children,
 }: {
   readonly theme: PluginTheme;
   readonly now: number;
+  readonly displayMode?: LimitDisplayMode;
   readonly onRedeemed: () => void;
   readonly children: ReactNode;
 }) {
@@ -179,7 +181,7 @@ export function SegmentPopoverRoot({
   const details = active ? (
     <SegmentDetails
       theme={theme}
-      details={segmentDetails(active.payload.member, active.payload.reset, now)}
+      details={segmentDetails(active.payload.member, active.payload.reset, now, displayMode)}
       driver={active.payload.member.account.driver}
       onRedeem={(choice) => {
         close();

@@ -4,6 +4,7 @@
 import type { QuotaBarPoint, QuotaResetEvent } from "../shared/contracts/quota.js";
 import { chartCanvasSide } from "./chart.js";
 import { parseRgb, type Rgb } from "./glass.js";
+import type { LimitDisplayMode } from "./limits.js";
 
 export const QUOTA_PLOT_HEIGHT = 156;
 export const QUOTA_PLOT_TOP = 6;
@@ -440,12 +441,16 @@ export function quotaChartGeometry(
   width: number,
   height: number = QUOTA_PLOT_HEIGHT,
   nextResetAtMs: number | null = null,
+  displayMode: LimitDisplayMode = "remaining",
 ): QuotaChartGeometry {
   const safeWidth = Number.isFinite(width) && width > 0 ? width : 0;
   const safeHeight = Number.isFinite(height) && height > 0 ? height : QUOTA_PLOT_HEIGHT;
   const drawableHeight = Math.max(1, safeHeight - QUOTA_PLOT_TOP - QUOTA_PLOT_BOTTOM);
   const baselineY = safeHeight - QUOTA_PLOT_BOTTOM;
-  const toY = (pct: number) => QUOTA_PLOT_TOP + (1 - pct / 100) * drawableHeight;
+  const toY = (pct: number) => {
+    const shownPct = displayMode === "used" ? 100 - pct : pct;
+    return QUOTA_PLOT_TOP + (1 - shownPct / 100) * drawableHeight;
+  };
 
   const resetTimes = collectResetTimes(resets);
   const resetIndices = resetMarkerIndices(bars, resets);
