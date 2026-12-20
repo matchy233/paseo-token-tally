@@ -317,6 +317,47 @@ function collectTimedBurnSamples(
   });
 }
 
+export interface CycleBounds {
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly durationMs: number;
+}
+
+/** Active cycle bounds `[resetsAt - duration, resetsAt]`, or null if no active cycle clock exists. */
+export function memberCycleBounds(window: Clock, now: number): CycleBounds | null {
+  const resetsAt = resetMillis(window);
+  const mins = window.windowDurationMins;
+  if (resetsAt === null || mins === undefined || mins <= 0 || resetsAt <= now) return null;
+  const durationMs = mins * MINUTE;
+  return { startMs: resetsAt - durationMs, endMs: resetsAt, durationMs };
+}
+
+/** Projects time until exhaustion for a single account using the same rate formula as pool totals. */
+export function memberRunsOutInMs(member: LimitPoolMember, now: number): number | null {
+  return pooledRunsOutInMs([member], new Map([[member, 1]]), now);
+}
+
+/**
+ * Projects remaining allowance at reset when a single account's burn rate will not exhaust before
+ * reset. Returns null if the account is projected to run out early, has 0%/100% usage, or has too
+ * little elapsed time in the cycle.
+ */
+export function memberProjectedRemainingAtReset(
+  member: LimitPoolMember,
+  now: number,
+): number | null {
+  const bounds = memberCycleBounds(member.window, now);
+  if (!bounds) return null;
+  const used = member.window.usedPercent;
+  if (used <= 0 || used >= 100) return null;
+  const elapsedMs = Math.max(0, now - bounds.startMs);
+  const minimumElapsed = Math.max(MINUTE, Math.min(bounds.durationMs * 0.01, 60 * MINUTE));
+  if (elapsedMs < minimumElapsed) return null;
+  const projectedUsed = (used / elapsedMs) * bounds.durationMs;
+  if (!Number.isFinite(projectedUsed) || projectedUsed >= 100) return null;
+  return Math.round(Math.max(0, Math.min(100, 100 - projectedUsed)));
+}
+
 /** Projects time until exhaustion when average burn rate would run out before reset. */
 function pooledRunsOutInMs(
   members: readonly LimitPoolMember[],

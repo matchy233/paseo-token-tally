@@ -4,10 +4,24 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import { chartCanvasSide, tooltipPlacement } from "./chart.js";
+import { cycleChartGeometry, multiCyclePaceOverlay } from "./cycleChart.js";
+import {
+  CHART_BODY_HEIGHT,
+  CHART_GAP,
+  CycleHistoryPlot,
+  EstimatedBarFill,
+  formatShortTime,
+  GridLines,
+  INLINE_PLOT_HEIGHT,
+  RESET_STRIP_HEIGHT,
+  RightYAxis,
+  X_AXIS_HEIGHT,
+  Y_AXIS_WIDTH,
+} from "./CycleHistoryPlot.js";
 import { glassStyle, withAlpha } from "./glass.js";
-import { hatchCanvasSide, hatchSvg } from "./limitBar.js";
 import {
   limitDisplayPercent,
+  memberCycleBounds,
   type LimitDisplayMode,
   type LimitPool,
   type LimitPoolWindow,
@@ -34,24 +48,20 @@ import {
   windowHistoryRangeOptions,
   type MatchedAccountHistory,
   type QuotaHistoryDays,
+  type WindowHistoryRange,
 } from "./windowHistory.js";
-
-const INLINE_PLOT_HEIGHT = 136;
-const Y_AXIS_WIDTH = 36;
-const RESET_STRIP_HEIGHT = 16;
-const X_AXIS_HEIGHT = 16;
-const CHART_GAP = 4;
-const CHART_BODY_HEIGHT = RESET_STRIP_HEIGHT + CHART_GAP + INLINE_PLOT_HEIGHT + CHART_GAP + X_AXIS_HEIGHT;
 
 export interface WindowHistoryChartProps {
   readonly theme: PluginTheme;
   readonly compact?: boolean;
   readonly pool: LimitPool;
   readonly window: LimitPoolWindow;
+  readonly now: number;
   readonly mode: "line" | "bar";
   readonly displayMode?: LimitDisplayMode;
-  readonly days: QuotaHistoryDays;
-  readonly onDaysChange: (days: QuotaHistoryDays) => void;
+  readonly range: WindowHistoryRange;
+  readonly hasActiveCycle?: boolean;
+  readonly onRangeChange: (range: WindowHistoryRange) => void;
   readonly series: readonly QuotaWindowSeries[];
   readonly loading: boolean;
   readonly error?: unknown;
@@ -62,13 +72,6 @@ interface ActiveAccountLayer {
   readonly series: QuotaWindowSeries;
   readonly color: string;
   readonly geometry: QuotaChartGeometry;
-}
-
-function formatShortTime(timestampMs: number): string {
-  return new Date(timestampMs).toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
 }
 
 function formatAxisTick(timestampMs: number, days: QuotaHistoryDays): string {
@@ -174,28 +177,6 @@ function ProfileChips({
   );
 }
 
-function GridLines({ theme }: { readonly theme: PluginTheme }) {
-  return (
-    <>
-      {[0, 0.5, 1].map((pos) => (
-        <View
-          key={`grid-${pos}`}
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: pos === 1 ? INLINE_PLOT_HEIGHT - 1 : Math.round(pos * INLINE_PLOT_HEIGHT),
-            height: 1,
-            backgroundColor: theme.colors.border,
-            opacity: pos === 1 ? 0.8 : 0.4,
-          }}
-        />
-      ))}
-    </>
-  );
-}
-
 function ResetLines({
   theme,
   resetIndices,
@@ -250,6 +231,7 @@ function InlineTooltip({
   displayMode,
   index,
   bar,
+  resetSummary,
   pointer,
   plotWidth,
 }: {
@@ -258,6 +240,7 @@ function InlineTooltip({
   readonly displayMode: LimitDisplayMode;
   readonly index: number;
   readonly bar: QuotaBarPoint;
+  readonly resetSummary?: string;
   readonly pointer: Pointer;
   readonly plotWidth: number;
 }) {
@@ -327,7 +310,9 @@ function InlineTooltip({
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
           {resetHere ? (
-            <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>Reset</Text>
+            <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>
+              {resetSummary ? `Reset · ${resetSummary}` : "Reset"}
+            </Text>
           ) : null}
           <Text
             style={{
@@ -348,57 +333,26 @@ function InlineTooltip({
   );
 }
 
-function EstimatedBarFill({
-  color,
-  height,
-}: {
-  readonly color: string;
-  readonly height: number;
-}) {
-  const [width, onLayout] = useMeasuredWidth("window-history-est-bar");
-  const side = width > 0 ? hatchCanvasSide(width, Math.max(4, height)) : 0;
-  return (
-    <View
-      onLayout={onLayout}
-      style={{
-        width: "100%",
-        height: Math.max(4, height),
-        borderTopLeftRadius: 3,
-        borderTopRightRadius: 3,
-        borderTopWidth: 1.5,
-        borderStyle: "dashed",
-        borderColor: withAlpha(color, 0.7),
-        backgroundColor: withAlpha(color, 0.08),
-        overflow: "hidden",
-      }}
-    >
-      {side > 0 ? (
-        <View
-          pointerEvents="none"
-          style={{ position: "absolute", left: 0, top: 0, width: side, height: side, opacity: 0.25 }}
-        >
-          <Icon icon={{ svg: hatchSvg(side, Math.max(4, height), color) }} size={side} color={color} />
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
 export function WindowHistoryChart({
   theme,
   compact = false,
   pool,
   window: limitWindow,
+  now,
   mode,
   displayMode = "remaining",
-  days,
-  onDaysChange,
+  range,
+  hasActiveCycle = false,
+  onRangeChange,
   series,
   loading,
   error,
 }: WindowHistoryChartProps) {
   const provider = knownProvider(pool.driver);
-  const rangeOptions = useMemo(() => windowHistoryRangeOptions(limitWindow), [limitWindow]);
+  const rangeOptions = useMemo(
+    () => windowHistoryRangeOptions(limitWindow, hasActiveCycle),
+    [limitWindow, hasActiveCycle],
+  );
   const matched = useMemo(
     () => matchWindowHistory(pool, limitWindow, series),
     [pool, limitWindow, series],
@@ -409,36 +363,77 @@ export function WindowHistoryChart({
   }, [provider, theme]);
   const isMultiAccount = matched.length > 1;
   const effectiveMode: "line" | "bar" = !drawsSvgImages || mode === "bar" ? "bar" : "line";
+  const isCycleRange = range === "cycle";
+  const historyDays: QuotaHistoryDays = range === "cycle" ? 1 : range;
 
   const [selectedProfile, setSelectedProfile] = useState<number | null>(null);
   const [plotWidth, onPlotLayout] = useMeasuredWidth(`window-history:${pool.driver}:${limitWindow.id}`);
 
-  const firstWithData =
-    matched.find((entry) => entry.series !== null && entry.series.bars.length > 0)?.profileNumber ??
-    matched[0]?.profileNumber ??
-    1;
+  const memberByAccountKey = useMemo(() => {
+    const map = new Map(limitWindow.members.map((m) => [m.account.key, m]));
+    return map;
+  }, [limitWindow.members]);
+
+  const defaultProfile = useMemo(() => {
+    const hasData = (entry: MatchedAccountHistory) =>
+      entry.series !== null && entry.series.bars.length > 0;
+    const hasCycle = (entry: MatchedAccountHistory) => {
+      const m = memberByAccountKey.get(entry.account.key);
+      return m ? memberCycleBounds(m.window, now) !== null : false;
+    };
+    if (isCycleRange) {
+      return (
+        matched.find((entry) => hasData(entry) && hasCycle(entry))?.profileNumber ??
+        matched.find(hasCycle)?.profileNumber ??
+        matched.find(hasData)?.profileNumber ??
+        matched[0]?.profileNumber ??
+        1
+      );
+    }
+    return matched.find(hasData)?.profileNumber ?? matched[0]?.profileNumber ?? 1;
+  }, [matched, memberByAccountKey, now, isCycleRange]);
+
   const resolvedSelection: number =
     selectedProfile !== null && matched.some((entry) => entry.profileNumber === selectedProfile)
       ? selectedProfile
-      : firstWithData;
+      : defaultProfile;
+
+  const selectedEntry = useMemo(
+    () => matched.find((item) => item.profileNumber === resolvedSelection) ?? null,
+    [matched, resolvedSelection],
+  );
+  const selectedMember = selectedEntry ? memberByAccountKey.get(selectedEntry.account.key) ?? null : null;
+
+  const cycleGeometry = useMemo(() => {
+    if (!isCycleRange || !selectedMember) return null;
+    return cycleChartGeometry({
+      bars: selectedEntry?.series?.bars ?? [],
+      resets: selectedEntry?.series?.resets ?? [],
+      member: selectedMember,
+      nowMs: now,
+      width: plotWidth,
+      height: INLINE_PLOT_HEIGHT,
+      displayMode,
+    });
+  }, [isCycleRange, selectedMember, selectedEntry, now, plotWidth, displayMode]);
 
   const activeLayer = useMemo<ActiveAccountLayer | null>(() => {
-    const entry = matched.find((item) => item.profileNumber === resolvedSelection);
-    if (!entry?.series || entry.series.bars.length === 0) return null;
+    if (isCycleRange) return null;
+    if (!selectedEntry?.series || selectedEntry.series.bars.length === 0) return null;
     return {
-      matched: entry,
-      series: entry.series,
+      matched: selectedEntry,
+      series: selectedEntry.series,
       color: seriesColor,
       geometry: quotaChartGeometry(
-        entry.series.bars,
-        entry.series.resets,
+        selectedEntry.series.bars,
+        selectedEntry.series.resets,
         plotWidth,
         INLINE_PLOT_HEIGHT,
-        entry.series.nextResetAtMs,
+        selectedEntry.series.nextResetAtMs,
         displayMode,
       ),
     };
-  }, [matched, resolvedSelection, seriesColor, plotWidth, displayMode]);
+  }, [isCycleRange, selectedEntry, seriesColor, plotWidth, displayMode]);
 
   const referenceBars = activeLayer?.series.bars ?? [];
   const barCount = referenceBars.length;
@@ -461,10 +456,30 @@ export function WindowHistoryChart({
     [resetIndices, barCount, effectiveMode, activeLayer, plotWidth, compact],
   );
 
+  const multiPace = useMemo(() => {
+    if (!activeLayer) return { pacePaths: [], resetSummaries: new Map<number, string>() };
+    const fallbackMins =
+      selectedMember?.window.windowDurationMins ??
+      limitWindow.members[0]?.window.windowDurationMins;
+    const fallbackDuration = typeof fallbackMins === "number" ? fallbackMins * 60 : null;
+    return multiCyclePaceOverlay({
+      bars: activeLayer.series.bars,
+      resets: activeLayer.series.resets,
+      durationSeconds: activeLayer.series.durationSeconds ?? fallbackDuration,
+      nextResetAtMs: activeLayer.series.nextResetAtMs,
+      width: plotWidth,
+      height: INLINE_PLOT_HEIGHT,
+      displayMode,
+    });
+  }, [activeLayer, selectedMember, limitWindow.members, plotWidth, displayMode]);
+
   const svgMarkup = useMemo(() => {
     if (effectiveMode !== "line" || plotWidth <= 0 || !activeLayer) return null;
-    return quotaChartSvg(activeLayer.geometry, activeLayer.color);
-  }, [effectiveMode, plotWidth, activeLayer]);
+    return quotaChartSvg(activeLayer.geometry, activeLayer.color, {
+      paths: multiPace.pacePaths,
+      color: theme.colors.foreground,
+    });
+  }, [effectiveMode, plotWidth, activeLayer, multiPace.pacePaths, theme.colors.foreground]);
 
   const svgSide = Math.max(1, chartCanvasSide({ width: plotWidth, height: INLINE_PLOT_HEIGHT }));
 
@@ -480,7 +495,7 @@ export function WindowHistoryChart({
   );
   useEffect(() => {
     clearPointer();
-  }, [clearPointer, days, effectiveMode, resolvedSelection]);
+  }, [clearPointer, range, effectiveMode, resolvedSelection]);
   const activeIndex = pointer && barCount > 0 ? Math.min(barCount - 1, Math.max(0, pointer.index)) : null;
   const referenceHoveredBar = activeIndex !== null ? referenceBars[activeIndex] ?? null : null;
 
@@ -494,10 +509,16 @@ export function WindowHistoryChart({
   );
 
   const historyThroughText = useMemo(() => {
+    if (isCycleRange) {
+      const ms = selectedEntry?.series?.historyThroughMs;
+      return typeof ms === "number" && Number.isFinite(ms)
+        ? `Through ${formatShortDateTime(ms)}`
+        : "Current cycle";
+    }
     const ms = activeLayer?.series.historyThroughMs;
     if (typeof ms !== "number" || !Number.isFinite(ms)) return null;
     return `Through ${formatShortDateTime(ms)}`;
-  }, [activeLayer]);
+  }, [isCycleRange, selectedEntry, activeLayer]);
 
   return (
     <View style={{ gap: 8, minWidth: 0 }}>
@@ -529,16 +550,52 @@ export function WindowHistoryChart({
           theme={theme}
           label={`${limitWindow.label} history range`}
           options={rangeSegments}
-          value={String(days)}
+          value={String(range)}
           onChange={(next) => {
+            if (next === "cycle") {
+              onRangeChange("cycle");
+              return;
+            }
             const parsed = Number(next);
-            if (parsed === 1 || parsed === 7 || parsed === 30) onDaysChange(parsed);
+            if (parsed === 1 || parsed === 7 || parsed === 30) onRangeChange(parsed);
           }}
         />
       </View>
 
-      {/* Fixed-height plot area across loading / error / empty / ready states */}
-      {loading && !activeLayer ? (
+      {/* Fixed-height plot area across cycle / loading / error / empty / ready states */}
+      {isCycleRange ? (
+        cycleGeometry ? (
+          <CycleHistoryPlot
+            theme={theme}
+            compact={compact}
+            windowId={limitWindow.id}
+            windowLabel={limitWindow.label}
+            mode={effectiveMode}
+            displayMode={displayMode}
+            color={seriesColor}
+            geometry={cycleGeometry}
+            plotWidth={plotWidth}
+            onPlotLayout={onPlotLayout}
+          />
+        ) : (
+          <View
+            style={{
+              height: CHART_BODY_HEIGHT,
+              alignItems: "center",
+              justifyContent: "center",
+              paddingHorizontal: 12,
+              gap: 2,
+            }}
+          >
+            <Text style={[text.body, { fontWeight: WEIGHT.medium, textAlign: "center" }]}>
+              No active cycle for this account
+            </Text>
+            <Text style={[text.label, { textAlign: "center" }]}>
+              Select another range to view recorded history.
+            </Text>
+          </View>
+        )
+      ) : loading && !activeLayer ? (
         <View
           style={{
             height: CHART_BODY_HEIGHT,
@@ -585,21 +642,32 @@ export function WindowHistoryChart({
           {/* Reset label strip (single-account view only so multi-account stays uncluttered) */}
           <View style={{ flexDirection: "row", height: RESET_STRIP_HEIGHT }}>
             <View style={{ flex: 1, position: "relative" }}>
-              {resetLabels.map((item) => (
-                <Text
-                  key={`reset-lbl-${item.index}`}
-                  numberOfLines={1}
-                  style={{
-                    position: "absolute",
-                    left: item.leftPx !== undefined ? item.leftPx : `${item.leftPct}%`,
-                    top: 0,
-                    color: theme.colors.foregroundMuted,
-                    ...TEXT["2xs"],
-                  }}
-                >
-                  Reset
-                </Text>
-              ))}
+              {resetLabels.map((item, i) => {
+                const summary = multiPace.resetSummaries.get(item.index);
+                const nextItem = resetLabels[i + 1];
+                const roomPx =
+                  !compact && item.leftPx !== undefined
+                    ? nextItem?.leftPx !== undefined
+                      ? nextItem.leftPx - item.leftPx
+                      : plotWidth - item.leftPx
+                    : 0;
+                const labelText = summary && roomPx >= 115 ? `Reset · ${summary}` : "Reset";
+                return (
+                  <Text
+                    key={`reset-lbl-${item.index}`}
+                    numberOfLines={1}
+                    style={{
+                      position: "absolute",
+                      left: item.leftPx !== undefined ? item.leftPx : `${item.leftPct}%`,
+                      top: 0,
+                      color: theme.colors.foregroundMuted,
+                      ...TEXT["2xs"],
+                    }}
+                  >
+                    {labelText}
+                  </Text>
+                );
+              })}
             </View>
             <View style={{ width: Y_AXIS_WIDTH }} />
           </View>
@@ -753,44 +821,24 @@ export function WindowHistoryChart({
                   displayMode={displayMode}
                   index={activeIndex}
                   bar={referenceHoveredBar}
+                  resetSummary={multiPace.resetSummaries.get(activeIndex)}
                   pointer={pointer}
                   plotWidth={plotWidth}
                 />
               ) : null}
             </View>
 
-            {/* Right Y-axis */}
-            <View
-              style={{
-                width: Y_AXIS_WIDTH,
-                paddingLeft: 6,
-                justifyContent: "space-between",
-                alignItems: "flex-end",
-              }}
-            >
-              {["100%", "50%", "0%"].map((label) => (
-                <Text
-                  key={label}
-                  style={{
-                    color: theme.colors.foregroundMuted,
-                    ...TEXT["2xs"],
-                    fontVariant: TABULAR,
-                  }}
-                >
-                  {label}
-                </Text>
-              ))}
-            </View>
+            <RightYAxis theme={theme} />
           </View>
 
           {/* X-axis */}
           <View style={{ flexDirection: "row", height: X_AXIS_HEIGHT }}>
             <View style={{ flex: 1, flexDirection: "row", justifyContent: "space-between" }}>
               <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
-                {firstBar ? formatAxisTick(firstBar.bucketStartMs, days) : ""}
+                {firstBar ? formatAxisTick(firstBar.bucketStartMs, historyDays) : ""}
               </Text>
               <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
-                {midBar ? formatAxisTick(midBar.bucketStartMs, days) : ""}
+                {midBar ? formatAxisTick(midBar.bucketStartMs, historyDays) : ""}
               </Text>
               <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
                 Now

@@ -28,6 +28,7 @@ import {
 import {
   displayLimitWindows,
   limitDisplayPercent,
+  memberCycleBounds,
   paceDisplayPercent,
   remainingPercent,
   type LimitBalanceEntry,
@@ -46,8 +47,10 @@ import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 import { WindowHistoryChart } from "./WindowHistoryChart.js";
 import {
-  defaultWindowHistoryDays,
-  type QuotaHistoryDays,
+  defaultWindowHistoryRange,
+  historyQueryKeyForRange,
+  type QuotaHistoryBucketKey,
+  type WindowHistoryRange,
   type WindowViewMode,
 } from "./windowHistory.js";
 
@@ -57,7 +60,7 @@ export interface QuotaHistorySlice {
   readonly error?: unknown;
 }
 
-export type QuotaHistoryByDays = Partial<Record<QuotaHistoryDays, QuotaHistorySlice>>;
+export type QuotaHistoryByDays = Partial<Record<QuotaHistoryBucketKey, QuotaHistorySlice>>;
 
 const WINDOW_VIEW_OPTIONS = [
   { value: "now", label: "Now" },
@@ -726,7 +729,7 @@ function PoolWindowCard(props: {
   readonly now: number;
   readonly displayMode: LimitDisplayMode;
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
-  readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
+  readonly onRequestHistoryDays?: (days: QuotaHistoryBucketKey) => void;
 }) {
   const {
     theme,
@@ -741,21 +744,29 @@ function PoolWindowCard(props: {
   } = props;
   const [paceOpen, setPaceOpen] = useState(false);
   const [viewMode, setViewMode] = useState<WindowViewMode>("now");
-  const [historyDays, setHistoryDays] = useState<QuotaHistoryDays>(() =>
-    defaultWindowHistoryDays(pool),
+  const hasActiveCycle = pool.members.some(
+    (member) => memberCycleBounds(member.window, now) !== null,
   );
+  const [historyRange, setHistoryRange] = useState<WindowHistoryRange>(() =>
+    defaultWindowHistoryRange(pool, hasActiveCycle),
+  );
+  const effectiveRange: WindowHistoryRange =
+    historyRange === "cycle" && !hasActiveCycle
+      ? defaultWindowHistoryRange(pool, false)
+      : historyRange;
   const layout = cardLayout(compact);
   const historyEnabled = Boolean(onRequestHistoryDays || quotaHistoryByDays);
-  const historySlice = quotaHistoryByDays?.[historyDays];
+  const historyKey = historyQueryKeyForRange(pool, effectiveRange);
+  const historySlice = quotaHistoryByDays?.[historyKey];
 
   const handleViewModeChange = (next: WindowViewMode) => {
     setViewMode(next);
-    if (next !== "now") onRequestHistoryDays?.(historyDays);
+    if (next !== "now") onRequestHistoryDays?.(historyQueryKeyForRange(pool, effectiveRange));
   };
 
-  const handleDaysChange = (next: QuotaHistoryDays) => {
-    setHistoryDays(next);
-    onRequestHistoryDays?.(next);
+  const handleRangeChange = (next: WindowHistoryRange) => {
+    setHistoryRange(next);
+    onRequestHistoryDays?.(historyQueryKeyForRange(pool, next));
   };
 
   return (
@@ -852,10 +863,12 @@ function PoolWindowCard(props: {
               compact={compact}
               pool={parentPool}
               window={pool}
+              now={now}
               mode={viewMode}
               displayMode={displayMode}
-              days={historyDays}
-              onDaysChange={handleDaysChange}
+              range={effectiveRange}
+              hasActiveCycle={hasActiveCycle}
+              onRangeChange={handleRangeChange}
               series={historySlice?.data?.series ?? []}
               loading={historySlice?.loading ?? false}
               error={historySlice?.error}
@@ -1138,7 +1151,7 @@ function PoolSection({
   readonly now: number;
   readonly displayMode: LimitDisplayMode;
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
-  readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
+  readonly onRequestHistoryDays?: (days: QuotaHistoryBucketKey) => void;
 }) {
   const provider = knownProvider(pool.driver);
   const color = provider ? providerColors(theme)[provider] : theme.colors.foreground;
@@ -1340,7 +1353,7 @@ export function LimitsView({
   readonly logins: readonly ClaudeLoginLimits[] | undefined;
   readonly antigravityLogins?: readonly AntigravityLoginLimits[] | undefined;
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
-  readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
+  readonly onRequestHistoryDays?: (days: QuotaHistoryBucketKey) => void;
   readonly visible: ReadonlySet<UsageProvider>;
   readonly now: number;
   readonly displayMode?: LimitDisplayMode;

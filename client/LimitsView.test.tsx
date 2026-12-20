@@ -582,6 +582,7 @@ describe("LimitsView balances", () => {
     );
 
     fireEvent.click(screen.getByRole("tab", { name: "Line" }));
+    fireEvent.click(screen.getByRole("tab", { name: "7d" }));
     expect(screen.getAllByText("Reset")).toHaveLength(1);
   });
 
@@ -709,8 +710,18 @@ describe("LimitsView balances", () => {
         });
       };
 
-      // Switch to Bar mode and report the 400px plot width.
+      // Switch to Bar mode -> defaults to This week; verify cycle Pace hover first, then switch to 7d.
       fireEvent.click(screen.getByRole("tab", { name: "Bar" }));
+      expect(screen.getByRole("tab", { name: "This week" }).getAttribute("aria-selected")).toBe(
+        "true",
+      );
+      await triggerResize();
+
+      const cycleTarget = screen.getByRole("img", { name: "Weekly current cycle pace chart" });
+      fireEvent.pointerMove(cycleTarget, { pointerType: "mouse", clientX: 460, clientY: 100 });
+      expect(await screen.findByText("Upcoming in current cycle")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("tab", { name: "7d" }));
       await triggerResize();
 
       const target = screen.getByRole("img", { name: "Weekly quota history chart" });
@@ -796,5 +807,57 @@ describe("LimitsView balances", () => {
     expect(screen.getByText("35%")).toBeTruthy();
     expect(screen.getByText("used")).toBeTruthy();
     expect(screen.queryByText("left")).toBeNull();
+  });
+
+  it("defaults 5h history view to This 5h cycle chart, requests 5h buckets, and renders Pace status", () => {
+    const requested: Array<string | number> = [];
+    const providers: ProviderUsage[] = [
+      {
+        providerId: "claude",
+        displayName: "Claude (dev@example.com)",
+        status: "available",
+        planLabel: "Max 5x",
+        sourceLabel: "Claude",
+        fetchedAt: "2026-12-20T11:55:00Z",
+        windows: [
+          {
+            id: "session",
+            label: "Session",
+            usedPct: 62,
+            remainingPct: 38,
+            resetsAt: "2026-12-20T14:30:00Z",
+            durationSeconds: 5 * 3600,
+          },
+        ],
+        error: null,
+      },
+    ];
+
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <LimitsView
+          theme={theme}
+          compact={false}
+          providers={providers}
+          credits={{ accounts: [], errors: [] }}
+          logins={[]}
+          onRequestHistoryDays={(key) => requested.push(key)}
+          visible={ALL_PROVIDERS}
+          now={now}
+          onRedeemed={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Line" }));
+    expect(requested).toEqual(["5h"]);
+    expect(screen.getByRole("tab", { name: "This 5h" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "24h" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "7d" })).toBeTruthy();
+    // 2.5h elapsed of 5h -> pace is 50% remaining, actual is 38% -> Pace 50% (-12%) & Runs out projection.
+    expect(screen.getByText(/Pace 50% \(-12%\)/)).toBeTruthy();
+    expect(screen.getByText(/Runs out in 1h 31m/)).toBeTruthy();
+    expect(screen.getByText(/Runs out \d/)).toBeTruthy();
   });
 });

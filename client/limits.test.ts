@@ -4,6 +4,7 @@ import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimi
 import type { QuotaBarPoint, QuotaResetEvent, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import type { AccountResetCredits } from "../shared/resetCredits.js";
 import { withAntigravityLogins } from "./antigravityLogins.js";
+import { cycleChartGeometry, cycleChartSvg, multiCyclePaceOverlay } from "./cycleChart.js";
 import { limitAccounts } from "./limitAccounts.js";
 import { hatchSvg, hatchWidthPercent, paceMark } from "./limitBar.js";
 import { poolBarLayout } from "./limitCards.js";
@@ -29,6 +30,7 @@ import { redactedPlaceholder, sensitiveParts } from "./redaction.js";
 import { accountEmail, withResetCredits } from "./resetCredits.js";
 import type { ProviderUsage } from "./usageReports.js";
 import {
+  accountChipLabel,
   accountLineColors,
   defaultWindowHistoryDays,
   matchWindowHistory,
@@ -489,5 +491,209 @@ describe("pace, projections, bar geometry, and window history matching", () => {
       compact: true,
     });
     expect(compact.map((p) => p.index)).toEqual([5]);
+  });
+
+  it("computes single-cycle Pace burndown/burn-up geometry, projections, and multi-cycle sawtooth rules", () => {
+    const nowMs = Date.parse("2026-12-20T15:30:00Z");
+    const cycleStart = Date.parse("2026-12-20T13:00:00Z");
+    const cycleEnd = Date.parse("2026-12-20T18:00:00Z");
+    const min = 60_000;
+    const member = {
+      account: {
+        key: "a",
+        driver: "claude",
+        providerLabel: "Claude",
+        displayName: "Claude (a@example.com)",
+        email: "a@example.com",
+        plan: undefined,
+        planLabel: undefined,
+        source: undefined,
+        checkedAt: "2026-12-20T15:30:00Z",
+        windows: [],
+      },
+      window: {
+        id: "session",
+        kind: "session" as const,
+        label: "Session",
+        usedPercent: 62,
+        resetsAt: new Date(cycleEnd).toISOString(),
+        windowDurationMins: 300,
+      },
+      refillPercent: 100,
+    };
+    const bars: QuotaBarPoint[] = [
+      {
+        bucketStartMs: cycleStart,
+        bucketEndMs: cycleStart + 10 * min,
+        remainingPct: 96,
+        minRemainingPct: 96,
+        maxRemainingPct: 96,
+        sampleCount: 1,
+        hasReset: false,
+        resetReasons: [],
+      },
+      {
+        bucketStartMs: cycleStart + 10 * min,
+        bucketEndMs: cycleStart + 20 * min,
+        remainingPct: 88,
+        minRemainingPct: 88,
+        maxRemainingPct: 88,
+        sampleCount: 1,
+        hasReset: false,
+        resetReasons: [],
+      },
+      // 60-minute gap before next snapshot -> produces a dashed gap segment
+      {
+        bucketStartMs: cycleStart + 80 * min,
+        bucketEndMs: cycleStart + 90 * min,
+        remainingPct: 54,
+        minRemainingPct: 54,
+        maxRemainingPct: 54,
+        sampleCount: 1,
+        hasReset: false,
+        resetReasons: [],
+      },
+    ];
+    const colors = {
+      series: "#d97757",
+      foreground: "#111111",
+      muted: "#666666",
+      warning: "#d97706",
+      surface: "#ffffff",
+    };
+
+    const geom = cycleChartGeometry({
+      bars,
+      resets: [
+        {
+          provider: "claude",
+          accountKey: "a",
+          windowId: "session",
+          detectedAtMs: cycleStart + 15 * min,
+          reason: "credit_redeemed",
+          beforeRemainingPct: 88,
+          afterRemainingPct: 96,
+          previousResetsAtMs: null,
+          newResetsAtMs: null,
+        },
+      ],
+      member,
+      nowMs,
+      width: 400,
+      height: 136,
+      displayMode: "remaining",
+    });
+    expect(geom).not.toBeNull();
+    expect(geom!.paceNowRemainingPct).toBe(50);
+    expect(geom!.aheadOfPacePct).toBe(12);
+    expect(geom!.reboundMarkers).toHaveLength(1);
+    expect(geom!.gapSegments.length).toBeGreaterThanOrEqual(1);
+    expect(geom!.projection?.kind).toBe("runs_out");
+    expect(geom!.slots.some((s) => s.isFuture)).toBe(true);
+    expect(geom!.slots.some((s) => !s.isFuture && s.aheadOfPace)).toBe(true);
+    const svg = cycleChartSvg(geom!, colors);
+    expect(findSvgIconProblem(svg)).toBeNull();
+    expect(svg).not.toContain("NaN");
+
+    // Slow burn in "used" mode produces a headroom projection instead of runs_out.
+    const slowMember = {
+      ...member,
+      window: { ...member.window, usedPercent: 20 },
+    };
+    const slowGeom = cycleChartGeometry({
+      bars: [],
+      resets: [],
+      member: slowMember,
+      nowMs,
+      width: 400,
+      height: 136,
+      displayMode: "used",
+    });
+    expect(slowGeom?.projection?.kind).toBe("headroom");
+    if (slowGeom?.projection?.kind === "headroom") {
+      expect(slowGeom.projection.projectedRemainingPct).toBe(60);
+    }
+    expect(findSvgIconProblem(cycleChartSvg(slowGeom!, colors))).toBeNull();
+
+    // Multi-cycle sawtooth: Weekly 30d (14 buckets/cycle >= 6) draws pace diagonals + reset summary;
+    // 5h 24h (5 buckets/cycle < 6) omits sawtooth diagonals.
+    const weeklyBars = Array.from({ length: 28 }, (_, i) => {
+      if (i === 12 || i === 13) return makeBar(i, 0);
+      return makeBar(i, i < 14 ? 40 : 90);
+    });
+    const weeklyReset: QuotaResetEvent = {
+      provider: "claude",
+      accountKey: "a",
+      windowId: "weekly",
+      detectedAtMs: BASE + 14 * 12 * HOUR + HOUR,
+      reason: "scheduled",
+      beforeRemainingPct: 31,
+      afterRemainingPct: 100,
+      previousResetsAtMs: BASE + 14 * 12 * HOUR,
+      newResetsAtMs: BASE + 28 * 12 * HOUR,
+    };
+    const weeklyOverlay = multiCyclePaceOverlay({
+      bars: weeklyBars,
+      resets: [weeklyReset],
+      durationSeconds: 7 * 24 * 3600,
+      nextResetAtMs: BASE + 28 * 12 * HOUR,
+      width: 400,
+      height: 136,
+      displayMode: "remaining",
+    });
+    expect(weeklyOverlay.pacePaths.length).toBeGreaterThanOrEqual(2);
+    expect(weeklyOverlay.resetSummaries.get(14)).toBe("31% unused");
+
+    const exhaustedOverlay = multiCyclePaceOverlay({
+      bars: weeklyBars,
+      resets: [{ ...weeklyReset, beforeRemainingPct: 0 }],
+      durationSeconds: 7 * 24 * 3600,
+      nextResetAtMs: BASE + 28 * 12 * HOUR,
+      width: 400,
+      height: 136,
+      displayMode: "used",
+    });
+    expect(exhaustedOverlay.resetSummaries.get(14)).toBe("hit 0 · 1d 1h early");
+
+    const usedUnusedOverlay = multiCyclePaceOverlay({
+      bars: weeklyBars,
+      resets: [weeklyReset],
+      durationSeconds: 7 * 24 * 3600,
+      nextResetAtMs: BASE + 28 * 12 * HOUR,
+      width: 400,
+      height: 136,
+      displayMode: "used",
+    });
+    expect(usedUnusedOverlay.resetSummaries.get(14)).toBe("69% used");
+
+    // Account chip label disambiguation & masking
+    const acctA = { ...member.account, key: "a", email: "dev@work.io", displayName: "Claude (dev@work.io)" };
+    const acctB = { ...member.account, key: "b", email: "dev@home.io", displayName: "Claude (dev@home.io)" };
+    const acctC = { ...member.account, key: "c", email: "solo@other.io", displayName: "Claude (solo@other.io)" };
+    const all = [acctA, acctB, acctC];
+    expect(accountChipLabel({ profileNumber: 1, account: acctA }, all, false)).toBe("dev@work.io");
+    expect(accountChipLabel({ profileNumber: 3, account: acctC }, all, false)).toBe("solo");
+    expect(accountChipLabel({ profileNumber: 1, account: acctA }, all, true)).toBe("Profile 1");
+
+    const fiveHourBars = Array.from({ length: 24 }, (_, i) => ({
+      bucketStartMs: BASE + i * HOUR,
+      bucketEndMs: BASE + (i + 1) * HOUR,
+      remainingPct: 80,
+      minRemainingPct: 80,
+      maxRemainingPct: 80,
+      sampleCount: 1,
+      hasReset: false,
+      resetReasons: [],
+    }));
+    const fiveHourOverlay = multiCyclePaceOverlay({
+      bars: fiveHourBars,
+      resets: [],
+      durationSeconds: 5 * 3600,
+      nextResetAtMs: BASE + 26 * HOUR,
+      width: 400,
+      height: 136,
+      displayMode: "remaining",
+    });
+    expect(fiveHourOverlay.pacePaths).toEqual([]);
   });
 });

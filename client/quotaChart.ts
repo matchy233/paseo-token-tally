@@ -168,16 +168,19 @@ function hasResetBoundaryBetween(
   return resetTimes.some((ms) => ms >= boundaryStart && ms < currEnd);
 }
 
-function coord(point: { readonly x: number; readonly y: number }): string {
+export function svgCoord(point: { readonly x: number; readonly y: number }): string {
   return `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
 }
 
-function linePathOf(points: readonly QuotaPoint[]): string {
+export function linePathOf(points: readonly { readonly x: number; readonly y: number }[]): string {
   if (points.length < 2) return "";
-  return points.map((pt, i) => `${i === 0 ? "M" : "L"}${coord(pt)}`).join(" ");
+  return points.map((pt, i) => `${i === 0 ? "M" : "L"}${svgCoord(pt)}`).join(" ");
 }
 
-function areaPathOf(points: readonly QuotaPoint[], baselineY: number): string {
+export function areaPathOf(
+  points: readonly { readonly x: number; readonly y: number }[],
+  baselineY: number,
+): string {
   if (points.length < 2) return "";
   const first = points[0]!;
   const last = points[points.length - 1]!;
@@ -528,9 +531,23 @@ function layerPrimitives(layer: QuotaSvgLayer): string[] {
 }
 
 /** Builds a square-viewBox SVG containing only straight `<path>` and `<circle>` primitives. */
-export function quotaChartSvg(geometry: QuotaChartGeometry, strokeColor: string): string {
+export function quotaChartSvg(
+  geometry: QuotaChartGeometry,
+  strokeColor: string,
+  paceOverlay?: { readonly paths: readonly string[]; readonly color: string },
+): string {
   const side = Math.max(1, chartCanvasSide(geometry));
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${layerPrimitives({ geometry, strokeColor }).join("")}</svg>`;
+  const pacePaths =
+    paceOverlay && paceOverlay.paths.length > 0
+      ? paceOverlay.paths.map(
+          (d) =>
+            `<path d="${d}" fill="none" stroke="${paceOverlay.color}" stroke-width="1" stroke-dasharray="2 3" stroke-opacity="0.35" stroke-linecap="round"/>`,
+        )
+      : [];
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${[
+    ...pacePaths,
+    ...layerPrimitives({ geometry, strokeColor }),
+  ].join("")}</svg>`;
 }
 
 /** Composes multiple quota line series onto one shared square-viewBox SVG. */

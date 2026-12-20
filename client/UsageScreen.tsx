@@ -82,7 +82,7 @@ import { useUsagePreferences } from "./useUsagePreferences.js";
 import { useRetentionShortfall } from "./useRetentionShortfall.js";
 import { useUsageShortcuts } from "./useUsageShortcuts.js";
 import { earlierWindow, localTimeZone, RANGE_OPTIONS, type UsageRange } from "./window.js";
-import type { QuotaHistoryDays } from "./windowHistory.js";
+import type { QuotaHistoryBucketKey } from "./windowHistory.js";
 
 type FilterChange = (next: ScreenFilter) => void;
 
@@ -258,14 +258,14 @@ function PricesButton({
 }
 
 function useLimitsData(onLimits: boolean) {
-  const [requestedHistoryDays, setRequestedHistoryDays] = useState<ReadonlySet<QuotaHistoryDays>>(
-    () => new Set(),
-  );
-  const requestHistoryDays = useCallback((days: QuotaHistoryDays) => {
+  const [requestedHistoryDays, setRequestedHistoryDays] = useState<
+    ReadonlySet<QuotaHistoryBucketKey>
+  >(() => new Set());
+  const requestHistoryDays = useCallback((key: QuotaHistoryBucketKey) => {
     setRequestedHistoryDays((current) => {
-      if (current.has(days)) return current;
+      if (current.has(key)) return current;
       const next = new Set(current);
-      next.add(days);
+      next.add(key);
       return next;
     });
   }, []);
@@ -315,6 +315,14 @@ function useLimitsData(onLimits: boolean) {
   const readHistory = useRpc(getQuotaHistory);
   const recordSnapshots = useRpc(recordQuotaSnapshots);
   const canQueryHistory = onLimits && Boolean(readLimits);
+  const history5h = useQuery({
+    queryKey: ["quota-history", "5h"],
+    queryFn: () => readHistory({ days: 1, bucketMinutes: 10 }),
+    staleTime: 60_000,
+    gcTime: KEEP_MS,
+    enabled: canQueryHistory && requestedHistoryDays.has("5h"),
+    retry: false,
+  });
   const history1 = useQuery({
     queryKey: ["quota-history", 1],
     queryFn: () => readHistory({ days: 1 }),
@@ -341,7 +349,8 @@ function useLimitsData(onLimits: boolean) {
   });
 
   const anyHistoryRequested = requestedHistoryDays.size > 0;
-  const anyHistoryFetching = history1.isFetching || history7.isFetching || history30.isFetching;
+  const anyHistoryFetching =
+    history5h.isFetching || history1.isFetching || history7.isFetching || history30.isFetching;
 
   // If a snapshot write completes while an initial/in-flight history query is still running,
   // TanStack Query deduplicates invalidateQueries onto the stale in-flight promise. Defer the
@@ -437,11 +446,15 @@ function useLimitsData(onLimits: boolean) {
 
   const quotaHistoryByDays = useMemo<QuotaHistoryByDays>(
     () => ({
+      "5h": { data: history5h.data, loading: history5h.isLoading, error: history5h.error },
       1: { data: history1.data, loading: history1.isLoading, error: history1.error },
       7: { data: history7.data, loading: history7.isLoading, error: history7.error },
       30: { data: history30.data, loading: history30.isLoading, error: history30.error },
     }),
     [
+      history5h.data,
+      history5h.isLoading,
+      history5h.error,
       history1.data,
       history1.isLoading,
       history1.error,
@@ -476,6 +489,7 @@ function useLimitsData(onLimits: boolean) {
       void credits.refetch();
       void logins.refetch();
       void antigravityLogins.refetch();
+      if (requestedHistoryDays.has("5h")) void history5h.refetch();
       if (requestedHistoryDays.has(1)) void history1.refetch();
       if (requestedHistoryDays.has(7)) void history7.refetch();
       if (requestedHistoryDays.has(30)) void history30.refetch();

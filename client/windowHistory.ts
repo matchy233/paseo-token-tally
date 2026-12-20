@@ -12,10 +12,12 @@ import { ensureChartContrast } from "./quotaChart.js";
 import { accountEmail } from "./resetCredits.js";
 
 export type QuotaHistoryDays = 1 | 7 | 30;
+export type QuotaHistoryBucketKey = "5h" | QuotaHistoryDays;
+export type WindowHistoryRange = "cycle" | QuotaHistoryDays;
 export type WindowViewMode = "now" | "line" | "bar";
 
 export interface HistoryRangeOption {
-  readonly value: QuotaHistoryDays;
+  readonly value: WindowHistoryRange;
   readonly label: string;
 }
 
@@ -29,6 +31,9 @@ export interface MatchedAccountHistory {
 const SHORT_WINDOW_MAX_MINS = 12 * 60;
 const WEEK_SECONDS = 6 * 24 * 3600;
 const MONTH_SECONDS = 28 * 24 * 3600;
+
+const SHORT_CYCLE_OPTION: HistoryRangeOption = { value: "cycle", label: "This 5h" };
+const LONG_CYCLE_OPTION: HistoryRangeOption = { value: "cycle", label: "This week" };
 
 const SHORT_RANGE_OPTIONS: readonly HistoryRangeOption[] = [
   { value: 1, label: "24h" },
@@ -60,12 +65,31 @@ export function isShortLimitWindow(window: LimitPoolWindow): boolean {
 
 export function windowHistoryRangeOptions(
   window: LimitPoolWindow,
+  includeCycle: boolean = false,
 ): readonly HistoryRangeOption[] {
-  return isShortLimitWindow(window) ? SHORT_RANGE_OPTIONS : LONG_RANGE_OPTIONS;
+  const short = isShortLimitWindow(window);
+  const base = short ? SHORT_RANGE_OPTIONS : LONG_RANGE_OPTIONS;
+  return includeCycle ? [short ? SHORT_CYCLE_OPTION : LONG_CYCLE_OPTION, ...base] : base;
 }
 
 export function defaultWindowHistoryDays(window: LimitPoolWindow): QuotaHistoryDays {
   return isShortLimitWindow(window) ? 1 : 7;
+}
+
+export function defaultWindowHistoryRange(
+  window: LimitPoolWindow,
+  hasActiveCycle: boolean,
+): WindowHistoryRange {
+  return hasActiveCycle ? "cycle" : defaultWindowHistoryDays(window);
+}
+
+/** Maps a UI range selection to the backend history query bucket key (`"5h"` for 10m 5h buckets). */
+export function historyQueryKeyForRange(
+  window: LimitPoolWindow,
+  range: WindowHistoryRange,
+): QuotaHistoryBucketKey {
+  if (range !== "cycle") return range;
+  return isShortLimitWindow(window) ? "5h" : 7;
 }
 
 /** Returns contrast-checked harmonious line colors for 1..N accounts in a window card. */
