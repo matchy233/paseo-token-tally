@@ -285,15 +285,20 @@ function ResetLines({
   resetIndices,
   count,
   mode,
+  xs,
+  plotWidth,
 }: {
   readonly theme: PluginTheme;
   readonly resetIndices: readonly number[];
   readonly count: number;
   readonly mode: ChartStyle;
+  readonly xs: readonly number[];
+  readonly plotWidth: number;
 }) {
   return (
     <>
       {resetIndices.map((idx) => {
+        const px = mode === "line" && plotWidth > 0 ? xs[idx] : undefined;
         const fraction =
           mode === "line"
             ? count <= 1
@@ -308,7 +313,7 @@ function ResetLines({
             pointerEvents="none"
             style={{
               position: "absolute",
-              left: `${Math.min(100, Math.max(0, fraction * 100))}%`,
+              left: px !== undefined ? px : `${Math.min(100, Math.max(0, fraction * 100))}%`,
               top: -4,
               bottom: 0,
               width: 0,
@@ -644,6 +649,7 @@ export function PlanUsageHistoryChart({
             <View style={{ flex: 1, position: "relative", height: 18 }}>
               {resetIndices.map((idx, orderIdx) => {
                 if (orderIdx > 0 && idx - resetIndices[orderIdx - 1]! < 5) return null;
+                const px = mode === "line" && plotWidth > 0 ? geometry.xs[idx] : undefined;
                 const leftPct =
                   mode === "line"
                     ? bars.length <= 1
@@ -657,7 +663,10 @@ export function PlanUsageHistoryChart({
                       text.label,
                       {
                         position: "absolute",
-                        left: `${Math.min(88, Math.max(0, leftPct))}%`,
+                        left:
+                          px !== undefined
+                            ? Math.min(Math.max(0, plotWidth - 36), Math.max(0, px))
+                            : `${Math.min(88, Math.max(0, leftPct))}%`,
                         bottom: 0,
                         ...TEXT["2xs"],
                       },
@@ -694,6 +703,8 @@ export function PlanUsageHistoryChart({
                 resetIndices={resetIndices}
                 count={bars.length}
                 mode={mode}
+                xs={geometry.xs}
+                plotWidth={plotWidth}
               />
 
               {mode === "line" && plotWidth > 0 ? (

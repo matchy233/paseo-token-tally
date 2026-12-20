@@ -4,7 +4,10 @@ import type { QuotaBarPoint, QuotaResetEvent } from "../shared/contracts/quota.j
 import {
   contrastRatio,
   ensureChartContrast,
+  QUOTA_PLOT_BOTTOM,
   QUOTA_PLOT_HEIGHT,
+  QUOTA_PLOT_INSET_X,
+  QUOTA_PLOT_TOP,
   quotaChartGeometry,
   quotaChartSvg,
   resetMarkerIndices,
@@ -160,8 +163,21 @@ describe("quotaChartGeometry", () => {
     const geom = quotaChartGeometry([bar(0, 100), bar(1, 50), bar(2, 0)], [], 400);
     expect(geom.runs[0]?.linePath).toContain(" L");
     expect(geom.runs[0]?.linePath).not.toContain(" C");
-    expect(geom.runs[0]?.points[0]?.y).toBe(6);
-    expect(geom.runs[0]?.points[2]?.y).toBe(QUOTA_PLOT_HEIGHT - 2);
+    expect(geom.runs[0]?.points[0]?.x).toBe(QUOTA_PLOT_INSET_X);
+    expect(geom.runs[0]?.points[2]?.x).toBe(400 - QUOTA_PLOT_INSET_X);
+    expect(geom.runs[0]?.points[0]?.y).toBe(QUOTA_PLOT_TOP);
+    expect(geom.runs[0]?.points[2]?.y).toBe(QUOTA_PLOT_HEIGHT - QUOTA_PLOT_BOTTOM);
+  });
+
+  it("insets edge isolated points so r=2.5 dots are never clipped at 0 or width", () => {
+    const geom = quotaChartGeometry([bar(0, null), bar(1, null), bar(2, 96)], [], 400);
+    expect(geom.isolatedPoints).toHaveLength(1);
+    const pt = geom.isolatedPoints[0]!;
+    expect(pt.x).toBe(400 - QUOTA_PLOT_INSET_X);
+    expect(pt.x + 2.5).toBeLessThanOrEqual(400);
+    expect(pt.x - 2.5).toBeGreaterThanOrEqual(0);
+    expect(pt.y + 2.5).toBeLessThanOrEqual(QUOTA_PLOT_HEIGHT);
+    expect(pt.y - 2.5).toBeGreaterThanOrEqual(0);
   });
 });
 

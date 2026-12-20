@@ -7,7 +7,8 @@ import { parseRgb, type Rgb } from "./glass.js";
 
 export const QUOTA_PLOT_HEIGHT = 156;
 export const QUOTA_PLOT_TOP = 6;
-export const QUOTA_PLOT_BOTTOM = 2;
+export const QUOTA_PLOT_BOTTOM = 4;
+export const QUOTA_PLOT_INSET_X = 4;
 
 export interface QuotaPoint {
   readonly index: number;
@@ -125,8 +126,10 @@ export function quotaChartGeometry(
   const resetIndices = resetMarkerIndices(bars, resets);
 
   const count = bars.length;
-  const stepX = count < 2 ? 0 : safeWidth / (count - 1);
-  const xs = bars.map((_, index) => (count === 1 ? safeWidth / 2 : index * stepX));
+  const insetX = safeWidth > QUOTA_PLOT_INSET_X * 2 ? QUOTA_PLOT_INSET_X : 0;
+  const drawableWidth = Math.max(0, safeWidth - insetX * 2);
+  const stepX = count < 2 ? 0 : drawableWidth / (count - 1);
+  const xs = bars.map((_, index) => (count === 1 ? safeWidth / 2 : insetX + index * stepX));
   const values = bars.map((bar) => finitePct(bar.remainingPct));
   const ys = values.map((val) => (val === null ? null : toY(val)));
 
