@@ -595,4 +595,261 @@ describe("QuotaHistoryStore & service", () => {
       await NodeFS.rm(home, { recursive: true, force: true });
     }
   });
+
+  it("classifies early resetsAt rollovers as rebound and scheduled rollovers as scheduled across providers", () => {
+    const store = new QuotaHistoryStore(":memory:");
+    try {
+      const nowMs = Date.parse("2026-12-20T18:00:00Z");
+      const schedPrevReset = Date.parse("2026-12-10T12:00:00Z");
+      const earlyPrevReset = Date.parse("2026-12-17T12:00:00Z");
+
+      store.recordSnapshots([
+        // Codex: one scheduled reset (after prev.resetsAtMs), one early reset (48h before prev.resetsAtMs).
+        snap({
+          provider: "codex",
+          accountKey: "u@example.com",
+          capturedAtMs: Date.parse("2026-12-10T10:00:00Z"),
+          usedPct: 80,
+          remainingPct: 20,
+          resetsAtMs: schedPrevReset,
+        }),
+        snap({
+          provider: "codex",
+          accountKey: "u@example.com",
+          capturedAtMs: Date.parse("2026-12-10T13:00:00Z"),
+          usedPct: 0,
+          remainingPct: 100,
+          resetsAtMs: earlyPrevReset,
+        }),
+        snap({
+          provider: "codex",
+          accountKey: "u@example.com",
+          capturedAtMs: Date.parse("2026-12-15T12:00:00Z"),
+          usedPct: 0,
+          remainingPct: 100,
+          resetsAtMs: Date.parse("2026-12-22T12:00:00Z"),
+        }),
+        // Claude: early provider reset (3 days before prev resetsAt).
+        snap({
+          provider: "claude",
+          accountKey: "c@example.com",
+          windowId: "seven_day",
+          capturedAtMs: Date.parse("2026-12-14T10:00:00Z"),
+          usedPct: 75,
+          remainingPct: 25,
+          resetsAtMs: Date.parse("2026-12-18T10:00:00Z"),
+          source: "oauth",
+        }),
+        snap({
+          provider: "claude",
+          accountKey: "c@example.com",
+          windowId: "seven_day",
+          capturedAtMs: Date.parse("2026-12-15T10:00:00Z"),
+          usedPct: 0,
+          remainingPct: 100,
+          resetsAtMs: Date.parse("2026-12-22T10:00:00Z"),
+          source: "oauth",
+        }),
+        // Antigravity: early provider reset (2 days before prev resetsAt) and jitter-tolerant scheduled reset (30s early).
+        snap({
+          provider: "antigravity",
+          accountKey: "a@example.com",
+          windowId: "gemini-weekly",
+          capturedAtMs: Date.parse("2026-12-10T11:00:00Z"),
+          usedPct: 90,
+          remainingPct: 10,
+          resetsAtMs: Date.parse("2026-12-10T12:00:00Z"),
+          source: "cli",
+        }),
+        snap({
+          provider: "antigravity",
+          accountKey: "a@example.com",
+          windowId: "gemini-weekly",
+          capturedAtMs: Date.parse("2026-12-10T11:59:30Z"),
+          usedPct: 0,
+          remainingPct: 100,
+          resetsAtMs: Date.parse("2026-12-17T12:00:00Z"),
+          source: "cli",
+        }),
+        snap({
+          provider: "antigravity",
+          accountKey: "a@example.com",
+          windowId: "gemini-weekly",
+          capturedAtMs: Date.parse("2026-12-15T12:00:00Z"),
+          usedPct: 0,
+          remainingPct: 100,
+          resetsAtMs: Date.parse("2026-12-22T12:00:00Z"),
+          source: "cli",
+        }),
+      ]);
+
+      const history = store.queryHistory({ nowMs, days: 30 });
+      const codex = history.series.find((s) => s.provider === "codex");
+      const claude = history.series.find((s) => s.provider === "claude");
+      const ag = history.series.find((s) => s.provider === "antigravity");
+
+      expect(codex?.resets.map((r) => r.reason)).toEqual(["scheduled", "rebound"]);
+      expect(claude?.resets.map((r) => r.reason)).toEqual(["rebound"]);
+      expect(ag?.resets.map((r) => r.reason)).toEqual(["scheduled", "rebound"]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("idempotently migrates pre-existing misclassified early scheduled resets on reopen", async () => {
+    const tmpDir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-early-mig-"));
+    const dbPath = NodePath.join(tmpDir, "quota-history.sqlite");
+    const nowMs = Date.parse("2026-12-20T18:00:00Z");
+
+    try {
+      const store1 = new QuotaHistoryStore(dbPath);
+      store1.recordSnapshots([
+        snap({
+          capturedAtMs: Date.parse("2026-12-10T10:00:00Z"),
+          usedPct: 80,
+          remainingPct: 20,
+          resetsAtMs: Date.parse("2026-12-15T10:00:00Z"),
+        }),
+        snap({
+          capturedAtMs: Date.parse("2026-12-12T10:00:00Z"),
+          usedPct: 0,
+          remainingPct: 100,
+          resetsAtMs: Date.parse("2026-12-19T10:00:00Z"),
+        }),
+      ]);
+      store1.close();
+
+      // Simulate a legacy DB row where the early rollover was stored with reason = 'scheduled'.
+      const { DatabaseSync } = await import("node:sqlite");
+      const rawDb = new DatabaseSync(dbPath);
+      rawDb.exec("UPDATE quota_resets SET reason = 'scheduled'");
+      rawDb.close();
+
+      const store2 = new QuotaHistoryStore(dbPath);
+      try {
+        const series = store2.queryHistory({ nowMs, days: 30 }).series[0];
+        expect(series?.resets).toHaveLength(1);
+        expect(series?.resets[0]?.reason).toBe("rebound");
+      } finally {
+        store2.close();
+      }
+    } finally {
+      await NodeFS.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("auto-detects external credit redemptions from availableCount drops while ignoring expirations and matches codex-passive", () => {
+    const store = new QuotaHistoryStore(":memory:");
+    try {
+      const t0 = Date.parse("2026-12-15T10:00:00Z");
+      const tBefore = Date.parse("2026-12-15T10:05:00Z");
+      const tReset = Date.parse("2026-12-15T10:12:00Z");
+      const tPoll = Date.parse("2026-12-15T10:30:00Z");
+      const tExpirePoll = Date.parse("2026-12-16T12:00:00Z");
+      const tLaterReset = Date.parse("2026-12-16T11:50:00Z");
+      const nowMs = Date.parse("2026-12-16T13:00:00Z");
+
+      // Initial balance observation: 2 unexpired credits (earliest expires Dec 16 11:00Z).
+      store.observeResetCreditBalances(
+        [
+          {
+            provider: "codex",
+            email: "me@example.com",
+            availableCount: 2,
+            options: [
+              {
+                creditId: null,
+                label: "Codex reset",
+                description: "Resets",
+                availableCount: 2,
+                expiresAt: "2026-12-16T11:00:00Z",
+              },
+            ],
+          },
+        ],
+        t0,
+      );
+
+      // Early reset happens in codex-passive (rollout logs have no email).
+      store.recordSnapshots([
+        snap({
+          provider: "codex",
+          accountKey: "codex-passive",
+          capturedAtMs: tBefore,
+          usedPct: 95,
+          remainingPct: 5,
+          resetsAtMs: Date.parse("2026-12-20T10:00:00Z"),
+          source: "passive",
+        }),
+        snap({
+          provider: "codex",
+          accountKey: "codex-passive",
+          capturedAtMs: tReset,
+          usedPct: 0,
+          remainingPct: 100,
+          resetsAtMs: Date.parse("2026-12-22T10:00:00Z"),
+          source: "passive",
+        }),
+      ]);
+
+      // Before credit poll observes drop, early reset is classified as rebound.
+      expect(store.queryHistory({ nowMs, days: 7 }).series[0]?.resets[0]?.reason).toBe("rebound");
+
+      // Credit poll observes drop 2 -> 1 while earliest credit has NOT expired (10:30 < Dec 16 11:00).
+      const inferred = store.observeResetCreditBalances(
+        [
+          {
+            provider: "codex",
+            email: "me@example.com",
+            availableCount: 1,
+            options: [
+              {
+                creditId: null,
+                label: "Codex reset",
+                description: "Resets",
+                availableCount: 1,
+                expiresAt: "2026-12-16T11:00:00Z",
+              },
+            ],
+          },
+        ],
+        tPoll,
+      );
+      expect(inferred).toBe(1);
+      expect(store.queryHistory({ nowMs, days: 7 }).series[0]?.resets[0]?.reason).toBe(
+        "credit_redeemed",
+      );
+
+      // Next day: early provider reset happens at 11:50Z, and the remaining credit expired at 11:00Z (1 -> 0).
+      store.recordSnapshots([
+        snap({
+          provider: "codex",
+          accountKey: "codex-passive",
+          capturedAtMs: tLaterReset,
+          usedPct: 0,
+          remainingPct: 100,
+          resetsAtMs: Date.parse("2026-12-23T11:50:00Z"),
+          source: "passive",
+        }),
+      ]);
+      const expiredDrop = store.observeResetCreditBalances(
+        [
+          {
+            provider: "codex",
+            email: "me@example.com",
+            availableCount: 0,
+            options: [],
+          },
+        ],
+        tExpirePoll,
+      );
+      expect(expiredDrop).toBe(0);
+      expect(store.queryHistory({ nowMs, days: 7 }).series[0]?.resets.map((r) => r.reason)).toEqual([
+        "credit_redeemed",
+        "rebound",
+      ]);
+    } finally {
+      store.close();
+    }
+  });
 });

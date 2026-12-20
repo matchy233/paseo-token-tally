@@ -8,6 +8,7 @@ import type {
   QuotaHistoryOutput,
   QuotaSnapshotInput,
 } from "../../shared/contracts/quota.js";
+import type { AccountResetCredits } from "../../shared/contracts/resetCredits.js";
 import { paseoHome } from "../paseoHome.js";
 import {
   type FileFingerprint,
@@ -51,6 +52,7 @@ export interface QuotaHistoryService {
   recordClaudeLimits(accounts: readonly ClaudeLoginLimits[]): void;
   recordAntigravityLimits(accounts: readonly AntigravityLoginLimits[]): void;
   recordCreditRedemption(marker: CreditRedemptionMarker): void;
+  observeResetCredits(accounts: readonly AccountResetCredits[]): number;
   warmPassiveScan(days?: number): Promise<void>;
   getHistory(input?: QuotaHistoryInput): Promise<QuotaHistoryOutput>;
   close(): void;
@@ -366,6 +368,15 @@ export function createQuotaHistoryService(
         store.recordCreditRedemption(marker);
       } catch (error) {
         onStorageError?.(error);
+      }
+    },
+    observeResetCredits(accounts) {
+      if (store === null || !isEnabled() || accounts.length === 0) return 0;
+      try {
+        return store.observeResetCreditBalances(accounts, now());
+      } catch (error) {
+        onStorageError?.(error);
+        return 0;
       }
     },
     warmPassiveScan(days = 30) {

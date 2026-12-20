@@ -13,7 +13,9 @@ import type {
   QuotaSnapshotInput,
   QuotaWindowSeries,
 } from "../../shared/contracts/quota.js";
+import type { AccountResetCredits } from "../../shared/contracts/resetCredits.js";
 import type { UsageProvider } from "../../shared/contracts/usage.js";
+import { CODEX_PASSIVE_ACCOUNT_KEY } from "./codexRolloutQuota.js";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -105,6 +107,8 @@ export function detectQuotaResetTransition(
     prev.resetsAtMs !== null &&
     next.resetsAtMs !== null &&
     next.resetsAtMs > prev.resetsAtMs + RESET_JITTER_MS;
+  const scheduledResetElapsed =
+    prev.resetsAtMs !== null && next.capturedAtMs >= prev.resetsAtMs - RESET_JITTER_MS;
   const crossedScheduledReset =
     prev.resetsAtMs !== null &&
     next.capturedAtMs >= prev.resetsAtMs &&
@@ -117,13 +121,17 @@ export function detectQuotaResetTransition(
   if (hasCredit && (deltaRemaining >= SCHEDULED_REBOUND_MIN_PCT || resetRolledForward)) {
     reason = "credit_redeemed";
   } else if (resetRolledForward) {
-    reason = "scheduled";
-    if (
-      prev.resetsAtMs !== null &&
-      prev.resetsAtMs >= prev.capturedAtMs &&
-      prev.resetsAtMs <= next.capturedAtMs
-    ) {
-      detectedAtMs = prev.resetsAtMs;
+    if (scheduledResetElapsed) {
+      reason = "scheduled";
+      if (
+        prev.resetsAtMs !== null &&
+        prev.resetsAtMs >= prev.capturedAtMs &&
+        prev.resetsAtMs <= next.capturedAtMs
+      ) {
+        detectedAtMs = prev.resetsAtMs;
+      }
+    } else {
+      reason = "rebound";
     }
   } else if (crossedScheduledReset) {
     reason = "scheduled";
@@ -152,6 +160,12 @@ interface CachedStatements {
   readonly upsertSnapshot: NodeStatementSync;
   readonly selectSnapshotsForKey: NodeStatementSync;
   readonly selectCreditsForKey: NodeStatementSync;
+  readonly selectCreditsForProvider: NodeStatementSync;
+  readonly hasCreditInWindow: NodeStatementSync;
+  readonly selectCreditBalance: NodeStatementSync;
+  readonly upsertCreditBalance: NodeStatementSync;
+  readonly selectRecentReboundForAccount: NodeStatementSync;
+  readonly selectRecentReboundForProvider: NodeStatementSync;
   readonly deleteResetsForKey: NodeStatementSync;
   readonly insertReset: NodeStatementSync;
   readonly pruneSnapshots: NodeStatementSync;
@@ -249,6 +263,44 @@ export class QuotaHistoryStore {
         SELECT at_ms FROM quota_credit_redemptions
         WHERE provider = ? AND account_key = ?
         ORDER BY at_ms ASC
+      `),
+      selectCreditsForProvider: this.db.prepare(`
+        SELECT at_ms FROM quota_credit_redemptions
+        WHERE provider = ?
+        ORDER BY at_ms ASC
+      `),
+      hasCreditInWindow: this.db.prepare(`
+        SELECT 1 FROM quota_credit_redemptions
+        WHERE provider = ? AND account_key = ? AND at_ms >= ? AND at_ms <= ?
+        LIMIT 1
+      `),
+      selectCreditBalance: this.db.prepare(`
+        SELECT available_count, earliest_expires_at_ms, observed_at_ms
+        FROM quota_credit_balances
+        WHERE provider = ? AND account_key = ?
+      `),
+      upsertCreditBalance: this.db.prepare(`
+        INSERT INTO quota_credit_balances (
+          provider, account_key, available_count, earliest_expires_at_ms, observed_at_ms
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(provider, account_key) DO UPDATE SET
+          available_count = excluded.available_count,
+          earliest_expires_at_ms = excluded.earliest_expires_at_ms,
+          observed_at_ms = excluded.observed_at_ms
+      `),
+      selectRecentReboundForAccount: this.db.prepare(`
+        SELECT detected_at_ms FROM quota_resets
+        WHERE provider = ? AND account_key = ? AND reason = 'rebound'
+          AND detected_at_ms >= ? AND detected_at_ms <= ?
+        ORDER BY detected_at_ms DESC
+        LIMIT 1
+      `),
+      selectRecentReboundForProvider: this.db.prepare(`
+        SELECT detected_at_ms FROM quota_resets
+        WHERE provider = ? AND reason = 'rebound'
+          AND detected_at_ms >= ? AND detected_at_ms <= ?
+        ORDER BY detected_at_ms DESC
+        LIMIT 1
       `),
       deleteResetsForKey: this.db.prepare(
         `DELETE FROM quota_resets WHERE provider = ? AND account_key = ? AND window_id = ?`,
@@ -416,9 +468,56 @@ export class QuotaHistoryStore {
       );
       CREATE INDEX IF NOT EXISTS idx_quota_credit_redemptions_at
         ON quota_credit_redemptions (at_ms);
+
+      CREATE TABLE IF NOT EXISTS quota_credit_balances (
+        provider TEXT NOT NULL,
+        account_key TEXT NOT NULL,
+        available_count INTEGER NOT NULL,
+        earliest_expires_at_ms INTEGER,
+        observed_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (provider, account_key)
+      );
     `);
 
     this.migrateClaudeWeeklyWindowIds();
+    this.migrateEarlyScheduledResets();
+  }
+
+  /**
+   * Idempotently reclassifies legacy resets that rolled `resets_at` forward well before
+   * `previous_resets_at_ms` elapsed and were previously stored as `scheduled`.
+   */
+  private migrateEarlyScheduledResets(): void {
+    const affected = this.db
+      .prepare(
+        `SELECT DISTINCT provider, account_key, window_id
+         FROM quota_resets
+         WHERE reason = 'scheduled'
+           AND previous_resets_at_ms IS NOT NULL
+           AND detected_at_ms < previous_resets_at_ms - ?`,
+      )
+      .all(RESET_JITTER_MS) as unknown as Array<{
+      provider: UsageProvider;
+      account_key: string;
+      window_id: string;
+    }>;
+
+    if (affected.length === 0) return;
+
+    this.db.exec("BEGIN");
+    try {
+      for (const row of affected) {
+        this.recomputeResetsForKeyDirect(
+          row.provider,
+          String(row.account_key),
+          String(row.window_id),
+        );
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /**
@@ -550,14 +649,101 @@ export class QuotaHistoryStore {
       Math.round(marker.atMs),
     );
     if (Number(result.changes) > 0) {
-      const windows = this.stmts.selectWindowIdsForAccount.all(
-        marker.provider,
-        accountKey,
-      ) as unknown as Array<{ window_id: string }>;
-      for (const row of windows) {
-        this.recomputeResetsForKey(marker.provider, accountKey, String(row.window_id));
+      this.recomputeAllWindowsForAccount(marker.provider, accountKey);
+      if (marker.provider === "codex" && accountKey !== CODEX_PASSIVE_ACCOUNT_KEY) {
+        this.recomputeAllWindowsForAccount("codex", CODEX_PASSIVE_ACCOUNT_KEY);
       }
     }
+  }
+
+  private recomputeAllWindowsForAccount(provider: UsageProvider, accountKey: string): void {
+    const windows = this.stmts.selectWindowIdsForAccount.all(
+      provider,
+      accountKey,
+    ) as unknown as Array<{ window_id: string }>;
+    for (const row of windows) {
+      this.recomputeResetsForKey(provider, accountKey, String(row.window_id));
+    }
+  }
+
+  /**
+   * Tracks per-account banked reset credit balances and infers external redemptions when an
+   * unexpired credit count drops between observations.
+   */
+  observeResetCreditBalances(
+    accounts: readonly AccountResetCredits[],
+    observedAtMs: number,
+  ): number {
+    const nowMs = sanitizePositiveMs(observedAtMs);
+    if (nowMs === null || accounts.length === 0) return 0;
+
+    let inferred = 0;
+    for (const account of accounts) {
+      const accountKey = normalizeAccountKey(account.email ?? `${account.provider}-local`);
+      const expiries = account.options
+        .map((opt) => (opt.expiresAt ? Date.parse(opt.expiresAt) : Number.NaN))
+        .filter((ms) => Number.isFinite(ms) && ms > 0);
+      const earliestExpiresAtMs = expiries.length > 0 ? Math.round(Math.min(...expiries)) : null;
+
+      const prev = this.stmts.selectCreditBalance.get(
+        account.provider,
+        accountKey,
+      ) as
+        | {
+            available_count: number;
+            earliest_expires_at_ms: number | null;
+            observed_at_ms: number;
+          }
+        | undefined;
+
+      if (prev && nowMs < Number(prev.observed_at_ms)) continue;
+
+      if (prev && account.availableCount < Number(prev.available_count)) {
+        const prevExpires =
+          prev.earliest_expires_at_ms == null ? null : Number(prev.earliest_expires_at_ms);
+        const couldBeExpiration = prevExpires !== null && prevExpires <= nowMs;
+        if (!couldBeExpiration) {
+          const windowStart = Number(prev.observed_at_ms) - 5 * MINUTE_MS;
+          const windowEnd = nowMs + 5 * MINUTE_MS;
+          const alreadyRecorded =
+            this.stmts.hasCreditInWindow.get(
+              account.provider,
+              accountKey,
+              windowStart,
+              windowEnd,
+            ) !== undefined;
+          if (!alreadyRecorded) {
+            const matched = (
+              this.stmts.selectRecentReboundForAccount.get(
+                account.provider,
+                accountKey,
+                windowStart,
+                windowEnd,
+              ) ??
+              (account.provider === "codex"
+                ? this.stmts.selectRecentReboundForProvider.get(
+                    "codex",
+                    windowStart,
+                    windowEnd,
+                  )
+                : undefined)
+            ) as { detected_at_ms: number } | undefined;
+            const atMs = matched ? Number(matched.detected_at_ms) : nowMs;
+            this.recordCreditRedemption({ provider: account.provider, accountKey, atMs });
+            inferred += 1;
+          }
+        }
+      }
+
+      this.stmts.upsertCreditBalance.run(
+        account.provider,
+        accountKey,
+        account.availableCount,
+        earliestExpiresAtMs,
+        nowMs,
+      );
+    }
+    return inferred;
   }
 
   /**
@@ -643,13 +829,23 @@ export class QuotaHistoryStore {
       )
       .all(provider, accountKey, windowId) as unknown as Array<Record<string, unknown>>;
 
-    const creditRows = this.db
-      .prepare(
-        `SELECT at_ms FROM quota_credit_redemptions
-         WHERE provider = ? AND account_key = ?
-         ORDER BY at_ms ASC`,
-      )
-      .all(provider, accountKey) as unknown as Array<{ at_ms: number }>;
+    const creditRows = (
+      provider === "codex" && accountKey === CODEX_PASSIVE_ACCOUNT_KEY
+        ? this.db
+            .prepare(
+              `SELECT at_ms FROM quota_credit_redemptions
+               WHERE provider = 'codex'
+               ORDER BY at_ms ASC`,
+            )
+            .all()
+        : this.db
+            .prepare(
+              `SELECT at_ms FROM quota_credit_redemptions
+               WHERE provider = ? AND account_key = ?
+               ORDER BY at_ms ASC`,
+            )
+            .all(provider, accountKey)
+    ) as unknown as Array<{ at_ms: number }>;
 
     return this.rebuildResetsFromRows(
       provider,
@@ -680,9 +876,10 @@ export class QuotaHistoryStore {
       accountKey,
       windowId,
     ) as unknown as Array<Record<string, unknown>>;
-    const creditRows = this.stmts.selectCreditsForKey.all(
-      provider,
-      accountKey,
+    const creditRows = (
+      provider === "codex" && accountKey === CODEX_PASSIVE_ACCOUNT_KEY
+        ? this.stmts.selectCreditsForProvider.all("codex")
+        : this.stmts.selectCreditsForKey.all(provider, accountKey)
     ) as unknown as Array<{ at_ms: number }>;
     return this.rebuildResetsFromRows(
       provider,
@@ -727,9 +924,22 @@ export class QuotaHistoryStore {
     if (snapshots.length < 2) return 0;
 
     let count = 0;
+    const availableCredits = [...credits];
     for (let i = 1; i < snapshots.length; i += 1) {
-      const event = detectQuotaResetTransition(snapshots[i - 1]!, snapshots[i]!, credits);
+      const prev = snapshots[i - 1]!;
+      const next = snapshots[i]!;
+      const event = detectQuotaResetTransition(prev, next, availableCredits);
       if (event === null) continue;
+      if (event.reason === "credit_redeemed") {
+        // One credit redemption can only explain a single reset transition; consuming it prevents
+        // an anchored marker at `prev.capturedAtMs` from bleeding into the following transition.
+        const matchedIdx = availableCredits.findIndex(
+          (atMs) =>
+            atMs >= prev.capturedAtMs - 5 * MINUTE_MS &&
+            atMs <= next.capturedAtMs + 5 * MINUTE_MS,
+        );
+        if (matchedIdx >= 0) availableCredits.splice(matchedIdx, 1);
+      }
       insertStmt.run(
         event.provider,
         event.accountKey,

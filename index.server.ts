@@ -92,7 +92,9 @@ export default function contribute(server: PluginServerContext) {
     if (cfg.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
     const enabled = new Set<ResetCreditProvider>(["claude"]);
     if (cfg.codexResetCredits) enabled.add("codex");
-    return resetCredits.list(ctx.paseo, { enabledProviders: enabled });
+    const result = await resetCredits.list(ctx.paseo, { enabledProviders: enabled });
+    if (cfg.quotaHistoryEnabled) quotaHistory.observeResetCredits(result.accounts);
+    return result;
   });
   server.handle(redeemResetCredit, async (input, ctx) => {
     const cfg = await readLimitsConfig();
