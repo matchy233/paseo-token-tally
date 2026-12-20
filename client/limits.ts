@@ -82,6 +82,8 @@ export interface LimitPoolWindow {
   readonly remainingPercent: number;
   readonly usedPercent: number;
   readonly pace: LimitPace | null;
+  /** Projected milliseconds until the pool hits 0% at the current burn rate, when before reset. */
+  readonly runsOutInMs: number | null;
   readonly resets: readonly LimitPoolReset[];
 }
 
@@ -284,6 +286,50 @@ function pooledPace(
   return paceOfShares(timedUsed, meanElapsed);
 }
 
+/** Projects time until exhaustion when average burn rate would run out before reset. */
+function pooledRunsOutInMs(
+  members: readonly LimitPoolMember[],
+  weightOf: Map<LimitPoolMember, number>,
+  now: number,
+): number | null {
+  const timed = members.flatMap((member) => {
+    const resetsAt = resetMillis(member.window);
+    const mins = member.window.windowDurationMins;
+    if (resetsAt === null || mins === undefined || mins <= 0 || resetsAt <= now) return [];
+    const durationMs = mins * MINUTE;
+    const remainingWindowMs = resetsAt - now;
+    const elapsedMs = Math.max(0, durationMs - remainingWindowMs);
+    return [
+      {
+        used: member.window.usedPercent,
+        durationMs,
+        elapsedMs,
+        remainingWindowMs,
+        weight: weightOf.get(member)!,
+      },
+    ];
+  });
+  if (timed.length === 0) return null;
+  const timedWeight = timed.reduce((sum, entry) => sum + entry.weight, 0);
+  const used = timed.reduce((sum, entry) => sum + entry.used * entry.weight, 0) / timedWeight;
+  if (used <= 0 || used >= 100) return null;
+  const durationMs =
+    timed.reduce((sum, entry) => sum + entry.durationMs * entry.weight, 0) / timedWeight;
+  const elapsedMs =
+    timed.reduce((sum, entry) => sum + entry.elapsedMs * entry.weight, 0) / timedWeight;
+  const remainingWindowMs =
+    timed.reduce((sum, entry) => sum + entry.remainingWindowMs * entry.weight, 0) / timedWeight;
+  const minimumElapsed = Math.max(MINUTE, Math.min(durationMs * 0.01, 60 * MINUTE));
+  if (elapsedMs < minimumElapsed) return null;
+  const projectedAtReset = (used / elapsedMs) * durationMs;
+  if (projectedAtReset <= 100) return null;
+  const runsOutInMs = ((100 - used) / used) * elapsedMs;
+  if (!Number.isFinite(runsOutInMs) || runsOutInMs <= 0 || runsOutInMs >= remainingWindowMs) {
+    return null;
+  }
+  return Math.round(runsOutInMs);
+}
+
 function pooledResets(
   members: readonly LimitPoolMember[],
   weightOf: Map<LimitPoolMember, number>,
@@ -329,6 +375,7 @@ function poolWindow(
     usedPercent: Math.round(usedPercent),
     remainingPercent: Math.round(100 - usedPercent),
     pace: pooledPace(members, weightOf, now),
+    runsOutInMs: pooledRunsOutInMs(members, weightOf, now),
     resets: pooledResets(members, weightOf, totalWeight),
   };
 }

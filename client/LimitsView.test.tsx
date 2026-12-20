@@ -230,4 +230,57 @@ describe("LimitsView balances", () => {
       vi.useRealTimers();
     }
   });
+
+  it("shows projected runs-out text and reveals pace tooltip when interacting with PaceIcon", () => {
+    const providers: ProviderUsage[] = [
+      {
+        providerId: "claude",
+        displayName: "Claude (dev@example.com)",
+        status: "available",
+        planLabel: "Max 5x",
+        sourceLabel: "Claude",
+        fetchedAt: "2026-12-20T11:55:00Z",
+        windows: [
+          {
+            id: "weekly",
+            label: "Weekly",
+            // 1 day elapsed out of 7 days (14.3% elapsed), 50% already used -> runs out in 1d 0h
+            usedPct: 50,
+            remainingPct: 50,
+            resetsAt: "2026-12-26T12:00:00Z",
+            durationSeconds: 7 * 24 * 3600,
+          },
+        ],
+        error: null,
+      },
+    ];
+
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <LimitsView
+          theme={theme}
+          compact={false}
+          providers={providers}
+          credits={{ accounts: [], errors: [] }}
+          logins={[]}
+          visible={ALL_PROVIDERS}
+          now={now}
+          onRedeemed={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("Runs out in 1d 0h")).toBeTruthy();
+
+    const paceButton = screen.getByRole("button", { name: /Ahead of pace/ });
+    expect(screen.queryByText("Ahead of pace")).toBeNull();
+
+    fireEvent.click(paceButton);
+    expect(screen.getByText("Ahead of pace")).toBeTruthy();
+    expect(screen.getByText("At this pace, runs out in 1d 0h")).toBeTruthy();
+
+    fireEvent.click(paceButton);
+    expect(screen.queryByText("Ahead of pace")).toBeNull();
+  });
 });

@@ -2,8 +2,8 @@
 // apps/web/src/components/usage/UsageLimitsPooled.tsx and UsageLimits.tsx (pooled limit cards).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useMemo, useRef, type ReactNode } from "react";
-import { Text, View } from "react-native";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { Platform, Pressable, Text, View } from "react-native";
 import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { QuotaHistoryOutput } from "../shared/quotaHistory.js";
@@ -39,37 +39,133 @@ import {
 } from "./limits.js";
 import { SensitiveText } from "./RedactedText.js";
 import { SegmentPopoverRoot, SegmentTrigger, type SegmentPayload } from "./SegmentPopover.js";
+import { glassStyle, withAlpha } from "./glass.js";
 import { formatBalanceSummary, formatDuration, formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
-import { TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { textStyles, useMeasuredWidth } from "./ui.js";
 
-const PACE: Record<LimitPace, { readonly icon: string; readonly label: string }> = {
-  ahead: { icon: "TrendingUp", label: "Ahead of pace: spending faster than the window elapses" },
-  on: { icon: "Gauge", label: "On pace with the window" },
-  under: { icon: "TrendingDown", label: "Under pace: headroom left for the rest of the window" },
+const PACE: Record<
+  LimitPace,
+  { readonly icon: string; readonly title: string; readonly detail: string }
+> = {
+  ahead: {
+    icon: "TrendingUp",
+    title: "Ahead of pace",
+    detail: "Spending faster than the window elapses",
+  },
+  on: {
+    icon: "Gauge",
+    title: "On pace",
+    detail: "Spending in line with the window",
+  },
+  under: {
+    icon: "TrendingDown",
+    title: "Under pace",
+    detail: "Headroom left for the rest of the window",
+  },
 };
 
 const SEGMENT_RADIUS = 6;
 const FILL_OPACITY = 0.35;
 const HATCH_OPACITY = 0.2;
 
+function formatRunsOut(ms: number): string {
+  return ms < 60_000 ? "< 1m" : formatDuration(ms);
+}
+
 function PaceIcon({
   theme,
   pace,
+  runsOutInMs,
+  onOpenChange,
 }: {
   readonly theme: PluginTheme;
   readonly pace: LimitPace | null;
+  readonly runsOutInMs: number | null;
+  readonly onOpenChange?: (open: boolean) => void;
 }) {
-  if (!pace) return <View aria-hidden style={{ width: 14, height: 14 }} />;
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  if (!pace) return <View aria-hidden style={{ width: 20, height: 20 }} />;
+  const meta = PACE[pace];
+  const open = hovered || pinned;
+  const setHoverState = (next: boolean) => {
+    setHovered(next);
+    onOpenChange?.(next || pinned);
+  };
+  const togglePin = () => {
+    setPinned((current) => {
+      const next = !current;
+      onOpenChange?.(hovered || next);
+      return next;
+    });
+  };
+  const detail =
+    runsOutInMs !== null
+      ? `At this pace, runs out in ${formatRunsOut(runsOutInMs)}`
+      : meta.detail;
   return (
-    <View
-      accessible
-      accessibilityRole="image"
-      accessibilityLabel={PACE[pace].label}
-      style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}
-    >
-      <Icon name={PACE[pace].icon} size={14} color={theme.colors.foregroundMuted} />
+    <View style={{ position: "relative", zIndex: open ? 40 : undefined }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${meta.title}: ${detail}`}
+        hitSlop={4}
+        onHoverIn={() => setHoverState(true)}
+        onHoverOut={() => setHoverState(false)}
+        onPress={togglePin}
+        style={{
+          width: 20,
+          height: 20,
+          borderRadius: RADIUS.sm,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: open ? withAlpha(theme.colors.foreground, 0.08) : "transparent",
+          cursor: "pointer",
+        }}
+      >
+        <Icon
+          name={meta.icon}
+          size={14}
+          color={open ? theme.colors.foreground : theme.colors.foregroundMuted}
+        />
+      </Pressable>
+      {open ? (
+        <View
+          pointerEvents="none"
+          accessibilityRole="summary"
+          style={{
+            position: "absolute",
+            bottom: 24,
+            left: -4,
+            zIndex: 50,
+            minWidth: 180,
+            maxWidth: 240,
+            paddingHorizontal: 10,
+            paddingVertical: 7,
+            borderRadius: RADIUS.md,
+            borderWidth: 1,
+            borderColor: withAlpha(theme.colors.border, 0.7),
+            ...glassStyle(theme.colors.surface0, Platform.OS === "web"),
+            shadowColor: "#000",
+            shadowOpacity: 0.12,
+            shadowRadius: 12,
+            shadowOffset: { width: 0, height: 6 },
+            gap: 2,
+          }}
+        >
+          <Text
+            style={{
+              color: theme.colors.foreground,
+              ...TEXT.xs,
+              fontWeight: WEIGHT.semibold,
+            }}
+          >
+            {meta.title}
+          </Text>
+          <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>{detail}</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -589,6 +685,7 @@ function PoolWindowCard(props: {
   readonly now: number;
 }) {
   const { theme, compact, pool, color, now } = props;
+  const [paceOpen, setPaceOpen] = useState(false);
   const layout = cardLayout(compact);
   return (
     <View
@@ -599,10 +696,11 @@ function PoolWindowCard(props: {
           alignItems: layout.alignItems,
           columnGap: 24,
           rowGap: 12,
+          zIndex: paceOpen ? 30 : undefined,
         },
       ]}
     >
-      <View style={{ width: layout.figuresWidth, gap: 4 }}>
+      <View style={{ width: layout.figuresWidth, gap: 4, zIndex: paceOpen ? 30 : undefined }}>
         <Text
           style={{
             color: theme.colors.foreground,
@@ -612,7 +710,7 @@ function PoolWindowCard(props: {
         >
           {pool.label}
         </Text>
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
           <Text
             style={{
               color: theme.colors.foreground,
@@ -623,12 +721,29 @@ function PoolWindowCard(props: {
           >
             {pool.remainingPercent}%
           </Text>
-          <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>
-            left
-          </Text>
-          <PaceIcon theme={theme} pace={pool.pace} />
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>left</Text>
+            <PaceIcon
+              theme={theme}
+              pace={pool.pace}
+              runsOutInMs={pool.runsOutInMs}
+              onOpenChange={setPaceOpen}
+            />
+          </View>
         </View>
         <RefillLine theme={theme} pool={pool} now={now} />
+        {pool.runsOutInMs !== null ? (
+          <Text
+            numberOfLines={1}
+            style={{
+              color: theme.colors.statusWarning,
+              ...TEXT.xs,
+              fontVariant: TABULAR,
+            }}
+          >
+            {`Runs out in ${formatRunsOut(pool.runsOutInMs)}`}
+          </Text>
+        ) : null}
       </View>
       <View style={{ flex: layout.barFlex, minWidth: 0 }}>
         <PoolBar theme={theme} pool={pool} color={color} now={now} />

@@ -80,6 +80,20 @@ describe("pace", () => {
     expect(elapsedShare({ ...window, resetsAt: "2026-09-03T20:00:00.000Z" }, now)).toBe(0);
     expect(elapsedShare({ ...window, resetsAt: "2026-09-03T11:00:00.000Z" }, now)).toBe(1);
   });
+
+  it("projects runsOutInMs when burning faster than even pace and returns null otherwise", () => {
+    // 5h window, 2h left => 3h elapsed. At 75% used, remaining 25% lasts 1h (< 2h until reset).
+    const fast = account("fast", [{ ...window, usedPercent: 75 }]);
+    const [fastRow] = collectLimitPools([fast], now)[0]!.windows;
+    expect(fastRow?.pace).toBe("ahead");
+    expect(fastRow?.runsOutInMs).toBe(60 * 60_000);
+
+    // At 40% used after 3h elapsed, projected at reset is 66.7% <= 100 => does not run out.
+    const slow = account("slow", [{ ...window, usedPercent: 40 }]);
+    const [slowRow] = collectLimitPools([slow], now)[0]!.windows;
+    expect(slowRow?.pace).toBe("under");
+    expect(slowRow?.runsOutInMs).toBeNull();
+  });
 });
 
 describe("remainingPercent", () => {
