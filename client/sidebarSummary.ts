@@ -1,6 +1,6 @@
-// The sidebar footer's limit summary, laid out as Paseo's built-in Usage summary draws its pinned
-// windows: a provider mark, a quiet meter, the percentage and a short window name per window, and
-// fewer parts when the sidebar is narrow.
+// The sidebar footer's limit summary, styled like Paseo's built-in Usage summary: a provider mark, a
+// quiet meter, the percentage and a short window name for each provider's tightest window. A narrow
+// sidebar drops the meters, then wraps, but always keeps the window names.
 import type { UsageProvider } from "../shared/usage.js";
 import { knownProvider, PROVIDER_ORDER } from "./aggregate.js";
 import {
@@ -35,7 +35,7 @@ export const METER_GAP = 4;
 /** Room each meter needs beside the labels before meters show: Paseo's 20px. */
 const METER_ROOM = MIN_METER_WIDTH + METER_GAP;
 
-export type SidebarSummaryLayout = "meters" | "labels" | "values" | "wrapped";
+export type SidebarSummaryLayout = "meters" | "labels" | "wrapped";
 
 const SHORT_LABEL = /^\d+[smhd]$/i;
 
@@ -67,15 +67,15 @@ export function windowShortLabel(window: LimitPoolWindow): string {
   return window.kind === "session" ? "5h" : (duration ?? "");
 }
 
-/** A provider's session and weekly windows, or its first window when it reports neither. */
-function summaryWindows(pool: LimitPool): readonly LimitPoolWindow[] {
-  const windows = displayLimitWindows(pool);
-  const picked = [
-    windows.find((window) => window.kind === "session"),
-    windows.find((window) => window.kind === "weekly"),
-  ].filter((window): window is LimitPoolWindow => window !== undefined);
-  if (picked.length > 0) return picked;
-  return windows.slice(0, 1);
+/** The window with the least left; the earlier one on a tie. */
+function tightestWindow(pool: LimitPool): LimitPoolWindow | undefined {
+  return displayLimitWindows(pool).reduce<LimitPoolWindow | undefined>(
+    (tightest, window) =>
+      tightest === undefined || window.remainingPercent < tightest.remainingPercent
+        ? window
+        : tightest,
+    undefined,
+  );
 }
 
 const providerRank = (pool: LimitPool) => {
@@ -92,7 +92,8 @@ export function sidebarSources(
   return [...pools]
     .sort((left, right) => providerRank(left) - providerRank(right))
     .flatMap((pool) => {
-      const values = summaryWindows(pool).map((window): SidebarMeterValue => {
+      const tightest = tightestWindow(pool);
+      const values = (tightest ? [tightest] : []).map((window): SidebarMeterValue => {
         const percent = mode === "used" ? window.usedPercent : window.remainingPercent;
         const shortLabel = windowShortLabel(window);
         const valueText = `${percent}%`;
@@ -135,19 +136,17 @@ export function sidebarMeasureKey(sources: readonly SidebarSource[]): string {
 }
 
 /**
- * Paseo's `choosePinnedUsageLayout`: meters while each still gets its room beside the labels, then
- * labels, then bare values, then two wrapped lines.
+ * After Paseo's `choosePinnedUsageLayout`: meters while each still gets its room beside the labels,
+ * then labels on one line, then wrapped lines. Unlike Paseo it never drops the window names.
  */
 export function chooseSidebarLayout(input: {
   readonly available: number | null;
   readonly labelsWidth: number | null;
-  readonly valuesWidth: number | null;
   readonly meterCount: number;
 }): SidebarSummaryLayout | null {
-  const { available, labelsWidth, valuesWidth, meterCount } = input;
-  if (available === null || labelsWidth === null || valuesWidth === null) return null;
+  const { available, labelsWidth, meterCount } = input;
+  if (available === null || labelsWidth === null) return null;
   if (meterCount > 0 && labelsWidth + METER_ROOM * meterCount <= available) return "meters";
   if (labelsWidth <= available) return "labels";
-  if (valuesWidth <= available) return "values";
   return "wrapped";
 }

@@ -94,10 +94,6 @@ const Meter = memo(function Meter({
   );
 });
 
-function shownLabel(layout: SidebarSummaryLayout, shortLabel: string): string {
-  return layout === "meters" || layout === "labels" ? shortLabel : "";
-}
-
 /** Paseo's `spacing[1.5]`, `[2]` and `[3]`. */
 const ICON_GAP = 6;
 const VALUE_GAP = 8;
@@ -125,7 +121,7 @@ const SummaryLine = memo(function SummaryLine({
             </View>
             {source.values.map((value, position) => {
               const gap = { marginLeft: position === 0 ? ICON_GAP : VALUE_GAP };
-              const label = shownLabel(layout, value.shortLabel);
+              const label = value.shortLabel;
               const meter = layout === "meters";
               return (
                 <Fragment key={value.key}>
@@ -187,12 +183,11 @@ interface Measured {
 
 const layoutWidth = (event: LayoutChangeEvent) => event.nativeEvent.layout.width;
 
-/** Measures the labels and bare-values lines off screen, as Paseo does, to pick the layout. */
+/** Measures the labels line off screen, as Paseo does, to pick the layout. */
 function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string) {
   const key = `${fontKey}:${sidebarMeasureKey(sources)}`;
   const [available, setAvailable] = useState<number | null>(null);
   const [labels, setLabels] = useState<Measured | null>(null);
-  const [values, setValues] = useState<Measured | null>(null);
   const onAvailableLayout = useCallback((event: LayoutChangeEvent) => {
     const width = layoutWidth(event);
     setAvailable((current) => (current === width ? current : width));
@@ -206,21 +201,11 @@ function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string) {
     },
     [key],
   );
-  const onValuesLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const width = layoutWidth(event);
-      setValues((current) =>
-        current?.key === key && current.width === width ? current : { key, width },
-      );
-    },
-    [key],
-  );
-  const measured = labels?.key === key && values?.key === key;
+  const measured = labels?.key === key;
   const chosen = measured
     ? chooseSidebarLayout({
         available,
         labelsWidth: labels.width,
-        valuesWidth: values.width,
         meterCount: sources.reduce((count, source) => count + source.values.length, 0),
       })
     : null;
@@ -228,7 +213,7 @@ function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string) {
   const last = useRef<SidebarSummaryLayout | null>(null);
   if (chosen !== null) last.current = chosen;
   const layout = chosen ?? last.current;
-  return { key, measured, layout, onAvailableLayout, onLabelsLayout, onValuesLayout };
+  return { key, measured, layout, onAvailableLayout, onLabelsLayout };
 }
 
 const MEASURE_BOX: ViewStyle = { position: "absolute", top: 0, left: 0, width: 10_000, opacity: 0 };
@@ -329,7 +314,6 @@ function SidebarSummary({
               paddingHorizontal: 8,
               borderRadius: 8,
             },
-            wrapped ? { minHeight: 36 + 2 * 4 } : null,
             active || hovered ? { backgroundColor: active ? selected : hover } : null,
             pressed ? { backgroundColor: selected } : null,
           ];
@@ -343,8 +327,6 @@ function SidebarSummary({
               ? {
                   flex: 1,
                   minWidth: 0,
-                  minHeight: 36,
-                  maxHeight: 36,
                   flexDirection: "row",
                   flexWrap: "wrap",
                   alignItems: "center",
@@ -377,9 +359,6 @@ function SidebarSummary({
           >
             <View style={MEASURED_LINE} onLayout={measure.onLabelsLayout}>
               <SummaryLine theme={theme} sources={sources} layout="labels" />
-            </View>
-            <View style={MEASURED_LINE} onLayout={measure.onValuesLayout}>
-              <SummaryLine theme={theme} sources={sources} layout="values" />
             </View>
           </View>
         )}
