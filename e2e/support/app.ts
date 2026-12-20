@@ -16,14 +16,32 @@ export async function openUsageScreen(page: Page, baseUrl: string): Promise<AppS
 
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await dismissOnboardingIfShown(page);
+  await allowPluginIfPrompted(page);
   await dismissLeftoverOverlay(page);
-  const usage = page.getByText("Token Tally", { exact: true }).first();
-  if (!(await usage.isVisible().catch(() => false))) {
-    await page.getByRole("button", { name: /menu|sidebar/i }).first().click();
+  const usage = page.getByRole("button", { name: "Token Tally", exact: true }).first();
+  const visible = await usage
+    .waitFor({ state: "visible", timeout: 5_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  if (!visible) {
+    await page.getByRole("button", { name: /open menu|open sidebar/i }).first().click();
   }
   await usage.click();
   await waitForUsageLoaded(page);
   return { pageErrors };
+}
+
+async function allowPluginIfPrompted(page: Page): Promise<void> {
+  const prompt = page.getByText("Allow plugin in this app?", { exact: true });
+  const shown = await prompt.waitFor({ state: "visible", timeout: 4_000 }).then(
+    () => true,
+    () => false,
+  );
+  if (!shown) return;
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await prompt.waitFor({ state: "detached", timeout: 5_000 }).catch(() => undefined);
 }
 
 export async function waitForUsageLoaded(page: Page): Promise<void> {
