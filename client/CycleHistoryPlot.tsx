@@ -397,7 +397,6 @@ export function CycleHistoryPlot({
     return cycleChartSvg(geometry, {
       series: color,
       foreground: theme.colors.foreground,
-      muted: theme.colors.foregroundMuted,
       warning: theme.colors.statusWarning,
       surface: theme.colors.surface0,
     });

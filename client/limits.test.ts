@@ -557,7 +557,6 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     const colors = {
       series: "#d97757",
       foreground: "#111111",
-      muted: "#666666",
       warning: "#d97706",
       surface: "#ffffff",
     };

@@ -113,7 +113,6 @@ export interface CycleChartGeometry {
 export interface CycleSvgColors {
   readonly series: string;
   readonly foreground: string;
-  readonly muted: string;
   readonly warning: string;
   readonly surface: string;
 }
@@ -495,16 +494,19 @@ function projectionPrimitives(
   projection: CycleProjection,
   colors: CycleSvgColors,
 ): string[] {
-  const stroke = projection.kind === "runs_out" ? colors.warning : colors.muted;
-  const line = `<path d="${projection.linePath}" fill="none" stroke="${stroke}" stroke-width="1.75" stroke-dasharray="6 3" stroke-linecap="round"/>`;
   if (projection.kind === "runs_out") {
+    const line = `<path d="${projection.linePath}" fill="none" stroke="${colors.warning}" stroke-width="1.75" stroke-dasharray="6 3" stroke-linecap="round"/>`;
     const r = 3.5;
     const xPath = `M${coord(projection.x1 - r, projection.y1 - r)} L${coord(projection.x1 + r, projection.y1 + r)} M${coord(projection.x1 + r, projection.y1 - r)} L${coord(projection.x1 - r, projection.y1 + r)}`;
-    return [line, `<path d="${xPath}" fill="none" stroke="${stroke}" stroke-width="1.75" stroke-linecap="round"/>`];
+    return [
+      line,
+      `<path d="${xPath}" fill="none" stroke="${colors.warning}" stroke-width="1.75" stroke-linecap="round"/>`,
+    ];
   }
+  const line = `<path d="${projection.linePath}" fill="none" stroke="${colors.series}" stroke-width="1.75" stroke-dasharray="6 3" stroke-opacity="0.55" stroke-linecap="round"/>`;
   return [
     line,
-    `<circle cx="${projection.x1.toFixed(2)}" cy="${projection.y1.toFixed(2)}" r="3.25" fill="${colors.surface}" stroke="${stroke}" stroke-width="1.75"/>`,
+    `<circle cx="${projection.x1.toFixed(2)}" cy="${projection.y1.toFixed(2)}" r="3.25" fill="${colors.surface}" stroke="${colors.series}" stroke-opacity="0.6" stroke-width="1.75"/>`,
   ];
 }
 
@@ -528,9 +530,11 @@ export function cycleChartSvg(geometry: CycleChartGeometry, colors: CycleSvgColo
     `<path d="M${coord(geometry.nowX, QUOTA_PLOT_TOP)} L${coord(geometry.nowX, geometry.height - QUOTA_PLOT_BOTTOM)}" fill="none" stroke="${colors.foreground}" stroke-width="1" stroke-opacity="0.32"/>`,
   );
   if (Math.abs(geometry.aheadOfPacePct) > PACE_WARNING_DELTA_PCT) {
-    const deltaColor = geometry.aheadOfPacePct > 0 ? colors.warning : colors.muted;
+    const ahead = geometry.aheadOfPacePct > 0;
+    const deltaColor = ahead ? colors.warning : colors.series;
+    const deltaOpacity = ahead ? "0.7" : "0.45";
     parts.push(
-      `<path d="M${coord(geometry.nowX, geometry.nowY)} L${coord(geometry.nowX, geometry.paceNowY)}" fill="none" stroke="${deltaColor}" stroke-width="2" stroke-opacity="0.7"/>`,
+      `<path d="M${coord(geometry.nowX, geometry.nowY)} L${coord(geometry.nowX, geometry.paceNowY)}" fill="none" stroke="${deltaColor}" stroke-width="2" stroke-opacity="${deltaOpacity}"/>`,
     );
   }
   for (const run of geometry.observedRuns) {
