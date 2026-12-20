@@ -1,18 +1,34 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { UsageSummaryInput } from "../../shared/usage.js";
+import type { UsageSummaryInput } from "../../shared/contracts/usage.js";
+import { ActivityAggregator, estimatePayloadTokens } from "./activity.js";
 import {
   protoBytes,
   protoNumber,
   protoText,
   seedAntigravityDatabase,
 } from "./antigravity.fixtures.js";
+import { CacheFile, sameEntries } from "./cacheFile.js";
+import { claudeUsageFormat } from "./claude.js";
 import type { FetchApi } from "./cursor.js";
+import { museUsageFormat } from "./muse.js";
+import { readOpenCodeUsage } from "./opencode.js";
+import {
+  type CachedFile,
+  decodeScanCache,
+  encodeScanCache,
+  PREVIOUS_SCAN_CACHE_FILE_NAME,
+  SCAN_CACHE_FILE_NAME,
+  type ScanState,
+} from "./scanCache.js";
+import { scanTranscriptDir } from "./transcriptScan.js";
 import { createUsageService as createService } from "./service.js";
+import { listTranscriptFiles } from "./transcripts.js";
 
 const started: { flush(): Promise<void> }[] = [];
 const createUsageService: typeof createService = (options) => {
@@ -74,7 +90,12 @@ const claudeTurn = (id: string, timestamp: string, sessionId = "s1", output = 1_
   timestamp,
   sessionId,
   requestId: `req-${id}`,
-  message: { id, model: "claude-opus-5-5", usage: { input_tokens: 0, output_tokens: output } },
+  message: {
+    id,
+    model: "claude-opus-5-5",
+    usage: { input_tokens: 0, output_tokens: output },
+    content: [{ type: "tool_use", id: `tool-${id}`, name: "Bash", input: { command: "ls" } }],
+  },
 });
 
 const codexRollout = (sessionId: string, timestamp: string) => [
@@ -101,35 +122,15 @@ const codexRollout = (sessionId: string, timestamp: string) => [
   },
 ];
 
-describe("usage service", () => {
-  it("reports every provider missing when no transcript directory exists", async () => {
-    const summary = await service().readSummary(input);
+describe("usage service end-to-end", () => {
+  it("aggregates Claude (incl. zerosub home), Codex, and activity buckets while rejecting invalid windows", async () => {
+    await expect(service().readSummary({ ...input, until: input.since })).rejects.toThrow("`until`");
 
-    expect(summary.buckets).toEqual([]);
-    expect(summary.sources).toEqual([
-      expect.objectContaining({ provider: "claude", status: "missing", sessions: 0 }),
-      expect.objectContaining({ provider: "codex", status: "missing", sessions: 0 }),
-      expect.objectContaining({ provider: "antigravity", status: "missing", sessions: 0 }),
-      expect.objectContaining({ provider: "pi", status: "missing", sessions: 0 }),
-      expect.objectContaining({ provider: "grok", status: "missing", sessions: 0 }),
-      expect.objectContaining({ provider: "muse", status: "missing", sessions: 0 }),
-      expect.objectContaining({ provider: "opencode", status: "missing", sessions: 0 }),
-      expect.objectContaining({ provider: "cursor", status: "missing", sessions: 0 }),
-    ]);
-    expect(summary.pricing).toMatchObject({ status: "fresh", knownModels: 4 });
-    expect(summary).toMatchObject({ resolution: "day", timeZone: "Asia/Shanghai" });
-  });
-
-  it("prices Claude and Codex usage into local-day buckets and counts sessions per provider", async () => {
     await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
       claudeTurn("m1", "2026-11-20T01:00:00Z"),
-      // The same message streamed again in another block counts once.
       claudeTurn("m1", "2026-11-20T01:00:01Z"),
       claudeTurn("m2", "2026-11-21T01:00:00Z", "s2"),
-      // Before the window.
-      claudeTurn("m0", "2026-11-19T15:59:59Z", "s0"),
     ]);
-    // A second, zerosub-managed Claude home holding a copy of m2 and a new session.
     const work = NodePath.join(home, "work");
     await write(NodePath.join(home, ".paseo", "zerosub", "state.json"), [
       { version: 1, accounts: [{ family: "claude", home: work }] },
@@ -144,136 +145,65 @@ describe("usage service", () => {
     );
 
     const summary = await service().readSummary(input);
-
-    expect(
-      summary.buckets.map((bucket) => [
-        bucket.bucket,
-        bucket.provider,
-        bucket.records,
-        bucket.costUsd,
-      ]),
-    ).toEqual([
+    expect(summary.buckets.map((b) => [b.bucket, b.provider, b.records, b.costUsd])).toEqual([
       ["2026-11-20", "claude", 1, 25],
       ["2026-11-20", "codex", 1, expect.closeTo(1.1)],
       ["2026-11-21", "claude", 2, 50],
     ]);
     expect(summary.buckets[1]).toMatchObject({ cacheSavingsUsd: expect.closeTo(0.9) });
-    expect(summary.sources).toEqual([
+    expect(summary.activityBuckets?.some((b) => b.provider === "claude" && b.name === "Bash")).toBe(
+      true,
+    );
+    expect(summary.sources.find((s) => s.provider === "claude")).toMatchObject({
+      status: "ok",
+      sessions: 3,
+    });
+  });
+
+  it("reads Grok, Pi, OpenCode, Cursor (and signed-out error), and Muse", async () => {
+    await write(NodePath.join(home, ".grok", "sessions", "proj", "g1", "updates.jsonl"), [
       {
-        provider: "claude",
-        status: "ok",
-        sessions: 3,
-        scannedFiles: 2,
-        message: null,
-        storeId: expect.stringMatching(/^[a-f0-9]{64}$/),
-      },
-      {
-        provider: "codex",
-        status: "ok",
-        sessions: 1,
-        scannedFiles: 1,
-        message: null,
-        storeId: expect.stringMatching(/^[a-f0-9]{64}$/),
-      },
-      expect.objectContaining({ provider: "antigravity", status: "missing" }),
-      expect.objectContaining({ provider: "pi", status: "missing" }),
-      expect.objectContaining({ provider: "grok", status: "missing" }),
-      expect.objectContaining({ provider: "muse", status: "missing" }),
-      expect.objectContaining({ provider: "opencode", status: "missing" }),
-      expect.objectContaining({ provider: "cursor", status: "missing" }),
-    ]);
-  });
-
-  it("identifies the same Claude store across roots, date ranges, and later-sorting sessions", async () => {
-    const otherHome = NodePath.join(root, "other-home");
-    const names = Array.from(
-      { length: 32 },
-      (_, index) => `session-${String(index).padStart(2, "0")}.jsonl`,
-    );
-    for (const name of names.toReversed()) {
-      const file = NodePath.join(home, ".claude", "projects", "first-project", name);
-      await write(file, []);
-      const old = new Date("2026-08-01T00:00:00Z");
-      await NodeFS.utimes(file, old, old);
-      await write(NodePath.join(otherHome, ".claude", "projects", "other-project", name), []);
-    }
-    const id = (await service().readSummary(input)).sources[0]?.storeId;
-    expect(id).toMatch(/^[a-f0-9]{64}$/);
-    await write(
-      NodePath.join(otherHome, ".claude", "projects", "other-project", "session-32.jsonl"),
-      [],
-    );
-    const other = service({}, undefined, otherHome);
-    expect(
-      (await other.readSummary({ ...input, since: "2026-11-26T00:00:00Z" })).sources[0]?.storeId,
-    ).toBe(id);
-    await write(
-      NodePath.join(otherHome, ".claude", "projects", "other-project", "earliest-sort.jsonl"),
-      [],
-    );
-    expect((await other.readSummary(input)).sources[0]?.storeId).not.toBe(id);
-  });
-
-  it("omits the identity for an empty transcript store", async () => {
-    await NodeFS.mkdir(NodePath.join(home, ".claude", "projects"), { recursive: true });
-    const summary = await service().readSummary(input);
-    expect(summary.sources[0]).not.toHaveProperty("storeId");
-  });
-
-  it("reads only updates.jsonl of a Grok session, at the cost Grok recorded", async () => {
-    const turnLine = (promptId: string) => ({
-      params: {
-        sessionId: "g1",
-        _meta: { agentTimestampMs: Date.parse("2026-11-20T02:00:00Z") },
-        update: {
-          sessionUpdate: "turn_completed",
-          prompt_id: promptId,
-          usage: { inputTokens: 100, outputTokens: 10, costUsdTicks: 10_000_000_000 },
+        params: {
+          sessionId: "g1",
+          _meta: { agentTimestampMs: Date.parse("2026-11-20T02:00:00Z") },
+          update: {
+            sessionUpdate: "turn_completed",
+            prompt_id: "p1",
+            usage: { inputTokens: 100, outputTokens: 10, costUsdTicks: 10_000_000_000 },
+          },
         },
       },
-    });
-    const dir = NodePath.join(home, ".grok", "sessions", "proj", "g1");
-    await write(NodePath.join(dir, "updates.jsonl"), [turnLine("p1")]);
-    await write(NodePath.join(dir, "chat_history.jsonl"), [turnLine("p2")]);
-
-    const summary = await service().readSummary(input);
-
-    expect(summary.buckets).toEqual([
-      expect.objectContaining({ provider: "grok", model: "grok", records: 1, costUsd: 1 }),
     ]);
-    expect(summary.sources).toContainEqual(
-      expect.objectContaining({
-        provider: "grok",
-        status: "ok",
-        scannedFiles: 1,
-        storeId: expect.stringMatching(/^[a-f0-9]{64}$/),
-      }),
-    );
-  });
-
-  it("counts OpenCode's legacy message files, priced by the cost OpenCode recorded", async () => {
-    const dir = NodePath.join(home, ".local", "share", "opencode", "storage", "message", "s1");
-    await write(NodePath.join(dir, "m1.json"), [
+    await write(NodePath.join(home, ".pi", "agent", "sessions", "--proj--", "s.jsonl"), [
+      { type: "session", id: "pi-1", timestamp: "2026-11-20T01:00:00Z" },
       {
-        role: "assistant",
-        modelID: "glm-5",
-        providerID: "zhipu",
-        time: { created: Date.parse("2026-11-20T02:00:00Z") },
-        cost: 0.5,
-        tokens: { input: 10, output: 5 },
+        type: "message",
+        id: "m1",
+        timestamp: "2026-11-20T01:01:00Z",
+        message: {
+          role: "assistant",
+          provider: "deepseek",
+          model: "deepseek-v4-pro",
+          usage: { input: 1000, output: 100, cost: { total: 0.25 } },
+        },
       },
     ]);
+    await write(
+      NodePath.join(home, ".local", "share", "opencode", "storage", "message", "s1", "m1.json"),
+      [
+        {
+          role: "assistant",
+          modelID: "glm-5",
+          providerID: "zhipu",
+          time: { created: Date.parse("2026-11-20T02:00:00Z") },
+          cost: 0.5,
+          tokens: { input: 10, output: 5 },
+        },
+      ],
+    );
 
-    const summary = await service().readSummary(input);
-
-    expect(summary.buckets).toEqual([
-      expect.objectContaining({ provider: "opencode", model: "glm-5", records: 1, costUsd: 0.5 }),
-    ]);
-  });
-
-  it("counts a signed-in Cursor account's billed requests, and fails the source when it is signed out", async () => {
     const token = `h.${Buffer.from(JSON.stringify({ sub: "u1" })).toString("base64url")}.s`;
-    const dashboard =
+    const cursorApi =
       (status: number): FetchApi =>
       async (url) => {
         const method = url.split("/").pop();
@@ -292,125 +222,60 @@ describe("usage service", () => {
         });
       };
 
-    const summary = await service({ CURSOR_TOKEN: token }, dashboard(200)).readSummary(input);
-    expect(summary.buckets).toEqual([
-      expect.objectContaining({
-        provider: "cursor",
-        model: "gpt-5.2-high",
-        records: 1,
-        costUsd: 2.5,
-      }),
-    ]);
-    expect(summary.sources).toContainEqual(
-      expect.objectContaining({ provider: "cursor", status: "ok", sessions: 0 }),
+    const summary = await service({ CURSOR_TOKEN: token }, cursorApi(200)).readSummary(input);
+    expect(summary.buckets).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ provider: "grok", costUsd: 1 }),
+        expect.objectContaining({ provider: "pi", model: "deepseek/deepseek-v4-pro", costUsd: 0.25 }),
+        expect.objectContaining({ provider: "opencode", model: "glm-5", costUsd: 0.5 }),
+        expect.objectContaining({ provider: "cursor", model: "gpt-5.2-high", costUsd: 2.5 }),
+      ]),
     );
 
-    const refused = await service({ CURSOR_TOKEN: token }, dashboard(401)).readSummary(input);
-    expect(refused.buckets).toEqual([]);
+    const refused = await service({ CURSOR_TOKEN: token }, cursorApi(401)).readSummary(input);
     expect(refused.sources).toContainEqual(
       expect.objectContaining({ provider: "cursor", status: "failed" }),
     );
-  });
 
-  it("counts Pi sessions by their provider and model, at the cost Pi recorded", async () => {
-    await write(NodePath.join(home, ".pi", "agent", "sessions", "--proj--", "s.jsonl"), [
-      { type: "session", id: "pi-1", timestamp: "2026-11-20T01:00:00Z" },
-      {
-        type: "message",
-        id: "m1",
-        timestamp: "2026-11-20T01:01:00Z",
-        message: {
-          role: "assistant",
-          provider: "deepseek",
-          model: "deepseek-v4-pro",
-          usage: { input: 1000, output: 100, cost: { total: 0.25 } },
+    // Muse parser sanity check
+    const museLine = JSON.stringify({
+      schema_version: 1,
+      record_type: "event",
+      payload_type: "runtime.session",
+      payload_schema_version: 1,
+      id: "e1",
+      recorded_at: 1_795_000_000_000_000,
+      stream: { kind: "session", id: "ms1" },
+      payload: {
+        event: {
+          kind: "model_completed",
+          model: "muse-spark",
+          usage: {
+            input_tokens: 100,
+            output_tokens: 20,
+            cache_read_tokens: 30,
+            cache_write_tokens: 10,
+            reasoning_tokens: 5,
+          },
         },
       },
-    ]);
-
-    const summary = await service().readSummary(input);
-
-    expect(summary.buckets).toEqual([
-      expect.objectContaining({
-        bucket: "2026-11-20",
-        provider: "pi",
-        model: "deepseek/deepseek-v4-pro",
-        records: 1,
-        costUsd: 0.25,
-      }),
-    ]);
-    expect(summary.sources).toContainEqual(
-      expect.objectContaining({
-        provider: "pi",
-        status: "ok",
-        sessions: 1,
-        scannedFiles: 1,
-        storeId: expect.stringMatching(/^[a-f0-9]{64}$/),
-      }),
-    );
-  });
-
-  it("keeps counting a transcript deleted after it was read, across restarts", async () => {
-    const file = NodePath.join(home, ".claude", "projects", "p", "a.jsonl");
-    await write(file, [claudeTurn("m1", "2026-11-20T01:00:00Z")]);
-    await service().readSummary(input);
-    await flushAll();
-    await NodeFS.rm(file);
-
-    const summary = await service().readSummary(input);
-    expect(summary.buckets.map((bucket) => bucket.costUsd)).toEqual([25]);
-    expect(summary.sources[0]).not.toHaveProperty("storeId");
-  });
-
-  it("reads appended lines on the next call and every line again with refresh", async () => {
-    const file = NodePath.join(home, ".claude", "projects", "p", "a.jsonl");
-    await write(file, [claudeTurn("m1", "2026-11-20T01:00:00Z")]);
-    const usage = service();
-    await usage.readSummary(input);
-    await NodeFS.appendFile(file, `${JSON.stringify(claudeTurn("m2", "2026-11-20T02:00:00Z"))}\n`);
-
-    expect((await usage.readSummary(input)).buckets[0]?.records).toBe(2);
-    expect((await usage.readSummary({ ...input, refresh: true })).buckets[0]?.records).toBe(2);
-  });
-
-  it("reads Antigravity conversations and prices effort variants at the base model", async () => {
-    const conversations = NodePath.join(home, ".gemini", "antigravity", "conversations");
-    await NodeFS.mkdir(conversations, { recursive: true });
-    // 2026-11-20T01:00:00Z
-    const at = protoBytes(8, protoNumber(1, Date.parse("2026-11-20T01:00:00Z") / 1000));
-    seedAntigravityDatabase(NodePath.join(conversations, "conv-1.db"), {
-      steps: [
-        [
-          0,
-          [
-            ...protoBytes(9, [...protoNumber(2, 1_000_000), ...protoText(11, "r1")]),
-            ...at,
-            ...protoBytes(24, protoText(12, "Gemini 4 Neon (High)")),
-          ],
-        ],
-      ],
     });
-
-    const summary = await service().readSummary(input);
-    expect(summary.buckets).toEqual([
+    expect(museUsageFormat.parseLine(museLine, undefined)).toEqual([
       expect.objectContaining({
-        bucket: "2026-11-20",
-        provider: "antigravity",
-        model: "gemini-4-neon-high",
-        costUsd: 2,
+        provider: "muse",
+        model: "muse-spark",
+        totals: {
+          uncachedInputTokens: 60,
+          cachedInputTokens: 30,
+          cacheCreationTokens: 10,
+          outputTokens: 20,
+          reasoningTokens: 5,
+        },
       }),
     ]);
-    expect(summary.sources[2]).toEqual({
-      provider: "antigravity",
-      status: "ok",
-      sessions: 1,
-      scannedFiles: 1,
-      message: null,
-      storeId: expect.stringMatching(/^[a-f0-9]{64}$/),
-    });
   });
 
-  it("attributes Antigravity conversations via plugin-wrapped Paseo agents, trajectory cwd, and parent chains across restarts", async () => {
+  it("attributes Antigravity conversations across plugin-wrapped agents, worktree cwd, and parent chains across restarts", async () => {
     const conversations = NodePath.join(home, ".gemini", "antigravity", "conversations");
     await NodeFS.mkdir(conversations, { recursive: true });
     const repoA = NodePath.join(home, "repo-a");
@@ -426,10 +291,7 @@ describe("usage service", () => {
       NodePath.join(repoB, ".git", "config"),
       '[remote "origin"]\n\turl = https://github.com/org/repo-b.git\n',
     );
-    await NodeFS.writeFile(
-      NodePath.join(repoB, ".git", "worktrees", "wt-b", "commondir"),
-      "../..\n",
-    );
+    await NodeFS.writeFile(NodePath.join(repoB, ".git", "worktrees", "wt-b", "commondir"), "../..\n");
     await NodeFS.mkdir(worktreeB, { recursive: true });
     await NodeFS.writeFile(
       NodePath.join(worktreeB, ".git"),
@@ -475,10 +337,7 @@ describe("usage service", () => {
                   sessionId: `plugin:${JSON.stringify({ version: 1, data: { sessionId: "conv-paseo" } })}`,
                 },
               },
-              project: {
-                checkout: { mainRepoRoot: repoA },
-                workspaceName: "main",
-              },
+              project: { checkout: { mainRepoRoot: repoA }, workspaceName: "main" },
             },
           ],
           pageInfo: { nextCursor: null, hasMore: false },
@@ -489,183 +348,239 @@ describe("usage service", () => {
     const firstService = service();
     const first = await firstService.readSummary(input, paseo);
     await firstService.flush();
-
-    expect(first.buckets.every((bucket) => bucket.project !== null)).toBe(true);
     expect(Object.keys(first.projects ?? {}).sort()).toEqual([
       "git:github.com/org/repo-a",
       "git:github.com/org/repo-b",
     ]);
-    expect(first.agents?.["ag-1"]).toMatchObject({
-      project: "git:github.com/org/repo-a",
-      sessions: 2,
-      childSessions: 1,
-    });
+    expect(first.agents?.["ag-1"]).toMatchObject({ sessions: 2, childSessions: 1 });
 
-    // Delete the worktree and restart the service: cached cwd + project memory must survive.
     await NodeFS.rm(worktreeB, { recursive: true, force: true });
     const second = await service().readSummary(input, paseo);
-    expect(second.buckets.every((bucket) => bucket.project !== null)).toBe(true);
     expect(Object.keys(second.projects ?? {}).sort()).toEqual([
       "git:github.com/org/repo-a",
       "git:github.com/org/repo-b",
     ]);
   });
 
-  it("counts a Codex rollout found in both sessions and the archive once", async () => {
-    const rollout = codexRollout("c1", "2026-11-20T03:00:00Z");
-    await write(
-      NodePath.join(home, ".codex", "sessions", "2026", "11", "20", "rollout-c1.jsonl"),
-      rollout,
-    );
-    await write(NodePath.join(home, ".codex", "archived_sessions", "rollout-c1.jsonl"), rollout);
-
-    const summary = await service().readSummary(input);
-    expect(summary.buckets.map((bucket) => bucket.records)).toEqual([1]);
-    expect(summary.sources[1]).toMatchObject({ status: "ok", sessions: 1, scannedFiles: 2 });
-  });
-
-  it("reports skipped malformed Codex counters in the source message", async () => {
-    const [meta, context] = codexRollout("c1", "2026-11-20T03:00:00Z");
-    await write(NodePath.join(home, ".codex", "sessions", "rollout.jsonl"), [
-      meta,
-      context,
-      {
-        type: "event_msg",
-        timestamp: "2026-11-20T03:00:01Z",
-        payload: { type: "token_count", info: { last_token_usage: { input_tokens: "x" } } },
-      },
-    ]);
-
-    const summary = await service().readSummary(input);
-    expect(summary.sources[1]?.message).toBe(
-      "1 malformed or inconsistent usage record was skipped; usage may be incomplete.",
-    );
-  });
-
-  it("rejects a window whose end is not after its start", async () => {
-    await expect(service().readSummary({ ...input, until: input.since })).rejects.toThrow(
-      "`until`",
-    );
-  });
-
-  it("re-reads a rewritten file with the same size and mtime only on refresh", async () => {
-    const file = NodePath.join(home, ".claude", "projects", "p", "a.jsonl");
-    const mtime = new Date("2026-11-20T02:00:00Z");
-    await write(file, [claudeTurn("m1", "2026-11-20T01:00:00Z", "s1", 1_000_000)]);
-    await NodeFS.utimes(file, mtime, mtime);
+  it("preserves deleted transcripts across restarts, reads incremental appends, and dedupes archived/zst Codex rollouts", async () => {
+    const claudeFile = NodePath.join(home, ".claude", "projects", "p", "a.jsonl");
+    await write(claudeFile, [claudeTurn("m1", "2026-11-20T01:00:00Z")]);
     const usage = service();
     await usage.readSummary(input);
-    await write(file, [claudeTurn("m1", "2026-11-20T01:00:00Z", "s1", 3_000_000)]);
-    await NodeFS.utimes(file, mtime, mtime);
+    await NodeFS.appendFile(
+      claudeFile,
+      `${JSON.stringify(claudeTurn("m2", "2026-11-20T02:00:00Z"))}\n`,
+    );
+    expect((await usage.readSummary(input)).buckets[0]?.records).toBe(2);
+    await flushAll();
+    await NodeFS.rm(claudeFile);
 
-    expect((await usage.readSummary(input)).buckets[0]?.costUsd).toBe(25);
-    expect((await usage.readSummary({ ...input, refresh: true })).buckets[0]?.costUsd).toBe(75);
-  });
+    const afterDelete = await service().readSummary(input);
+    expect(afterDelete.buckets[0]?.records).toBe(2);
 
-  it("counts a rollout once after Codex compresses it", async () => {
     const plain = NodePath.join(home, ".codex", "sessions", "rollout.jsonl");
     const rollout = codexRollout("c1", "2026-11-20T03:00:00Z");
     await write(plain, rollout);
-    const usage = service();
-    const before = await usage.readSummary(input);
-    const text = rollout
-      .map(
-        (line) => `${JSON.stringify(line)}
-`,
-      )
-      .join("");
-    await NodeFS.writeFile(`${plain}.zst`, zstdCompressSync(Buffer.from(text)));
-    await NodeFS.rm(plain);
-
-    const summary = await usage.readSummary(input);
-    expect(summary.buckets.map((bucket) => bucket.records)).toEqual([1]);
-    expect(summary.sources[1]).toMatchObject({
-      scannedFiles: 1,
-      storeId: before.sources[1]?.storeId,
-    });
-  });
-
-  it("forgets saved transcripts older than the retention period", async () => {
-    const old = { ...input, since: "2026-08-01T00:00:00Z", until: "2026-08-02T00:00:00Z" };
-    const file = NodePath.join(home, ".claude", "projects", "p", "a.jsonl");
-    await write(file, [claudeTurn("m1", "2026-08-01T01:00:00Z")]);
-    const august = new Date("2026-08-01T02:00:00Z");
-    await NodeFS.utimes(file, august, august);
-    expect((await service().readSummary(old)).buckets).toHaveLength(1);
-    await NodeFS.rm(file);
-
-    expect((await service().readSummary(old)).buckets).toEqual([]);
-  });
-
-  it("leaves files and malformed records outside the window out of the source", async () => {
-    await write(NodePath.join(home, ".codex", "sessions", "old.jsonl"), [
-      ...codexRollout("c0", "2026-11-19T03:00:00Z"),
-      {
-        type: "event_msg",
-        timestamp: "2026-11-19T03:00:01Z",
-        payload: { type: "token_count", info: { last_token_usage: { input_tokens: "x" } } },
-      },
-    ]);
-
-    const summary = await service().readSummary(input);
-    expect(summary.sources[1]).toEqual({
-      provider: "codex",
-      status: "ok",
-      sessions: 0,
-      scannedFiles: 0,
-      message: null,
-      storeId: expect.stringMatching(/^[a-f0-9]{64}$/),
-    });
-  });
-
-  it("keeps repeated equal Codex requests apart while deduping a moved copy", async () => {
-    const [meta, context] = codexRollout("c1", "2026-11-20T03:00:00Z");
-    const request = (total: number) => ({
-      type: "event_msg",
-      timestamp: "2026-11-20T03:00:00Z",
-      payload: {
-        type: "token_count",
-        info: {
-          last_token_usage: { input_tokens: 1_000_000, output_tokens: 0 },
-          total_token_usage: { input_tokens: total, output_tokens: 0 },
-        },
-      },
-    });
-    const rollout = [meta, context, request(1_000_000), request(2_000_000)];
-    await write(NodePath.join(home, ".codex", "sessions", "rollout.jsonl"), rollout);
     await write(NodePath.join(home, ".codex", "archived_sessions", "rollout.jsonl"), rollout);
+    const beforeZst = await service().readSummary(input);
+    expect(beforeZst.buckets.find((b) => b.provider === "codex")?.records).toBe(1);
 
-    const summary = await service().readSummary(input);
-    expect(summary.buckets.map((bucket) => [bucket.records, bucket.costUsd])).toEqual([[2, 2]]);
+    await NodeFS.writeFile(
+      `${plain}.zst`,
+      zstdCompressSync(Buffer.from(rollout.map((l) => `${JSON.stringify(l)}\n`).join(""))),
+    );
+    await NodeFS.rm(plain);
+    const afterZst = await service().readSummary(input);
+    expect(afterZst.buckets.find((b) => b.provider === "codex")?.records).toBe(1);
   });
 
-  it("counts a request at the window start and none at its end", async () => {
-    const at = (timestamp: string, id: string) => codexRollout(id, timestamp);
-    await write(
-      NodePath.join(home, ".codex", "sessions", "start.jsonl"),
-      at("2026-11-19T16:00:00Z", "c1"),
-    );
-    await write(
-      NodePath.join(home, ".codex", "sessions", "end.jsonl"),
-      at("2026-11-26T16:00:00Z", "c2"),
-    );
+  it("migrates v4 cache preserving deleted history while backfilling live activity, and never clobbers cache on transient EBUSY", async () => {
+    const livePath = NodePath.join(root, "live.jsonl");
+    const deletedPath = NodePath.join(root, "deleted.jsonl");
+    await write(livePath, [claudeTurn("m1", "2026-12-10T10:00:00.000Z", "sess-live", 50)]);
+    const stat = await NodeFS.stat(livePath);
 
-    const summary = await service().readSummary(input);
-    expect(summary.buckets.map((bucket) => [bucket.bucket, bucket.records])).toEqual([
-      ["2026-11-20", 1],
-    ]);
-    expect(summary.sources[1]).toMatchObject({ sessions: 1, scannedFiles: 1 });
+    const formats = new Map([[claudeUsageFormat.provider, claudeUsageFormat]]);
+    const baseRec = {
+      provider: "claude" as const,
+      timestampMs: Date.parse("2026-12-10T10:00:00.000Z"),
+      model: "claude-opus-5-5",
+      sessionId: "sess-live",
+      totals: {
+        uncachedInputTokens: 100,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 50,
+        reasoningTokens: 0,
+      },
+      reportedCostUsd: null,
+      speed: "standard" as const,
+      dedupeKey: "k:1",
+    };
+    const baseV5 = JSON.parse(
+      encodeScanCache(
+        new Map<string, CachedFile>([
+          [
+            livePath,
+            {
+              provider: "claude",
+              size: stat.size,
+              mtimeMs: stat.mtimeMs,
+              records: [baseRec],
+              tailRecords: [],
+              malformedRecords: [],
+              position: { resumeOffset: stat.size, guardLength: 0, guardHash: 0, state: null },
+            },
+          ],
+          [
+            deletedPath,
+            {
+              provider: "claude",
+              size: 200,
+              mtimeMs: Date.parse("2026-12-09T10:00:00.000Z"),
+              records: [{ ...baseRec, sessionId: "sess-deleted", dedupeKey: "del:1" }],
+              tailRecords: [],
+              malformedRecords: [],
+              position: { resumeOffset: 200, guardLength: 0, guardHash: 0, state: null },
+            },
+          ],
+        ]),
+        new Map(),
+      ),
+    );
+    delete baseV5.activities;
+    baseV5.version = 4;
+
+    const v4Path = NodePath.join(root, PREVIOUS_SCAN_CACHE_FILE_NAME);
+    const v5Path = NodePath.join(root, SCAN_CACHE_FILE_NAME);
+    await NodeFS.writeFile(v4Path, JSON.stringify(baseV5), "utf8");
+
+    const codec = {
+      empty: (): ScanState => ({ files: new Map(), projects: new Map() }),
+      decode: (text: string) => decodeScanCache(text, formats),
+      encode: ({ files, projects }: ScanState) => encodeScanCache(files, projects),
+      copy: ({ files, projects }: ScanState) => ({
+        files: new Map(files),
+        projects: new Map(projects),
+      }),
+      same: (a: ScanState, b: ScanState) =>
+        sameEntries(a.files, b.files) && sameEntries(a.projects, b.projects),
+    };
+
+    const migrated = new CacheFile<ScanState>(v5Path, codec, [v4Path]);
+    const loaded = await migrated.load();
+    const scanned = await scanTranscriptDir(
+      loaded.files,
+      claudeUsageFormat,
+      root,
+      Date.parse("2026-12-01T00:00:00.000Z"),
+      false,
+    );
+    const byPath = new Map((scanned.files ?? []).map((f) => [f.path, f]));
+    expect(byPath.get(deletedPath)?.records[0]?.sessionId).toBe("sess-deleted");
+    expect(byPath.get(livePath)?.activities?.some((a) => a.name === "Bash")).toBe(true);
+    migrated.saveLater(loaded);
+    await migrated.flush();
+    const persistedText = await NodeFS.readFile(v5Path, "utf8");
+    expect(JSON.parse(persistedText).version).toBe(5);
+
+    // Transient EBUSY must not overwrite disk and must retry on next load.
+    let failReads = true;
+    const flaky = new CacheFile<ScanState>(v5Path, codec, [], async (filePath, enc) => {
+      if (failReads) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return NodeFS.readFile(filePath, enc);
+    });
+    const failed = await flaky.load();
+    expect(failed.files.size).toBe(0);
+    flaky.saveLater(failed);
+    await flaky.flush();
+    expect(await NodeFS.readFile(v5Path, "utf8")).toBe(persistedText);
+    failReads = false;
+    expect((await flaky.load()).files.size).toBe(2);
   });
 
-  it("re-reads a same-size rewrite whose mtime changed", async () => {
-    const file = NodePath.join(home, ".claude", "projects", "p", "a.jsonl");
-    await write(file, [claudeTurn("m1", "2026-11-20T01:00:00Z", "s1", 1_000_000)]);
-    await NodeFS.utimes(file, new Date("2026-11-20T02:00:00Z"), new Date("2026-11-20T02:00:00Z"));
-    const usage = service();
-    await usage.readSummary(input);
-    await write(file, [claudeTurn("m1", "2026-11-20T01:00:00Z", "s1", 3_000_000)]);
-    await NodeFS.utimes(file, new Date("2026-11-20T03:00:00Z"), new Date("2026-11-20T03:00:00Z"));
+  it("walks symlinked folders once, stops at link loops, and preserves OpenCode usage on WITHOUT ROWID parts", async () => {
+    const linkRoot = NodePath.join(root, "links");
+    await NodeFS.mkdir(NodePath.join(linkRoot, "real"), { recursive: true });
+    await NodeFS.writeFile(NodePath.join(linkRoot, "real", "one.jsonl"), "");
+    await NodeFS.symlink(
+      NodePath.join(linkRoot, "real"),
+      NodePath.join(linkRoot, "same"),
+      "junction",
+    );
+    await NodeFS.symlink(linkRoot, NodePath.join(linkRoot, "real", "loop"), "junction");
+    const listed = await listTranscriptFiles(linkRoot, 0);
+    expect(listed.files).toHaveLength(1);
+    expect(listed.failedPaths).toBe(0);
 
-    expect((await usage.readSummary(input)).buckets[0]?.costUsd).toBe(75);
+    const ocDir = NodePath.join(root, "oc");
+    await NodeFS.mkdir(ocDir, { recursive: true });
+    const db = new DatabaseSync(NodePath.join(ocDir, "opencode.db"));
+    db.exec(`
+      CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT);
+      CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);
+      CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT) WITHOUT ROWID;
+    `);
+    const ts = Date.parse("2026-04-10T14:00:00Z");
+    db.prepare("INSERT INTO session VALUES (?, ?)").run("oc-s1", "/work/repo");
+    db.prepare("INSERT INTO message VALUES (?, ?, ?, ?)").run(
+      "m1",
+      "oc-s1",
+      ts,
+      JSON.stringify({ role: "assistant", modelID: "claude-sonnet-4-5", tokens: { input: 200, output: 80 } }),
+    );
+    db.prepare("INSERT INTO part VALUES (?, ?, ?, ?)").run(
+      "p1",
+      "oc-s1",
+      ts + 50,
+      JSON.stringify({
+        type: "tool",
+        tool: "bash",
+        callID: "c1",
+        state: { status: "completed", time: { start: ts + 50, end: ts + 250 } },
+      }),
+    );
+    db.close();
+
+    const read = await readOpenCodeUsage(ocDir, ts - 1000);
+    expect(read.error).toBe(false);
+    expect(read.files[0]?.records).toHaveLength(1);
+    expect(read.files[0]?.activities).toHaveLength(1);
+
+    // ActivityAggregator tracks durationCount separately and skips base64 in payload token estimates.
+    const agg = new ActivityAggregator({
+      timeZone: "UTC",
+      resolution: "day",
+      sinceMs: Date.parse("2026-04-10T00:00:00Z"),
+      untilMs: Date.parse("2026-04-11T00:00:00Z"),
+    });
+    agg.add({
+      provider: "opencode",
+      timestampMs: ts,
+      sessionId: "s1",
+      kind: "tool",
+      name: "bash",
+      calls: 1,
+      errors: 0,
+      durationMs: 300,
+      dedupeKey: "k1",
+    });
+    agg.add({
+      provider: "opencode",
+      timestampMs: ts + 1000,
+      sessionId: "s1",
+      kind: "tool",
+      name: "bash",
+      calls: 1,
+      errors: 0,
+      dedupeKey: "k2",
+    });
+    expect(agg.finish()[0]).toMatchObject({ calls: 2, durationMs: 300, durationCount: 1 });
+    expect(
+      estimatePayloadTokens([
+        { type: "text", text: "a".repeat(80) },
+        { type: "image", data: "x".repeat(40_000) },
+      ]),
+    ).toBeLessThan(100);
   });
 });

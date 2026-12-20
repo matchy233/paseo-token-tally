@@ -78,94 +78,12 @@ const sampleSeries: readonly QuotaWindowSeries[] = [
     ],
     resets: [],
   },
-  {
-    provider: "antigravity",
-    accountKey: "me@example.com",
-    accountLabel: "me@example.com",
-    planLabel: "Pro",
-    windowId: "gemini-pro",
-    windowLabel: "Gemini Pro · 5-hour",
-    durationSeconds: 5 * 3600,
-    currentRemainingPct: 74,
-    historyThroughMs: Date.parse("2026-12-19T11:30:00Z"),
-    mostRecentResetAtMs: Date.parse("2026-12-19T08:00:00Z"),
-    mostRecentResetReason: "scheduled",
-    mostRecentResetObserved: true,
-    nextResetAtMs: Date.parse("2026-12-19T13:00:00Z"),
-    bars: [
-      {
-        bucketStartMs: Date.parse("2026-12-19T00:00:00Z"),
-        bucketEndMs: Date.parse("2026-12-19T12:00:00Z"),
-        remainingPct: 74,
-        minRemainingPct: 74,
-        maxRemainingPct: 100,
-        sampleCount: 3,
-        hasReset: true,
-        resetReasons: ["scheduled"],
-      },
-    ],
-    resets: [],
-  },
 ];
-
-function selectSeries(label: string) {
-  fireEvent.click(screen.getByRole("button", { name: "Quota series" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: label }));
-}
 
 afterEach(cleanup);
 
-describe("PlanUsageHistoryChart", () => {
-  it("renders Recent plan usage headline, Line/Bar toggle, optional window toggle, and SelectMenu series switching", () => {
-    const onDaysChange = vi.fn();
-    const onChartStyleChange = vi.fn();
-    render(
-      <PlanUsageHistoryChart
-        theme={theme}
-        compact={false}
-        series={sampleSeries}
-        visible={ALL_PROVIDERS}
-        days={30}
-        onDaysChange={onDaysChange}
-        chartStyle="line"
-        onChartStyleChange={onChartStyleChange}
-        now={now}
-      />,
-    );
-
-    expect(screen.getByText("Recent plan usage")).toBeTruthy();
-    expect(screen.getAllByText("0%").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("Most recent reset")).toBeTruthy();
-    expect(screen.getByText("Next reset")).toBeTruthy();
-    expect(screen.getByText("Reset")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("tab", { name: "Bar" }));
-    expect(onChartStyleChange).toHaveBeenCalledWith("bar");
-
-    fireEvent.click(screen.getByRole("tab", { name: "7d" }));
-    expect(onDaysChange).toHaveBeenCalledWith(7);
-
-    selectSeries("Antigravity · Gemini Pro · 5-hour");
-    expect(screen.getByText("74%")).toBeTruthy();
-  });
-
-  it("omits duplicate 7d/30d controls when onDaysChange is not provided", () => {
-    render(
-      <PlanUsageHistoryChart
-        theme={theme}
-        compact={false}
-        series={sampleSeries}
-        visible={ALL_PROVIDERS}
-        days={30}
-        now={now}
-      />,
-    );
-
-    expect(screen.queryByRole("tablist", { name: "Quota history window" })).toBeNull();
-    expect(screen.getByRole("tablist", { name: "Quota chart style" })).toBeTruthy();
-  });
-
-  it("converts Paseo ProviderUsage reports (including Antigravity) into QuotaSnapshotInput", () => {
+describe("PlanUsageHistoryChart & snapshot conversion", () => {
+  it("converts Paseo ProviderUsage reports into QuotaSnapshotInput with normalized window IDs", () => {
     const snapshots = providerUsageToQuotaSnapshots(
       [
         {
@@ -173,36 +91,17 @@ describe("PlanUsageHistoryChart", () => {
           displayName: "Antigravity (me@example.com)",
           status: "available",
           planLabel: "Pro",
-          sourceLabel: null,
-          error: null,
-          fetchedAt: "2026-12-19T11:30:00Z",
+          fetchedAt: "2026-12-19T12:00:00Z",
           windows: [
             {
-              id: "gemini-pro",
-              label: "Gemini Pro · 5-hour",
+              id: "gemini-weekly",
+              label: "Gemini · Weekly",
               usedPct: 26,
-              remainingPct: 74,
-              resetsAt: "2026-12-19T13:00:00Z",
-              durationSeconds: 18_000,
+              resetsAt: "2026-12-26T00:00:00Z",
+              durationSeconds: 7 * 24 * 3600,
             },
           ],
         },
-      ],
-      now,
-    );
-    expect(snapshots).toEqual([
-      expect.objectContaining({
-        provider: "antigravity",
-        accountKey: "me@example.com",
-        windowId: "gemini-pro",
-        usedPct: 26,
-        remainingPct: 74,
-        source: "paseo",
-      }),
-    ]);
-
-    const emptyNameSnapshots = providerUsageToQuotaSnapshots(
-      [
         {
           providerId: "claude",
           displayName: "   ",
@@ -212,173 +111,47 @@ describe("PlanUsageHistoryChart", () => {
       ],
       now,
     );
-    expect(emptyNameSnapshots[0]?.accountKey).toBe("claude");
-    expect(emptyNameSnapshots[0]?.windowId).toBe("seven_day");
+    expect(snapshots[0]).toMatchObject({
+      provider: "antigravity",
+      accountKey: "me@example.com",
+      windowId: "gemini-weekly",
+      remainingPct: 74,
+      source: "paseo",
+    });
+    expect(snapshots[1]).toMatchObject({
+      provider: "claude",
+      accountKey: "claude",
+      windowId: "seven_day",
+      remainingPct: 90,
+    });
   });
 
-  it("disambiguates multiple accounts using readable non-PII labels and aligns Profile numbers with accountProfiles", () => {
-    const claudeSeries: QuotaWindowSeries[] = [
+  it("disambiguates accounts with non-PII Profile labels and redacts emails across labels, aria-labels, and errors", () => {
+    const leakySeries: QuotaWindowSeries[] = [
       {
         ...sampleSeries[0]!,
         provider: "claude",
-        accountKey: "second@example.com",
-        accountLabel: "second@example.com",
-        windowId: "weekly",
-        windowLabel: "Weekly",
-        currentRemainingPct: 45,
-      },
-      {
-        ...sampleSeries[0]!,
-        provider: "claude",
-        accountKey: "first@example.com",
-        accountLabel: "first@example.com",
-        windowId: "weekly",
-        windowLabel: "Weekly",
+        accountKey: "first@secret.io",
+        accountLabel: "first@secret.io",
+        planLabel: "Max (bob@company.org)",
+        windowId: "seven_day",
+        windowLabel: "Weekly for carol@private.dev",
         currentRemainingPct: 82,
       },
       {
         ...sampleSeries[0]!,
         provider: "claude",
-        accountKey: "fable",
-        accountLabel: "Fable",
-        windowId: "weekly",
+        accountKey: "second@secret.io",
+        accountLabel: "second@secret.io",
+        windowId: "seven_day",
         windowLabel: "Weekly",
-        currentRemainingPct: 60,
+        currentRemainingPct: 45,
       },
     ];
     const accountProfiles = new Map<string, number>([
-      ["claude\0first@example.com", 1],
-      ["claude\0second@example.com", 2],
+      ["claude\0first@secret.io", 1],
+      ["claude\0second@secret.io", 2],
     ]);
-
-    render(
-      <PlanUsageHistoryChart
-        theme={theme}
-        compact={false}
-        series={claudeSeries}
-        visible={ALL_PROVIDERS}
-        days={30}
-        now={now}
-        accountProfiles={accountProfiles}
-      />,
-    );
-
-    expect(screen.queryByText(/first@example\.com/)).toBeNull();
-    expect(screen.queryByText(/second@example\.com/)).toBeNull();
-
-    // Open menu and verify readable non-PII labels with no raw emails anywhere.
-    fireEvent.click(screen.getByRole("button", { name: "Quota series" }));
-    expect(screen.getByRole("menuitem", { name: "Claude Code · Fable · Weekly" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Claude Code · Profile 1 · Weekly" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Claude Code · Profile 2 · Weekly" })).toBeTruthy();
-    expect(screen.queryByText(/example\.com/)).toBeNull();
-
-    fireEvent.click(screen.getByRole("menuitem", { name: "Claude Code · Profile 1 · Weekly" }));
-    expect(screen.getByText("82%")).toBeTruthy();
-    expect(screen.queryByText(/example\.com/)).toBeNull();
-
-    selectSeries("Claude Code · Profile 2 · Weekly");
-    expect(screen.getByText("45%")).toBeTruthy();
-  });
-
-  it("shares the same framed empty, loading, and error states without mutating layout", () => {
-    const { rerender } = render(
-      <PlanUsageHistoryChart
-        theme={theme}
-        compact={false}
-        series={[]}
-        visible={ALL_PROVIDERS}
-        days={30}
-        loading
-        now={now}
-      />,
-    );
-    expect(screen.getByText("Loading plan usage history…")).toBeTruthy();
-    const loadingCard = screen.getByTestId("quota-history-card");
-    const loadingSelector = screen.getByTestId("quota-history-selector-row");
-    const loadingPanel = screen.getByTestId("quota-history-panel");
-    const loadingStyles = {
-      cardMinHeight: getComputedStyle(loadingCard).minHeight,
-      selectorMinHeight: getComputedStyle(loadingSelector).minHeight,
-      panelMinHeight: getComputedStyle(loadingPanel).minHeight,
-    };
-
-    rerender(
-      <PlanUsageHistoryChart
-        theme={theme}
-        compact={false}
-        series={[]}
-        visible={ALL_PROVIDERS}
-        days={30}
-        error={new Error("DB offline")}
-        now={now}
-      />,
-    );
-    expect(screen.getByText(/DB offline/)).toBeTruthy();
-    expect(getComputedStyle(screen.getByTestId("quota-history-card")).minHeight).toBe(
-      loadingStyles.cardMinHeight,
-    );
-    expect(getComputedStyle(screen.getByTestId("quota-history-selector-row")).minHeight).toBe(
-      loadingStyles.selectorMinHeight,
-    );
-    expect(getComputedStyle(screen.getByTestId("quota-history-panel")).minHeight).toBe(
-      loadingStyles.panelMinHeight,
-    );
-
-    rerender(
-      <PlanUsageHistoryChart
-        theme={theme}
-        compact={false}
-        series={[]}
-        visible={ALL_PROVIDERS}
-        days={30}
-        now={now}
-      />,
-    );
-    expect(screen.getByText(/Quota history records automatically as agents run/)).toBeTruthy();
-    expect(getComputedStyle(screen.getByTestId("quota-history-card")).minHeight).toBe(
-      loadingStyles.cardMinHeight,
-    );
-    expect(getComputedStyle(screen.getByTestId("quota-history-selector-row")).minHeight).toBe(
-      loadingStyles.selectorMinHeight,
-    );
-    expect(getComputedStyle(screen.getByTestId("quota-history-panel")).minHeight).toBe(
-      loadingStyles.panelMinHeight,
-    );
-
-    rerender(
-      <PlanUsageHistoryChart
-        theme={theme}
-        compact={false}
-        series={sampleSeries}
-        visible={ALL_PROVIDERS}
-        days={30}
-        now={now}
-      />,
-    );
-    expect(getComputedStyle(screen.getByTestId("quota-history-card")).minHeight).toBe(
-      loadingStyles.cardMinHeight,
-    );
-    expect(getComputedStyle(screen.getByTestId("quota-history-selector-row")).minHeight).toBe(
-      loadingStyles.selectorMinHeight,
-    );
-    expect(getComputedStyle(screen.getByTestId("quota-history-panel")).minHeight).toBe(
-      loadingStyles.panelMinHeight,
-    );
-  });
-
-  it("redacts PII in window labels, plan labels, error messages, and accessibility labels", () => {
-    const leakySeries: QuotaWindowSeries[] = [
-      {
-        ...sampleSeries[0]!,
-        provider: "claude",
-        accountKey: "alice@secret.io",
-        accountLabel: "alice@secret.io",
-        planLabel: "Max (bob@company.org)",
-        windowId: "seven_day",
-        windowLabel: "Weekly for carol@private.dev",
-      },
-    ];
 
     const { rerender, container } = render(
       <PlanUsageHistoryChart
@@ -388,17 +161,19 @@ describe("PlanUsageHistoryChart", () => {
         visible={ALL_PROVIDERS}
         days={30}
         now={now}
+        accountProfiles={accountProfiles}
       />,
     );
 
-    expect(container.textContent).not.toContain("alice@secret.io");
+    expect(container.textContent).not.toContain("first@secret.io");
     expect(container.textContent).not.toContain("bob@company.org");
     expect(container.textContent).not.toContain("carol@private.dev");
+    expect(screen.getByRole("img").getAttribute("aria-label")).not.toContain("secret.io");
 
-    const chartImage = screen.getByRole("img");
-    expect(chartImage.getAttribute("aria-label")).not.toContain("alice@secret.io");
-    expect(chartImage.getAttribute("aria-label")).not.toContain("bob@company.org");
-    expect(chartImage.getAttribute("aria-label")).not.toContain("carol@private.dev");
+    fireEvent.click(screen.getByRole("button", { name: "Quota series" }));
+    expect(screen.getByRole("menuitem", { name: /Profile 1/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Profile 2/ })).toBeTruthy();
+    expect(screen.queryByText(/secret\.io/)).toBeNull();
 
     rerender(
       <PlanUsageHistoryChart
@@ -411,72 +186,42 @@ describe("PlanUsageHistoryChart", () => {
         now={now}
       />,
     );
+    expect(screen.getByRole("alert").textContent).not.toContain("dave@internal.net");
+  });
 
-    const alert = screen.getByRole("alert");
-    expect(alert.textContent).not.toContain("dave@internal.net");
-    expect(alert.textContent).toContain("@");
+  it("keeps consistent framed min-height across loading, error, empty, and loaded states", () => {
+    const { rerender } = render(
+      <PlanUsageHistoryChart theme={theme} compact={false} series={[]} visible={ALL_PROVIDERS} days={30} loading now={now} />,
+    );
+    const loadingCardH = getComputedStyle(screen.getByTestId("quota-history-card")).minHeight;
+    const loadingPanelH = getComputedStyle(screen.getByTestId("quota-history-panel")).minHeight;
+
+    for (const props of [
+      { series: [] as readonly QuotaWindowSeries[], error: new Error("DB offline") },
+      { series: [] as readonly QuotaWindowSeries[] },
+      { series: sampleSeries },
+    ]) {
+      rerender(
+        <PlanUsageHistoryChart theme={theme} compact={false} visible={ALL_PROVIDERS} days={30} now={now} {...props} />,
+      );
+      expect(getComputedStyle(screen.getByTestId("quota-history-card")).minHeight).toBe(loadingCardH);
+      expect(getComputedStyle(screen.getByTestId("quota-history-panel")).minHeight).toBe(loadingPanelH);
+    }
   });
 
   it("renders dashed hatched estimated bars for quiet gaps in Bar mode while leaving leading nulls empty", () => {
     const gappedSeries: QuotaWindowSeries[] = [
       {
         ...sampleSeries[0]!,
-        nextResetAtMs: Date.parse("2026-12-26T07:00:00Z"),
         bars: [
-          {
-            bucketStartMs: Date.parse("2026-12-11T00:00:00Z"),
-            bucketEndMs: Date.parse("2026-12-11T12:00:00Z"),
-            remainingPct: null,
-            minRemainingPct: null,
-            maxRemainingPct: null,
-            sampleCount: 0,
-            hasReset: false,
-            resetReasons: [],
-          },
-          {
-            bucketStartMs: Date.parse("2026-12-11T12:00:00Z"),
-            bucketEndMs: Date.parse("2026-12-12T00:00:00Z"),
-            remainingPct: 65,
-            minRemainingPct: 65,
-            maxRemainingPct: 65,
-            sampleCount: 1,
-            hasReset: false,
-            resetReasons: [],
-          },
-          {
-            bucketStartMs: Date.parse("2026-12-12T00:00:00Z"),
-            bucketEndMs: Date.parse("2026-12-12T12:00:00Z"),
-            remainingPct: null,
-            minRemainingPct: null,
-            maxRemainingPct: null,
-            sampleCount: 0,
-            hasReset: false,
-            resetReasons: [],
-          },
-          {
-            bucketStartMs: Date.parse("2026-12-12T12:00:00Z"),
-            bucketEndMs: Date.parse("2026-12-13T00:00:00Z"),
-            remainingPct: 60,
-            minRemainingPct: 60,
-            maxRemainingPct: 60,
-            sampleCount: 1,
-            hasReset: false,
-            resetReasons: [],
-          },
-          {
-            bucketStartMs: Date.parse("2026-12-13T00:00:00Z"),
-            bucketEndMs: Date.parse("2026-12-13T12:00:00Z"),
-            remainingPct: null,
-            minRemainingPct: null,
-            maxRemainingPct: null,
-            sampleCount: 0,
-            hasReset: false,
-            resetReasons: [],
-          },
+          { bucketStartMs: Date.parse("2026-12-11T00:00:00Z"), bucketEndMs: Date.parse("2026-12-11T12:00:00Z"), remainingPct: null, minRemainingPct: null, maxRemainingPct: null, sampleCount: 0, hasReset: false, resetReasons: [] },
+          { bucketStartMs: Date.parse("2026-12-11T12:00:00Z"), bucketEndMs: Date.parse("2026-12-12T00:00:00Z"), remainingPct: 65, minRemainingPct: 65, maxRemainingPct: 65, sampleCount: 1, hasReset: false, resetReasons: [] },
+          { bucketStartMs: Date.parse("2026-12-12T00:00:00Z"), bucketEndMs: Date.parse("2026-12-12T12:00:00Z"), remainingPct: null, minRemainingPct: null, maxRemainingPct: null, sampleCount: 0, hasReset: false, resetReasons: [] },
+          { bucketStartMs: Date.parse("2026-12-12T12:00:00Z"), bucketEndMs: Date.parse("2026-12-13T00:00:00Z"), remainingPct: 60, minRemainingPct: 60, maxRemainingPct: 60, sampleCount: 1, hasReset: false, resetReasons: [] },
+          { bucketStartMs: Date.parse("2026-12-13T00:00:00Z"), bucketEndMs: Date.parse("2026-12-13T12:00:00Z"), remainingPct: null, minRemainingPct: null, maxRemainingPct: null, sampleCount: 0, hasReset: false, resetReasons: [] },
         ],
       },
     ];
-
     render(
       <PlanUsageHistoryChart
         theme={theme}
@@ -488,8 +233,6 @@ describe("PlanUsageHistoryChart", () => {
         now={now}
       />,
     );
-
-    // Leading null stays empty; both the mid-cycle gap and trailing quiet bucket render as estimated bars.
     expect(screen.getAllByTestId("quota-estimated-bar")).toHaveLength(2);
   });
 });

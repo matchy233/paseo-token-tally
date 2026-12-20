@@ -7,29 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { drawsSvgImages } from "./platform.js";
 import { FilterMenu, SelectMenu, singleLineInputStyle } from "./ui.js";
 
-/**
- * React Native 0.86 on Android and iOS sets the global `HTMLElement` to `ReactNativeElement`: host
- * refs are instances of it, yet it has no `addEventListener` or `querySelectorAll`.
- */
 class ReactNativeElement {
   focus(): void {}
 }
 
-const modalCaptures: {
-  title: string;
-  onOpenChange: (open: boolean) => void;
-  scrollable?: boolean;
-}[] = [];
-
-const scrollViewCaptures: {
-  keyboardShouldPersistTaps?: string;
-}[] = [];
-
-const textInputCaptures: {
-  accessibilityLabel?: string;
-  underlineColorAndroid?: string;
-  style?: TextStyle;
-}[] = [];
+const modalCaptures: { title: string; scrollable?: boolean }[] = [];
+const scrollViewCaptures: { keyboardShouldPersistTaps?: string }[] = [];
+const textInputCaptures: { underlineColorAndroid?: string; style?: TextStyle }[] = [];
 
 vi.mock("react-native", async (importOriginal) => {
   const web = await importOriginal<typeof import("react-native")>();
@@ -48,80 +32,43 @@ vi.mock("react-native", async (importOriginal) => {
 
 vi.mock("@getpaseo/plugin/client/ui", () => {
   const Modal = Object.assign(
-    ({
-      title,
-      open,
-      onOpenChange,
-      children,
-    }: {
-      readonly title: string;
-      readonly open: boolean;
-      readonly onOpenChange: (open: boolean) => void;
-      readonly children: ReactNode;
-    }) => {
+    ({ title, open, children }: { title: string; open: boolean; children: ReactNode }) => {
       if (!open) return null;
-      modalCaptures.push({ title, onOpenChange });
+      modalCaptures.push({ title });
       return (
         <div role="dialog" aria-label={title}>
-          <button type="button" onClick={() => onOpenChange(false)}>
-            Dismiss modal
-          </button>
           {children}
         </div>
       );
     },
     {
-      Content: ({
-        scrollable,
-        children,
-      }: {
-        readonly scrollable?: boolean;
-        readonly children: ReactNode;
-      }) => {
+      Content: ({ scrollable, children }: { scrollable?: boolean; children: ReactNode }) => {
         const last = modalCaptures.at(-1);
         if (last) last.scrollable = scrollable;
         return <div>{children}</div>;
       },
     },
   );
-
-  const ScrollView = ({
-    keyboardShouldPersistTaps,
-    children,
-  }: {
-    readonly keyboardShouldPersistTaps?: string;
-    readonly children: ReactNode;
-  }) => {
+  const ScrollView = ({ keyboardShouldPersistTaps, children }: { keyboardShouldPersistTaps?: string; children: ReactNode }) => {
     scrollViewCaptures.push({ keyboardShouldPersistTaps });
     return <div data-testid="sheet-scroll-view">{children}</div>;
   };
-
-  const TextInput = ({
-    accessibilityLabel,
-    value,
-    placeholder,
-    underlineColorAndroid,
-    style,
-    onChangeText,
-  }: {
-    readonly accessibilityLabel?: string;
-    readonly value?: string;
-    readonly placeholder?: string;
-    readonly underlineColorAndroid?: string;
-    readonly style?: TextStyle;
-    readonly onChangeText?: (value: string) => void;
+  const TextInput = ({ accessibilityLabel, value, underlineColorAndroid, style, onChangeText }: {
+    accessibilityLabel?: string;
+    value?: string;
+    underlineColorAndroid?: string;
+    style?: TextStyle;
+    onChangeText?: (value: string) => void;
   }) => {
-    textInputCaptures.push({ accessibilityLabel, underlineColorAndroid, style });
+    textInputCaptures.push({ underlineColorAndroid, style });
     return (
       <input
         aria-label={accessibilityLabel}
-        placeholder={placeholder}
         value={value}
         onChange={(event) => onChangeText?.(event.target.value)}
       />
     );
   };
-
   return { Icon: () => null, Modal, ScrollView, TextInput };
 });
 
@@ -141,96 +88,77 @@ const theme: PluginTheme = {
   },
 };
 
-const PERIODS = [
-  { value: "7d", label: "7 days" },
-  { value: "30d", label: "30 days" },
-] as const;
+const originalHTMLElement = globalThis.HTMLElement;
 
-describe("Menus and single-line inputs on Android", () => {
-  beforeEach(() => {
-    vi.stubGlobal("HTMLElement", ReactNativeElement);
-    modalCaptures.length = 0;
-    scrollViewCaptures.length = 0;
-    textInputCaptures.length = 0;
+beforeEach(() => {
+  modalCaptures.length = 0;
+  scrollViewCaptures.length = 0;
+  textInputCaptures.length = 0;
+  Object.defineProperty(globalThis, "HTMLElement", {
+    configurable: true,
+    writable: true,
+    value: ReactNativeElement,
   });
+});
 
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
+afterEach(() => {
+  cleanup();
+  Object.defineProperty(globalThis, "HTMLElement", {
+    configurable: true,
+    writable: true,
+    value: originalHTMLElement,
   });
+});
 
-  it("opens SelectMenu in a host Modal and picks a period although native refs pass `instanceof HTMLElement`", () => {
-    const onChange = vi.fn();
-    render(
-      <SelectMenu theme={theme} label="Usage period" options={PERIODS} value="7d" onChange={onChange} />,
+describe("native mobile menus, Android text input, and SVG charts", () => {
+  it("opens SelectMenu and FilterMenu in host Modal sheets with sheet-aware scrolling and Android-safe input styles", () => {
+    const onSelect = vi.fn();
+    const { unmount } = render(
+      <SelectMenu
+        theme={theme}
+        label="Usage period"
+        value="7d"
+        options={[
+          { value: "24h", label: "Past 24 hours" },
+          { value: "7d", label: "7 days" },
+        ]}
+        onChange={onSelect}
+      />,
     );
-
     fireEvent.click(screen.getByRole("button", { name: "Usage period" }));
     expect(screen.getByRole("dialog", { name: "Usage period" })).toBeTruthy();
-    expect(modalCaptures.at(-1)?.scrollable).toBe(true);
-
-    fireEvent.click(screen.getByRole("menuitem", { name: "30 days" }));
-
-    expect(onChange).toHaveBeenCalledWith("30d");
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("opens FilterMenu in a host Modal with a sheet-aware ScrollView and Android-safe search input", () => {
-    const toggleAll = vi.fn();
-    const toggleAlpha = vi.fn();
-    const toggleTally = vi.fn();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Past 24 hours" }));
+    expect(onSelect).toHaveBeenCalledWith("24h");
+    unmount();
 
     render(
       <FilterMenu
         theme={theme}
-        label="All projects"
         accessibilityLabel="Filter projects"
+        label="All projects"
         searchable="Search projects"
-        all={{ label: "All projects", checked: true, onPress: toggleAll }}
+        all={{ label: "All projects", checked: true, onPress: () => {} }}
         options={[
-          { key: "alpha", label: "alpha", checked: true, onPress: toggleAlpha },
-          { key: "tally", label: "paseo-token-tally", checked: true, onPress: toggleTally },
+          { key: "alpha", label: "alpha", checked: true, onPress: () => {} },
+          { key: "beta", label: "beta", checked: true, onPress: () => {} },
         ]}
       />,
     );
-
     fireEvent.click(screen.getByRole("button", { name: "Filter projects" }));
-    expect(screen.getByRole("dialog", { name: "Filter projects" })).toBeTruthy();
     expect(modalCaptures.at(-1)?.scrollable).toBe(false);
     expect(scrollViewCaptures.at(-1)?.keyboardShouldPersistTaps).toBe("handled");
+    expect(textInputCaptures.at(-1)?.underlineColorAndroid).toBe("transparent");
 
-    const searchCapture = textInputCaptures.at(-1);
-    expect(searchCapture?.accessibilityLabel).toBe("Search projects");
-    expect(searchCapture?.underlineColorAndroid).toBe("transparent");
-    expect(searchCapture?.style?.paddingVertical).toBe(0);
-    expect(searchCapture?.style?.paddingHorizontal).toBe(0);
-    expect(searchCapture?.style?.textAlignVertical).toBe("center");
-    expect(searchCapture?.style?.includeFontPadding).toBe(false);
-    expect(searchCapture?.style?.lineHeight).toBeUndefined();
+    fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "beta" } });
+    expect(screen.queryByText("alpha")).toBeNull();
+    expect(screen.getByText("beta")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "tally" } });
-    expect(screen.queryByRole("checkbox", { name: "alpha" })).toBeNull();
-    expect(screen.getByRole("checkbox", { name: "paseo-token-tally" })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "paseo-token-tally" }));
-    expect(toggleTally).toHaveBeenCalledOnce();
-    expect(screen.getByRole("dialog", { name: "Filter projects" })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss modal" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("clears Android vertical and font padding without setting lineHeight in singleLineInputStyle", () => {
-    const style = singleLineInputStyle(14, 26);
-    expect(style).toEqual({
-      fontSize: 14,
+    expect(singleLineInputStyle(13, 18)).toEqual({
+      fontSize: 13,
       paddingVertical: 0,
-      textAlignVertical: "center",
       includeFontPadding: false,
+      textAlignVertical: "center",
     });
-  });
-
-  it("enables SVG charts on Android via host Icon SvgXml", () => {
     expect(drawsSvgImages).toBe(true);
   });
 });

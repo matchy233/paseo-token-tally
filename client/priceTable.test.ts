@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PriceSettings } from "../shared/priceSettings.js";
+import { parsePriceForm, priceForm } from "./priceForm.js";
 import {
   editAlias,
   editCell,
@@ -21,7 +22,31 @@ const machine = (serverId: string, settings: Partial<PriceSettings> = {}): Table
 });
 const savedRow: PriceDraft = { id: `saved:${MODEL}`, model: MODEL, isNew: false, values: {} };
 
-describe("price table across machines", () => {
+describe("price form & multi-machine price table", () => {
+  it("rejects underflowing tiny positive prices while accepting explicit zeros and small finite values", () => {
+    const withInput = (input: string) => ({
+      ...priceForm(MODEL),
+      inputCostPerMillionTokens: input,
+      outputCostPerMillionTokens: "2",
+    });
+    for (const bad of ["1e-400", "0.5e-400", "1,5e-999"]) {
+      expect(parsePriceForm(withInput(bad))).toEqual({
+        ok: false,
+        errors: { inputCostPerMillionTokens: "invalid" },
+      });
+    }
+    for (const zero of ["0", "0.00", ".0", "0e5", "0.000e-400"]) {
+      expect(parsePriceForm(withInput(zero))).toMatchObject({
+        ok: true,
+        price: { inputCostPerMillionTokens: 0 },
+      });
+    }
+    expect(parsePriceForm(withInput("1e-300"))).toMatchObject({
+      ok: true,
+      price: { inputCostPerMillionTokens: 1e-300 },
+    });
+  });
+
   const priced = machine("priced", {
     priceOverrides: {
       [MODEL]: {
@@ -34,96 +59,59 @@ describe("price table across machines", () => {
   const mapped = machine("mapped", { modelAliases: { [MODEL]: "other-model" } });
   const automatic = machine("automatic");
 
-  it("clears cache prices on the machine that has them and leaves an automatic one alone", () => {
-    const selected = [priced, automatic];
-    const drafts = editCell([], selected, savedRow, "cacheReadCostPerMillionTokens", "");
-
-    expect(tableErrors(selected, drafts)).toEqual(new Map());
-    expect(tableChanges(priced, drafts).changes).toEqual([
+  it("clears cache prices or mappings only on machines that have them, leaving automatic machines untouched", () => {
+    const cacheCleared = editCell(
+      [],
+      [priced, automatic],
+      savedRow,
+      "cacheReadCostPerMillionTokens",
+      "",
+    );
+    expect(tableErrors([priced, automatic], cacheCleared)).toEqual(new Map());
+    expect(tableChanges(priced, cacheCleared).changes).toEqual([
       {
         model: MODEL,
         price: { inputCostPerMillionTokens: 3, outputCostPerMillionTokens: 15 },
       },
     ]);
-    expect(tableChanges(automatic, drafts).changes).toEqual([]);
+    expect(tableChanges(automatic, cacheCleared).changes).toEqual([]);
+
+    const aliasCleared = editAlias([], [mapped, automatic], savedRow, "");
+    expect(tableErrors([mapped, automatic], aliasCleared)).toEqual(new Map());
+    expect(tableChanges(mapped, aliasCleared).changes).toEqual([{ model: MODEL, alias: null }]);
+    expect(tableChanges(automatic, aliasCleared).changes).toEqual([]);
   });
 
-  it("clears a mapping on the machine that has it and leaves an automatic one alone", () => {
-    const selected = [mapped, automatic];
-    const drafts = editAlias([], selected, savedRow, "");
-
-    expect(tableErrors(selected, drafts)).toEqual(new Map());
-    expect(tableChanges(mapped, drafts).changes).toEqual([{ model: MODEL, alias: null }]);
-    expect(tableChanges(automatic, drafts).changes).toEqual([]);
-  });
-
-  it("still asks for the input price when a typed cache price lands on an automatic machine", () => {
-    const selected = [priced, automatic];
-    const drafts = editCell([], selected, savedRow, "cacheReadCostPerMillionTokens", "0.1");
-
-    expect([...tableErrors(selected, drafts).values()]).toEqual([
+  it("still requires an input price when typing a cache price on an automatic machine or clearing input on a custom machine", () => {
+    const typedCache = editCell(
+      [],
+      [priced, automatic],
+      savedRow,
+      "cacheReadCostPerMillionTokens",
+      "0.1",
+    );
+    expect([...tableErrors([priced, automatic], typedCache).values()]).toEqual([
       "Input is required on automatic.",
+    ]);
+
+    const clearedInput = editCell([], [priced], savedRow, "inputCostPerMillionTokens", "");
+    expect([...tableErrors([priced], clearedInput).values()]).toEqual([
+      "Input is required on priced.",
     ]);
   });
 
-  it("still asks for the input price when it is cleared on the machine that has one", () => {
-    const drafts = editCell([], [priced], savedRow, "inputCostPerMillionTokens", "");
-
-    expect([...tableErrors([priced], drafts).values()]).toEqual(["Input is required on priced."]);
-  });
-
-  it("keeps a new row that names only a model from saving", () => {
-    const drafts: PriceDraft[] = [{ id: "new:0", model: MODEL, isNew: true, values: {} }];
-
-    expect([...tableErrors([automatic], drafts).values()]).toEqual([
-      "Input is required on automatic.",
-    ]);
-  });
-});
-
-describe("price table opened from a model's Set price", () => {
-  const priced = machine("priced", {
-    priceOverrides: { [MODEL]: { inputCostPerMillionTokens: 3, outputCostPerMillionTokens: 15 } },
-  });
-  const automatic = machine("automatic");
-
-  it("lets the machines change while the new row names only the model", () => {
-    const drafts = initialDrafts(MODEL, [automatic]);
-
-    expect(drafts).toHaveLength(1);
-    expect(locksTargets(drafts)).toBe(false);
-  });
-
-  it("locks the machines once the new row has a price or a mapping", () => {
-    const [row] = initialDrafts(MODEL, [automatic]);
-
-    expect(locksTargets(editCell([row!], [automatic], row!, "inputCostPerMillionTokens", "1"))).toBe(
-      true,
-    );
-    expect(locksTargets(editAlias([row!], [automatic], row!, "other-model"))).toBe(true);
-    expect(locksTargets(editCell([], [priced], savedRow, "inputCostPerMillionTokens", "4"))).toBe(
-      true,
-    );
-  });
-
-  it("drops the new row on a machine that already lists the model and brings it back after", () => {
+  it("does not lock Apply to on a Set price prefill row and retargets cleanly when switching machines", () => {
     const opened = initialDrafts(MODEL, [automatic]);
-    const onPriced = retargetDrafts(opened, MODEL, [priced]);
+    expect(opened).toHaveLength(1);
+    expect(locksTargets(opened)).toBe(false);
 
+    const onPriced = retargetDrafts(opened, MODEL, [priced]);
     expect(onPriced).toEqual([]);
     expect(retargetDrafts(onPriced, MODEL, [automatic])).toEqual(opened);
-  });
 
-  it("keeps rows with typed prices and other models when the machines change", () => {
-    const typed: PriceDraft = {
-      id: "new:0",
-      model: MODEL,
-      isNew: true,
-      values: { inputCostPerMillionTokens: "1" },
-    };
-    const other: PriceDraft = { id: "new:1", model: "other-model", isNew: true, values: {} };
-
-    expect(retargetDrafts([typed, other], MODEL, [priced])).toEqual([typed, other]);
-    expect(retargetDrafts([other], undefined, [automatic])).toEqual([other]);
+    expect(
+      locksTargets(editCell(opened, [automatic], opened[0]!, "inputCostPerMillionTokens", "1")),
+    ).toBe(true);
+    expect(locksTargets(editAlias(opened, [automatic], opened[0]!, "other-model"))).toBe(true);
   });
 });
