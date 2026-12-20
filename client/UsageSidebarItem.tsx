@@ -1,8 +1,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { type PluginSidebarItemProps, usePaseo, useSettings } from "@getpaseo/plugin/client";
-import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
+import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { Fragment, memo, useCallback, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type LayoutChangeEvent, Pressable, Text, View, type ViewStyle } from "react-native";
 import type { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import type { listClaudeLoginLimits } from "../shared/claudeLimits.js";
@@ -232,28 +232,46 @@ function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string) {
 }
 
 const MEASURE_BOX: ViewStyle = { position: "absolute", top: 0, left: 0, width: 10_000, opacity: 0 };
-const HOVER_NAME: ViewStyle = {
-  position: "absolute",
-  top: 0,
-  bottom: 0,
-  left: 8,
-  right: 8,
-  flexDirection: "row",
-  alignItems: "center",
-  gap: 8,
-};
 
-/** Shown over the meters on hover, styled like a highlighted Paseo sidebar row. */
-function HoverName({ theme }: { readonly theme: PluginTheme }) {
-  const color = theme.colors.foreground;
+// As host-monitor's footer item does: wait for the pointer to rest, so passing over stays quiet.
+const TOOLTIP_DELAY_MS = 500;
+
+function NameTooltip({ theme }: { readonly theme: PluginTheme }) {
   return (
-    <View style={HOVER_NAME} pointerEvents="none">
-      <Icon name="ChartArea" size={16} color={color} />
-      <Text numberOfLines={1} style={{ flexShrink: 1, color, fontSize: theme.fontSize?.base ?? 14 }}>
+    <View
+      pointerEvents="none"
+      style={{
+        position: "absolute",
+        bottom: "100%",
+        left: 8,
+        marginBottom: 4,
+        zIndex: 10,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 6,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface2,
+      }}
+    >
+      <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 12 }}>
         {TITLE}
       </Text>
     </View>
   );
+}
+
+function useDelayedTooltip(hovered: boolean): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!hovered) {
+      setShown(false);
+      return;
+    }
+    const timer = setTimeout(() => setShown(true), TOOLTIP_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [hovered]);
+  return shown;
 }
 const MEASURED_LINE: ViewStyle = {
   alignSelf: "flex-start",
@@ -283,13 +301,18 @@ function SidebarSummary({
   const [hovered, setHovered] = useState(false);
   const hoverIn = useCallback(() => setHovered(true), []);
   const hoverOut = useCallback(() => setHovered(false), []);
+  const tooltip = useDelayedTooltip(hovered);
+  const press = useCallback(() => {
+    setHovered(false);
+    onPress();
+  }, [onPress]);
   return (
-    <View style={{ width: "100%", overflow: "hidden" }}>
+    <View style={{ width: "100%" }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={sidebarAccessibilityLabel(TITLE, sources)}
         accessibilityState={{ selected: active }}
-        onPress={onPress}
+        onPress={press}
         onHoverIn={hoverIn}
         onHoverOut={hoverOut}
         testID="token-tally-sidebar-usage"
@@ -315,7 +338,7 @@ function SidebarSummary({
         <View
           onLayout={measure.onAvailableLayout}
           pointerEvents="none"
-          style={[
+          style={
             wrapped
               ? {
                   flex: 1,
@@ -336,33 +359,32 @@ function SidebarSummary({
                   flexDirection: "row",
                   alignItems: "center",
                   overflow: "hidden",
-                },
-            hovered ? { opacity: 0 } : null,
-          ]}
+                }
+          }
         >
           {measure.layout ? (
             <SummaryLine theme={theme} sources={sources} layout={measure.layout} />
           ) : null}
         </View>
-        {hovered ? <HoverName theme={theme} /> : null}
+        {measure.measured ? null : (
+          <View
+            key={measure.key}
+            style={MEASURE_BOX}
+            pointerEvents="none"
+            aria-hidden
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          >
+            <View style={MEASURED_LINE} onLayout={measure.onLabelsLayout}>
+              <SummaryLine theme={theme} sources={sources} layout="labels" />
+            </View>
+            <View style={MEASURED_LINE} onLayout={measure.onValuesLayout}>
+              <SummaryLine theme={theme} sources={sources} layout="values" />
+            </View>
+          </View>
+        )}
       </Pressable>
-      {measure.measured ? null : (
-        <View
-          key={measure.key}
-          style={MEASURE_BOX}
-          pointerEvents="none"
-          aria-hidden
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-        >
-          <View style={MEASURED_LINE} onLayout={measure.onLabelsLayout}>
-            <SummaryLine theme={theme} sources={sources} layout="labels" />
-          </View>
-          <View style={MEASURED_LINE} onLayout={measure.onValuesLayout}>
-            <SummaryLine theme={theme} sources={sources} layout="values" />
-          </View>
-        </View>
-      )}
+      {tooltip ? <NameTooltip theme={theme} /> : null}
     </View>
   );
 }
