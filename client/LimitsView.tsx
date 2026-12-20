@@ -338,7 +338,7 @@ function RefillAndTickets(props: {
   return (
     <>
       {refillIn ? (
-        <Text numberOfLines={1} style={[text, { color, flexShrink: 1 }]}>
+        <Text numberOfLines={1} style={[text, { color }]}>
           {refillIn}
         </Text>
       ) : null}
@@ -359,11 +359,10 @@ function ResetChip({
 }) {
   return (
     <View
+      testID="limit-reset-chip"
       style={{
         marginLeft: "auto",
-        flexShrink: 1,
-        minWidth: 0,
-        overflow: "hidden",
+        flexShrink: 0,
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
@@ -395,10 +394,15 @@ function AccountShare({
   const strong = { color: theme.colors.foreground, ...TEXT.xs } as const;
   return (
     <>
-      <Text numberOfLines={1} style={[strong, { fontWeight: WEIGHT.medium, flexShrink: 1 }]}>
+      <Text
+        numberOfLines={1}
+        style={[strong, { fontWeight: WEIGHT.medium, flexShrink: 1, minWidth: 0 }]}
+      >
         <SensitiveText text={member.account.displayName} />
       </Text>
-      <Text style={[strong, { fontWeight: WEIGHT.semibold, fontVariant: TABULAR }]}>
+      <Text
+        style={[strong, { fontWeight: WEIGHT.semibold, fontVariant: TABULAR, flexShrink: 0 }]}
+      >
         {remainingPercent(member.window)}%
       </Text>
     </>
