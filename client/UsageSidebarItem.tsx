@@ -290,7 +290,7 @@ function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string, ca
   const spareWidth = labels ? available - labels.width : -1;
   const meterCount = sources.reduce((count, source) => count + source.values.length, 0);
   const roomPerMeter = Math.floor(spareWidth / meterCount) - INLINE_GAP;
-  const preferredWidth = sources.length < 3 ? roomPerMeter : METER_WIDTH;
+  const preferredWidth = sources.length <= 3 ? roomPerMeter : METER_WIDTH;
   const meterWidth = measured && roomPerMeter >= METER_WIDTH ? preferredWidth : 0;
   return { key, measured, available, inline: spareWidth >= 0, meterWidth, onAvailableLayout, onLabelsLayout };
 }
