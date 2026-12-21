@@ -2,25 +2,21 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { type PluginSidebarItemProps, usePaseo, useSettings } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type LayoutChangeEvent, Pressable, Text, View, type ViewStyle } from "react-native";
 import type { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import type { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { RpcOutput } from "@getpaseo/plugin";
 import { ALL_PROVIDERS } from "./aggregate.js";
-import { parseRgb, withAlpha } from "./glass.js";
+import { withAlpha } from "./glass.js";
 import { limitsModel } from "./limitCards.js";
 import { type LimitsReading, limitsReader } from "./limitsReader.js";
 import { ProviderMark } from "./providers.js";
 import {
-  chooseSidebarLayout,
-  METER_GAP,
-  MIN_METER_WIDTH,
   sidebarAccessibilityLabel,
   sidebarMeasureKey,
   sidebarSources,
   type SidebarSource,
-  type SidebarSummaryLayout,
 } from "./sidebarSummary.js";
 import { KEEP_MS } from "./useMachineUsage.js";
 import { storedPreferences, USAGE_PREFERENCES } from "./usagePreferences.js";
@@ -40,7 +36,7 @@ type AntigravityLogins = RpcOutput<typeof listAntigravityLoginLimits>;
  * this plugin reads itself call provider APIs, so the footer only shows the copies the Usage
  * screen last fetched, under the same query keys.
  */
-function useSidebarSources(): readonly SidebarSource[] {
+function useSidebarSources() {
   const readLimits = limitsReader(usePaseo());
   const limits = useQuery<LimitsReading>({
     queryKey: ["usage-reports"],
@@ -56,7 +52,7 @@ function useSidebarSources(): readonly SidebarSource[] {
   });
   const settings = useSettings(USAGE_PREFERENCES);
   const mode = storedPreferences(settings)?.limitDisplayMode ?? "remaining";
-  return useMemo(() => {
+  const sources = useMemo(() => {
     if (!limits.data) return EMPTY_SOURCES;
     const model = limitsModel(
       limits.data.providers,
@@ -68,113 +64,131 @@ function useSidebarSources(): readonly SidebarSource[] {
     );
     return sidebarSources(model.pools, mode);
   }, [limits.data, limits.dataUpdatedAt, logins.data, antigravityLogins.data, mode]);
+  return { sources, caption: mode === "used" ? "Used" : "Left" };
 }
 
-/** Paseo's quiet meter: one surface step for the track, the next for the fill. */
-function meterColors(theme: PluginTheme) {
-  const { foreground, surface2, foregroundMuted } = theme.colors;
-  if (!parseRgb(foreground)) return { track: surface2, fill: foregroundMuted };
-  return { track: withAlpha(foreground, 0.1), fill: withAlpha(foreground, 0.3) };
-}
+const SOURCE_GAP = 8;
+const GRID_LABEL_WIDTH = 48;
+const GRID_CELL_WIDTH = 38;
 
-const Meter = memo(function Meter({
-  percent,
-  track,
-  fill,
+function SummaryText({
+  theme,
+  muted = false,
+  children,
 }: {
-  readonly percent: number;
-  readonly track: string;
-  readonly fill: string;
+  readonly theme: PluginTheme;
+  readonly muted?: boolean;
+  readonly children: ReactNode;
 }) {
-  const width = `${Math.max(0, Math.min(100, percent))}%` as const;
   return (
-    <View style={{ height: 6, borderRadius: 3, backgroundColor: track, overflow: "hidden" }}>
-      <View style={{ height: "100%", width, borderRadius: 9999, backgroundColor: fill }} />
-    </View>
+    <Text
+      numberOfLines={1}
+      style={{
+        color: muted ? theme.colors.foregroundMuted : theme.colors.foreground,
+        fontSize: theme.fontSize?.sm ?? 12,
+        lineHeight: 16,
+        fontVariant: ["tabular-nums"],
+        flexShrink: 0,
+      }}
+    >
+      {children}
+    </Text>
   );
-});
-
-/** Paseo's `spacing[1.5]`, `[2]` and `[3]`. */
-const ICON_GAP = 6;
-const VALUE_GAP = 8;
-const SOURCE_GAP = 12;
+}
 
 const SummaryLine = memo(function SummaryLine({
   theme,
   sources,
-  layout,
+  caption,
 }: {
   readonly theme: PluginTheme;
   readonly sources: readonly SidebarSource[];
-  readonly layout: SidebarSummaryLayout;
+  readonly caption: string;
 }) {
-  const wrapped = layout === "wrapped";
-  const fontSize = theme.fontSize?.sm ?? 12;
-  const colors = meterColors(theme);
   return (
     <>
-      {sources.map((source, index) => {
-        const content = (
-          <>
-            <View style={index === 0 || wrapped ? null : { marginLeft: SOURCE_GAP }}>
-              <ProviderMark provider={source.provider} size={14} theme={theme} />
-            </View>
-            {source.values.map((value, position) => {
-              const gap = { marginLeft: position === 0 ? ICON_GAP : VALUE_GAP };
-              const label = value.shortLabel;
-              const meter = layout === "meters";
-              return (
-                <Fragment key={value.key}>
-                  {meter ? (
-                    <View
-                      style={[
-                        {
-                          flexGrow: 1,
-                          flexShrink: 1,
-                          flexBasis: 0,
-                          minWidth: MIN_METER_WIDTH,
-                          marginRight: METER_GAP,
-                        },
-                        gap,
-                      ]}
-                    >
-                      <Meter percent={value.percent} track={colors.track} fill={colors.fill} />
-                    </View>
-                  ) : null}
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      {
-                        flexShrink: 0,
-                        color: theme.colors.foreground,
-                        fontSize,
-                        lineHeight: 16,
-                        fontVariant: ["tabular-nums"],
-                      },
-                      meter ? null : gap,
-                    ]}
-                  >
-                    {value.valueText}
-                    {label ? (
-                      <Text style={{ color: theme.colors.foregroundMuted }}>{` ${label}`}</Text>
-                    ) : null}
-                  </Text>
-                </Fragment>
-              );
-            })}
-          </>
-        );
-        return wrapped ? (
-          <View key={source.key} style={{ height: 16, flexDirection: "row", alignItems: "center" }}>
-            {content}
-          </View>
-        ) : (
-          <Fragment key={source.key}>{content}</Fragment>
-        );
-      })}
+      <SummaryText theme={theme} muted>{caption}</SummaryText>
+      {sources.map((source) => (
+        <View
+          key={source.key}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            flexShrink: 0,
+            marginLeft: SOURCE_GAP,
+            paddingLeft: SOURCE_GAP,
+            borderLeftWidth: 1,
+            borderLeftColor: theme.colors.border,
+            columnGap: 4,
+          }}
+        >
+          <ProviderMark provider={source.provider} size={14} theme={theme} />
+          {source.values.map((value, index) => (
+            <Fragment key={value.shortLabel}>
+              {index > 0 ? <SummaryText theme={theme} muted>·</SummaryText> : null}
+              {value.shortLabel ? <SummaryText theme={theme} muted>{value.shortLabel}</SummaryText> : null}
+              <SummaryText theme={theme}>{value.valueText}</SummaryText>
+            </Fragment>
+          ))}
+        </View>
+      ))}
     </>
   );
 });
+
+function SummaryGrid({
+  theme,
+  sources,
+  caption,
+  available,
+}: {
+  readonly theme: PluginTheme;
+  readonly sources: readonly SidebarSource[];
+  readonly caption: string;
+  readonly available: number;
+}) {
+  const columns = Math.max(1, Math.floor((available - GRID_LABEL_WIDTH) / GRID_CELL_WIDTH));
+  const groups: SidebarSource[][] = [];
+  for (let start = 0; start < sources.length; start += columns) {
+    groups.push(sources.slice(start, start + columns));
+  }
+  const rowOrder = (label: string) => label === "wk" ? 1 : label === "mo" || label === "" ? 2 : 0;
+  return (
+    <View style={{ flex: 1, rowGap: 4 }}>
+      {groups.map((group) => {
+        const labels = [...new Set(group.flatMap((source) => source.values.map((value) => value.shortLabel)))];
+        labels.sort((a, b) => rowOrder(a) - rowOrder(b));
+        return (
+          <View key={group[0]?.key} style={{ flexDirection: "row", alignItems: "flex-start" }}>
+            <View style={{ width: GRID_LABEL_WIDTH, rowGap: 1 }}>
+              <SummaryText theme={theme} muted>{caption}</SummaryText>
+              {labels.map((label) => (
+                <SummaryText key={label} theme={theme} muted>
+                  {label === "wk" ? "Week" : label || "Other"}
+                </SummaryText>
+              ))}
+            </View>
+            {group.map((source) => (
+              <View
+                key={source.key}
+                style={{ flex: 1, minWidth: 0, alignItems: "center", rowGap: 1 }}
+              >
+                <View style={{ height: 16, justifyContent: "center" }}>
+                  <ProviderMark provider={source.provider} size={14} theme={theme} />
+                </View>
+                {labels.map((label) => (
+                  <SummaryText key={label} theme={theme}>
+                    {source.values.find((value) => value.shortLabel === label)?.valueText ?? "—"}
+                  </SummaryText>
+                ))}
+              </View>
+            ))}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
 
 interface Measured {
   readonly key: string;
@@ -184,13 +198,12 @@ interface Measured {
 const layoutWidth = (event: LayoutChangeEvent) => event.nativeEvent.layout.width;
 
 /** Measures the labels line off screen, as Paseo does, to pick the layout. */
-function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string) {
-  const key = `${fontKey}:${sidebarMeasureKey(sources)}`;
+function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string, caption: string) {
+  const key = `${fontKey}:${caption}:${sidebarMeasureKey(sources)}`;
   const [available, setAvailable] = useState<number | null>(null);
   const [labels, setLabels] = useState<Measured | null>(null);
   const onAvailableLayout = useCallback((event: LayoutChangeEvent) => {
-    const width = layoutWidth(event);
-    setAvailable((current) => (current === width ? current : width));
+    setAvailable(layoutWidth(event));
   }, []);
   const onLabelsLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -202,18 +215,9 @@ function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string) {
     [key],
   );
   const measured = labels?.key === key;
-  const chosen = measured
-    ? chooseSidebarLayout({
-        available,
-        labelsWidth: labels.width,
-        meterCount: sources.reduce((count, source) => count + source.values.length, 0),
-      })
-    : null;
-  // New figures keep the last layout while they measure, so a poll never blanks the line.
-  const last = useRef<SidebarSummaryLayout | null>(null);
-  if (chosen !== null) last.current = chosen;
-  const layout = chosen ?? last.current;
-  return { key, measured, layout, onAvailableLayout, onLabelsLayout };
+  const lastInline = useRef(false);
+  if (measured && available !== null) lastInline.current = labels.width <= available;
+  return { key, measured, available, inline: lastInline.current, onAvailableLayout, onLabelsLayout };
 }
 
 const MEASURE_BOX: ViewStyle = { position: "absolute", top: 0, left: 0, width: 10_000, opacity: 0 };
@@ -268,18 +272,19 @@ function SidebarSummary({
   theme,
   layout: hostLayout,
   sources,
+  caption,
   active,
   onPress,
 }: {
   readonly theme: PluginTheme;
   readonly layout: PluginSidebarItemProps["layout"];
   readonly sources: readonly SidebarSource[];
+  readonly caption: string;
   readonly active: boolean;
   readonly onPress: () => void;
 }) {
   const fontKey = String(theme.fontSize?.sm ?? "");
-  const measure = useSummaryLayout(sources, fontKey);
-  const wrapped = measure.layout === "wrapped";
+  const measure = useSummaryLayout(sources, fontKey, caption);
   const touch = hostLayout.platform !== "web";
   const hover = withAlpha(theme.colors.foreground, 0.06);
   const selected = withAlpha(theme.colors.foreground, 0.1);
@@ -313,39 +318,20 @@ function SidebarSummary({
               paddingVertical: 4,
               paddingHorizontal: 8,
               borderRadius: 8,
+              backgroundColor: pressed || active ? selected : hovered ? hover : undefined,
             },
-            active || hovered ? { backgroundColor: active ? selected : hover } : null,
-            pressed ? { backgroundColor: selected } : null,
           ];
         }}
       >
         <View
           onLayout={measure.onAvailableLayout}
           pointerEvents="none"
-          style={
-            wrapped
-              ? {
-                  flex: 1,
-                  minWidth: 0,
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  columnGap: SOURCE_GAP,
-                  rowGap: 4,
-                  overflow: "hidden",
-                }
-              : {
-                  flex: 1,
-                  minWidth: 0,
-                  minHeight: 16,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  overflow: "hidden",
-                }
-          }
+          style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}
         >
-          {measure.layout ? (
-            <SummaryLine theme={theme} sources={sources} layout={measure.layout} />
+          {measure.inline ? (
+            <SummaryLine theme={theme} sources={sources} caption={caption} />
+          ) : measure.available ? (
+            <SummaryGrid theme={theme} sources={sources} caption={caption} available={measure.available} />
           ) : null}
         </View>
         {measure.measured ? null : (
@@ -358,7 +344,7 @@ function SidebarSummary({
             importantForAccessibility="no-hide-descendants"
           >
             <View style={MEASURED_LINE} onLayout={measure.onLabelsLayout}>
-              <SummaryLine theme={theme} sources={sources} layout="labels" />
+              <SummaryLine theme={theme} sources={sources} caption={caption} />
             </View>
           </View>
         )}
@@ -368,17 +354,13 @@ function SidebarSummary({
   );
 }
 
-/**
- * Token Tally's footer entry. With plan limits to show, it draws them as Paseo's built-in Usage
- * summary does; otherwise it is a plain row, with a label distinct from Paseo's own Usage entry.
- */
 export function UsageSidebarItem({
   currentScreen,
   openScreen,
   theme,
   layout,
 }: PluginSidebarItemProps) {
-  const sources = useSidebarSources();
+  const { sources, caption } = useSidebarSources();
   const active = currentScreen?.screenId === USAGE_SCREEN_ID;
   const open = useCallback(() => openScreen({ screenId: USAGE_SCREEN_ID }), [openScreen]);
   if (sources.length === 0) {
@@ -389,6 +371,7 @@ export function UsageSidebarItem({
       theme={theme}
       layout={layout}
       sources={sources}
+      caption={caption}
       active={active}
       onPress={open}
     />

@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { collectLimitPools, type LimitAccount, type LimitWindow } from "./limits.js";
-import {
-  chooseSidebarLayout,
-  sidebarAccessibilityLabel,
-  sidebarSources,
-} from "./sidebarSummary.js";
+import { sidebarAccessibilityLabel, sidebarSources } from "./sidebarSummary.js";
 
 const NOW = Date.parse("2026-09-03T12:00:00.000Z");
 const HOUR = 3_600_000;
@@ -42,7 +38,7 @@ function account(driver: string, windows: readonly LimitWindow[]): LimitAccount 
 }
 
 describe("sidebarSources", () => {
-  it("shows each provider's tightest window in the screen's provider order", () => {
+  it("keeps the 5h and weekly allowance together in the sidebar summary", () => {
     const pools = collectLimitPools(
       [
         account("claude", [
@@ -55,57 +51,34 @@ describe("sidebarSources", () => {
       NOW,
     );
     const sources = sidebarSources(pools, "remaining");
-    expect(sources.map((source) => source.key)).toEqual(["codex", "claude"]);
-    expect(
-      sources[1]!.values.map(({ valueText, shortLabel, percent }) => [
-        valueText,
-        shortLabel,
-        percent,
-      ]),
-    ).toEqual([["62%", "5h", 62]]);
     expect(sidebarAccessibilityLabel("Token Tally", sources)).toBe(
-      "Token Tally: Codex 5h 90% left; Claude 5h 62% left",
+      "Token Tally: Codex 5h 90% left; Claude 5h 62% left, wk 80% left",
     );
   });
 
-  it("picks a weekly or monthly window when it has less left than the session", () => {
+  it("shows a monthly-only plan and includes an exhausted weekly allowance", () => {
     const pools = collectLimitPools(
       [
         account("claude", [
           window("session", "session", 10, 300),
-          window("weekly", "weekly", 70, 10_080),
+          window("weekly", "weekly", 100, 10_080),
         ]),
-        account("cursor", [window("monthly", "monthly", 40), window("session", "session", 5, 300)]),
+        account("cursor", [window("monthly", "monthly", 40)]),
       ],
       NOW,
     );
-    const labels = sidebarSources(pools, "used").map((source) =>
-      source.values.map((value) => `${value.valueText} ${value.shortLabel}`),
+    expect(sidebarAccessibilityLabel("Token Tally", sidebarSources(pools, "remaining"))).toBe(
+      "Token Tally: Claude 5h 90% left, wk 0% left; cursor mo 60% left",
     );
-    expect(labels).toEqual([["70% wk"], ["40% mo"]]);
   });
 
-  it("follows the used display mode", () => {
-    const pools = collectLimitPools([account("claude", [window("s", "session", 38, 300)])], NOW);
-    const [source] = sidebarSources(pools, "used");
-    expect(source!.values[0]).toMatchObject({ valueText: "38%", percent: 38 });
-    expect(source!.values[0]!.label).toBe("5h 38% used");
-  });
-
-});
-
-describe("chooseSidebarLayout", () => {
-  const measured = { labelsWidth: 150, meterCount: 3 };
-
-  it("waits for every width", () => {
-    expect(chooseSidebarLayout({ ...measured, available: null })).toBeNull();
-    expect(chooseSidebarLayout({ ...measured, available: 300, labelsWidth: null })).toBeNull();
-  });
-
-  it("drops meters, then wraps with the window names kept, as the sidebar narrows", () => {
-    expect(chooseSidebarLayout({ ...measured, available: 210 })).toBe("meters");
-    expect(chooseSidebarLayout({ ...measured, available: 209 })).toBe("labels");
-    expect(chooseSidebarLayout({ ...measured, available: 149 })).toBe("wrapped");
-    expect(chooseSidebarLayout({ ...measured, available: 300, meterCount: 0 })).toBe("labels");
+  it("switches both labels and percentages to used when the user changes the display mode", () => {
+    const pools = collectLimitPools(
+      [account("claude", [window("s", "session", 38, 300), window("w", "weekly", 20)])],
+      NOW,
+    );
+    expect(sidebarAccessibilityLabel("Token Tally", sidebarSources(pools, "used"))).toBe(
+      "Token Tally: Claude 5h 38% used, wk 20% used",
+    );
   });
 });
