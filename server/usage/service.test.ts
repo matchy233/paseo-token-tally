@@ -23,6 +23,7 @@ import { museUsageFormat } from "./muse.js";
 import { readOpenCodeUsage } from "./opencode.js";
 import { createProjectFinder, type ProjectFileSystem } from "./projectRoots.js";
 import { createProjectResolver, paseoWorktreeId } from "./projectResolver.js";
+import { createRatesLoader, writeFileAtomically } from "./rates.js";
 import {
   type CachedFile,
   decodeScanCache,
@@ -1347,5 +1348,46 @@ describe("usage service end-to-end", () => {
     expect(decodedEncoded?.remote).toBe("git@github.com:org/repo.git");
     expect(decodedEncoded?.key).toBe("git:github.com/org/repo");
     expect(decodedEncoded?.key).not.toContain("examplepass");
+  });
+
+  it("keeps rates loader working when cache mkdir fails and leaves no orphan tmp file on failed atomic write", async () => {
+    const blocker = NodePath.join(root, "rates-blocker");
+    await NodeFS.writeFile(blocker, "not-a-dir");
+    const cachePath = NodePath.join(blocker, "nested", "rates.json");
+    let nowMs = 1_000_000;
+    let fetches = 0;
+    const loader = createRatesLoader({
+      cachePath,
+      now: () => nowMs,
+      fetchJson: async () => {
+        fetches += 1;
+        return {
+          "gpt-5": {
+            input_cost_per_token: 0.000001,
+            output_cost_per_token: 0.000002,
+          },
+        };
+      },
+    });
+
+    await expect(loader.ensure()).resolves.toBeUndefined();
+    expect(loader.table().size).toBe(1);
+    expect(fetches).toBe(1);
+
+    // After filesystem recovery, later forced refreshes persist cleanly.
+    await NodeFS.rm(blocker);
+    nowMs += 60_001;
+    await expect(loader.ensure(true)).resolves.toBeUndefined();
+    expect(fetches).toBe(2);
+    await expect(NodeFS.stat(cachePath)).resolves.toBeDefined();
+
+    // Failed writeFileAtomically cleans up its temp file when rename fails.
+    const targetDir = NodePath.join(root, "atomic-target-dir");
+    await NodeFS.mkdir(targetDir, { recursive: true });
+    await expect(writeFileAtomically(targetDir, "payload")).rejects.toThrow();
+    const siblings = await NodeFS.readdir(root);
+    expect(
+      siblings.filter((name) => name.startsWith("atomic-target-dir.") && name.endsWith(".tmp")),
+    ).toEqual([]);
   });
 });

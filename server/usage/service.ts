@@ -378,8 +378,13 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
   ): Promise<UsageSummary> {
     const startedAt = performance.now();
     const { sinceMs, untilMs } = parseWindow(input);
-    const directoryReady = holdDirectory(paseo, () => loadAgentDirectory(paseo, options.agentDirectoryFile));
+    const directoryReady = holdDirectory(paseo, () =>
+      loadAgentDirectory(paseo, options.agentDirectoryFile),
+    );
     const ratesReady = rates.ensure();
+    // Attach handlers immediately so an early rejection before the later `await` never becomes unhandled.
+    directoryReady.catch(() => undefined);
+    ratesReady.catch(() => undefined);
     const windowStartMs = sinceMs - MTIME_SLACK_MS;
     const refresh = input.refresh === true;
     const [state, databases] = await Promise.all([cacheFile.load(), antigravityFile.load()]);

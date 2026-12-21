@@ -100,15 +100,20 @@ export function createRatesLoader(options: {
     fetchedAtMs = now;
     lastFailedAtMs = null;
     status = "fresh";
-    await NodeFS.mkdir(NodePath.dirname(options.cachePath), { recursive: true });
-    await writeFileAtomically(
-      options.cachePath,
-      JSON.stringify({ fetchedAtMs: now, document: fetched.document }),
-    ).catch(() => undefined);
+    try {
+      await NodeFS.mkdir(NodePath.dirname(options.cachePath), { recursive: true });
+      await writeFileAtomically(
+        options.cachePath,
+        JSON.stringify({ fetchedAtMs: now, document: fetched.document }),
+      );
+    } catch {
+      // Cache persistence is best-effort; keep the fetched table in memory.
+    }
   };
 
-  // One fetch at a time; a caller waits for the one in progress, then checks again.
-  const ensure = (force = false) => (inflight = inflight.then(() => load(force)));
+  // One fetch at a time; recover any prior rejection before scheduling the next load.
+  const ensure = (force = false) =>
+    (inflight = inflight.catch(() => undefined).then(() => load(force)));
 
   return {
     ensure,
@@ -134,11 +139,11 @@ export function createRatesLoader(options: {
 /** Writes beside the target, then renames, so a reader never sees half a file. */
 export async function writeFileAtomically(filePath: string, contents: string): Promise<void> {
   const temp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  await NodeFS.writeFile(temp, contents);
   try {
+    await NodeFS.writeFile(temp, contents);
     await NodeFS.rename(temp, filePath);
   } catch (error) {
-    await NodeFS.rm(temp, { force: true });
+    await NodeFS.rm(temp, { force: true }).catch(() => undefined);
     throw error;
   }
 }
