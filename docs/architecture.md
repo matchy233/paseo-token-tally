@@ -100,10 +100,10 @@ All custom RPCs are declared with Zod schemas in `shared/` and handled in `index
 
 ### Server-side serialization (`server/usageSummary.ts`, `server/usage/service.ts`)
 
-- **Scan queue**: `createUsageService` serializes full filesystem scans through an internal promise queue (`scanQueue`) so concurrent `usage.summary` requests share work instead of thrashing disk or racing on `scan-cache-v5.json`.
-- **Agent directory TTL (`holdFor`)**: `server/usageSummary.ts` caches the host's Paseo agent list for 10 seconds and snapshots it to `agent-directory.json` so repeated window queries avoid redundant host API calls.
-- **Reset credit serialization**: `server/resetCredits/service.ts` serializes list and redeem calls per provider (`claude` and `codex` independently) and enforces a 5-minute freshness window (`RESET_CREDITS_FRESH_MS`) plus idempotency keys (`requestId`) to prevent double-spend.
-- **Antigravity CLI serialization**: `server/resetCredits/antigravityLimits.ts` probes `agy` profiles sequentially with a 30-second per-profile timeout, a 5-minute success cache, and a 30-second error backoff so multiple profiles never contend on CLI auth files.
+- **Scan queue & discovery cache**: `createUsageService` serializes full filesystem scans through an internal promise queue (`scanQueue`) so concurrent `usage.summary` requests share work instead of thrashing disk or racing on `scan-cache-v5.json`, and reuses directory discovery snapshots across adjacent historical windows within `holdMs` (10s).
+- **Agent directory TTL (`holdFor`)**: `server/usageSummary.ts` caches the host's Paseo agent list for 10 seconds and snapshots it to `agent-directory.json` only when its serialized content changes, avoiding redundant host API calls and disk rewrites.
+- **Reset credit serialization**: `server/resetCredits/service.ts` deduplicates concurrent reads per provider (`claude` and `codex` independently), invalidates in-flight reads across redemptions, enforces a 5-minute success freshness window (`RESET_CREDITS_FRESH_MS`) with a 30-second error retry window, and keys redemptions by `requestId` to prevent double-spend.
+- **Antigravity CLI serialization**: `server/resetCredits/antigravityLimits.ts` runs all `agy` probes through one reader-wide single-worker queue with a 30-second per-profile timeout, a 60-second overall deadline returning cached partial results, a 5-minute success cache, and a 30-second error backoff so profiles never contend on CLI auth files.
 
 ### Client-side multi-host aggregation (`client/useMachineUsage.ts`)
 

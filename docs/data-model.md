@@ -71,7 +71,7 @@ Implemented in `server/quota/historyStore.ts`, `server/quota/service.ts`, `serve
 
 ### Runtime loading and pragmas
 
-- Loads Node's built-in `node:sqlite` lazily via `process.getBuiltinModule("node:sqlite")`. If SQLite is unavailable (for example when Node runs with `--no-experimental-sqlite`), `QuotaHistoryStore` fails open and returns empty history instead of crashing the plugin.
+- Loads Node's built-in `node:sqlite` lazily via `process.getBuiltinModule("node:sqlite")`. If opening or schema initialization fails, any opened handle is closed cleanly, the error is logged, and `createQuotaHistoryService` fails open with a 30-second retry backoff instead of permanently disabling history.
 - Opens the database with:
   ```sql
   PRAGMA busy_timeout = 5000;
@@ -97,7 +97,7 @@ Implemented in `server/quota/historyStore.ts`, `server/quota/service.ts`, `serve
 
 ### Reset transition detection (`detectQuotaResetTransition`)
 
-When recording a new snapshot for `(provider, account_key, window_id)`, the store compares it against the immediately preceding snapshot:
+When recording a new snapshot for `(provider, account_key, window_id)`, the store uses an O(1) incremental append path for chronological inserts without nearby credit markers, falling back to full reset reconstruction for out-of-order backfills or redemption-correlated windows. Credit redemption markers and all affected reset reconstructions commit inside a single SQLite transaction, and retention pruning runs periodically on write paths as well as reads:
 
 - **`credit_redeemed`**: Usage dropped significantly and a `quota_credit_redemptions` row exists within the redemption correlation window (or `creditRedeemed: true` was passed by `reset-credits.use`).
 - **`scheduled`**: `resets_at_ms` advanced to a later cycle boundary (or `detected_at_ms` passed `previous_resets_at_ms`) and usage dropped.
@@ -107,8 +107,8 @@ When recording a new snapshot for `(provider, account_key, window_id)`, the stor
 
 Two background mechanisms populate `quota-history.sqlite` even when the user never opens the **Limits** tab:
 
-1. **Live Paseo notifications (`server/quota/passiveSampler.ts`)**: Attached on `agent.turn.after`, subscribes once to `status.usage_report_changed`, converts incoming reports with `readingToQuotaSnapshots`, and records only timestamps emitted by the provider/host (never synthesizes `Date.now()` for stale readings).
-2. **Passive Codex rollout backfill (`server/quota/codexRolloutQuota.ts`)**: When `limits.passiveCodexScan` is enabled, scans `$CODEX_HOME/{sessions,archived_sessions}` sorted by `mtimeMs`, extracts `token_count.rate_limits` lines, downsamples to 15-minute buckets under account key `codex-passive`, and stages file fingerprints that are published only after the SQLite write commits. Runs with a 5-minute cooldown, exponential failure backoff (15s base), and non-blocking execution whenever SQLite already holds snapshots.
+1. **Live Paseo notifications (`server/quota/passiveSampler.ts`)**: Attached on `agent.turn.after`, subscribes to `status.usage_report_changed`, converts incoming reports with `readingToQuotaSnapshots`, and records only timestamps emitted by the provider/host (never synthesizes `Date.now()` for stale readings). On synchronous throw, rejected `ready`, or stream error, it releases the handle and resets attachment state with a 15-second retry backoff.
+2. **Passive Codex rollout backfill (`server/quota/codexRolloutQuota.ts`)**: When `limits.passiveCodexScan` is enabled, scans `$CODEX_HOME/{sessions,archived_sessions}` under a scan-wide concurrency limit of 8, streams grown files incrementally from their previous byte offset, extracts `token_count.rate_limits` lines, downsamples to 15-minute buckets under account key `codex-passive`, and stages file fingerprints that are published only after the SQLite write commits. Runs with a 5-minute cooldown (suppressed on discovery or read errors), exponential failure backoff (15s base), and non-blocking execution whenever SQLite already holds snapshots.
 
 ## Settings schemas
 

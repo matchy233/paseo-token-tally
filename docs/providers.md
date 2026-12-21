@@ -18,7 +18,7 @@ All providers emit `UsageRecord` entries (timestamp, provider, model, input/outp
 | **Pi** (`pi`) | `pi.ts` | `~/.pi/agent/sessions` | `PI_CODING_AGENT_SESSION_DIR`, `PI_CODING_AGENT_DIR` | JSONL. Stateful parser tracks session header `id`/`cwd`, `pendingTools`, nested/forked sessions, and auxiliary `Tools/summaries` records. |
 | **Grok** (`grok`) | `grok.ts` | `~/.grok/sessions` | `GROK_HOME` | JSONL. Reports `costUsdTicks` (`1e10` ticks per USD) and inclusive `inputTokens`. Native parser with no external CLI. |
 | **Muse** (`muse`) | `muse.ts` | `~/.local/share/muse/sessions` | `XDG_DATA_HOME` | JSONL. Parses `model_completed` and `automated_review_completed` events and deduplicates across copied envelopes. |
-| **Cursor** (`cursor`) | `cursor.ts` | Local Cursor `state.vscdb` (Windows, macOS, Linux) or `~/.config/cursor/auth.json` | `CURSOR_ACCESS_TOKEN`, `CURSOR_TOKEN` | Fetches billed usage from `https://api2.cursor.sh/aiserver.v1.DashboardService` (`redirect: "error"`, 10s timeout, 5-minute in-memory cache). Uses KMP `boundaryOverlap` to deduplicate paginated event overlaps. |
+| **Cursor** (`cursor`) | `cursor.ts` | Local Cursor `state.vscdb` (Windows, macOS, Linux) or `~/.config/cursor/auth.json` | `CURSOR_ACCESS_TOKEN`, `CURSOR_TOKEN` | Fetches billed usage from `https://api2.cursor.sh/aiserver.v1.DashboardService` (`redirect: "error"`, 10s timeout, bounded scope concurrency of 3, sibling-scope abort on failure). Cached by covered interval (5-minute success TTL, 30-second error TTL) and deduplicated across paginated overlaps with KMP `boundaryOverlap`. |
 
 ### Transcript scanning pipeline
 
@@ -78,15 +78,15 @@ Passive hooks (agent.turn.after + Codex rollout backfill) ─►        │
 - Gated by host setting `limits.claudeExtraLogins` (default `true`).
 - Discovers Claude homes from `$CLAUDE_CONFIG_DIR`, `~/.claude`, Paseo `extends: "claude"` providers, and `$PASEO_HOME/zerosub/state.json` (`server/claudeHomes.ts`).
 - Reads `.credentials.json` and `.claude.json` per home. On macOS, the default `~/.claude` home is skipped because its credentials live in the macOS Keychain, which the daemon does not access.
-- Calls `https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1` through `claudeUsageReader` (`server/resetCredits/claudeAccounts.ts`), which shares a 5-minute cache between `limits.claude-logins` and `reset-credits.list` and retains the last successful response on transient errors.
+- Calls `https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1` through `claudeUsageReader` (`server/resetCredits/claudeAccounts.ts`) with bounded concurrency (3 logins at a time) and per-account error isolation so one failing account never discards healthy accounts. Shares a 5-minute success cache (30-second transient / 60-second HTTP 429 retry backoff) between `limits.claude-logins` and `reset-credits.list`, retaining the last successful response on transient errors.
 - Records normalized snapshots (`claudeLimitsToSnapshots`) into SQLite with `source: "oauth"`.
 
 ### 3. Extra Antigravity profiles (`server/resetCredits/antigravityLimits.ts`)
 
 - Gated by host setting `limits.antigravityExtraLogins` (default `true`).
 - Discovers `--gemini_dir` homes (`server/antigravityHomes.ts`) and keeps only personal consumer OAuth profiles (verified via `antigravity-cli/settings.json` and `antigravity-cli/antigravity-oauth-token` with `auth_method: "consumer"`).
-- Probes profiles sequentially via `agy --gemini_dir=<dir> usage --json` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and auth/gateway environment variables stripped.
-- Enforces a 30-second per-profile timeout, 5-minute fresh cache, 30-second error backoff, and email deduplication.
+- Probes profiles through a reader-wide single-worker queue via `agy --gemini_dir=<dir> usage --json` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and auth/gateway environment variables stripped.
+- Enforces a 30-second per-profile timeout, a 60-second overall deadline returning cached partial results, a 5-minute fresh cache, a 30-second error backoff, and email deduplication.
 - Records normalized snapshots (`antigravityLimitsToSnapshots`) into SQLite with `source: "cli"`.
 
 ### 4. Claude and Codex reset credits (`server/resetCredits/`)
