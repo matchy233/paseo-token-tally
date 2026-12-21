@@ -2,7 +2,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { listAntigravityLoginLimits } from "./shared/antigravityLimits.js";
 import { listClaudeLoginLimits } from "./shared/claudeLimits.js";
 import type { ResetCreditProvider } from "./shared/contracts/resetCredits.js";
-import { DEFAULT_RETENTION_DAYS, historySettings } from "./shared/historySettings.js";
+import { historySettings } from "./shared/historySettings.js";
 import {
   DEFAULT_LIMITS_SETTINGS,
   type LimitsSettings,
@@ -24,24 +24,42 @@ export default function contribute(server: PluginServerContext) {
   const limitsConfig = server.registerSettings(limitsSettings);
 
   let currentLimits: LimitsSettings = { ...DEFAULT_LIMITS_SETTINGS };
-  let currentRetentionDays: number | null = DEFAULT_RETENTION_DAYS;
+  // Never default to a destructive cutoff while history settings are unread or invalid.
+  let currentRetentionDays: number | null = null;
+  let historyConfigLoaded = false;
   let limitsConfigLoaded = false;
 
   const stopHistorySub = history.subscribe((state) => {
-    currentRetentionDays = state.status === "ready" ? state.values.retentionDays : DEFAULT_RETENTION_DAYS;
+    currentRetentionDays = state.status === "ready" ? state.values.retentionDays : null;
+    historyConfigLoaded = true;
   });
   const stopLimitsSub = limitsConfig.subscribe((state) => {
     currentLimits = state.status === "ready" ? state.values : { ...DEFAULT_LIMITS_SETTINGS };
     limitsConfigLoaded = true;
   });
-  void history.read().then((state) => {
-    if (state.status === "ready") currentRetentionDays = state.values.retentionDays;
-  });
+  const historyConfigReady = history
+    .read()
+    .then((state) => {
+      if (!historyConfigLoaded) {
+        currentRetentionDays = state.status === "ready" ? state.values.retentionDays : null;
+        historyConfigLoaded = true;
+      }
+      return currentRetentionDays;
+    })
+    .catch(() => {
+      if (!historyConfigLoaded) {
+        currentRetentionDays = null;
+        historyConfigLoaded = true;
+      }
+      return currentRetentionDays;
+    });
   const limitsConfigReady = limitsConfig
     .read()
     .then((state) => {
-      if (state.status === "ready") currentLimits = state.values;
-      limitsConfigLoaded = true;
+      if (!limitsConfigLoaded) {
+        if (state.status === "ready") currentLimits = state.values;
+        limitsConfigLoaded = true;
+      }
       return currentLimits;
     })
     .catch(() => {
@@ -71,7 +89,9 @@ export default function contribute(server: PluginServerContext) {
   });
   // Warm passive Codex rollout history asynchronously at daemon boot so foreground chart reads
   // hit committed SQLite immediately without waiting on rollout directory scans.
-  void limitsConfigReady.then(() => quotaHistory.warmPassiveScan(30));
+  void Promise.all([limitsConfigReady, historyConfigReady]).then(() =>
+    quotaHistory.warmPassiveScan(30),
+  );
   const passiveSampler = createPassiveQuotaSampler({
     recordSnapshots: (snapshots) => quotaHistory.recordSnapshots(snapshots),
   });
@@ -131,7 +151,7 @@ export default function contribute(server: PluginServerContext) {
     return quotaHistory.recordSnapshots(input.snapshots, input.creditRedeemed);
   });
   server.handle(getQuotaHistory, async (input) => {
-    await readLimitsConfig();
+    await Promise.all([readLimitsConfig(), historyConfigReady]);
     return quotaHistory.getHistory(input);
   });
   return () => {

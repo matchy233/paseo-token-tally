@@ -21,7 +21,8 @@ export async function retainSinceMs(
   if (read !== undefined) {
     try {
       const settings = await read();
-      if (settings.status === "ready") days = settings.values.retentionDays;
+      if (settings.status !== "ready") return 0;
+      days = settings.values.retentionDays;
     } catch {
       return 0;
     }
