@@ -158,10 +158,12 @@ function SummaryGrid({
   const periodWidth = Math.max(18, ...sources.flatMap((source) =>
     source.values.map((value) => (value.shortLabel || "Other").length * 7),
   ));
-  const labelRoom = Math.ceil((periodWidth + (caption ? 30 : 0)) * scale) + GRID_GAP;
+  const labelRoom = Math.ceil((periodWidth + (caption ? 30 : 0)) * scale);
   const columnRoom = Math.ceil(30 * scale) + PROVIDER_ICON_SIZE + GRID_ICON_GAP + GRID_GAP;
-  const capacity = Math.max(1, Math.floor((available - labelRoom + GRID_GAP) / columnRoom));
+  const remaining = available - labelRoom;
+  const capacity = Math.max(1, Math.floor(remaining / columnRoom));
   const columns = Math.ceil(sources.length / Math.ceil(sources.length / capacity));
+  const gap = GRID_GAP + Math.max(0, Math.min(2, Math.floor(remaining / columns - columnRoom)));
   const groups: SidebarSource[][] = [];
   for (let start = 0; start < sources.length; start += columns) {
     groups.push(sources.slice(start, start + columns));
@@ -174,6 +176,7 @@ function SummaryGrid({
           theme={theme}
           sources={group}
           caption={caption}
+          gap={gap}
           maxColumnWidth={columnRoom + GRID_GAP}
         />
       ))}
@@ -185,18 +188,20 @@ function SummaryGridGroup({
   theme,
   sources,
   caption,
+  gap,
   maxColumnWidth,
 }: {
   readonly theme: PluginTheme;
   readonly sources: readonly SidebarSource[];
   readonly caption: string | null;
+  readonly gap: number;
   readonly maxColumnWidth: number;
 }) {
   const rowOrder = (label: string) => label === "wk" ? 1 : label === "mo" || label === "" ? 2 : 0;
   const labels = [...new Set(sources.flatMap((source) => source.values.map((value) => value.shortLabel)))];
   labels.sort((a, b) => rowOrder(a) - rowOrder(b));
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", columnGap: GRID_GAP }}>
+    <View style={{ flexDirection: "row", alignItems: "center", columnGap: gap }}>
       <View style={{ flexDirection: "row", alignItems: "center", columnGap: 4 }}>
         {caption ? <SummaryText theme={theme} muted>{caption}</SummaryText> : null}
         <View style={{ alignItems: "flex-end" }}>
@@ -359,7 +364,7 @@ function SidebarSummary({
               overflow: "hidden",
               minHeight: touch ? 44 : 28,
               paddingVertical: 4,
-              paddingHorizontal: 8,
+              paddingHorizontal: 6,
               borderRadius: 8,
               backgroundColor: pressed || active ? selected : hovered ? hover : undefined,
             },
