@@ -6,7 +6,11 @@ import { describe, expect, it } from "vitest";
 
 import { QuotaHistoryOutput, type QuotaSnapshotInput } from "../../shared/contracts/quota.js";
 import { parseCodexRateLimits } from "../resetCredits/codex.js";
-import { parseCodexRolloutRateLimitLine, scanCodexRolloutRateLimits } from "./codexRolloutQuota.js";
+import {
+  parseCodexRolloutRateLimitLine,
+  scanCodexRolloutRateLimits,
+  scanCodexRolloutRateLimitsWithFingerprints,
+} from "./codexRolloutQuota.js";
 import { QuotaHistoryStore } from "./historyStore.js";
 import { claudeLimitsToSnapshots, parseCodexRateLimitsPayload } from "./normalize.js";
 import { createQuotaHistoryService } from "./service.js";
@@ -1057,6 +1061,74 @@ describe("QuotaHistoryStore & service", () => {
     } finally {
       incremental.close();
       batch.close();
+    }
+  });
+
+  it("streams grown rollout files incrementally and propagates directory read errors", async () => {
+    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-rollout-"));
+    const sessionsDir = NodePath.join(home, ".codex", "sessions", "2026", "12", "20");
+    await NodeFS.mkdir(sessionsDir, { recursive: true });
+    const filePath = NodePath.join(sessionsDir, "rollout-grow.jsonl");
+    const t0 = Date.parse("2026-12-20T10:00:00Z");
+    const line = (ts: number, used: number) =>
+      JSON.stringify({
+        timestamp: new Date(ts).toISOString(),
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          rate_limits: {
+            plan_type: "pro",
+            secondary: {
+              used_percent: used,
+              window_minutes: 10080,
+              resets_at: Math.floor(ts / 1000) + 3600,
+            },
+          },
+        },
+      });
+    try {
+      await NodeFS.writeFile(
+        filePath,
+        `${line(t0, 20)}\n${line(t0 + 20 * 60_000, 40)}\n`,
+      );
+      const env = { HOME: home, CODEX_HOME: NodePath.join(home, ".codex") };
+      const first = await scanCodexRolloutRateLimitsWithFingerprints({
+        environment: env,
+        home,
+        sinceMs: t0 - 60_000,
+      });
+      expect(first.hadReadErrors).toBe(false);
+      expect(first.snapshots.map((s) => s.usedPct)).toEqual([20, 40]);
+
+      // Grow the file by appending one new bucketed line; incremental read merges with cached buckets.
+      await NodeFS.appendFile(filePath, `${line(t0 + 40 * 60_000, 65)}\n`);
+      const grown = await scanCodexRolloutRateLimitsWithFingerprints({
+        environment: env,
+        home,
+        sinceMs: t0 - 60_000,
+      });
+      expect(grown.hadReadErrors).toBe(false);
+      expect(grown.snapshots.map((s) => s.usedPct)).toEqual([20, 40, 65]);
+
+      // Truncated/rewritten file falls back to full stream from offset 0.
+      await NodeFS.writeFile(filePath, `${line(t0 + 60 * 60_000, 12)}\n`);
+      const rewritten = await scanCodexRolloutRateLimitsWithFingerprints({
+        environment: env,
+        home,
+        sinceMs: t0 - 60_000,
+      });
+      expect(rewritten.hadReadErrors).toBe(false);
+      expect(rewritten.snapshots.map((s) => s.usedPct)).toEqual([12]);
+
+      // Non-ENOENT/ENOTDIR directory discovery failure must set hadReadErrors.
+      const errored = await scanCodexRolloutRateLimitsWithFingerprints({
+        environment: { HOME: home, CODEX_HOME: `${home}\0invalid` },
+        home,
+        sinceMs: t0 - 60_000,
+      });
+      expect(errored.hadReadErrors).toBe(true);
+    } finally {
+      await NodeFS.rm(home, { recursive: true, force: true });
     }
   });
 });
