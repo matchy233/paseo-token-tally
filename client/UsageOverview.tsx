@@ -792,7 +792,7 @@ const BreakdownAside = memo(function BreakdownAside({
       [
         { value: "model", label: "Model" },
         { value: "project", label: "Project" },
-        { value: "activity", label: "Tools" },
+        { value: "activity", label: "Activity" },
         { value: "time", label: resolution === "hour" ? "Hour" : "Day", minWidth: 48 },
       ] as const,
     [resolution],
