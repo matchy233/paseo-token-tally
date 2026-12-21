@@ -11,7 +11,7 @@ export interface SidebarValue {
   /** Spoken form, e.g. "5h 62% left". */
   readonly label: string;
   /** e.g. "62%". */
-  readonly valueText: string;
+  readonly valueText: `${number}%`;
   /** e.g. "5h", "wk"; empty when the window has no short name. */
   readonly shortLabel: string;
 }
@@ -91,7 +91,7 @@ export function sidebarSources(
       const values = sidebarWindows(pool).map((window): SidebarValue => {
         const percent = mode === "used" ? window.usedPercent : window.remainingPercent;
         const shortLabel = windowShortLabel(window);
-        const valueText = `${percent}%`;
+        const valueText: SidebarValue["valueText"] = `${percent}%`;
         return {
           label: `${shortLabel || window.label} ${valueText} ${mode === "used" ? "used" : "left"}`,
           valueText,
