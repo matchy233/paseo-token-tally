@@ -207,7 +207,7 @@ describe("createPassiveQuotaSampler", () => {
     sampler.attach(host);
     expect(attempt).toBe(1);
 
-    // Attempt 2: ready rejects -> releases handle 2 and resets for retry.
+    // Attempt 2: ready rejects -> releases handle 2 and backs off before retry.
     clock += 1;
     sampler.attach(host);
     expect(attempt).toBe(2);
@@ -215,9 +215,12 @@ describe("createPassiveQuotaSampler", () => {
     await Promise.resolve();
     expect(released).toEqual([2]);
     expect(unsubscribed).toEqual([2]);
+    clock += 9_999;
+    sampler.attach(host);
+    expect(attempt).toBe(2);
 
     // Attempt 3: stream error callback -> releases handle 3 and resets for retry.
-    clock += 10_000;
+    clock += 1;
     sampler.attach(host);
     expect(attempt).toBe(3);
     errorCb?.(new Error("socket dropped"));
