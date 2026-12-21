@@ -1,3 +1,4 @@
+import { PassThrough, Writable } from "node:stream";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -11,7 +12,7 @@ import {
 } from "./antigravityLimits.js";
 import { claudeLogins, claudeUsageReader, type ClaudeDeps } from "./claude.js";
 import { readClaudeLimits } from "./claudeLimits.js";
-import { codexResetCredits } from "./codex.js";
+import { codexResetCredits, connectCodexRpc } from "./codex.js";
 import { createResetCreditService, type ResetCreditReaders } from "./service.js";
 
 const account = (
@@ -344,5 +345,59 @@ describe("reset credits & extra login limits", () => {
     );
     expect(formatAntigravityUsageError("  quota api unavailable  ")).toBe("quota api unavailable");
     expect(formatAntigravityUsageError(null)).toBe("Antigravity usage command failed.");
+  });
+
+  it("rejects pending Codex RPC calls and closes cleanly on malformed stdout or stdin errors", async () => {
+    // 1. Malformed JSON on stdout rejects the in-flight request instead of throwing uncaught.
+    const stdout1 = new PassThrough();
+    const stdin1 = new PassThrough();
+    let closed1 = 0;
+    stdin1.on("data", (chunk) => {
+      const line = chunk.toString().trim();
+      if (line.includes('"initialize"')) {
+        stdout1.write('{"id":1,"result":{}}\n');
+      } else if (line.includes('"account/read"')) {
+        stdout1.write("not-json\n");
+      }
+    });
+    const rpc1 = await connectCodexRpc({
+      stdin: stdin1,
+      stdout: stdout1,
+      close: async () => {
+        closed1 += 1;
+      },
+    });
+    await expect(rpc1.request("account/read", {})).rejects.toThrow("Codex sent malformed JSON");
+    expect(closed1).toBe(1);
+    await expect(rpc1.request("account/read", {})).rejects.toThrow("Codex sent malformed JSON");
+
+    // 2. Broken stdin stream rejects cleanly and closes the child once.
+    const stdout2 = new PassThrough();
+    let writeCount = 0;
+    let closed2 = 0;
+    const stdin2 = new Writable({
+      write(_chunk, _enc, cb) {
+        writeCount += 1;
+        if (writeCount === 1) {
+          stdout2.write('{"id":1,"result":{}}\n');
+          cb();
+          return;
+        }
+        if (writeCount === 2) {
+          cb();
+          return;
+        }
+        cb(new Error("write EOF"));
+      },
+    });
+    const rpc2 = await connectCodexRpc({
+      stdin: stdin2,
+      stdout: stdout2,
+      close: async () => {
+        closed2 += 1;
+      },
+    });
+    await expect(rpc2.request("account/read", {})).rejects.toThrow("write EOF");
+    expect(closed2).toBe(1);
   });
 });

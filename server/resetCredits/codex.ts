@@ -111,22 +111,62 @@ export async function connectCodexRpc(io: {
 }): Promise<CodexRpc> {
   const pending = new Map<number, Pending>();
   let nextId = 1;
+  let closed = false;
+  let fatalError: Error | null = null;
+
+  const closeOnce = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    await io.close?.().catch(() => {});
+  };
+
+  const failAll = (error: Error): void => {
+    if (fatalError === null) fatalError = error;
+    for (const waiter of pending.values()) waiter.reject(error);
+    pending.clear();
+    void closeOnce();
+  };
+
+  const toError = (error: unknown): Error =>
+    error instanceof Error ? error : new Error(String(error));
+
+  const writeMessage = (payload: string): void => {
+    try {
+      io.stdin.write(payload, (error) => {
+        if (error) failAll(toError(error));
+      });
+    } catch (error) {
+      failAll(toError(error));
+    }
+  };
+
   const settle = (line: string) => {
-    const reply = RpcReply.safeParse(JSON.parse(line));
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch (error) {
+      failAll(new Error(`Codex sent malformed JSON: ${toError(error).message}`));
+      return;
+    }
+    const reply = RpcReply.safeParse(parsed);
     if (!reply.success) return; // A notification or a request from Codex: nothing to answer here.
     const waiter = pending.get(reply.data.id);
     pending.delete(reply.data.id);
     if (reply.data.error) waiter?.reject(new Error(reply.data.error.message));
     else waiter?.resolve(reply.data.result);
   };
+
   io.stdout.on("data", lineReader(settle));
-  io.stdout.on("end", () => {
-    for (const waiter of pending.values())
-      waiter.reject(new Error("Codex exited before it answered."));
-    pending.clear();
-  });
+  io.stdout.on("error", (error) => failAll(toError(error)));
+  io.stdin.on("error", (error) => failAll(toError(error)));
+  io.stdout.on("end", () => failAll(new Error("Codex exited before it answered.")));
+
   const request = (method: string, params: unknown) =>
     new Promise<unknown>((resolve, reject) => {
+      if (fatalError !== null) {
+        reject(fatalError);
+        return;
+      }
       const id = nextId++;
       const timer = setTimeout(() => {
         pending.delete(id);
@@ -139,13 +179,23 @@ export async function connectCodexRpc(io: {
           fn(value);
         };
       pending.set(id, { resolve: done(resolve), reject: done(reject) });
-      io.stdin.write(`${JSON.stringify({ id, method, params })}\n`);
+      writeMessage(`${JSON.stringify({ id, method, params })}\n`);
     });
-  await request("initialize", {
-    clientInfo: { name: "token_tally_plugin", title: "Paseo Token Tally plugin", version: "0.0.0" },
-  });
-  io.stdin.write(`${JSON.stringify({ method: "initialized", params: {} })}\n`);
-  return { request, close: io.close ?? (async () => {}) };
+
+  try {
+    await request("initialize", {
+      clientInfo: {
+        name: "token_tally_plugin",
+        title: "Paseo Token Tally plugin",
+        version: "0.0.0",
+      },
+    });
+    writeMessage(`${JSON.stringify({ method: "initialized", params: {} })}\n`);
+  } catch (error) {
+    await closeOnce();
+    throw error;
+  }
+  return { request, close: closeOnce };
 }
 
 export type OpenCodexRpc = () => Promise<CodexRpc>;
