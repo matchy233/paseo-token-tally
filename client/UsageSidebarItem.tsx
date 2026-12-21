@@ -64,7 +64,7 @@ function useSidebarSources() {
     );
     return sidebarSources(model.pools, mode);
   }, [limits.data, limits.dataUpdatedAt, logins.data, antigravityLogins.data, mode]);
-  return { sources, caption: mode === "used" ? "Used" : "Left" };
+  return { sources, caption: mode === "used" ? "Used" : null };
 }
 
 const SOURCE_GAP = 6;
@@ -103,24 +103,25 @@ const SummaryLine = memo(function SummaryLine({
 }: {
   readonly theme: PluginTheme;
   readonly sources: readonly SidebarSource[];
-  readonly caption: string;
+  readonly caption: string | null;
 }) {
   return (
     <>
-      <SummaryText theme={theme} muted>{caption}</SummaryText>
-      {sources.map((source) => (
+      {caption ? <SummaryText theme={theme} muted>{caption}</SummaryText> : null}
+      {sources.map((source, index) => (
         <View
           key={source.key}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            flexShrink: 0,
-            marginLeft: SOURCE_GAP,
-            paddingLeft: SOURCE_GAP,
-            borderLeftWidth: 1,
-            borderLeftColor: theme.colors.border,
-            columnGap: 4,
-          }}
+          style={[
+            { flexDirection: "row", alignItems: "center", flexShrink: 0, columnGap: 4 },
+            index > 0 || caption
+              ? {
+                  marginLeft: SOURCE_GAP,
+                  paddingLeft: SOURCE_GAP,
+                  borderLeftWidth: 1,
+                  borderLeftColor: theme.colors.border,
+                }
+              : null,
+          ]}
         >
           <ProviderMark provider={source.provider} size={14} theme={theme} />
           {source.values.map((value, index) => (
@@ -145,12 +146,12 @@ function SummaryGrid({
 }: {
   readonly theme: PluginTheme;
   readonly sources: readonly SidebarSource[];
-  readonly caption: string;
+  readonly caption: string | null;
   readonly available: number;
   readonly fontScale: number;
 }) {
   const scale = Math.max(1, ((theme.fontSize?.sm ?? 12) / 12) * fontScale);
-  const labelRoom = Math.ceil(58 * scale) + GRID_GAP;
+  const labelRoom = Math.ceil((caption ? 58 : 32) * scale) + GRID_GAP;
   const columnRoom = Math.ceil(36 * scale) + 14 + GRID_GAP;
   const capacity = Math.max(1, Math.floor((available - labelRoom + GRID_GAP) / columnRoom));
   const columns = Math.ceil(sources.length / Math.ceil(sources.length / capacity));
@@ -181,7 +182,7 @@ function SummaryGridGroup({
 }: {
   readonly theme: PluginTheme;
   readonly sources: readonly SidebarSource[];
-  readonly caption: string;
+  readonly caption: string | null;
   readonly maxColumnWidth: number;
 }) {
   const rowOrder = (label: string) => label === "wk" ? 1 : label === "mo" || label === "" ? 2 : 0;
@@ -190,7 +191,7 @@ function SummaryGridGroup({
   return (
     <View style={{ flexDirection: "row", alignItems: "center", columnGap: GRID_GAP }}>
       <View style={{ flexDirection: "row", alignItems: "center", columnGap: 4 }}>
-        <SummaryText theme={theme} muted>{caption}</SummaryText>
+        {caption ? <SummaryText theme={theme} muted>{caption}</SummaryText> : null}
         <View style={{ alignItems: "flex-end" }}>
           {labels.map((label) => (
             <SummaryText key={label} theme={theme} muted>
@@ -232,8 +233,8 @@ interface Measured {
 const layoutWidth = (event: LayoutChangeEvent) => event.nativeEvent.layout.width;
 
 /** Measures the labels line off screen, as Paseo does, to pick the layout. */
-function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string, caption: string) {
-  const key = `${fontKey}:${caption}:${sidebarMeasureKey(sources)}`;
+function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string, caption: string | null) {
+  const key = `${fontKey}:${caption ?? ""}:${sidebarMeasureKey(sources)}`;
   const [available, setAvailable] = useState<number | null>(null);
   const [labels, setLabels] = useState<Measured | null>(null);
   const onAvailableLayout = useCallback((event: LayoutChangeEvent) => {
@@ -313,7 +314,7 @@ function SidebarSummary({
   readonly theme: PluginTheme;
   readonly layout: PluginSidebarItemProps["layout"];
   readonly sources: readonly SidebarSource[];
-  readonly caption: string;
+  readonly caption: string | null;
   readonly active: boolean;
   readonly onPress: () => void;
 }) {
