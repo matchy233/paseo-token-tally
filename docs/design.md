@@ -22,7 +22,7 @@ Opened from the sidebar footer (**Token Tally**) or Command Center (**Open usage
 ### 2. Sidebar footer item (`client/UsageSidebarItem.tsx`)
 
 - Polls Paseo's `providers.listUsage()` every 60 seconds and reads cached `["claude-logins"]` and `["antigravity-logins"]` query data from TanStack Query without initiating external provider network calls on its own.
-- Measures its rendered label and inline quota meters off-screen (`client/sidebarSummary.ts`) before deciding between a single-row inline summary and a multi-column `SummaryGrid` so narrow sidebars never clip text.
+- Measures the single-row summary with regular and compact spacing. It shows quota bars when they fit, then tries a text-only row with regular spacing, a tighter row with the same labels, and the multi-column quota grid.
 - Opens a detailed hover tooltip after a 500ms delay showing per-provider windows.
 
 ### 3. Settings screen (`client/HistorySettings.tsx`)

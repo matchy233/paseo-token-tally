@@ -67,12 +67,15 @@ function useSidebarSources() {
   return { sources, caption: mode === "used" ? "Used" : null };
 }
 
-const SOURCE_GAP = 6;
 const GRID_GAP = 4;
 const GRID_ICON_GAP = 2;
 const PROVIDER_ICON_SIZE = 14;
-const INLINE_GAP = 4;
 const METER_WIDTH = 24;
+const LINE_GAPS = {
+  regular: { withinSource: 4, betweenSources: 6 },
+  compact: { withinSource: 3, betweenSources: 2 },
+};
+type LineSpacing = keyof typeof LINE_GAPS;
 
 function SummaryText({
   theme,
@@ -105,12 +108,15 @@ const SummaryLine = memo(function SummaryLine({
   sources,
   caption,
   meterWidth = 0,
+  spacing = "regular",
 }: {
   readonly theme: PluginTheme;
   readonly sources: readonly SidebarSource[];
   readonly caption: string | null;
   readonly meterWidth?: number;
+  readonly spacing?: LineSpacing;
 }) {
+  const gaps = LINE_GAPS[spacing];
   const { foreground, foregroundMuted, border } = theme.colors;
   const meterColors = parseRgb(foreground)
     ? { track: withAlpha(foreground, 0.12), fill: withAlpha(foreground, 0.45) }
@@ -122,11 +128,11 @@ const SummaryLine = memo(function SummaryLine({
         <View
           key={source.key}
           style={[
-            { flexDirection: "row", alignItems: "center", flexShrink: 0, columnGap: INLINE_GAP },
+            { flexDirection: "row", alignItems: "center", flexShrink: 0, columnGap: gaps.withinSource },
             index > 0 || caption
               ? {
-                  marginLeft: SOURCE_GAP,
-                  paddingLeft: SOURCE_GAP,
+                  marginLeft: gaps.betweenSources,
+                  paddingLeft: gaps.betweenSources,
                   borderLeftWidth: 1,
                   borderLeftColor: theme.colors.border,
                 }
@@ -269,15 +275,9 @@ interface Measured {
 
 const layoutWidth = (event: LayoutChangeEvent) => event.nativeEvent.layout.width;
 
-/** Measures the labels line off screen, as Paseo does, to pick the layout. */
-function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string, caption: string | null) {
-  const key = `${fontKey}:${caption ?? ""}:${sidebarMeasureKey(sources)}`;
-  const [available, setAvailable] = useState(0);
+function useLabelWidth(key: string) {
   const [labels, setLabels] = useState<Measured | null>(null);
-  const onAvailableLayout = useCallback((event: LayoutChangeEvent) => {
-    setAvailable(layoutWidth(event));
-  }, []);
-  const onLabelsLayout = useCallback(
+  const onLayout = useCallback(
     (event: LayoutChangeEvent) => {
       const width = layoutWidth(event);
       setLabels((current) =>
@@ -286,13 +286,24 @@ function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string, ca
     },
     [key],
   );
-  const measured = labels?.key === key;
-  const spareWidth = labels ? available - labels.width : -1;
+  return { measured: labels?.key === key, width: labels?.width ?? Infinity, onLayout };
+}
+
+function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string, caption: string | null) {
+  const key = `${fontKey}:${caption ?? ""}:${sidebarMeasureKey(sources)}`;
+  const [available, setAvailable] = useState(0);
+  const regular = useLabelWidth(key);
+  const compact = useLabelWidth(key);
+  const onAvailableLayout = useCallback((event: LayoutChangeEvent) => {
+    setAvailable(layoutWidth(event));
+  }, []);
+  const spareWidth = available - regular.width;
   const meterCount = sources.reduce((count, source) => count + source.values.length, 0);
-  const roomPerMeter = Math.floor(spareWidth / meterCount) - INLINE_GAP;
+  const roomPerMeter = Math.floor(spareWidth / meterCount) - LINE_GAPS.regular.withinSource;
   const preferredWidth = sources.length <= 3 ? roomPerMeter : METER_WIDTH;
-  const meterWidth = measured && roomPerMeter >= METER_WIDTH ? preferredWidth : 0;
-  return { key, measured, available, inline: spareWidth >= 0, meterWidth, onAvailableLayout, onLabelsLayout };
+  const meterWidth = regular.measured && roomPerMeter >= METER_WIDTH ? preferredWidth : 0;
+  const spacing: LineSpacing | null = spareWidth >= 0 ? "regular" : available >= compact.width ? "compact" : null;
+  return { key, regular, compact, available, spacing, meterWidth, onAvailableLayout };
 }
 
 const MEASURE_BOX: ViewStyle = { position: "absolute", top: 0, left: 0, width: 10_000, opacity: 0 };
@@ -404,8 +415,14 @@ function SidebarSummary({
           pointerEvents="none"
           style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}
         >
-          {measure.inline ? (
-            <SummaryLine theme={theme} sources={sources} caption={caption} meterWidth={measure.meterWidth} />
+          {measure.spacing ? (
+            <SummaryLine
+              theme={theme}
+              sources={sources}
+              caption={caption}
+              meterWidth={measure.meterWidth}
+              spacing={measure.spacing}
+            />
           ) : measure.available ? (
             <SummaryGrid
               theme={theme}
@@ -416,7 +433,7 @@ function SidebarSummary({
             />
           ) : null}
         </View>
-        {measure.measured ? null : (
+        {measure.regular.measured && measure.compact.measured ? null : (
           <View
             key={measure.key}
             style={MEASURE_BOX}
@@ -425,8 +442,11 @@ function SidebarSummary({
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
           >
-            <View style={MEASURED_LINE} onLayout={measure.onLabelsLayout}>
+            <View style={MEASURED_LINE} onLayout={measure.regular.onLayout}>
               <SummaryLine theme={theme} sources={sources} caption={caption} />
+            </View>
+            <View style={MEASURED_LINE} onLayout={measure.compact.onLayout}>
+              <SummaryLine theme={theme} sources={sources} caption={caption} spacing="compact" />
             </View>
           </View>
         )}
