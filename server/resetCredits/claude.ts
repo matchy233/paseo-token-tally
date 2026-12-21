@@ -17,6 +17,9 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const COMPLETE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const READ_TIMEOUT_MS = 10_000;
 const CLAIM_TIMEOUT_MS = 25_000;
+const ERROR_RETRY_MS = 30_000;
+const RATE_LIMIT_RETRY_MS = 60_000;
+export const CLAUDE_LOGIN_CONCURRENCY = 3;
 
 const Credentials = z.object({
   claudeAiOauth: z
@@ -283,12 +286,38 @@ async function requestKeepingLast(
   }
 }
 
+export async function mapWithConcurrency<Input, Output>(
+  items: readonly Input[],
+  limit: number,
+  worker: (item: Input, index: number) => Promise<Output>,
+): Promise<Output[]> {
+  if (items.length === 0) return [];
+  const results = new Array<Output>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await worker(items[index]!, index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+interface CachedClaudeUsage {
+  at: number;
+  retryAfterMs: number;
+  readonly email: string | null;
+  readonly usage: Promise<ClaudeUsage>;
+}
+
+function failureRetryMs(error: Error): number {
+  return /\b429\b|rate.?limit/i.test(error.message) ? RATE_LIMIT_RETRY_MS : ERROR_RETRY_MS;
+}
+
 /** Asks Claude once per login per freshness window, however many readers want the answer. */
 export function claudeUsageReader(deps: ClaudeDeps) {
-  const requests = new Map<
-    string,
-    { at: number; readonly email: string | null; readonly usage: Promise<ClaudeUsage> }
-  >();
+  const requests = new Map<string, CachedClaudeUsage>();
 
   /** Undefined when this daemon has no readable login in that home. */
   async function read(login: ClaudeLogin): Promise<ClaudeUsage | undefined> {
@@ -309,9 +338,21 @@ export function claudeUsageReader(deps: ClaudeDeps) {
     if (signedIn.expired) {
       return { ...account, failure: "expired", answer: await answerOf(last?.usage) };
     }
-    if (last && deps.now() - last.at < FRESH_MS) return last.usage;
+    if (last && deps.now() - last.at < last.retryAfterMs) return last.usage;
     const usage = requestKeepingLast(deps, signedIn.token, account, last?.usage);
-    requests.set(login.configDir, { at: deps.now(), email, usage });
+    const entry: CachedClaudeUsage = {
+      at: deps.now(),
+      retryAfterMs: FRESH_MS,
+      email,
+      usage,
+    };
+    void usage.then((settled) => {
+      if (requests.get(login.configDir) !== entry) return;
+      entry.at = deps.now();
+      entry.retryAfterMs =
+        settled.failure instanceof Error ? failureRetryMs(settled.failure) : FRESH_MS;
+    });
+    requests.set(login.configDir, entry);
     return usage;
   }
 
@@ -336,20 +377,44 @@ export async function readClaudeResetCredits(
   return credits && { provider: "claude", email: read.email, ...credits };
 }
 
+/** Each login's banked resets alongside per-login errors so one failing account never hides others. */
+export async function readClaudeAccountsWithErrors(
+  logins: readonly ClaudeLogin[],
+  usage: ClaudeUsageReader,
+): Promise<{ readonly accounts: AccountResetCredits[]; readonly errors: string[] }> {
+  const results = await mapWithConcurrency(logins, CLAUDE_LOGIN_CONCURRENCY, async (login) => {
+    try {
+      return { ok: true as const, entry: await readClaudeResetCredits(login, usage) };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false as const, error: message };
+    }
+  });
+  const seen = new Set<string>();
+  const accounts: AccountResetCredits[] = [];
+  const errors: string[] = [];
+  for (const result of results) {
+    if (!result.ok) {
+      if (!errors.includes(result.error)) errors.push(result.error);
+      continue;
+    }
+    if (!result.entry) continue;
+    const key = result.entry.email?.toLowerCase() ?? `login-${seen.size}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    accounts.push(result.entry);
+  }
+  return { accounts, errors };
+}
+
 /** Each login's banked resets, one entry per account: two directories signed in as one account count once. */
 export async function readClaudeAccounts(
   logins: readonly ClaudeLogin[],
   usage: ClaudeUsageReader,
 ): Promise<AccountResetCredits[]> {
-  const read = await Promise.all(logins.map((login) => readClaudeResetCredits(login, usage)));
-  const seen = new Set<string>();
-  return read.flatMap((entry) => {
-    if (!entry) return [];
-    const key = entry.email?.toLowerCase() ?? `login-${seen.size}`;
-    if (seen.has(key)) return [];
-    seen.add(key);
-    return [entry];
-  });
+  const { accounts, errors } = await readClaudeAccountsWithErrors(logins, usage);
+  if (accounts.length === 0 && errors.length > 0) throw new Error(errors[0]);
+  return accounts;
 }
 
 const CLAIM_OUTCOMES: Partial<Record<string, ResetCreditOutcome>> = {

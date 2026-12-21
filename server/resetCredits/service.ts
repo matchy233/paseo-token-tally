@@ -10,11 +10,19 @@ import type { ProviderConfigClient } from "../claudeHomes.js";
 
 /** Paseo's own Claude usage source polls the same endpoint, and a 429 there lasts tens of minutes. */
 export const FRESH_MS = RESET_CREDITS_FRESH_MS;
+export const ERROR_RETRY_MS = 30_000;
 const PROVIDER_NAMES: Record<ResetCreditProvider, string> = { claude: "Claude", codex: "Codex" };
+
+export type ResetCreditReadResult =
+  | AccountResetCredits[]
+  | {
+      readonly accounts: AccountResetCredits[];
+      readonly errors?: readonly string[];
+    };
 
 export interface ResetCreditReader {
   /** The banked resets of every login this daemon can read; empty when there is none. */
-  read(paseo?: ProviderConfigClient): Promise<AccountResetCredits[]>;
+  read(paseo?: ProviderConfigClient): Promise<ResetCreditReadResult>;
   /** `email` names which login to spend from; null when the account has no email. */
   use(
     email: string | null,
@@ -29,6 +37,19 @@ export type ResetCreditReaders = Record<ResetCreditProvider, ResetCreditReader>;
 interface Reading {
   readonly at: number;
   readonly accounts: readonly AccountResetCredits[];
+  readonly errors: readonly string[];
+}
+
+function normalizeReadResult(
+  provider: ResetCreditProvider,
+  raw: ResetCreditReadResult,
+): { readonly accounts: AccountResetCredits[]; readonly errors: string[] } {
+  if (Array.isArray(raw)) return { accounts: raw, errors: [] };
+  const prefix = `${PROVIDER_NAMES[provider]}: `;
+  return {
+    accounts: raw.accounts,
+    errors: (raw.errors ?? []).map((err) => (err.startsWith(prefix) ? err : `${prefix}${err}`)),
+  };
 }
 
 export function createResetCreditService(deps: {
@@ -38,26 +59,64 @@ export function createResetCreditService(deps: {
 }) {
   const providers = Object.keys(deps.readers) as ResetCreditProvider[];
   const readings = new Map<ResetCreditProvider, Reading>();
+  const inflight = new Map<ResetCreditProvider, Promise<readonly string[]>>();
+  const generation = new Map<ResetCreditProvider, number>();
   // One redemption per provider at a time: two clicks must not race to spend two credits.
   const redemptions = new Map<ResetCreditProvider, Promise<unknown>>();
 
-  async function readProvider(
+  function invalidateProvider(provider: ResetCreditProvider): void {
+    generation.set(provider, (generation.get(provider) ?? 0) + 1);
+    readings.delete(provider);
+    inflight.delete(provider);
+  }
+
+  function readProvider(
     provider: ResetCreditProvider,
     paseo: ProviderConfigClient | undefined,
-  ): Promise<string | null> {
+  ): Promise<readonly string[]> {
     const last = readings.get(provider);
-    if (last && deps.now() - last.at < FRESH_MS) return null;
-    try {
-      const accounts = await deps.readers[provider].read(paseo);
-      readings.set(provider, { at: deps.now(), accounts });
-      return null;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      deps.log(`Reading ${PROVIDER_NAMES[provider]} reset credits failed: ${message}`);
-      // Keep the last good answer, but wait out the freshness window before asking again.
-      readings.set(provider, { at: deps.now(), accounts: last?.accounts ?? [] });
-      return `${PROVIDER_NAMES[provider]}: ${message}`;
-    }
+    const ttlMs = last && last.errors.length > 0 ? ERROR_RETRY_MS : FRESH_MS;
+    if (last && deps.now() - last.at < ttlMs) return Promise.resolve(last.errors);
+
+    const active = inflight.get(provider);
+    if (active) return active;
+
+    const gen = generation.get(provider) ?? 0;
+    let task!: Promise<readonly string[]>;
+    task = (async (): Promise<readonly string[]> => {
+      try {
+        const result = normalizeReadResult(provider, await deps.readers[provider].read(paseo));
+        for (const err of result.errors) {
+          deps.log(`Reading ${PROVIDER_NAMES[provider]} reset credits partially failed: ${err}`);
+        }
+        if ((generation.get(provider) ?? 0) === gen) {
+          readings.set(provider, {
+            at: deps.now(),
+            accounts: result.accounts,
+            errors: result.errors,
+          });
+        }
+        return result.errors;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const formatted = `${PROVIDER_NAMES[provider]}: ${message}`;
+        deps.log(`Reading ${PROVIDER_NAMES[provider]} reset credits failed: ${message}`);
+        if ((generation.get(provider) ?? 0) === gen) {
+          // Keep the last good answer, retry after a short backoff, and retain the error text.
+          readings.set(provider, {
+            at: deps.now(),
+            accounts: last?.accounts ?? [],
+            errors: [formatted],
+          });
+        }
+        return [formatted];
+      } finally {
+        if (inflight.get(provider) === task) inflight.delete(provider);
+      }
+    })();
+
+    inflight.set(provider, task);
+    return task;
   }
 
   async function list(
@@ -70,7 +129,7 @@ export function createResetCreditService(deps: {
     const errors = await Promise.all(active.map((provider) => readProvider(provider, paseo)));
     return {
       accounts: active.flatMap((provider) => readings.get(provider)?.accounts ?? []),
-      errors: errors.filter((error): error is string => error !== null),
+      errors: errors.flat(),
     };
   }
 
@@ -82,6 +141,7 @@ export function createResetCreditService(deps: {
     const run = previous
       .catch(() => {})
       .then(async () => {
+        invalidateProvider(input.provider);
         try {
           return {
             outcome: await deps.readers[input.provider].use(
@@ -92,7 +152,7 @@ export function createResetCreditService(deps: {
             ),
           };
         } finally {
-          readings.delete(input.provider);
+          invalidateProvider(input.provider);
         }
       });
     redemptions.set(input.provider, run);

@@ -1,7 +1,7 @@
 import type { ProviderConfigClient } from "../claudeHomes.js";
 import {
   claudeUsageReader,
-  readClaudeAccounts,
+  readClaudeAccountsWithErrors,
   redeemClaudeResetCreditFor,
   type ClaudeDeps,
   type ClaudeLogin,
@@ -16,7 +16,7 @@ export function createClaudeAccounts(
 ) {
   const usage = claudeUsageReader(deps);
   const resetCredits: ResetCreditReader = {
-    read: async (paseo) => readClaudeAccounts(await logins(paseo), usage),
+    read: async (paseo) => readClaudeAccountsWithErrors(await logins(paseo), usage),
     use: async (email, creditId, requestId, paseo) => {
       if (!creditId) throw new Error("Claude needs a reset credit to redeem.");
       return redeemClaudeResetCreditFor(await logins(paseo), deps, {

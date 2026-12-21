@@ -10,7 +10,13 @@ import {
   parseAntigravityTokenEmail,
   parseAntigravityUsageJson,
 } from "./antigravityLimits.js";
-import { claudeLogins, claudeUsageReader, type ClaudeDeps } from "./claude.js";
+import {
+  CLAUDE_LOGIN_CONCURRENCY,
+  claudeLogins,
+  claudeUsageReader,
+  readClaudeAccountsWithErrors,
+  type ClaudeDeps,
+} from "./claude.js";
 import { readClaudeLimits } from "./claudeLimits.js";
 import { codexResetCredits, connectCodexRpc } from "./codex.js";
 import { createResetCreditService, type ResetCreditReaders } from "./service.js";
@@ -399,5 +405,245 @@ describe("reset credits & extra login limits", () => {
     });
     await expect(rpc2.request("account/read", {})).rejects.toThrow("write EOF");
     expect(closed2).toBe(1);
+  });
+
+  it("deduplicates concurrent cold reset-credit reads, blocks stale post-redemption writes, and retries errors after 30s", async () => {
+    let releaseRead!: () => void;
+    let balance = 1;
+    let readStarts = 0;
+    let fail = false;
+    const { service, advance } = setup({
+      codex: {
+        read: async () => {
+          readStarts += 1;
+          if (fail) throw new Error("network down");
+          const current = balance;
+          await new Promise<void>((resolve) => {
+            releaseRead = resolve;
+          });
+          return [account("codex", current)];
+        },
+        use: async () => {
+          balance = 0;
+          return "reset";
+        },
+      },
+    });
+
+    // 1. Concurrent cold reads share one in-flight provider read.
+    const batch = Promise.all([service.list(), service.list(), service.list()]);
+    await Promise.resolve();
+    expect(readStarts).toBe(1);
+    releaseRead();
+    const settled = await batch;
+    expect(settled[0]?.accounts.find((a) => a.provider === "codex")?.availableCount).toBe(1);
+
+    // 2. Slow read finishing after redemption cannot restore stale balance 1.
+    advance(5 * 60_000);
+    const slowList = service.list();
+    await Promise.resolve();
+    expect(readStarts).toBe(2);
+    await service.use({
+      provider: "codex",
+      email: "codex@example.com",
+      creditId: null,
+      requestId: "req-1",
+    });
+    releaseRead();
+    await slowList;
+    const freshList = service.list();
+    await Promise.resolve();
+    expect(readStarts).toBe(3);
+    releaseRead();
+    const afterRedeem = await freshList;
+    expect(afterRedeem.accounts.find((a) => a.provider === "codex")?.availableCount).toBe(0);
+
+    // 3. Failures back off for 30s (not 5 min) and keep surfacing the error during backoff.
+    advance(5 * 60_000);
+    fail = true;
+    const firstErr = await service.list();
+    expect(firstErr.errors).toEqual(["Codex: network down"]);
+    expect(readStarts).toBe(4);
+
+    advance(29_999);
+    const cachedErr = await service.list();
+    expect(cachedErr.errors).toEqual(["Codex: network down"]);
+    expect(readStarts).toBe(4);
+
+    advance(1);
+    fail = false;
+    const recoveredPromise = service.list();
+    await Promise.resolve();
+    releaseRead();
+    const recovered = await recoveredPromise;
+    expect(recovered.errors).toEqual([]);
+    expect(readStarts).toBe(5);
+  });
+
+  it("isolates failing Claude logins, bounds concurrency, and retries transient errors faster than 429s", async () => {
+    const HOME = NodePath.join("/home", "user");
+    const homes = Array.from({ length: 5 }, (_, i) => NodePath.join(HOME, `.claude-${i}`));
+    const files: Record<string, string> = {};
+    for (let i = 0; i < homes.length; i += 1) {
+      files[NodePath.join(homes[i]!, ".credentials.json")] = JSON.stringify({
+        claudeAiOauth: {
+          accessToken: `tok-${i}`,
+          expiresAt: Date.parse("2026-12-31T00:00:00Z"),
+        },
+      });
+      files[NodePath.join(homes[i]!, ".claude.json")] = JSON.stringify({
+        oauthAccount: { emailAddress: `user${i}@example.com` },
+      });
+    }
+
+    let clock = Date.parse("2026-12-20T00:00:00Z");
+    let active = 0;
+    let peak = 0;
+    let failTok0 = true;
+    let failTok1 = true;
+    const callsByToken = new Map<string, number>();
+
+    const usage = claudeUsageReader({
+      platform: "linux",
+      now: () => clock,
+      version: async () => "2.1.0",
+      readText: async (p) => files[p] ?? null,
+      fetch: async (_url, init) => {
+        const auth = String((init?.headers as Record<string, string>)["authorization"] ?? "");
+        const token = auth.replace(/^Bearer /, "");
+        callsByToken.set(token, (callsByToken.get(token) ?? 0) + 1);
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((r) => setTimeout(r, 10));
+        active -= 1;
+        if (token === "tok-0" && failTok0) return new Response("err", { status: 503 });
+        if (token === "tok-1" && failTok1) return new Response("limit", { status: 429 });
+        return Response.json({
+          cedar_ember: {
+            eligible: true,
+            grants: [{ id: "g1", resets_left: 1 }],
+            next_grant_id: "g1",
+          },
+        });
+      },
+    });
+
+    const logins = claudeLogins(HOME, homes);
+    const first = await readClaudeAccountsWithErrors(logins, usage);
+    expect(peak).toBeLessThanOrEqual(CLAUDE_LOGIN_CONCURRENCY);
+    expect(first.accounts.map((a) => a.email)).toEqual([
+      "user2@example.com",
+      "user3@example.com",
+      "user4@example.com",
+    ]);
+    expect(first.errors).toEqual(["Claude usage API returned 503", "Claude usage API returned 429"]);
+
+    // After 30s, the 503 transient failure retries while the 429 still waits until 60s.
+    failTok0 = false;
+    failTok1 = false;
+    clock += 30_000;
+    const after30s = await readClaudeAccountsWithErrors(logins, usage);
+    expect(after30s.accounts.map((a) => a.email)).toContain("user0@example.com");
+    expect(callsByToken.get("tok-0")).toBe(2);
+    expect(callsByToken.get("tok-1")).toBe(1);
+
+    clock += 30_000;
+    const after60s = await readClaudeAccountsWithErrors(logins, usage);
+    expect(after60s.accounts).toHaveLength(5);
+    expect(after60s.errors).toEqual([]);
+  });
+
+  it("serializes Antigravity probes across overlapping requests with reversed home orders and respects overall deadline", async () => {
+    const dirs = ["/homes/ag-1/.gemini", "/homes/ag-2/.gemini"];
+    const tokens: Record<string, string> = {
+      [NodePath.join(dirs[0]!, "antigravity-cli", "antigravity-oauth-token")]: JSON.stringify({
+        auth_method: "consumer",
+        id_token_email: "first@example.com",
+      }),
+      [NodePath.join(dirs[1]!, "antigravity-cli", "antigravity-oauth-token")]: JSON.stringify({
+        auth_method: "consumer",
+        id_token_email: "second@example.com",
+      }),
+    };
+    const okJson = JSON.stringify({
+      status: "SUCCESS",
+      command: {
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  id: "gemini-5h",
+                  name: "Five Hour Limit Remaining",
+                  window: "five_hour",
+                  remaining_fraction: 0.9,
+                  reset_time: "2026-12-21T17:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    let clock = Date.parse("2026-12-21T12:00:00Z");
+    let active = 0;
+    let peak = 0;
+    let callIdx = 0;
+    const reader = createAntigravityLimitsReader(
+      {
+        now: () => clock,
+        readText: async (p) => tokens[p] ?? null,
+        overallDeadlineMs: 100,
+        runUsage: async () => {
+          active += 1;
+          peak = Math.max(peak, active);
+          await new Promise((r) => setTimeout(r, 15));
+          active -= 1;
+          return okJson;
+        },
+      },
+      async () => {
+        callIdx += 1;
+        return callIdx === 1
+          ? [
+              { geminiDir: dirs[0]!, isDefault: true },
+              { geminiDir: dirs[1]!, isDefault: false },
+            ]
+          : [
+              { geminiDir: dirs[1]!, isDefault: false },
+              { geminiDir: dirs[0]!, isDefault: true },
+            ];
+      },
+    );
+
+    const [a, b] = await Promise.all([reader(), reader()]);
+    expect(peak).toBe(1);
+    expect(a.accounts).toHaveLength(2);
+    expect(b.accounts).toHaveLength(2);
+
+    // Overall deadline stops cold probes once elapsed while returning cached accounts.
+    clock += 5 * 60_000 + 1;
+    let probesAfterDeadline = 0;
+    const deadlineReader = createAntigravityLimitsReader(
+      {
+        now: () => clock,
+        readText: async (p) => tokens[p] ?? null,
+        overallDeadlineMs: 50,
+        runUsage: async () => {
+          probesAfterDeadline += 1;
+          clock += 60;
+          return okJson;
+        },
+      },
+      async () => [
+        { geminiDir: dirs[0]!, isDefault: true },
+        { geminiDir: dirs[1]!, isDefault: false },
+      ],
+    );
+    const partial = await deadlineReader();
+    expect(probesAfterDeadline).toBe(1);
+    expect(partial.accounts[0]?.error).toBeNull();
+    expect(partial.accounts[1]?.error).toContain("timed out");
   });
 });

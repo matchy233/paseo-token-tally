@@ -1,7 +1,13 @@
 import { z } from "zod";
 
 import type { ClaudeLimitWindow, ClaudeLoginLimits } from "../../shared/contracts/claudeLimits.js";
-import type { ClaudeLogin, ClaudeUsage, ClaudeUsageReader } from "./claude.js";
+import {
+  CLAUDE_LOGIN_CONCURRENCY,
+  mapWithConcurrency,
+  type ClaudeLogin,
+  type ClaudeUsage,
+  type ClaudeUsageReader,
+} from "./claude.js";
 
 // Sync: window ids, labels and plan label of Paseo's Claude usage source
 // (plugins/claude-usage-source/server/usage.ts), so these accounts render like its own.
@@ -154,8 +160,8 @@ export async function readClaudeLimits(
   usage: ClaudeUsageReader,
 ): Promise<ClaudeLoginLimits[]> {
   // One unreadable home must not hide the other accounts.
-  const read = await Promise.all(
-    logins.map((login) => usage.read(login).catch(() => undefined)),
+  const read = await mapWithConcurrency(logins, CLAUDE_LOGIN_CONCURRENCY, (login) =>
+    usage.read(login).catch(() => undefined),
   );
   const accounts = new Map<string, ClaudeLoginLimits>();
   for (const entry of read.flatMap(loginLimits)) {

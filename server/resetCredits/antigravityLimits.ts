@@ -10,6 +10,7 @@ import type { ProviderConfigClient } from "../claudeHomes.js";
 
 const FRESH_MS = 5 * 60_000;
 const ERROR_RETRY_MS = 30_000;
+const OVERALL_DEADLINE_MS = 60_000;
 export const ANTIGRAVITY_USAGE_TIMEOUT_MS = 30_000;
 const SESSION_SECONDS = 5 * 60 * 60;
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
@@ -185,6 +186,7 @@ export interface AntigravityLimitsDeps {
   readonly readText: (path: string) => Promise<string | null>;
   /** Runs `agy --gemini_dir=<dir> usage --json` with file-backed OAuth storage forced. */
   readonly runUsage: (geminiDir: string) => Promise<string>;
+  readonly overallDeadlineMs?: number;
 }
 
 /** Builds a clean env for `agy usage --json` so file-backed tokens are isolated from keyring/gateways. */
@@ -270,31 +272,66 @@ export function createAntigravityLimitsReader(
 ) {
   const cache = new Map<string, CachedReading>();
   const inflight = new Map<string, Promise<AntigravityLoginLimits | null>>();
+  // Reader-wide queue so overlapping RPCs with different home orders still run one `agy` probe at a time.
+  let probeTail: Promise<void> = Promise.resolve();
 
-  async function readOne(home: AntigravityHome): Promise<AntigravityLoginLimits | null> {
+  function enqueueProbe<T>(run: () => Promise<T>): Promise<T> {
+    const result = probeTail.then(run);
+    probeTail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  function cachedResult(
+    home: AntigravityHome,
+    email: string,
+    existing: CachedReading,
+  ): AntigravityLoginLimits {
+    return {
+      email,
+      isDefault: home.isDefault,
+      planLabel: null,
+      windows: [...existing.windows],
+      fetchedAt: existing.fetchedAt,
+      error: existing.error,
+    };
+  }
+
+  async function readOne(
+    home: AntigravityHome,
+    deadlineMs: number,
+  ): Promise<AntigravityLoginLimits | null> {
     const email = await readDirEmail(deps, home.geminiDir);
     if (!email) return null;
 
     const existing = cache.get(home.geminiDir);
-    const ttlMs = existing?.error ? ERROR_RETRY_MS : FRESH_MS;
-    if (existing && existing.email === email && deps.now() - existing.checkedAt < ttlMs) {
-      return {
-        email,
-        isDefault: home.isDefault,
-        planLabel: null,
-        windows: [...existing.windows],
-        fetchedAt: existing.fetchedAt,
-        error: existing.error,
-      };
+    const sameEmailExisting = existing && existing.email === email ? existing : undefined;
+    const ttlMs = sameEmailExisting?.error ? ERROR_RETRY_MS : FRESH_MS;
+    if (sameEmailExisting && deps.now() - sameEmailExisting.checkedAt < ttlMs) {
+      return cachedResult(home, email, sameEmailExisting);
     }
 
     const active = inflight.get(home.geminiDir);
     if (active) return active;
 
+    if (deps.now() >= deadlineMs) {
+      if (sameEmailExisting) return cachedResult(home, email, sameEmailExisting);
+      return {
+        email,
+        isDefault: home.isDefault,
+        planLabel: null,
+        windows: [],
+        fetchedAt: null,
+        error: "Antigravity quota refresh timed out waiting for earlier accounts.",
+      };
+    }
+
     const task = (async (): Promise<AntigravityLoginLimits | null> => {
-      const prev = existing && existing.email === email ? existing : undefined;
+      const prev = sameEmailExisting;
       try {
-        const stdout = await deps.runUsage(home.geminiDir);
+        const stdout = await enqueueProbe(() => deps.runUsage(home.geminiDir));
         const windows = parseAntigravityUsageJson(stdout);
         if (windows.length === 0) {
           throw new Error("Antigravity returned no quota windows.");
@@ -308,14 +345,7 @@ export function createAntigravityLimitsReader(
           error: null,
         };
         cache.set(home.geminiDir, entry);
-        return {
-          email,
-          isDefault: home.isDefault,
-          planLabel: null,
-          windows,
-          fetchedAt,
-          error: null,
-        };
+        return cachedResult(home, email, entry);
       } catch (err) {
         const message = formatAntigravityUsageError(err);
         const entry: CachedReading = {
@@ -326,14 +356,7 @@ export function createAntigravityLimitsReader(
           error: message,
         };
         cache.set(home.geminiDir, entry);
-        return {
-          email,
-          isDefault: home.isDefault,
-          planLabel: null,
-          windows: [...entry.windows],
-          fetchedAt: entry.fetchedAt,
-          error: message,
-        };
+        return cachedResult(home, email, entry);
       } finally {
         inflight.delete(home.geminiDir);
       }
@@ -344,12 +367,11 @@ export function createAntigravityLimitsReader(
   }
 
   return async (paseo?: ProviderConfigClient): Promise<{ accounts: AntigravityLoginLimits[] }> => {
+    const deadlineMs = deps.now() + (deps.overallDeadlineMs ?? OVERALL_DEADLINE_MS);
     const discovered = await homes(paseo);
-    // Probe sequentially so cold-starting multiple `agy` homes does not contend on shared
-    // conversation caches and push each CLI call past its timeout.
     const read: (AntigravityLoginLimits | null)[] = [];
     for (const entry of discovered) {
-      read.push(await readOne(entry).catch(() => null));
+      read.push(await readOne(entry, deadlineMs).catch(() => null));
     }
     const byEmail = new Map<string, AntigravityLoginLimits>();
     for (const entry of read) {
