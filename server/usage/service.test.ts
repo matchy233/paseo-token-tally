@@ -861,7 +861,7 @@ describe("usage service end-to-end", () => {
     expect(find(repoScpSpaceAt)?.remote).toBe("git@github.com:acme/@scope/my repo.git");
     expect(find(repoScpSpaceAt)?.key).not.toContain("pw");
 
-    // Legacy on-disk scan cache entries with raw credentials in remote or key are sanitized on decode.
+    // Legacy on-disk scan cache entries with raw or URL-encoded credentials in remote/key are sanitized on decode.
     const legacyCache = encodeScanCache(
       new Map(),
       new Map([
@@ -874,6 +874,15 @@ describe("usage service end-to-end", () => {
             remote: "https://bob:ghp_cached@github.com/acme/deleted-repo.git?x=1",
           },
         ],
+        [
+          NodePath.join(root, "deleted-encoded"),
+          {
+            key: "git:git/examplepass%40github.com%3aorg/repo",
+            name: "repo",
+            root: NodePath.join(root, "deleted-encoded"),
+            remote: "git:examplepass@github.com:org/repo.git",
+          },
+        ],
       ]),
     );
     const decoded = decodeScanCache(legacyCache, new Map());
@@ -881,5 +890,9 @@ describe("usage service end-to-end", () => {
     expect(decodedProject?.remote).toBe("https://github.com/acme/deleted-repo.git");
     expect(decodedProject?.key).toBe("git:github.com/acme/deleted-repo");
     expect(decodedProject?.key).not.toContain("leakedpw");
+    const decodedEncoded = decoded.projects.get(NodePath.join(root, "deleted-encoded"));
+    expect(decodedEncoded?.remote).toBe("git@github.com:org/repo.git");
+    expect(decodedEncoded?.key).toBe("git:github.com/org/repo");
+    expect(decodedEncoded?.key).not.toContain("examplepass");
   });
 });

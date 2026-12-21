@@ -349,7 +349,7 @@ function focusMenuItem(menu: unknown, index: number | "first" | "last") {
 }
 
 const VIEWPORT_EDGE_MARGIN = 8;
-const DEFAULT_MAX_POPUP_HEIGHT = 440;
+const DEFAULT_MAX_POPUP_HEIGHT = 400;
 const FLIP_MIN_HEIGHT = 120;
 
 interface ViewportClamp {
@@ -960,21 +960,11 @@ function FilterMenuSurface({
         },
       ]}
     >
-      {clamped.maxHeight < 180 ? (
-        <ScrollView style={{ flexShrink: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled">
-          {header}
-          {listItems}
-          {footerNode}
-        </ScrollView>
-      ) : (
-        <>
-          {header}
-          <ScrollView style={{ flexShrink: 1, minHeight: 0, maxHeight: 320 }}>
-            {listItems}
-          </ScrollView>
-          {footerNode}
-        </>
-      )}
+      <ScrollView style={{ flexShrink: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled">
+        {header}
+        {listItems}
+        {footerNode}
+      </ScrollView>
     </View>
   );
 }

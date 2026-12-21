@@ -119,10 +119,29 @@ export function sanitizeGitRemoteUrl(value: string): string {
   return trimmed;
 }
 
+const ENCODED_SCP_PROJECT_KEY = /^git:[^/]+\/.*%40([^/%]+)%3a(.+)$/i;
+
+function decodeSafe(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 /** Ensures a persisted `git:` project key never retains embedded credentials. */
 export function sanitizeProjectKey(key: string): string {
-  if (!key.startsWith("git:") || !key.includes("@")) return key;
-  return `git:${normalizeGitRemoteUrl(key.slice(4))}`;
+  if (!key.startsWith("git:")) return key;
+  const encodedScp = ENCODED_SCP_PROJECT_KEY.exec(key);
+  if (encodedScp !== null) {
+    const host = decodeSafe(encodedScp[1]!);
+    const path = encodedScp[2]!.split("/").map(decodeSafe).join("/");
+    return `git:${normalizeGitRemoteUrl(`${host}:${path}`)}`;
+  }
+  if (key.includes("@")) {
+    return `git:${normalizeGitRemoteUrl(key.slice(4))}`;
+  }
+  return key;
 }
 
 // Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.

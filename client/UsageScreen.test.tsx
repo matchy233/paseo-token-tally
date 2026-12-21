@@ -485,7 +485,7 @@ it("keeps All models in the breadcrumb on compact mobile and clamps overflowing 
   const origWidth = window.innerWidth;
   const origHeight = window.innerHeight;
   Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
-  Object.defineProperty(window, "innerHeight", { value: 160, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: 600, configurable: true });
   const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     if (this.getAttribute("role") === "menu" && this.getAttribute("aria-label") === "Filter projects") {
       return { x: 200, y: 80, left: 200, top: 80, right: 440, bottom: 520, width: 240, height: 440, toJSON: () => ({}) } as DOMRect;
@@ -495,10 +495,18 @@ it("keeps All models in the breadcrumb on compact mobile and clamps overflowing 
   try {
     fireEvent.click(within(breadcrumb).getByRole("button", { name: "Filter projects" }));
     const popup = screen.getByRole("menu", { name: "Filter projects" });
+    const searchInput = within(popup).getByRole("textbox", { name: "Search projects" });
+    searchInput.focus();
+    expect(document.activeElement).toBe(searchInput);
+
+    // Simulate mobile keyboard shrinking viewport below 180px: search stays mounted and focused.
+    Object.defineProperty(window, "innerHeight", { value: 160, configurable: true });
+    fireEvent(window, new Event("resize"));
     expect(parseFloat(popup.style.left)).toBeLessThan(0);
-    // Even in a very short viewport (160 - 80 - 8 = 72px), maxHeight stays within actual visible space.
     expect(parseFloat(popup.style.maxHeight)).toBeLessThanOrEqual(72);
     expect(parseFloat(popup.style.maxHeight)).toBeGreaterThan(0);
+    expect(within(popup).getByRole("textbox", { name: "Search projects" })).toBe(searchInput);
+    expect(document.activeElement).toBe(searchInput);
   } finally {
     rectSpy.mockRestore();
     Object.defineProperty(window, "innerWidth", { value: origWidth, configurable: true });
