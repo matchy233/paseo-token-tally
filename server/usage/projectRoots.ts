@@ -6,6 +6,7 @@ import {
   parseOriginUrlFromGitConfig,
   parseSshHostNames,
   repositoryKeyFromRemote,
+  sanitizeGitRemoteUrl,
 } from "./gitRemote.js";
 
 export interface ProjectInfo {
@@ -113,7 +114,8 @@ function identifyRepository(
   hostNames: ReturnType<typeof parseSshHostNames>,
 ): ProjectInfo {
   const config = readText(fs, NodePath.join(repository.gitDir, "config")) ?? "";
-  const remote = parseOriginUrlFromGitConfig(config);
+  const rawRemote = parseOriginUrlFromGitConfig(config);
+  const remote = rawRemote === null ? null : sanitizeGitRemoteUrl(rawRemote);
   const folderName = NodePath.basename(repository.root);
   const name =
     remote !== null && OPAQUE_WORKSPACE_DIR.test(folderName)

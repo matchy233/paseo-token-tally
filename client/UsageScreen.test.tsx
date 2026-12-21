@@ -483,10 +483,12 @@ it("keeps All models in the breadcrumb on compact mobile and clamps overflowing 
   expect(within(breadcrumb).getByRole("button", { name: "Filter models" })).toBeTruthy();
 
   const origWidth = window.innerWidth;
+  const origHeight = window.innerHeight;
   Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: 300, configurable: true });
   const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     if (this.getAttribute("role") === "menu" && this.getAttribute("aria-label") === "Filter projects") {
-      return { x: 200, y: 80, left: 200, top: 80, right: 440, bottom: 300, width: 240, height: 220, toJSON: () => ({}) } as DOMRect;
+      return { x: 200, y: 80, left: 200, top: 80, right: 440, bottom: 520, width: 240, height: 440, toJSON: () => ({}) } as DOMRect;
     }
     return { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
   });
@@ -494,8 +496,12 @@ it("keeps All models in the breadcrumb on compact mobile and clamps overflowing 
     fireEvent.click(within(breadcrumb).getByRole("button", { name: "Filter projects" }));
     const popup = screen.getByRole("menu", { name: "Filter projects" });
     expect(parseFloat(popup.style.left)).toBeLessThan(0);
+    // Vertical height must stay within available viewport space below rect.top (300 - 80 - 8 = 212).
+    expect(parseFloat(popup.style.maxHeight)).toBeLessThanOrEqual(212);
+    expect(parseFloat(popup.style.maxHeight)).toBeGreaterThanOrEqual(120);
   } finally {
     rectSpy.mockRestore();
     Object.defineProperty(window, "innerWidth", { value: origWidth, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: origHeight, configurable: true });
   }
 });

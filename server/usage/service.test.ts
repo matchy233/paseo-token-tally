@@ -828,4 +828,30 @@ describe("usage service end-to-end", () => {
     expect(find(clonedWorkspace)?.name).toBe("token-tally-hub");
     expect(find(customLocalClone)?.name).toBe("my-custom-folder");
   });
+
+  it("strips embedded credentials, query, and fragment from exposed project remotes", async () => {
+    const repoHttps = NodePath.join(root, "repos", "secret-https");
+    const repoToken = NodePath.join(root, "repos", "secret-token");
+    const repoSsh = NodePath.join(root, "repos", "secret-ssh");
+    const repoScp = NodePath.join(root, "repos", "secret-scp");
+
+    for (const [dir, remoteUrl] of [
+      [repoHttps, "https://alice:ghp_topsecret@github.com/acme/secret-https.git?token=abc#frag"],
+      [repoToken, "https://ghp_onlytoken@github.com/acme/secret-token.git"],
+      [repoSsh, "ssh://git:sshpass@github.com/acme/secret-ssh.git"],
+      [repoScp, "git:scppass@github.com:acme/secret-scp.git"],
+    ] as const) {
+      await NodeFS.mkdir(NodePath.join(dir, ".git"), { recursive: true });
+      await NodeFS.writeFile(
+        NodePath.join(dir, ".git", "config"),
+        `[remote "origin"]\n\turl = ${remoteUrl}\n`,
+      );
+    }
+
+    const find = createProjectFinder();
+    expect(find(repoHttps)?.remote).toBe("https://github.com/acme/secret-https.git");
+    expect(find(repoToken)?.remote).toBe("https://github.com/acme/secret-token.git");
+    expect(find(repoSsh)?.remote).toBe("ssh://git@github.com/acme/secret-ssh.git");
+    expect(find(repoScp)?.remote).toBe("git@github.com:acme/secret-scp.git");
+  });
 });
