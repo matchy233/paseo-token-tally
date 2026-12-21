@@ -4,7 +4,7 @@ Token Tally tracks token usage, estimated API-equivalent cost, and plan limits a
 
 ## Supported providers
 
-- **Local transcripts**: Claude Code, Codex, Antigravity, OpenCode, Pi, Grok, and Muse.
+- **Local transcripts and agent stores**: Claude Code, Codex, Antigravity, OpenCode, Pi, OMP (Oh My Pi), Kilo Code, GitHub Copilot CLI, Grok, and Muse.
 - **Account dashboard**: Cursor (read from Cursor's dashboard API using your existing local Cursor login, because Cursor keeps no local token transcripts).
 
 ## How it works
@@ -30,7 +30,7 @@ The **Usage** screen has three views:
 ## Data access, network requests, and limitations
 
 - **Local files read (read-only)**:
-  - Provider transcript and session folders under your home directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`, the `CLAUDE_CONFIG_DIR` of Paseo providers extending Claude, Claude account homes listed in `$PASEO_HOME/zerosub/state.json`, `~/.codex`, `$CODEX_HOME`, `~/.pi/agent/sessions`, `$PI_CODING_AGENT_DIR`, `$PI_CODING_AGENT_SESSION_DIR`, `~/.grok/sessions`, `$GROK_HOME`, `~/.local/share/muse/sessions`, `~/.local/share/opencode`, `$XDG_DATA_HOME`, `~/.gemini/*/conversations`, `~/.config/antigravity`, and T3 Code Antigravity profiles when present).
+  - Provider transcript and session folders under your home directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`, the `CLAUDE_CONFIG_DIR` of Paseo providers extending Claude, Claude account homes listed in `$PASEO_HOME/zerosub/state.json`, `~/.codex`, `$CODEX_HOME`, `~/.pi/agent/sessions`, `$PI_CODING_AGENT_DIR`, `$PI_CODING_AGENT_SESSION_DIR`, `~/.omp/agent/sessions`, `$OMP_CODING_AGENT_DIR`, `~/.grok/sessions`, `$GROK_HOME`, `~/.local/share/muse/sessions`, `~/.local/share/opencode`, `$XDG_DATA_HOME`, `~/.local/share/kilo` (`kilo.db`), `~/.gemini/*/conversations`, `~/.config/antigravity`, `~/.copilot/session-state` (Copilot CLI events), and T3 Code Antigravity profiles when present).
   - When `passiveCodexScan` is enabled (default on), local Codex rollout logs under `~/.codex/sessions` (or `$CODEX_HOME/sessions`) are scanned to backfill Codex quota history.
   - When `antigravityExtraLogins` is enabled (default on), `antigravity-cli/settings.json` and `antigravity-cli/antigravity-oauth-token` inside discovered Antigravity profiles are read to identify personal OAuth profiles and attribute emails.
   - When `piBalances` is enabled (opt-in, off by default), `~/.pi/agent/auth.json` (or `$PI_CODING_AGENT_DIR/auth.json`) is read for literal DeepSeek and Moonshot API keys.

@@ -20,6 +20,7 @@ import { ANTIGRAVITY_CACHE_FILE_NAME, ANTIGRAVITY_CODEC } from "./antigravityCac
 import { CacheFile, sameEntries, type CacheCodec } from "./cacheFile.js";
 import { claudeUsageFormat } from "./claude.js";
 import { codexUsageFormat } from "./codex.js";
+import { copilotUsageFormat } from "./copilot.js";
 import { createRatesLoader, type FetchJson } from "./rates.js";
 import type { TranscriptFormat } from "./records.js";
 import {
@@ -34,7 +35,7 @@ import type { FetchApi } from "./cursor.js";
 import { grokUsageFormat } from "./grok.js";
 import { providerRateModel, resolveModelAliases } from "./modelAliases.js";
 import { museUsageFormat } from "./muse.js";
-import { piUsageFormat } from "./pi.js";
+import { ompUsageFormat, piUsageFormat } from "./pi.js";
 import { createOverrideRateTable, type RateTable } from "./pricing.js";
 import { holdFor } from "./hold.js";
 import {
@@ -51,6 +52,7 @@ import {
   createCursorScanner,
   scanAntigravity,
   scanAntigravityActivity,
+  scanKilo,
   scanOpenCode,
   transcriptSources,
 } from "./sources.js";
@@ -72,13 +74,18 @@ const PROVIDERS: readonly UsageProvider[] = [
   "muse",
   "opencode",
   "cursor",
+  "copilot",
+  "omp",
+  "kilo",
 ];
 const TRANSCRIPT_FORMATS = [
   claudeUsageFormat,
   codexUsageFormat,
   piUsageFormat,
+  ompUsageFormat,
   grokUsageFormat,
   museUsageFormat,
+  copilotUsageFormat,
   antigravityTranscriptFormat,
 ] as readonly TranscriptFormat<unknown>[];
 const FORMATS = new Map(TRANSCRIPT_FORMATS.map((format) => [format.provider, format]));
@@ -360,6 +367,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       scanned.push(await scanTranscriptDir(cache, format, dir, windowStartMs, refresh));
     }
     scanned.push(...(await scanOpenCode(options.environment, options.home, windowStartMs)));
+    scanned.push(...(await scanKilo(options.environment, options.home, windowStartMs)));
     scanned.push(...(await scanCursor(options.environment, options.home, windowStartMs, refresh)));
     return scanned;
   }

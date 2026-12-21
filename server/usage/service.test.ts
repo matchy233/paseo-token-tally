@@ -363,6 +363,124 @@ describe("usage service end-to-end", () => {
     ]);
   });
 
+  it("counts Copilot CLI events and OMP sessions, with their own provider attribution", async () => {
+    await write(NodePath.join(home, ".copilot", "session-state", "cs1", "events.jsonl"), [
+      {
+        type: "session.start",
+        timestamp: "2026-11-20T00:30:00Z",
+        data: { sessionId: "cs1", context: { cwd: "/work" } },
+      },
+      {
+        type: "session.usage_record",
+        id: "evt-copilot-1",
+        timestamp: "2026-11-20T01:00:00Z",
+        data: {
+          usage: {
+            model: "gpt-6-luna",
+            inputTokens: 1000,
+            outputTokens: 100,
+            cacheReadTokens: 200,
+            cacheWriteTokens: 300,
+            reasoningTokens: 20,
+            accounting: { sourceSessionId: "cs1" },
+          },
+        },
+      },
+    ]);
+    await write(NodePath.join(home, ".omp", "agent", "sessions", "proj", "s.jsonl"), [
+      { type: "session", id: "omp-1", timestamp: "2026-11-20T01:00:00Z", cwd: "/work" },
+      {
+        type: "message",
+        id: "m-omp-1",
+        timestamp: "2026-11-20T01:01:00Z",
+        message: {
+          role: "assistant",
+          provider: "mistral-vibe",
+          model: "deepseek-v4-1-flash-1017",
+          usage: {
+            input: 1000,
+            output: 100,
+            reasoningTokens: 20,
+            cost: { total: 0.25 },
+          },
+        },
+      },
+    ]);
+
+    const summary = await service().readSummary(input);
+
+    expect(summary.buckets).toEqual([
+      expect.objectContaining({
+        bucket: "2026-11-20",
+        provider: "copilot",
+        model: "gpt-6-luna",
+        records: 1,
+      }),
+      expect.objectContaining({
+        bucket: "2026-11-20",
+        provider: "omp",
+        model: "mistral-vibe/deepseek-v4-1-flash-1017",
+        records: 1,
+        costUsd: 0.25,
+      }),
+    ]);
+    expect(summary.buckets[0]?.totals).toMatchObject({
+      uncachedInputTokens: 500,
+      cachedInputTokens: 200,
+      cacheCreationTokens: 300,
+      outputTokens: 100,
+      reasoningTokens: 20,
+    });
+    expect(summary.sources).toContainEqual(
+      expect.objectContaining({ provider: "copilot", status: "ok", sessions: 1, scannedFiles: 1 }),
+    );
+    expect(summary.sources).toContainEqual(
+      expect.objectContaining({ provider: "omp", status: "ok", sessions: 1, scannedFiles: 1 }),
+    );
+  });
+
+  it("counts Kilo Code database usage and reports its source", async () => {
+    const kiloDir = NodePath.join(home, ".local", "share", "kilo");
+    await NodeFS.mkdir(kiloDir, { recursive: true });
+    const kilo = new DatabaseSync(NodePath.join(kiloDir, "kilo.db"));
+    kilo.exec(
+      "CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);" +
+        "CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT);",
+    );
+    kilo.prepare("INSERT INTO session VALUES (?, ?, ?)").run("ks1", "/work", null);
+    kilo
+      .prepare("INSERT INTO message VALUES (?, ?, ?, ?)")
+      .run(
+        "km1",
+        "ks1",
+        Date.parse("2026-11-20T02:00:00Z"),
+        JSON.stringify({
+          role: "assistant",
+          modelID: "glm-5",
+          providerID: "kilo",
+          time: { created: Date.parse("2026-11-20T02:00:00Z") },
+          cost: 0.5,
+          tokens: { input: 10, output: 5 },
+        }),
+      );
+    kilo.close();
+
+    const summary = await service().readSummary(input);
+
+    expect(summary.buckets).toEqual([
+      expect.objectContaining({
+        bucket: "2026-11-20",
+        provider: "kilo",
+        model: "glm-5",
+        records: 1,
+        costUsd: 0.5,
+      }),
+    ]);
+    expect(summary.sources).toContainEqual(
+      expect.objectContaining({ provider: "kilo", status: "ok", sessions: 1 }),
+    );
+  });
+
   it("attributes Antigravity conversations across plugin-wrapped agents, worktree cwd, and parent chains across restarts", async () => {
     const conversations = NodePath.join(home, ".gemini", "antigravity", "conversations");
     await NodeFS.mkdir(conversations, { recursive: true });

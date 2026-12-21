@@ -53,7 +53,13 @@ function usageSource(
   return message?.["role"] === "assistant" ? { source: message, auxiliary: false } : null;
 }
 
-function parsePiRecord(parsed: unknown, state: PiState): readonly UsageRecord[] {
+type PiProvider = "pi" | "omp";
+
+function parsePiRecord(
+  parsed: unknown,
+  state: PiState,
+  provider: PiProvider,
+): readonly UsageRecord[] {
   const entry = asObject(parsed);
   if (entry === null) return [];
   if (entry["type"] === "session") {
@@ -73,12 +79,12 @@ function parsePiRecord(parsed: unknown, state: PiState): readonly UsageRecord[] 
   if (timestampMs === null) return [];
 
   // Auxiliary tool/summary records lack model attribution; match Pi's breakdown.
-  const provider = found.auxiliary ? null : text(found.source["provider"]);
+  const reportedProvider = found.auxiliary ? null : text(found.source["provider"]);
   const rateModel = found.auxiliary
     ? null
     : (text(found.source["responseModel"]) ?? text(found.source["model"]));
-  if (!found.auxiliary && (provider === null || rateModel === null)) return [];
-  const model = found.auxiliary ? "Tools/summaries" : `${provider}/${rateModel}`;
+  if (!found.auxiliary && (reportedProvider === null || rateModel === null)) return [];
+  const model = found.auxiliary ? "Tools/summaries" : `${reportedProvider}/${rateModel}`;
 
   const outputTokens = tokenCount(usage["output"]);
   const totals = {
@@ -87,7 +93,10 @@ function parsePiRecord(parsed: unknown, state: PiState): readonly UsageRecord[] 
     cachedInputTokens: tokenCount(usage["cacheRead"]),
     cacheCreationTokens: tokenCount(usage["cacheWrite"]),
     outputTokens,
-    reasoningTokens: Math.min(outputTokens, tokenCount(usage["reasoning"])),
+    reasoningTokens: Math.min(
+      outputTokens,
+      tokenCount(usage["reasoning"] ?? usage["reasoningTokens"]),
+    ),
   };
   const cost = asObject(usage["cost"])?.["total"];
   // Omitted Pi rates default to zero; use shared estimates without positive transcript cost.
@@ -96,7 +105,7 @@ function parsePiRecord(parsed: unknown, state: PiState): readonly UsageRecord[] 
   if (totalTokens(totals) === 0 && reportedCostUsd === null) return [];
   return [
     {
-      provider: "pi",
+      provider,
       timestampMs,
       model,
       ...(rateModel === null ? {} : { rateModel }),
@@ -106,12 +115,16 @@ function parsePiRecord(parsed: unknown, state: PiState): readonly UsageRecord[] 
       reportedCostUsd,
       speed: "standard",
       // Forks preserve IDs/timestamps; short random IDs need timestamp/model to avoid cross-session collisions.
-      dedupeKey: JSON.stringify(["pi", id, timestamp, model]),
+      dedupeKey: JSON.stringify([provider, id, timestamp, model]),
     },
   ];
 }
 
-function parsePiActivity(parsed: unknown, state: PiState): readonly ActivityRecord[] {
+function parsePiActivity(
+  parsed: unknown,
+  state: PiState,
+  provider: PiProvider,
+): readonly ActivityRecord[] {
   const entry = asObject(parsed);
   if (entry === null || entry["type"] !== "message") return [];
   const message = asObject(entry["message"]);
@@ -139,7 +152,7 @@ function parsePiActivity(parsed: unknown, state: PiState): readonly ActivityReco
       }
       for (const [index, item] of items.entries()) {
         activities.push({
-          provider: "pi",
+          provider,
           timestampMs,
           sessionId: state.sessionId,
           ...origin,
@@ -153,8 +166,8 @@ function parsePiActivity(parsed: unknown, state: PiState): readonly ActivityReco
             callId === null
               ? null
               : index === 0
-                ? `pi:tool:${callId}`
-                : `pi:tool:${callId}:${index}`,
+                ? `${provider}:tool:${callId}`
+                : `${provider}:tool:${callId}:${index}`,
         });
       }
     }
@@ -174,7 +187,7 @@ function parsePiActivity(parsed: unknown, state: PiState): readonly ActivityReco
     if (ref === undefined) return [];
     return [
       {
-        provider: "pi",
+        provider,
         timestampMs,
         sessionId: state.sessionId,
         ...origin,
@@ -184,7 +197,7 @@ function parsePiActivity(parsed: unknown, state: PiState): readonly ActivityReco
         calls: 0,
         errors: isError ? 1 : 0,
         ...(estOutputTokens > 0 ? { estOutputTokens } : {}),
-        dedupeKey: callId === null ? null : `pi:tool:${callId}`,
+        dedupeKey: callId === null ? null : `${provider}:tool:${callId}`,
       },
     ];
   }
@@ -192,31 +205,41 @@ function parsePiActivity(parsed: unknown, state: PiState): readonly ActivityReco
   return [];
 }
 
-export const piUsageFormat: TranscriptFormat<PiState> = {
-  provider: "pi",
-  usageMarkers: ['"usage"', '"session"'],
-  activityMarkers: ['"toolCall"', '"tool_use"', '"toolResult"'],
-  parseLine: (line, state) => {
-    try {
-      return parsePiRecord(JSON.parse(line), state);
-    } catch {
-      return [];
-    }
-  },
-  parseActivityLine: (line, state) => {
-    try {
-      return parsePiActivity(JSON.parse(line), state);
-    } catch {
-      return [];
-    }
-  },
-  state: { initial: () => ({ sessionId: "" }), isValid: isPiState },
-};
+function createPiUsageFormat(provider: PiProvider): TranscriptFormat<PiState> {
+  return {
+    provider,
+    usageMarkers: ['"usage"', '"session"'],
+    activityMarkers: ['"toolCall"', '"tool_use"', '"toolResult"'],
+    parseLine: (line, state) => {
+      try {
+        return parsePiRecord(JSON.parse(line), state, provider);
+      } catch {
+        return [];
+      }
+    },
+    parseActivityLine: (line, state) => {
+      try {
+        return parsePiActivity(JSON.parse(line), state, provider);
+      } catch {
+        return [];
+      }
+    },
+    state: { initial: () => ({ sessionId: "" }), isValid: isPiState },
+  };
+}
+
+export const piUsageFormat: TranscriptFormat<PiState> = createPiUsageFormat("pi");
+export const ompUsageFormat: TranscriptFormat<PiState> = createPiUsageFormat("omp");
 
 /** Parses one file's lines the way a scan does, with one state for the file. */
 export function parsePiLines(lines: readonly string[]): readonly UsageRecord[] {
   const state: PiState = { sessionId: "" };
   return lines.flatMap((line) => piUsageFormat.parseLine(line, state));
+}
+
+export function parseOmpLines(lines: readonly string[]): readonly UsageRecord[] {
+  const state: PiState = { sessionId: "" };
+  return lines.flatMap((line) => ompUsageFormat.parseLine(line, state));
 }
 
 /** Where Pi stores session JSONL files, matching Pi's own lookup. */
@@ -230,5 +253,19 @@ export function piDirectories(environment: NodeJS.ProcessEnv, home: string): str
   const agentDir = environment["PI_CODING_AGENT_DIR"]?.trim();
   return [
     NodePath.resolve(agentDir ? expand(agentDir) : NodePath.join(home, ".pi", "agent"), "sessions"),
+  ];
+}
+
+/** OMP (oh-my-pi) uses Pi's session JSONL format under its own agent directory. */
+export function ompDirectories(environment: NodeJS.ProcessEnv, home: string): string[] {
+  const expand = (value: string) =>
+    value === "~" || value.startsWith("~/") || value.startsWith("~\\")
+      ? NodePath.join(home, value.slice(1))
+      : value;
+  const sessionDir = environment["OMP_CODING_AGENT_SESSION_DIR"]?.trim();
+  if (sessionDir) return [NodePath.resolve(expand(sessionDir))];
+  const agentDir = environment["OMP_CODING_AGENT_DIR"]?.trim();
+  return [
+    NodePath.resolve(agentDir ? expand(agentDir) : NodePath.join(home, ".omp", "agent"), "sessions"),
   ];
 }

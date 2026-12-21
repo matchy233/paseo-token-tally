@@ -282,6 +282,9 @@ describe("PlanUsageHistoryChart & snapshot conversion", () => {
       antigravity: "#ec4899",
       pi: "#06b6d4",
       muse: "#84cc16",
+      copilot: "#6e7781",
+      omp: "#2f9e8f",
+      kilo: "#e8a33d",
     } as const;
     const periods = Array.from({ length: 90 }, (_, i) => {
       const byProvider: Record<string, { costUsd: number; totalTokens: number }> = {};

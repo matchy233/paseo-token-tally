@@ -1,18 +1,8 @@
 import { z } from "zod";
 import { ActivityBucket } from "./activity.js";
+import { UsageProvider } from "./provider.js";
 
-/** Agent CLIs whose local transcripts the daemon scans. */
-export const UsageProvider = z.enum([
-  "codex",
-  "claude",
-  "grok",
-  "cursor",
-  "opencode",
-  "antigravity",
-  "pi",
-  "muse",
-]);
-export type UsageProvider = z.infer<typeof UsageProvider>;
+export { UsageProvider };
 
 export const UsageResolution = z.enum(["day", "hour"]);
 export type UsageResolution = z.infer<typeof UsageResolution>;

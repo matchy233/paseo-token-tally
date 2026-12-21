@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { UsageProvider } from "./provider.js";
 
 const Count = z.number().int().nonnegative();
 
@@ -12,7 +13,7 @@ export type ActivityKind = z.infer<typeof ActivityKind>;
  */
 export const ActivityBucket = z.object({
   bucket: z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2})?$/),
-  provider: z.enum(["codex", "claude", "grok", "cursor", "opencode", "antigravity", "pi", "muse"]),
+  provider: UsageProvider,
   project: z.string().nullable().optional(),
   agent: z.string().nullable().optional(),
   kind: ActivityKind,

@@ -4,7 +4,7 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 
 ## 支持的 provider
 
-- **本机会话记录**：Claude Code、Codex、Antigravity、OpenCode、Pi、Grok 和 Muse。
+- **本机会话记录与 agent 数据**：Claude Code、Codex、Antigravity、OpenCode、Pi、OMP（Oh My Pi）、Kilo Code、GitHub Copilot CLI、Grok 和 Muse。
 - **账号看板接口**：Cursor（Cursor 不在本地保存 token 历史，插件仅在本地已登录 Cursor 时读取本机登录态并向 Cursor Dashboard API 拉取计费记录）。
 
 ## 工作方式
@@ -30,7 +30,7 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 ## 数据访问、网络请求与限制
 
 - **本机只读访问**：
-  - 用户目录下的各 provider 会话与日志目录（`$CLAUDE_CONFIG_DIR` 或 `~/.claude`、继承 Claude 的 Paseo provider 所设的 `CLAUDE_CONFIG_DIR`、`$PASEO_HOME/zerosub/state.json` 列出的 Claude 账号目录、`~/.codex`、`$CODEX_HOME`、`~/.pi/agent/sessions`、`$PI_CODING_AGENT_DIR`、`$PI_CODING_AGENT_SESSION_DIR`、`~/.grok/sessions`、`$GROK_HOME`、`~/.local/share/muse/sessions`、`~/.local/share/opencode`、`$XDG_DATA_HOME`、`~/.gemini/*/conversations`、`~/.config/antigravity`，以及存在时的 T3 Code Antigravity 配置目录）。
+  - 用户目录下的各 provider 会话与日志目录（`$CLAUDE_CONFIG_DIR` 或 `~/.claude`、继承 Claude 的 Paseo provider 所设的 `CLAUDE_CONFIG_DIR`、`$PASEO_HOME/zerosub/state.json` 列出的 Claude 账号目录、`~/.codex`、`$CODEX_HOME`、`~/.pi/agent/sessions`、`$PI_CODING_AGENT_DIR`、`$PI_CODING_AGENT_SESSION_DIR`、`~/.omp/agent/sessions`、`$OMP_CODING_AGENT_DIR`、`~/.grok/sessions`、`$GROK_HOME`、`~/.local/share/muse/sessions`、`~/.local/share/opencode`、`$XDG_DATA_HOME`、`~/.local/share/kilo`（`kilo.db`）、`~/.gemini/*/conversations`、`~/.config/antigravity`、`~/.copilot/session-state`（Copilot CLI 事件），以及存在时的 T3 Code Antigravity 配置目录）。
   - 启用 `passiveCodexScan`（默认开启）时，会扫描 `~/.codex/sessions`（或 `$CODEX_HOME/sessions`）中的 rollout 日志以回填 Codex 额度历史。
   - 启用 `antigravityExtraLogins`（默认开启）时，会读取已发现的 Antigravity profile 目录内的 `antigravity-cli/settings.json` 与 `antigravity-cli/antigravity-oauth-token`，用于识别个人 OAuth 账号及邮箱归属。
   - 启用 `piBalances`（默认关闭，需手动开启）时，会读取 `~/.pi/agent/auth.json`（或 `$PI_CODING_AGENT_DIR/auth.json`）中的明文 DeepSeek / Moonshot API key。

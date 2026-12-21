@@ -16,11 +16,17 @@ import { antigravityHomes } from "../antigravityHomes.js";
 import { claudeHomes, type ProviderConfigClient } from "../claudeHomes.js";
 import { claudeUsageFormat } from "./claude.js";
 import { codexDirectories, codexUsageFormat } from "./codex.js";
+import { copilotDirectory, copilotUsageFormat } from "./copilot.js";
 import { readCursorToken, readCursorUsage, type CursorRead, type FetchApi } from "./cursor.js";
-import { opencodeRoots, readOpenCodeUsage } from "./opencode.js";
+import {
+  kiloRoots,
+  opencodeRoots,
+  readKiloUsage,
+  readOpenCodeUsage,
+} from "./opencode.js";
 import { grokDirectories, grokUsageFormat } from "./grok.js";
 import { museDirectories, museUsageFormat } from "./muse.js";
-import { piDirectories, piUsageFormat } from "./pi.js";
+import { ompDirectories, ompUsageFormat, piDirectories, piUsageFormat } from "./pi.js";
 import type { TranscriptFormat } from "./records.js";
 import type { ScanCache } from "./scanCache.js";
 import { exists, isWithinDirectory, scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
@@ -35,7 +41,7 @@ export interface TranscriptSource {
   readonly dir: string;
 }
 
-/** Claude homes first, then Codex, Pi, Grok and Muse; the first copy of a duplicate decides its bucket. */
+/** Claude homes first, then Codex, Pi/OMP, Grok, Muse and Copilot; the first copy of a duplicate decides its bucket. */
 export async function transcriptSources(
   environment: NodeJS.ProcessEnv,
   home: string,
@@ -47,14 +53,18 @@ export async function transcriptSources(
   const claude = await realDirectories(claudeProjects);
   const codex = await realDirectories(codexDirectories(environment, home));
   const pi = await realDirectories(piDirectories(environment, home));
+  const omp = await realDirectories(ompDirectories(environment, home));
   const grok = await realDirectories(grokDirectories(environment, home));
   const muse = await realDirectories(museDirectories(environment, home));
+  const copilot = [copilotDirectory(environment, home)];
   return [
     ...claude.map((dir) => ({ format: claudeUsageFormat as TranscriptFormat<unknown>, dir })),
     ...codex.map((dir) => ({ format: codexUsageFormat as TranscriptFormat<unknown>, dir })),
     ...pi.map((dir) => ({ format: piUsageFormat as TranscriptFormat<unknown>, dir })),
+    ...omp.map((dir) => ({ format: ompUsageFormat as TranscriptFormat<unknown>, dir })),
     ...grok.map((dir) => ({ format: grokUsageFormat as TranscriptFormat<unknown>, dir })),
     ...muse.map((dir) => ({ format: museUsageFormat as TranscriptFormat<unknown>, dir })),
+    ...copilot.map((dir) => ({ format: copilotUsageFormat as TranscriptFormat<unknown>, dir })),
   ];
 }
 
@@ -161,6 +171,32 @@ export async function scanOpenCode(
       }));
       return {
         provider: "opencode",
+        dir,
+        files: read.missing ? null : files,
+        unreadPaths: read.error ? 1 : 0,
+      };
+    }),
+  );
+}
+
+/** Kilo Code stores messages in `kilo.db` with OpenCode's schema. */
+export async function scanKilo(
+  environment: NodeJS.ProcessEnv,
+  home: string,
+  windowStartMs: number,
+): Promise<ScannedDir[]> {
+  const roots = await realDirectories(kiloRoots(environment, home));
+  return Promise.all(
+    roots.map(async (dir): Promise<ScannedDir> => {
+      const read = await readKiloUsage(dir, windowStartMs);
+      const files = read.files.map((file) => ({
+        path: file.path,
+        records: file.records,
+        ...(file.activities?.length ? { activities: file.activities } : {}),
+        malformedRecords: [],
+      }));
+      return {
+        provider: "kilo",
         dir,
         files: read.missing ? null : files,
         unreadPaths: read.error ? 1 : 0,

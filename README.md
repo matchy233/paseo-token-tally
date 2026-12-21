@@ -25,12 +25,12 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Paseo-%E2%89%A5%200.22.0-7253b9?style=flat-square" alt="Paseo 0.22.0 or later">
-  <img src="https://img.shields.io/badge/providers-8-d94b2b?style=flat-square" alt="8 coding agent providers">
+  <img src="https://img.shields.io/badge/providers-11-d94b2b?style=flat-square" alt="11 coding agent providers">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1b7d50?style=flat-square" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  Reads local transcripts from <b>8 coding agents</b> on the daemon host,<br>
+  Reads local transcripts from <b>11 coding agents</b> on the daemon host,<br>
   so sessions run inside or outside Paseo are counted together.<br>
   Cost, tokens, project &amp; model drill-downs, custom pricing, and plan limits in one screen.
 </p>
@@ -48,6 +48,9 @@
 | **Antigravity** | Local SQLite conversations (`~/.gemini/*/conversations`, `~/.config/antigravity`) | Also reads T3 Code Antigravity profiles when present |
 | **OpenCode** | Local SQLite DB & legacy JSON storage (`~/.local/share/opencode`) | Deduplicates across 1.x / 2.x schemas |
 | **Pi** | Local JSONL sessions (`~/.pi/agent/sessions`, `$PI_CODING_AGENT_DIR`) | Handles forks and nested session folders |
+| **OMP** | Local JSONL sessions (`~/.omp/agent/sessions`, `$OMP_CODING_AGENT_DIR`) | Pi-compatible format with OMP reasoning counters |
+| **Kilo Code** | Local SQLite DB (`~/.local/share/kilo/kilo.db`, `$KILO_DATA_DIR`) | Reads OpenCode-schema assistant usage |
+| **GitHub Copilot** | Copilot CLI event logs (`~/.copilot/session-state`, `$COPILOT_HOME`) | Reads per-call token usage including cache reads/writes |
 | **Grok** | Local sessions (`~/.grok/sessions`, `$GROK_HOME`) | Native parser, zero external dependencies |
 | **Muse** | Local sessions (`~/.local/share/muse/sessions`, `$XDG_DATA_HOME`) | Native parser, zero external dependencies |
 | **Cursor** | Cursor Dashboard API (`api2.cursor.sh`) | Uses existing local Cursor login; Cursor stores no local token logs |
