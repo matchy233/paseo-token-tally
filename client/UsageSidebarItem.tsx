@@ -68,7 +68,9 @@ function useSidebarSources() {
 }
 
 const SOURCE_GAP = 6;
-const GRID_GAP = 8;
+const GRID_GAP = 4;
+const GRID_ICON_GAP = 2;
+const PROVIDER_ICON_SIZE = 14;
 
 function SummaryText({
   theme,
@@ -123,11 +125,13 @@ const SummaryLine = memo(function SummaryLine({
               : null,
           ]}
         >
-          <ProviderMark provider={source.provider} size={14} theme={theme} />
+          <ProviderMark provider={source.provider} size={PROVIDER_ICON_SIZE} theme={theme} />
           {source.values.map((value, index) => (
             <Fragment key={value.shortLabel}>
               {index > 0 ? <SummaryText theme={theme} muted>·</SummaryText> : null}
-              {value.shortLabel ? <SummaryText theme={theme} muted>{value.shortLabel}</SummaryText> : null}
+              {value.shortLabel ? (
+                <SummaryText theme={theme} muted>{value.shortLabel === "wk" ? "Wk" : value.shortLabel}</SummaryText>
+              ) : null}
               <SummaryText theme={theme}>{value.valueText}</SummaryText>
             </Fragment>
           ))}
@@ -151,8 +155,11 @@ function SummaryGrid({
   readonly fontScale: number;
 }) {
   const scale = Math.max(1, ((theme.fontSize?.sm ?? 12) / 12) * fontScale);
-  const labelRoom = Math.ceil((caption ? 58 : 32) * scale) + GRID_GAP;
-  const columnRoom = Math.ceil(36 * scale) + 14 + GRID_GAP;
+  const periodWidth = Math.max(18, ...sources.flatMap((source) =>
+    source.values.map((value) => (value.shortLabel || "Other").length * 7),
+  ));
+  const labelRoom = Math.ceil((periodWidth + (caption ? 30 : 0)) * scale) + GRID_GAP;
+  const columnRoom = Math.ceil(30 * scale) + PROVIDER_ICON_SIZE + GRID_ICON_GAP + GRID_GAP;
   const capacity = Math.max(1, Math.floor((available - labelRoom + GRID_GAP) / columnRoom));
   const columns = Math.ceil(sources.length / Math.ceil(sources.length / capacity));
   const groups: SidebarSource[][] = [];
@@ -195,7 +202,7 @@ function SummaryGridGroup({
         <View style={{ alignItems: "flex-end" }}>
           {labels.map((label) => (
             <SummaryText key={label} theme={theme} muted>
-              {label === "wk" ? "Week" : label || "Other"}
+              {label === "wk" ? "Wk" : label || "Other"}
             </SummaryText>
           ))}
         </View>
@@ -208,10 +215,10 @@ function SummaryGridGroup({
             maxWidth: maxColumnWidth,
             flexDirection: "row",
             alignItems: "center",
-            columnGap: 4,
+            columnGap: GRID_ICON_GAP,
           }}
         >
-          <ProviderMark provider={source.provider} size={14} theme={theme} />
+          <ProviderMark provider={source.provider} size={PROVIDER_ICON_SIZE} theme={theme} />
           <View style={{ alignItems: "flex-end" }}>
             {labels.map((label) => (
               <SummaryText key={label} theme={theme}>
