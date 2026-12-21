@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/web/src/components/usage/UsagePage.tsx (header, filters and page layout).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { type PluginScreenProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
+import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import {
   skipToken,
@@ -19,10 +19,6 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
-import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
-import { getQuotaHistory, recordQuotaSnapshots } from "../shared/quotaHistory.js";
-import { listResetCredits } from "../shared/resetCredits.js";
 import type { UsageProvider } from "../shared/usage.js";
 import {
   knownProvider,
@@ -38,7 +34,7 @@ import { HistorySettingsView } from "./HistorySettings.js";
 import { comparison, earlierSpan, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
 import { modelUsage, projectAgents, projectUsage, screenFigures } from "./figures.js";
-import { type LimitsReader, limitsReader } from "./limitsReader.js";
+import type { LimitsReader } from "./limitsReader.js";
 import { LimitsView, type QuotaHistoryByDays } from "./LimitsView.js";
 import type { HostUsage } from "./hosts.js";
 import { OverlayHost } from "./Dialog.js";
@@ -75,6 +71,7 @@ import {
   resolveHeaderMode,
 } from "./responsive.js";
 import { FilterMenu, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
+import { useUsageBackend } from "./usageBackend.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
 import type { BreakdownView, ChartStyle, LimitDisplayMode } from "./usagePreferences.js";
@@ -269,7 +266,8 @@ function useLimitsData(onLimits: boolean) {
       return next;
     });
   }, []);
-  const readLimits = limitsReader(usePaseo());
+  const backend = useUsageBackend();
+  const { readLimits } = backend;
   const queryClient = useQueryClient();
   // Read the reports Paseo has already captured from the host's cache via `providers.listUsage()`.
   const limitsKey = ["usage-reports"] as const;
@@ -285,7 +283,7 @@ function useLimitsData(onLimits: boolean) {
     onSuccess: (data) => queryClient.setQueryData(limitsKey, data),
   });
   // Banked resets come from this plugin's daemon; the limits show without them while they load.
-  const listCredits = useRpc(listResetCredits);
+  const listCredits = backend.listResetCredits;
   const credits = useQuery({
     queryKey: ["reset-credits"],
     queryFn: () => listCredits({}),
@@ -294,7 +292,7 @@ function useLimitsData(onLimits: boolean) {
     enabled: onLimits && Boolean(readLimits),
   });
   // Accounts Paseo does not read. A host on an older plugin has no such RPC and shows none.
-  const listLogins = useRpc(listClaudeLoginLimits);
+  const listLogins = backend.listClaudeLogins;
   const logins = useQuery({
     queryKey: ["claude-logins"],
     queryFn: () => listLogins({}),
@@ -303,7 +301,7 @@ function useLimitsData(onLimits: boolean) {
     enabled: onLimits && Boolean(readLimits),
     retry: false,
   });
-  const listAntigravityLogins = useRpc(listAntigravityLoginLimits);
+  const listAntigravityLogins = backend.listAntigravityLogins;
   const antigravityLogins = useQuery({
     queryKey: ["antigravity-logins"],
     queryFn: () => listAntigravityLogins({}),
@@ -312,8 +310,8 @@ function useLimitsData(onLimits: boolean) {
     enabled: onLimits && Boolean(readLimits),
     retry: false,
   });
-  const readHistory = useRpc(getQuotaHistory);
-  const recordSnapshots = useRpc(recordQuotaSnapshots);
+  const readHistory = backend.readQuotaHistory;
+  const recordSnapshots = backend.recordQuotaSnapshots;
   const canQueryHistory = onLimits && Boolean(readLimits);
   const historyQueryInput = useCallback((key: QuotaHistoryBucketKey) => {
     if (key === "5h") return { days: 1, bucketMinutes: 10 } as const;

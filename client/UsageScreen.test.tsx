@@ -9,6 +9,8 @@ import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import { getQuotaHistory, recordQuotaSnapshots } from "../shared/quotaHistory.js";
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, UsageSummary } from "../shared/usage.js";
+import { withPluginUsageBackend } from "./PluginUsageBackend.js";
+import { type UsageBackend, UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageScreen } from "./UsageScreen.js";
 
 const {
@@ -44,7 +46,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
     if (name === listAntigravityLoginLimits.name) return listAntigravityLogins;
     if (name === getQuotaHistory.name) return readHistory;
     if (name === recordQuotaSnapshots.name) return recordSnapshots;
-    if (name.startsWith("settings.history."))
+    if (name.startsWith("settings."))
       return async () => ({ status: "ready", revision: "missing", values: { retentionDays: 90 } });
     if (name === redeemResetCredit.name)
       return () => Promise.reject(new Error("Unexpected redemption"));
@@ -61,12 +63,32 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
 
 type Paseo = Partial<PluginPaseoApi>;
 
+/** The plugin's backend, with what an embedding page would replace. */
+function Overridden({
+  override,
+  ...props
+}: PluginScreenProps & { readonly override: Partial<UsageBackend> }) {
+  const backend = useUsageBackend();
+  return (
+    <UsageBackendContext.Provider value={{ ...backend, ...override }}>
+      <UsageScreen {...props} />
+    </UsageBackendContext.Provider>
+  );
+}
+
+const Screen = withPluginUsageBackend(Overridden);
+
 function chooseHeaderOption(control: "Usage period" | "Usage metric", option: string) {
   fireEvent.click(screen.getByRole("button", { name: control }));
   fireEvent.click(screen.getByRole("menuitem", { name: option }));
 }
 
-function renderUsage(paseo: Paseo = {}, compact = true, buckets: UsageSummary["buckets"] = []) {
+function renderUsage(
+  paseo: Paseo = {},
+  compact = true,
+  buckets: UsageSummary["buckets"] = [],
+  override: Partial<UsageBackend> = {},
+) {
   const props: PluginScreenProps = {
     host: { id: "selected", label: "Selected host" },
     layout: { compact, platform: compact ? "ios" : "web" },
@@ -113,7 +135,7 @@ function renderUsage(paseo: Paseo = {}, compact = true, buckets: UsageSummary["b
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <UsageScreen {...props} />
+      <Screen {...props} override={override} />
     </QueryClientProvider>,
   );
   return client;
@@ -170,6 +192,50 @@ it("keeps figures on screen across period changes, preserves Breakdown tab, and 
   await screen.findByText("Temporary read failure");
   expect(screen.getByText("Daily cost")).toBeTruthy();
   expect(screen.getAllByText("$12.34").length).toBeGreaterThan(0);
+});
+
+it("reads every machine an embedding page supplies and adds their costs together", async () => {
+  const bucket = (costUsd: number): UsageSummary["buckets"][number] => ({
+    bucket: "2026-11-28T11",
+    provider: "claude",
+    model: "claude-sonnet-4-5",
+    totals: {
+      uncachedInputTokens: 1_000,
+      cachedInputTokens: 0,
+      cacheCreationTokens: 0,
+      outputTokens: 100,
+      reasoningTokens: 0,
+    },
+    costUsd,
+    categoryCostUsd: { input: costUsd, cacheRead: 0, cacheWrite: 0, output: 0 },
+    cacheSavingsUsd: 0,
+    records: 1,
+    unpricedRecords: 0,
+  });
+  const costs: Record<string, number> = { desk: 10.5, mini: 4.25 };
+  const summarize = vi.fn<UsageBackend["summarize"]>(async (serverId, input) =>
+    UsageSummary.parse({
+      readAt: "2026-11-28T12:00:00Z",
+      resolution: input.resolution,
+      timeZone: input.timeZone,
+      buckets: [bucket(costs[serverId]!)],
+      sources: [{ provider: "claude", status: "ok", sessions: 1, scannedFiles: 1, message: null }],
+      pricing: { status: "fresh", fetchedAt: null, knownModels: 1 },
+      scanDurationMs: 0,
+    }),
+  );
+  renderUsage({}, false, [], {
+    machines: [
+      { serverId: "desk", label: "Desk", status: "online" },
+      { serverId: "mini", label: "Mini", status: "online" },
+    ],
+    summarize,
+  });
+
+  await screen.findAllByText("$14.75");
+  const asked = new Set(summarize.mock.calls.map(([serverId]) => serverId));
+  expect(asked).toEqual(new Set(["desk", "mini"]));
+  expect(summarizeHere).not.toHaveBeenCalled();
 });
 
 it("loads Limits via providers.listUsage(), merges extra Claude/Antigravity logins, and degrades cleanly when RPCs are missing", async () => {

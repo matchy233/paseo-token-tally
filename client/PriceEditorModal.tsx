@@ -4,7 +4,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { memo, type ReactNode, useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
-import { PriceSettings, priceSettingsRpc } from "../shared/priceSettings.js";
+import { PriceSettings } from "../shared/priceSettings.js";
 import { Dialog, DialogFooter, DialogPanel } from "./Dialog.js";
 import type { HostUsage } from "./hosts.js";
 import { machineReads, type PriceTarget, priceTargets } from "./priceEditor.js";
@@ -73,7 +73,7 @@ export function PriceEditor({
 }) {
   const queryClient = useQueryClient();
   const apis = useSettingsApis(
-    priceSettingsRpc,
+    "prices",
     PriceSettings,
     hosts.map((host) => host.serverId),
     localServerId,

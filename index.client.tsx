@@ -2,10 +2,14 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { HistorySettingsScreen } from "./client/HistorySettings.js";
 import { UsageScreen } from "./client/UsageScreen.js";
 import { USAGE_SCREEN_ID, UsageSidebarItem } from "./client/UsageSidebarItem.js";
+import { withPluginUsageBackend } from "./client/PluginUsageBackend.js";
+
+const PluginUsageScreen = withPluginUsageBackend(UsageScreen);
+const PluginHistorySettingsScreen = withPluginUsageBackend(HistorySettingsScreen);
 
 export default function contribute(client: PluginClientContext) {
   const cleanups = [
-    client.addScreen({ id: USAGE_SCREEN_ID, title: "Usage", Component: UsageScreen }),
+    client.addScreen({ id: USAGE_SCREEN_ID, title: "Usage", Component: PluginUsageScreen }),
     client.addSidebarFooterItem({
       id: "usage",
       title: "Token Tally",
@@ -15,7 +19,7 @@ export default function contribute(client: PluginClientContext) {
       id: "history",
       title: "Usage history",
       icon: "History",
-      Component: HistorySettingsScreen,
+      Component: PluginHistorySettingsScreen,
     }),
     client.addCommandCenterItem({
       id: "open-usage",

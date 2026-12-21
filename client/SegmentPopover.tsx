@@ -2,7 +2,6 @@
 // popover and the reset-credit confirm of apps/web/src/components/usage/UsageLimitsPooled.tsx and
 // UsageLimits.tsx. Paseo gives plugin screens no anchored popover, so this one is drawn in place.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
 import { Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation } from "@tanstack/react-query";
 import {
@@ -18,7 +17,7 @@ import {
   type RefObject,
 } from "react";
 import { Platform, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
-import { redeemResetCredit } from "../shared/resetCredits.js";
+import { useUsageBackend } from "./usageBackend.js";
 import { glassStyle, withAlpha } from "./glass.js";
 import { RedactedText } from "./RedactedText.js";
 import type { LimitDisplayMode, LimitPoolMember, LimitPoolReset } from "./limits.js";
@@ -515,7 +514,7 @@ function ResetCreditConfirm({
   readonly onClose: () => void;
   readonly onRedeemed: () => void;
 }) {
-  const redeem = useRpc(redeemResetCredit);
+  const redeem = useUsageBackend().redeemResetCredit;
   const toast = useToast();
   const attempt = useRef<RedeemAttempt | null>(null);
   const mutation = useMutation({

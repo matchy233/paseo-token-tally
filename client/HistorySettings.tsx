@@ -4,16 +4,8 @@ import { SettingsCard, SettingsRow, SettingsSection, TextInput } from "@getpaseo
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ActivityIndicator, ScrollView, View } from "react-native";
-import {
-  DEFAULT_RETENTION_DAYS,
-  HistorySettings,
-  historySettingsRpc,
-} from "../shared/historySettings.js";
-import {
-  DEFAULT_LIMITS_SETTINGS,
-  LimitsSettings,
-  limitsSettingsRpc,
-} from "../shared/limitsSettings.js";
+import { DEFAULT_RETENTION_DAYS, HistorySettings } from "../shared/historySettings.js";
+import { DEFAULT_LIMITS_SETTINGS, LimitsSettings } from "../shared/limitsSettings.js";
 import {
   type HistoryForm,
   historyForm,
@@ -244,7 +236,7 @@ export function HistorySettingsView({
 }) {
   const queryClient = useQueryClient();
   const apis = useSettingsApis(
-    historySettingsRpc,
+    "history",
     HistorySettings,
     machines.map((machine) => machine.serverId),
     localServerId,
@@ -466,7 +458,7 @@ export function LimitsSettingsView({
 }) {
   const queryClient = useQueryClient();
   const apis = useSettingsApis(
-    limitsSettingsRpc,
+    "limits",
     LimitsSettings,
     machines.map((machine) => machine.serverId),
     localServerId,

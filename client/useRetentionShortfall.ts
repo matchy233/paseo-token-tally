@@ -1,5 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
-import { HistorySettings, historySettingsRpc } from "../shared/historySettings.js";
+import { HistorySettings } from "../shared/historySettings.js";
 import { type RetentionSetting, retentionShortfall } from "./comparison.js";
 import { historySettingsKey } from "./historyEditor.js";
 import type { SettingsReadResult } from "./settingsApi.js";
@@ -18,7 +18,7 @@ export function useRetentionShortfall(
   localServerId: string,
   earlierSince: number | undefined,
 ): number | null | undefined {
-  const apis = useSettingsApis(historySettingsRpc, HistorySettings, counted, localServerId);
+  const apis = useSettingsApis("history", HistorySettings, counted, localServerId);
   return useQueries({
     queries: counted.map((serverId) => {
       const api = apis.get(serverId);

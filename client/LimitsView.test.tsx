@@ -8,8 +8,8 @@ import { LimitsView } from "./LimitsView.js";
 import { RedactionProvider, SensitiveText } from "./RedactedText.js";
 import type { ProviderUsage } from "./usageReports.js";
 
-vi.mock("@getpaseo/plugin/client", () => ({
-  useRpc: () => async () => ({ outcome: "nothingToReset" }),
+vi.mock("./usageBackend.js", () => ({
+  useUsageBackend: () => ({ redeemResetCredit: async () => ({ outcome: "nothingToReset" }) }),
 }));
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({

@@ -1,7 +1,7 @@
-import { type PluginHostSummary, useRpc } from "@getpaseo/plugin/client";
+import type { PluginHostSummary } from "@getpaseo/plugin/client";
 import { type UseQueryResult, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { getUsageSummary, type UsageSummary } from "../shared/usage.js";
+import type { UsageSummary } from "../shared/usage.js";
 import {
   mergeMachineSummaries,
   type MachineSummaryContribution,
@@ -9,6 +9,7 @@ import {
 } from "./aggregate.js";
 import type { MergedUsage } from "./hosts.js";
 import { combineMachines, hostStateFromError, type MachineView } from "./machines.js";
+import { useUsageBackend } from "./usageBackend.js";
 import { earlierWindow, usageWindow, type UsageRange, type UsageWindow } from "./window.js";
 
 /** Reopening Usage shows the last answer at once and refreshes behind it, as T3 does. */
@@ -53,9 +54,10 @@ const SUMMARY_QUERY = {
 };
 
 export function useMachineList(host: { id: string; label: string }): readonly PluginHostSummary[] {
+  const { machines } = useUsageBackend();
   return useMemo(
-    () => [{ serverId: host.id, label: host.label, status: "online" as const }],
-    [host.id, host.label],
+    () => machines ?? [{ serverId: host.id, label: host.label, status: "online" as const }],
+    [machines, host.id, host.label],
   );
 }
 
@@ -181,7 +183,7 @@ export function useMachineUsage(
   /** The machines the screen filter hides. */
   hidden: readonly string[],
 ): MachineUsage {
-  const summarizeHere = useRpc(getUsageSummary);
+  const { summarize } = useUsageBackend();
   const machines = useMachineList(host);
   const client = useQueryClient();
   // `keepPreviousData` cannot do this: `useQueries` gives each new key a new observer with no past.
@@ -190,7 +192,7 @@ export function useMachineUsage(
     const answered = answeredRanges.current.get(serverId);
     return client.getQueryData<HostAnswer>([...usageSummaryKey(serverId), answered, timeZone]);
   };
-  const ask = (_serverId: string, input: UsageWindow["input"]) => summarizeHere(input);
+  const ask = (serverId: string, input: UsageWindow["input"]) => summarize(serverId, input);
   const combine = useCallback(
     (results: UseQueryResult<HostAnswer>[]) => {
       // TanStack Query drops `placeholderData` once a failed query leaves `pending`; pass the
