@@ -513,3 +513,61 @@ it("keeps All models in the breadcrumb on compact mobile and clamps overflowing 
     Object.defineProperty(window, "innerHeight", { value: origHeight, configurable: true });
   }
 });
+
+it("polls only one active history range during passive backfill and refreshes sibling ranges when done", async () => {
+  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>().mockResolvedValue({
+    requestId: "limits-backfill",
+    fetchedAt: "2026-11-28T12:00:00Z",
+    providers: [
+      {
+        providerId: "codex",
+        displayName: "Codex",
+        status: "available",
+        planLabel: "Pro",
+        windows: [
+          { id: "five_hour", label: "5-hour", usedPct: 20, durationSeconds: 5 * 3600 },
+          { id: "weekly", label: "Weekly", usedPct: 30, durationSeconds: 7 * 24 * 3600 },
+        ],
+      },
+    ],
+  });
+  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] }, false);
+
+  let pending = true;
+  let callsFor1d = 0;
+  let callsFor7d = 0;
+  readHistory.mockReset().mockImplementation(async (params) => {
+    const days = params?.days ?? 7;
+    if (days === 1) {
+      callsFor1d += 1;
+    } else if (days === 7) {
+      callsFor7d += 1;
+      // Third 7d call (initial + 2 polls) signals passive backfill completion.
+      if (callsFor7d >= 3) pending = false;
+    }
+    return {
+      generatedAt: "2026-11-28T12:00:00Z",
+      days,
+      bucketHours: days === 1 ? 1 : 4,
+      series: [],
+      ...(pending ? { passiveScanPending: true } : {}),
+    };
+  });
+
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  await screen.findByText("80%");
+  await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(1));
+
+  // Open both 1d (Session Line) and 7d (Weekly Bar) while passive backfill is pending.
+  fireEvent.click(within(screen.getByRole("tablist", { name: "Session view" })).getByRole("tab", { name: "Line" }));
+  fireEvent.click(within(screen.getByRole("tablist", { name: "Weekly view" })).getByRole("tab", { name: "Bar" }));
+
+  // Widest range (7d) polls while narrower range (1d) stays at its single initial call.
+  await waitFor(() => expect(callsFor7d).toBe(2), { timeout: 2000 });
+  expect(callsFor1d).toBe(1);
+
+  // Once 7d finishes backfill on call #3, 1d refreshes once to 2 and 7d does not refetch again.
+  await waitFor(() => expect(callsFor7d).toBe(3), { timeout: 2000 });
+  await waitFor(() => expect(callsFor1d).toBe(2), { timeout: 2000 });
+  expect(callsFor7d).toBe(3);
+});

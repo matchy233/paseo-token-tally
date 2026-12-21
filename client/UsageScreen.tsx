@@ -329,25 +329,27 @@ function useLimitsData(onLimits: boolean) {
     },
     [canQueryHistory, historyQueryInput, queryClient, readHistory],
   );
-  const passiveBackfillRefetchInterval = useCallback(
-    (query: {
-      readonly state: {
-        readonly data?: { readonly passiveScanPending?: boolean };
-        readonly status?: string;
-        readonly error?: unknown;
-        readonly fetchFailureCount?: number;
-      };
-    }) => {
-      if (
-        query.state.status === "error" ||
-        query.state.error != null ||
-        (query.state.fetchFailureCount ?? 0) > 0
-      ) {
-        return false;
-      }
-      return query.state.data?.passiveScanPending ? 350 : false;
-    },
-    [],
+  const [pollingHistoryKey, setPollingHistoryKey] = useState<QuotaHistoryBucketKey | null>(null);
+  const backfillIntervalFor = useCallback(
+    (key: QuotaHistoryBucketKey) =>
+      (query: {
+        readonly state: {
+          readonly data?: { readonly passiveScanPending?: boolean };
+          readonly status?: string;
+          readonly error?: unknown;
+          readonly fetchFailureCount?: number;
+        };
+      }) => {
+        if (
+          query.state.status === "error" ||
+          query.state.error != null ||
+          (query.state.fetchFailureCount ?? 0) > 0
+        ) {
+          return false;
+        }
+        return pollingHistoryKey === key && query.state.data?.passiveScanPending ? 350 : false;
+      },
+    [pollingHistoryKey],
   );
   const history5h = useQuery({
     queryKey: ["quota-history", "5h"],
@@ -355,7 +357,7 @@ function useLimitsData(onLimits: boolean) {
     staleTime: 60_000,
     gcTime: KEEP_MS,
     enabled: canQueryHistory && requestedHistoryDays.has("5h"),
-    refetchInterval: passiveBackfillRefetchInterval,
+    refetchInterval: backfillIntervalFor("5h"),
     retry: false,
   });
   const history1 = useQuery({
@@ -364,7 +366,7 @@ function useLimitsData(onLimits: boolean) {
     staleTime: 60_000,
     gcTime: KEEP_MS,
     enabled: canQueryHistory && requestedHistoryDays.has(1),
-    refetchInterval: passiveBackfillRefetchInterval,
+    refetchInterval: backfillIntervalFor(1),
     retry: false,
   });
   const history7 = useQuery({
@@ -373,7 +375,7 @@ function useLimitsData(onLimits: boolean) {
     staleTime: 60_000,
     gcTime: KEEP_MS,
     enabled: canQueryHistory && requestedHistoryDays.has(7),
-    refetchInterval: passiveBackfillRefetchInterval,
+    refetchInterval: backfillIntervalFor(7),
     retry: false,
   });
   const history30 = useQuery({
@@ -382,9 +384,56 @@ function useLimitsData(onLimits: boolean) {
     staleTime: 60_000,
     gcTime: KEEP_MS,
     enabled: canQueryHistory && requestedHistoryDays.has(30),
-    refetchInterval: passiveBackfillRefetchInterval,
+    refetchInterval: backfillIntervalFor(30),
     retry: false,
   });
+
+  // Only one enabled history query polls during passive backfill (preferring the widest pending
+  // range); when it finishes, refresh only sibling queries still holding stale pending data.
+  const pending5h = Boolean(
+    canQueryHistory && requestedHistoryDays.has("5h") && history5h.data?.passiveScanPending && !history5h.error,
+  );
+  const pending1 = Boolean(
+    canQueryHistory && requestedHistoryDays.has(1) && history1.data?.passiveScanPending && !history1.error,
+  );
+  const pending7 = Boolean(
+    canQueryHistory && requestedHistoryDays.has(7) && history7.data?.passiveScanPending && !history7.error,
+  );
+  const pending30 = Boolean(
+    canQueryHistory && requestedHistoryDays.has(30) && history30.data?.passiveScanPending && !history30.error,
+  );
+  const nextPollingKey: QuotaHistoryBucketKey | null = pending30
+    ? 30
+    : pending7
+      ? 7
+      : pending1
+        ? 1
+        : pending5h
+          ? "5h"
+          : null;
+  const prevPollingKeyRef = useRef<QuotaHistoryBucketKey | null>(null);
+  useEffect(() => {
+    const prevKey = prevPollingKeyRef.current;
+    const pendingMap: Record<QuotaHistoryBucketKey, boolean> = {
+      "5h": pending5h,
+      1: pending1,
+      7: pending7,
+      30: pending30,
+    };
+    if (prevKey !== null && !pendingMap[prevKey]) {
+      for (const key of ["5h", 1, 7, 30] as const) {
+        if (key !== prevKey && pendingMap[key]) {
+          void queryClient.invalidateQueries({
+            queryKey: ["quota-history", key],
+            exact: true,
+            refetchType: "active",
+          });
+        }
+      }
+    }
+    prevPollingKeyRef.current = nextPollingKey;
+    setPollingHistoryKey(nextPollingKey);
+  }, [nextPollingKey, pending5h, pending1, pending7, pending30, queryClient]);
 
   const anyHistoryRequested = requestedHistoryDays.size > 0;
   const anyHistoryFetching =
@@ -461,10 +510,12 @@ function useLimitsData(onLimits: boolean) {
   }, [onLimits, limitsSettled, limits.data, snapshotProviders, recordSnapshots, requestHistoryRefresh]);
 
   // Server-side Codex CLI, Claude OAuth & Antigravity CLI reads also persist snapshots into SQLite;
-  // refresh history once those queries finish so the chart stays in sync regardless of request order.
+  // consolidate invalidations until in-flight account fetches settle so refresh does not double-fetch history.
+  const anyAccountFetching =
+    credits.isFetching || logins.isFetching || antigravityLogins.isFetching;
   const lastServerSyncRef = useRef<string>("");
   useEffect(() => {
-    if (!onLimits) return;
+    if (!onLimits || anyAccountFetching) return;
     if (
       credits.dataUpdatedAt === 0 &&
       logins.dataUpdatedAt === 0 &&
@@ -478,6 +529,7 @@ function useLimitsData(onLimits: boolean) {
     requestHistoryRefresh();
   }, [
     onLimits,
+    anyAccountFetching,
     credits.dataUpdatedAt,
     logins.dataUpdatedAt,
     antigravityLogins.dataUpdatedAt,
@@ -520,21 +572,12 @@ function useLimitsData(onLimits: boolean) {
     void credits.refetch();
     void logins.refetch();
     void antigravityLogins.refetch();
-    if (requestedHistoryDays.has("5h")) void history5h.refetch();
-    if (requestedHistoryDays.has(1)) void history1.refetch();
-    if (requestedHistoryDays.has(7)) void history7.refetch();
-    if (requestedHistoryDays.has(30)) void history30.refetch();
   }, [
     readLimits,
     refreshLimits.mutate,
     credits.refetch,
     logins.refetch,
     antigravityLogins.refetch,
-    requestedHistoryDays,
-    history5h.refetch,
-    history1.refetch,
-    history7.refetch,
-    history30.refetch,
   ]);
 
   return {
