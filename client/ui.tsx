@@ -350,27 +350,35 @@ function focusMenuItem(menu: unknown, index: number | "first" | "last") {
 
 const VIEWPORT_EDGE_MARGIN = 8;
 const DEFAULT_MAX_POPUP_HEIGHT = 440;
-const MIN_POPUP_HEIGHT = 120;
+const FLIP_MIN_HEIGHT = 120;
 
 interface ViewportClamp {
   readonly shift: number;
   readonly maxWidth: number;
   readonly maxHeight: number;
+  readonly flipAbove: boolean;
 }
 
-function viewportBounds(win: Window | null | undefined): { width: number; bottom: number } {
-  if (!win) return { width: 0, bottom: 0 };
+interface ViewportBounds {
+  readonly width: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+function viewportBounds(win: Window | null | undefined): ViewportBounds {
+  if (!win) return { width: 0, top: 0, bottom: 0 };
   const vv = win.visualViewport;
   if (vv && vv.width > 0 && vv.height > 0) {
-    return { width: vv.width, bottom: vv.offsetTop + vv.height };
+    return { width: vv.width, top: vv.offsetTop, bottom: vv.offsetTop + vv.height };
   }
-  return { width: win.innerWidth, bottom: win.innerHeight };
+  return { width: win.innerWidth, top: 0, bottom: win.innerHeight };
 }
 
 function computeViewportClamp(
   rect: Pick<DOMRect, "left" | "right" | "top" | "width">,
+  anchorRect: Pick<DOMRect, "top" | "bottom" | "height"> | null,
   currentShift: number,
-  bounds: { readonly width: number; readonly bottom: number },
+  bounds: ViewportBounds,
 ): ViewportClamp {
   const maxWidth =
     bounds.width > 0
@@ -387,14 +395,28 @@ function computeViewportClamp(
       nextShift = VIEWPORT_EDGE_MARGIN - naturalLeft;
     }
   }
-  const availableHeight =
-    bounds.bottom > 0
-      ? Math.max(MIN_POPUP_HEIGHT, Math.floor(bounds.bottom - rect.top - VIEWPORT_EDGE_MARGIN))
-      : DEFAULT_MAX_POPUP_HEIGHT;
+  let flipAbove = false;
+  let availableHeight = DEFAULT_MAX_POPUP_HEIGHT;
+  if (bounds.bottom > bounds.top) {
+    if (anchorRect && anchorRect.height > 0) {
+      const gap = space(1);
+      const below = Math.max(0, Math.floor(bounds.bottom - anchorRect.bottom - gap - VIEWPORT_EDGE_MARGIN));
+      const above = Math.max(0, Math.floor(anchorRect.top - bounds.top - gap - VIEWPORT_EDGE_MARGIN));
+      if (below < FLIP_MIN_HEIGHT && above > below) {
+        flipAbove = true;
+        availableHeight = above;
+      } else {
+        availableHeight = below;
+      }
+    } else {
+      availableHeight = Math.max(0, Math.floor(bounds.bottom - rect.top - VIEWPORT_EDGE_MARGIN));
+    }
+  }
   return {
     shift: Math.round(nextShift),
     maxWidth,
     maxHeight: Math.min(DEFAULT_MAX_POPUP_HEIGHT, availableHeight),
+    flipAbove,
   };
 }
 
@@ -411,9 +433,10 @@ function useViewportClamp(
           ? Math.min(340, Math.max(160, Math.floor(bounds.width - VIEWPORT_EDGE_MARGIN * 2)))
           : 340,
       maxHeight:
-        bounds.bottom > 0
-          ? Math.min(DEFAULT_MAX_POPUP_HEIGHT, Math.max(MIN_POPUP_HEIGHT, Math.floor(bounds.bottom - VIEWPORT_EDGE_MARGIN * 2)))
+        bounds.bottom > bounds.top
+          ? Math.min(DEFAULT_MAX_POPUP_HEIGHT, Math.max(0, Math.floor(bounds.bottom - bounds.top - VIEWPORT_EDGE_MARGIN * 2)))
           : DEFAULT_MAX_POPUP_HEIGHT,
+      flipAbove: false,
     };
   });
   const shiftRef = useRef(0);
@@ -425,12 +448,14 @@ function useViewportClamp(
       const el = webElement(menuRef.current);
       const win = el?.ownerDocument.defaultView;
       const bounds = viewportBounds(win);
-      if (!el || (bounds.width <= 0 && bounds.bottom <= 0)) return;
-      const next = computeViewportClamp(el.getBoundingClientRect(), shiftRef.current, bounds);
+      if (!el || (bounds.width <= 0 && bounds.bottom <= bounds.top)) return;
+      const anchorRect = el.parentElement?.getBoundingClientRect() ?? null;
+      const next = computeViewportClamp(el.getBoundingClientRect(), anchorRect, shiftRef.current, bounds);
       setLayout((current) =>
         current.shift === next.shift &&
         current.maxWidth === next.maxWidth &&
-        current.maxHeight === next.maxHeight
+        current.maxHeight === next.maxHeight &&
+        current.flipAbove === next.flipAbove
           ? current
           : next,
       );
@@ -740,7 +765,9 @@ function SelectMenuSurface<Value extends string>({
       style={[
         popupSurfaceStyle(role),
         {
-          top: space(7) + space(1),
+          ...(clamped.flipAbove
+            ? { bottom: space(7) + space(1) }
+            : { top: space(7) + space(1) }),
           minWidth: menuMinWidth,
           maxWidth: clamped.maxWidth,
           maxHeight: clamped.maxHeight,
@@ -922,7 +949,9 @@ function FilterMenuSurface({
       style={[
         popupSurfaceStyle(role),
         {
-          top: (outline ? space(7) : TEXT.sm.lineHeight) + space(1),
+          ...(clamped.flipAbove
+            ? { bottom: (outline ? space(7) : TEXT.sm.lineHeight) + space(1) }
+            : { top: (outline ? space(7) : TEXT.sm.lineHeight) + space(1) }),
           left: clamped.shift,
           minWidth: hasDetail ? 240 : 180,
           maxWidth: clamped.maxWidth,

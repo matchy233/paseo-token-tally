@@ -834,12 +834,14 @@ describe("usage service end-to-end", () => {
     const repoToken = NodePath.join(root, "repos", "secret-token");
     const repoSsh = NodePath.join(root, "repos", "secret-ssh");
     const repoScp = NodePath.join(root, "repos", "secret-scp");
+    const repoScpSpecial = NodePath.join(root, "repos", "secret-scp-special");
 
     for (const [dir, remoteUrl] of [
       [repoHttps, "https://alice:ghp_topsecret@github.com/acme/secret-https.git?token=abc#frag"],
       [repoToken, "https://ghp_onlytoken@github.com/acme/secret-token.git"],
       [repoSsh, "ssh://git:sshpass@github.com/acme/secret-ssh.git"],
       [repoScp, "git:scppass@github.com:acme/secret-scp.git"],
+      [repoScpSpecial, "git:p@ss:word@github.com:acme/secret-scp-special.git"],
     ] as const) {
       await NodeFS.mkdir(NodePath.join(dir, ".git"), { recursive: true });
       await NodeFS.writeFile(
@@ -853,5 +855,26 @@ describe("usage service end-to-end", () => {
     expect(find(repoToken)?.remote).toBe("https://github.com/acme/secret-token.git");
     expect(find(repoSsh)?.remote).toBe("ssh://git@github.com/acme/secret-ssh.git");
     expect(find(repoScp)?.remote).toBe("git@github.com:acme/secret-scp.git");
+    expect(find(repoScpSpecial)?.remote).toBe("git@github.com:acme/secret-scp-special.git");
+
+    // Legacy on-disk scan cache entries with raw credentials are also sanitized on decode.
+    const legacyCache = encodeScanCache(
+      new Map(),
+      new Map([
+        [
+          NodePath.join(root, "deleted-repo"),
+          {
+            key: "git:github.com/acme/deleted-repo",
+            name: "deleted-repo",
+            root: NodePath.join(root, "deleted-repo"),
+            remote: "https://bob:ghp_cached@github.com/acme/deleted-repo.git?x=1",
+          },
+        ],
+      ]),
+    );
+    const decoded = decodeScanCache(legacyCache, new Map());
+    expect(decoded.projects.get(NodePath.join(root, "deleted-repo"))?.remote).toBe(
+      "https://github.com/acme/deleted-repo.git",
+    );
   });
 });

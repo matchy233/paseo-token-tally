@@ -4,6 +4,7 @@ import type { ActivityKind } from "../../shared/contracts/activity.js";
 import type { UsageProvider } from "../../shared/contracts/usage.js";
 import type { ActivityRecord } from "./activity.js";
 import { mergeUsageCopies } from "./aggregate.js";
+import { sanitizeGitRemoteUrl } from "./gitRemote.js";
 import type { ProjectMemory } from "./projectResolver.js";
 import type { ProjectInfo } from "./projectRoots.js";
 import type { TranscriptFormat, UsageRecord, UsageSpeed } from "./records.js";
@@ -472,7 +473,7 @@ function decodeProject(row: unknown): ProjectInfo | null {
   const [key, name, root, remote] = row;
   if (typeof key !== "string" || typeof name !== "string") return null;
   if (typeof root !== "string" || !isNullableKey(remote)) return null;
-  return { key, name, root, remote };
+  return { key, name, root, remote: remote === null ? null : sanitizeGitRemoteUrl(remote) };
 }
 
 function decodeProjects(raw: unknown): ProjectMemory {

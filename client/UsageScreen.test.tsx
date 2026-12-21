@@ -485,7 +485,7 @@ it("keeps All models in the breadcrumb on compact mobile and clamps overflowing 
   const origWidth = window.innerWidth;
   const origHeight = window.innerHeight;
   Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
-  Object.defineProperty(window, "innerHeight", { value: 300, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: 160, configurable: true });
   const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     if (this.getAttribute("role") === "menu" && this.getAttribute("aria-label") === "Filter projects") {
       return { x: 200, y: 80, left: 200, top: 80, right: 440, bottom: 520, width: 240, height: 440, toJSON: () => ({}) } as DOMRect;
@@ -496,9 +496,9 @@ it("keeps All models in the breadcrumb on compact mobile and clamps overflowing 
     fireEvent.click(within(breadcrumb).getByRole("button", { name: "Filter projects" }));
     const popup = screen.getByRole("menu", { name: "Filter projects" });
     expect(parseFloat(popup.style.left)).toBeLessThan(0);
-    // Vertical height must stay within available viewport space below rect.top (300 - 80 - 8 = 212).
-    expect(parseFloat(popup.style.maxHeight)).toBeLessThanOrEqual(212);
-    expect(parseFloat(popup.style.maxHeight)).toBeGreaterThanOrEqual(120);
+    // Even in a very short viewport (160 - 80 - 8 = 72px), maxHeight stays within actual visible space.
+    expect(parseFloat(popup.style.maxHeight)).toBeLessThanOrEqual(72);
+    expect(parseFloat(popup.style.maxHeight)).toBeGreaterThan(0);
   } finally {
     rectSpy.mockRestore();
     Object.defineProperty(window, "innerWidth", { value: origWidth, configurable: true });
