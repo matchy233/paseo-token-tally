@@ -46,7 +46,10 @@ describe("sidebarSources", () => {
           window("monthly", "monthly", 5),
           window("session", "session", 38, 300, "Session"),
         ]),
-        account("codex", [window("primary", "session", 10, 300)]),
+        account("codex", [
+          window("primary", "session", 10, 300),
+          window("monthly", "monthly", 40),
+        ]),
       ],
       NOW,
     );
