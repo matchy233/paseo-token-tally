@@ -112,12 +112,13 @@ Open **Token Tally** from the sidebar footer, or press `Cmd/Ctrl+K` and run **Op
 ## Settings
 
 - **Model prices** (opened from the Usage screen): Set per-model custom USD per-1M-token rates (input, output, cache read, cache write) or map model aliases. Overrides apply retroactively to historical usage.
-- **Usage history** (**Settings → Plugins → Token Tally → Usage history**): Choose how many days of cached transcript parses to retain under `$PASEO_HOME/plugin-data/token-tally` (default `90` days, or unlimited).
+- **Usage history** (**Settings → Plugins → Token Tally → Usage history**): Choose how many days of cached transcript parses and local SQLite quota history to retain (default `90` days, or unlimited).
+- **Limits** (**Settings → Plugins → Token Tally → Limits**): Toggle optional Pi API-key balances (off by default), extra Claude/Antigravity profile probes, Codex reset credits, local SQLite quota history recording, and passive Codex rollout backfill (on by default).
 
 ## Data access & limits
 
-- **Local only by default**: Reads local transcript directories and Git remote configs (read-only), and writes incremental scan & rate caches under `$PASEO_HOME/plugin-data/token-tally`. Prompt text and session contents are never uploaded.
-- **Optional network requests**: Fetches the public LiteLLM pricing table (`raw.githubusercontent.com/BerriAI/litellm`, no credentials); queries `api2.cursor.sh` only when Cursor is signed in locally (redirects disabled); queries `api.anthropic.com` / local `codex app-server` on the **Limits** tab for reset credits and Claude limit windows.
+- **Local files & caches**: Reads local transcript directories, Git remote configs, and (when enabled) Codex rollout logs and Antigravity profile OAuth metadata (`antigravity-cli/antigravity-oauth-token`) read-only; writes incremental scan & rate caches under `$PASEO_HOME/plugin-data/token-tally` and local SQLite quota history at `$PASEO_HOME/token-tally/quota-history.sqlite`. Prompt text and session contents are never uploaded.
+- **Network requests & local CLIs**: Fetches the public LiteLLM pricing table (`raw.githubusercontent.com/BerriAI/litellm`, no credentials); queries `api2.cursor.sh` only when Cursor is signed in locally (redirects disabled); on the **Limits** tab, queries `api.anthropic.com` / local `codex app-server` / local `agy usage --json` when enabled; when opt-in Pi balances are enabled, sends keys from `~/.pi/agent/auth.json` to `api.deepseek.com`, `api.moonshot.cn`, or `api.moonshot.ai` (redirects disabled); the sidebar footer polls Paseo's host `providers.listUsage()` every 60 s.
 - **Estimates, not invoices**: Dollar amounts are API-equivalent estimates computed from logged tokens and pricing tables.
 
 See [OVERVIEW.md](OVERVIEW.md) ([中文说明](OVERVIEW.zh-CN.md)) for the full data-access and capability disclosure.

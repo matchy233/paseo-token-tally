@@ -16,31 +16,39 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 **Usage** 页面包含三个视图：
 
 - **Cost** 与 **Tokens**：顶部总览指标、缓存命中率与缓存节省估算、支持 **Line / Bar** 切换的多 provider 趋势图、按类型（input、cache read、cache write、output）拆分的费用与 token 分布、按 provider / project / model 筛选，以及按容器宽度自适应的 **Breakdown** 视图：交互式 **Model / Project** 环形图与分页表格、支持自定义时间段的 **Hour** 时段柱状图（清晨/白天/晚上/深夜配色），以及标注最高与最低用量的 **Day** 星期柱状图。点击任意模型或项目行（或对应扇区）可打开详情弹窗，查看单独的趋势图、类型分布以及项目内的模型拆解。
-- **Limits**：展示当前宿主上已配置的 Paseo usage source 上报的套餐额度窗口，为宿主上已登录但 Paseo 未上报的 Claude 账号补充卡片，并在检测到 Claude 或 Codex 有可用 reset credit 时提供手动兑换入口。
+- **Limits**：展示当前宿主上已配置的 Paseo usage source 上报的套餐额度窗口，为宿主上已登录但 Paseo 未上报的 Claude 与 Antigravity 账号补充卡片，记录本地额度历史图表（支持 Line / Bar / Cycle 视图），支持按需开启 Pi API-key 余额查询，并在检测到 Claude 或 Codex 有可用 reset credit 时提供手动兑换入口。
 
 ## 配置与环境要求
 
-- **Paseo 版本**：需要 Paseo `>= 0.17.0` 并开启插件功能（`Settings > Plugins`），支持 Windows、macOS、Linux 桌面端与 Web 端。
-- **无额外外部依赖**：所有会话解析器均在 Paseo daemon 内原生运行，不需要额外安装 CLI 或第三方运行时依赖。
+- **Paseo 版本**：需要 Paseo `>= 0.22.0` 并开启插件功能（`Settings > Plugins`），支持 Windows、macOS、Linux 桌面端与 Web 端。
+- **会话统计无额外外部依赖**：所有会话解析器均在 Paseo daemon 内原生运行，不需要额外安装第三方运行时依赖；**Limits** 页的可选增强功能会在本机已安装并启用时调用 `codex`（`codex app-server`）或 `agy`（`agy usage --json`）CLI。
 - **内置设置**：
   - **Model prices**（在 Usage 页面内打开）：按每百万 token（USD）配置自定义 input / output / cache read / cache write 单价，或设置模型别名。
-  - **Usage history**（`Settings > Plugins > Token Tally > Usage history`）：配置本机扫描缓存保留天数（默认 `90` 天，可设为不限）。
+  - **Usage history**（`Settings > Plugins > Token Tally > Usage history`）：配置本机扫描缓存与本地 SQLite 配额历史的保留天数（默认 `90` 天，可设为不限）。
+  - **Limits**（`Settings > Plugins > Token Tally > Limits`）：宿主级开关组，包含 `piBalances`（默认关闭），以及 `claudeExtraLogins`、`antigravityExtraLogins`、`codexResetCredits`、`quotaHistoryEnabled`、`passiveCodexScan`（均默认开启）。
 
 ## 数据访问、网络请求与限制
 
 - **本机只读访问**：
   - 用户目录下的各 provider 会话与日志目录（`$CLAUDE_CONFIG_DIR` 或 `~/.claude`、继承 Claude 的 Paseo provider 所设的 `CLAUDE_CONFIG_DIR`、`$PASEO_HOME/zerosub/state.json` 列出的 Claude 账号目录、`~/.codex`、`$CODEX_HOME`、`~/.pi/agent/sessions`、`$PI_CODING_AGENT_DIR`、`$PI_CODING_AGENT_SESSION_DIR`、`~/.grok/sessions`、`$GROK_HOME`、`~/.local/share/muse/sessions`、`~/.local/share/opencode`、`$XDG_DATA_HOME`、`~/.gemini/*/conversations`、`~/.config/antigravity`，以及存在时的 T3 Code Antigravity 配置目录）。
+  - 启用 `passiveCodexScan`（默认开启）时，会扫描 `~/.codex/sessions`（或 `$CODEX_HOME/sessions`）中的 rollout 日志以回填 Codex 额度历史。
+  - 启用 `antigravityExtraLogins`（默认开启）时，会读取已发现的 Antigravity profile 目录内的 `antigravity-cli/settings.json` 与 `antigravity-cli/antigravity-oauth-token`，用于识别个人 OAuth 账号及邮箱归属。
+  - 启用 `piBalances`（默认关闭，需手动开启）时，会读取 `~/.pi/agent/auth.json`（或 `$PI_CODING_AGENT_DIR/auth.json`）中的明文 DeepSeek / Moonshot API key。
   - 工作区 `.git/config` 与 `~/.ssh/config`（仅用于归一化仓库名做项目聚合）。
 - **本机写入位置**：
   - `$PASEO_HOME/plugin-data/token-tally`（默认 `~/.paseo/plugin-data/token-tally`）：存放增量扫描缓存与本地缓存的 LiteLLM 价格表。
-  - 宿主级 Paseo 插件设置（`pricing` 与 `history`）。
-- **外部网络请求**：
+  - `$PASEO_HOME/token-tally/quota-history.sqlite`（默认 `~/.paseo/token-tally/quota-history.sqlite`）：在启用 `quotaHistoryEnabled`（默认开启）时保存本地 SQLite 额度历史快照与重置事件。
+  - 宿主级 Paseo 插件设置（`pricing`、`history` 与 `limits`）。
+- **外部网络请求与本机 CLI 调用**：
   - **模型价格表**：从 `raw.githubusercontent.com/BerriAI/litellm`（备用为 GitHub Contents API）拉取 `model_prices_and_context_window.json` 并缓存到本地，不附带任何凭据或用户数据。
   - **Cursor 用量**（可选，仅在本地已登录 Cursor 时触发）：读取本机 `state.vscdb` 或 `~/.config/cursor/auth.json` 中的访问令牌，并仅向 `https://api2.cursor.sh/aiserver.v1.DashboardService` 请求计费事件（禁用 HTTP 重定向）。
-  - **Claude 额度与 reset credits**（可选，仅在打开 **Limits** 页且上述某个 Claude 目录内有 `.credentials.json` 时触发）：请求 `https://api.anthropic.com` 查询额度窗口和可用重置次数，仅在用户主动点击兑换时发起兑换；不读取 macOS Keychain，因此在 macOS 上会跳过默认的 `~/.claude`。
-  - **Codex reset credits**（可选，仅在打开 **Limits** 页且本机安装了 `codex` CLI 时触发）：通过 stdio 调用本机 `codex app-server` 查询并在用户点击时兑换，插件不直接读取 Codex 凭据。
+  - **Claude 额度与 reset credits**（默认开启 `claudeExtraLogins`，仅在打开 **Limits** 页且上述某个 Claude 目录内有 `.credentials.json` 时触发）：请求 `https://api.anthropic.com` 查询额度窗口和可用重置次数，仅在用户主动点击兑换时发起兑换；不读取 macOS Keychain，因此在 macOS 上会跳过默认的 `~/.claude`。
+  - **Antigravity 多账号额度**（默认开启 `antigravityExtraLogins`，仅在打开 **Limits** 页且本机存在个人 `--gemini_dir` profile 时触发）：对每个 profile 执行本机 `agy --gemini_dir=<dir> usage --json` 查询额度窗口。
+  - **Codex reset credits**（默认开启 `codexResetCredits`，仅在打开 **Limits** 页且本机安装了 `codex` CLI 时触发）：通过 stdio 调用本机 `codex app-server` 查询并在用户点击时兑换，插件不直接读取 Codex 凭据。
+  - **Pi API-key 余额**（需手动开启 `piBalances`，默认关闭）：使用 `~/.pi/agent/auth.json` 中的明文 key 通过 Paseo usage source 接口请求 `https://api.deepseek.com/user/balance`、`https://api.moonshot.cn/v1/users/me/balance` 或 `https://api.moonshot.ai/v1/users/me/balance`（禁用 HTTP 重定向）。
+  - **侧边栏底部轮询**：每 60 秒调用一次 Paseo 宿主接口 `providers.listUsage()` 刷新底部额度条，不直接请求外部服务商接口（额外的 Claude / Antigravity 账号卡片仅复用 Usage 页面最近一次拉取结果）。
 - **无遥测上报**：不会向任何第三方发送 prompt 文本、工具输出或会话内容。
 - **已知限制**：
   - 费用为基于日志 token 与价格表推算的 API 等价估算值，不代表服务商账单实际扣款。
-  - **Limits** 页的套餐额度窗口依赖宿主上已安装的 Paseo usage source（插件自行读取的 Claude 账号除外）。
+  - **Limits** 页的套餐额度窗口依赖宿主上已安装的 Paseo usage source，以及插件自行读取的额外 Claude / Antigravity 账号和手动开启的 Pi 余额查询。
   - 在 macOS 上，只有带 `.credentials.json` 文件的目录能查询 Claude reset credits；默认的 `~/.claude` 把登录信息存在 Keychain 里，daemon 不会读取。

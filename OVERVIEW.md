@@ -16,31 +16,39 @@ Project attribution inspects each session's working directory and its Git remote
 The **Usage** screen has three views:
 
 - **Cost** and **Tokens**: Headline totals, cache hit rate and estimated cache savings, a switchable **Line / Bar** multi-provider trend chart, cost/token split by type (input, cache read, cache write, output), provider/project/model filters, and container-responsive **Breakdown** views: interactive **Model** and **Project** donut charts beside paginated tables, a dawn-to-midnight **Hour** daypart bar chart with editable time ranges, and a **Day** weekday bar chart highlighting highest and lowest days. Clicking a model or project row or slice opens a detail dialog with its own trend chart, type breakdown, and (for projects) per-model table.
-- **Limits**: Displays plan quota windows reported by connected Paseo usage sources, adds a card for each Claude account signed in on the host that Paseo does not report, and shows available reset credits for Claude and Codex with an explicit **Redeem** action when eligible.
+- **Limits**: Displays plan quota windows reported by connected Paseo usage sources, adds cards for extra Claude and Antigravity profiles signed in on the host that Paseo does not report, records local quota history charts (Line, Bar, and Cycle views), optionally queries Pi API-key balances, and shows available reset credits for Claude and Codex with an explicit **Redeem** action when eligible.
 
 ## Setup and requirements
 
-- **Paseo**: Requires Paseo `>= 0.17.0` with plugins enabled (`Settings > Plugins`). Works on desktop and web across Windows, macOS, and Linux.
-- **No external CLI required**: Transcript parsers run natively inside the Paseo daemon with no extra runtime packages to install.
+- **Paseo**: Requires Paseo `>= 0.22.0` with plugins enabled (`Settings > Plugins`). Works on desktop and web across Windows, macOS, and Linux.
+- **No external CLI required for transcript tracking**: Transcript parsers run natively inside the Paseo daemon with no extra runtime packages to install. Optional **Limits** extras invoke local `codex` (`codex app-server`) or `agy` (`agy usage --json`) CLIs when installed and enabled.
 - **Settings**:
   - **Model prices** (accessible from the Usage screen): Set custom USD per-1M-token rates (input, output, cache read, cache write) or alias one model ID to another.
-  - **Usage history** (`Settings > Plugins > Token Tally > Usage history`): Configure how many days of cached transcript parses to keep (default `90` days, or unlimited).
+  - **Usage history** (`Settings > Plugins > Token Tally > Usage history`): Configure how many days of cached transcript parses and local SQLite quota history to keep (default `90` days, or unlimited).
+  - **Limits** (`Settings > Plugins > Token Tally > Limits`): Host-scoped toggles for `piBalances` (off by default), `claudeExtraLogins`, `antigravityExtraLogins`, `codexResetCredits`, `quotaHistoryEnabled`, and `passiveCodexScan` (all on by default).
 
 ## Data access, network requests, and limitations
 
 - **Local files read (read-only)**:
   - Provider transcript and session folders under your home directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`, the `CLAUDE_CONFIG_DIR` of Paseo providers extending Claude, Claude account homes listed in `$PASEO_HOME/zerosub/state.json`, `~/.codex`, `$CODEX_HOME`, `~/.pi/agent/sessions`, `$PI_CODING_AGENT_DIR`, `$PI_CODING_AGENT_SESSION_DIR`, `~/.grok/sessions`, `$GROK_HOME`, `~/.local/share/muse/sessions`, `~/.local/share/opencode`, `$XDG_DATA_HOME`, `~/.gemini/*/conversations`, `~/.config/antigravity`, and T3 Code Antigravity profiles when present).
+  - When `passiveCodexScan` is enabled (default on), local Codex rollout logs under `~/.codex/sessions` (or `$CODEX_HOME/sessions`) are scanned to backfill Codex quota history.
+  - When `antigravityExtraLogins` is enabled (default on), `antigravity-cli/settings.json` and `antigravity-cli/antigravity-oauth-token` inside discovered Antigravity profiles are read to identify personal OAuth profiles and attribute emails.
+  - When `piBalances` is enabled (opt-in, off by default), `~/.pi/agent/auth.json` (or `$PI_CODING_AGENT_DIR/auth.json`) is read for literal DeepSeek and Moonshot API keys.
   - Workspace `.git/config` and `~/.ssh/config` (only to normalize repository names for project grouping).
 - **Local files written**:
   - Incremental scan cache and cached LiteLLM pricing JSON under `$PASEO_HOME/plugin-data/token-tally` (defaults to `~/.paseo/plugin-data/token-tally`).
-  - Host-scoped Paseo plugin settings (`pricing` and `history`).
-- **Network requests**:
+  - Local SQLite quota history database at `$PASEO_HOME/token-tally/quota-history.sqlite` (defaults to `~/.paseo/token-tally/quota-history.sqlite`) when `quotaHistoryEnabled` is enabled (default on).
+  - Host-scoped Paseo plugin settings (`pricing`, `history`, and `limits`).
+- **Network requests & local CLI invocations**:
   - **Pricing table**: Fetches `model_prices_and_context_window.json` from `raw.githubusercontent.com/BerriAI/litellm` (falling back to the GitHub Contents API) with no credentials or user data sent, and caches it locally.
   - **Cursor usage** (optional, only if Cursor is signed in locally): Reads Cursor's local access token from `state.vscdb` or `~/.config/cursor/auth.json` and requests billed events only from `https://api2.cursor.sh/aiserver.v1.DashboardService` with HTTP redirects disabled.
-  - **Claude limits and reset credits** (optional, only on the **Limits** tab when one of those Claude homes has a `.credentials.json`): Calls `https://api.anthropic.com` to read limit windows and available reset credits, and redeems a credit only when you explicitly trigger it. macOS Keychain is not accessed, so on macOS `~/.claude` itself is skipped.
-  - **Codex reset credits** (optional, only on the **Limits** tab when the `codex` CLI is installed): Runs `codex app-server` over stdio to read and (when triggered) redeem Codex reset credits; the plugin does not read Codex tokens directly.
+  - **Claude limits and reset credits** (on by default via `claudeExtraLogins`, only on the **Limits** tab when one of those Claude homes has a `.credentials.json`): Calls `https://api.anthropic.com` to read limit windows and available reset credits, and redeems a credit only when you explicitly trigger it. macOS Keychain is not accessed, so on macOS `~/.claude` itself is skipped.
+  - **Antigravity extra profiles** (on by default via `antigravityExtraLogins`, only on the **Limits** tab when personal `--gemini_dir` profiles are present): Runs `agy --gemini_dir=<dir> usage --json` per profile to fetch Antigravity quota windows.
+  - **Codex reset credits** (on by default via `codexResetCredits`, only on the **Limits** tab when the `codex` CLI is installed): Runs `codex app-server` over stdio to read and (when triggered) redeem Codex reset credits; the plugin does not read Codex tokens directly.
+  - **Pi API-key balances** (opt-in via `piBalances`, off by default): Sends the literal API key from `~/.pi/agent/auth.json` to `https://api.deepseek.com/user/balance`, `https://api.moonshot.cn/v1/users/me/balance`, or `https://api.moonshot.ai/v1/users/me/balance` (with HTTP redirects disabled) via Paseo's usage-source interface.
+  - **Sidebar footer polling**: Calls Paseo's host API `providers.listUsage()` every 60 seconds to keep the sidebar footer limit meters current; it does not call external provider APIs directly (extra Claude and Antigravity cards reuse the last fetch from the Usage screen).
 - **No telemetry**: Prompt text, tool outputs, and session contents are never uploaded to any third party.
 - **Limitations**:
   - Cost figures are API-equivalent estimates derived from logged token counts and pricing tables, not invoice totals from provider billing portals.
-  - Plan quota windows on the **Limits** tab depend on Paseo usage sources installed and configured on the host, except for the Claude accounts the plugin reads itself.
+  - Plan quota windows on the **Limits** tab depend on Paseo usage sources installed and configured on the host, plus the extra Claude and Antigravity profiles (and opt-in Pi balances) that the plugin reads itself.
   - On macOS, Claude reset-credit lookup works only for homes with a `.credentials.json` file; the default `~/.claude` keeps its login in the Keychain, which the daemon does not read.
