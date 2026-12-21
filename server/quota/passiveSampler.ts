@@ -19,8 +19,12 @@ export interface PassiveQuotaHost {
   ): PassiveQuotaEventSubscription;
 }
 
+const DEFAULT_RETRY_BACKOFF_MS = 15_000;
+
 export interface PassiveQuotaSamplerOptions {
   readonly recordSnapshots: (snapshots: readonly QuotaSnapshotInput[]) => unknown;
+  readonly now?: () => number;
+  readonly retryBackoffMs?: number;
 }
 
 export interface PassiveQuotaSampler {
@@ -36,8 +40,11 @@ export interface PassiveQuotaSampler {
 export function createPassiveQuotaSampler(
   options: PassiveQuotaSamplerOptions,
 ): PassiveQuotaSampler {
+  const now = options.now ?? Date.now;
+  const retryBackoffMs = options.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS;
   let attached = false;
   let disposed = false;
+  let nextRetryAt = 0;
   let subscription: PassiveQuotaEventSubscription | null = null;
   let unsubscribe: (() => void) | null = null;
 
@@ -61,6 +68,16 @@ export function createPassiveQuotaSampler(
     }
   }
 
+  function detachOnFailure(handle: PassiveQuotaEventSubscription): void {
+    if (disposed || subscription !== handle) return;
+    const stop = unsubscribe;
+    subscription = null;
+    unsubscribe = null;
+    attached = false;
+    nextRetryAt = now() + retryBackoffMs;
+    releaseHandle(handle, stop);
+  }
+
   function handleMessage(message: unknown): void {
     if (disposed) return;
     try {
@@ -75,29 +92,39 @@ export function createPassiveQuotaSampler(
   return {
     attach(paseo) {
       if (disposed || attached) return;
+      if (nextRetryAt > 0 && now() < nextRetryAt) return;
       if (!paseo || typeof paseo.observeEvents !== "function") return;
-      attached = true;
       let handle: PassiveQuotaEventSubscription | null = null;
+      let stop: (() => void) | null = null;
       try {
         handle = paseo.observeEvents([USAGE_REPORT_CHANGED_EVENT]);
-        if (handle.ready && typeof handle.ready.catch === "function") {
-          handle.ready.catch(() => {});
-        }
-        unsubscribe = handle.subscribe({
+        stop = handle.subscribe({
           snapshot: () => {},
           update: handleMessage,
-          error: () => {},
+          error: () => {
+            if (handle) detachOnFailure(handle);
+          },
         });
         subscription = handle;
+        unsubscribe = stop;
+        attached = true;
+        nextRetryAt = 0;
+        if (handle.ready && typeof handle.ready.catch === "function") {
+          const boundHandle = handle;
+          handle.ready.catch(() => detachOnFailure(boundHandle));
+        }
       } catch {
-        releaseHandle(handle, unsubscribe);
+        releaseHandle(handle, stop);
         subscription = null;
         unsubscribe = null;
+        attached = false;
+        nextRetryAt = now() + retryBackoffMs;
       }
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      attached = false;
       const handle = subscription;
       const stop = unsubscribe;
       subscription = null;

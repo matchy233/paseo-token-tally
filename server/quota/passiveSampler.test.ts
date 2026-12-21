@@ -157,4 +157,79 @@ describe("createPassiveQuotaSampler", () => {
     expect(() => sampler.attach(brokenHost)).not.toThrow();
     sampler.dispose();
   });
+
+  it("releases failed subscriptions and retries attachment after backoff across throw, ready reject, and stream errors", async () => {
+    let clock = 1_000_000;
+    const recorded: QuotaSnapshotInput[] = [];
+    let attempt = 0;
+    let errorCb: ((err: unknown) => void) | undefined;
+    let updateCb: ((msg: unknown) => void) | undefined;
+    const released: number[] = [];
+    const unsubscribed: number[] = [];
+
+    const host: PassiveQuotaHost = {
+      observeEvents: vi.fn(() => {
+        attempt += 1;
+        const id = attempt;
+        if (id === 1) throw new Error("boom");
+        const ready =
+          id === 2 ? Promise.reject(new Error("ready failed")) : Promise.resolve({ ok: true });
+        return {
+          ready,
+          subscribe: (observer: {
+            snapshot(s: unknown): void;
+            update(m: unknown): void;
+            error?(e: unknown): void;
+          }) => {
+            updateCb = observer.update;
+            errorCb = observer.error;
+            return () => {
+              unsubscribed.push(id);
+            };
+          },
+          release: async () => {
+            released.push(id);
+          },
+        };
+      }),
+    };
+
+    const sampler = createPassiveQuotaSampler({
+      recordSnapshots: (snapshots) => recorded.push(...snapshots),
+      now: () => clock,
+      retryBackoffMs: 10_000,
+    });
+
+    // Attempt 1: sync throw -> backs off for 10s.
+    sampler.attach(host);
+    expect(attempt).toBe(1);
+    clock += 9_999;
+    sampler.attach(host);
+    expect(attempt).toBe(1);
+
+    // Attempt 2: ready rejects -> releases handle 2 and resets for retry.
+    clock += 1;
+    sampler.attach(host);
+    expect(attempt).toBe(2);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(released).toEqual([2]);
+    expect(unsubscribed).toEqual([2]);
+
+    // Attempt 3: stream error callback -> releases handle 3 and resets for retry.
+    clock += 10_000;
+    sampler.attach(host);
+    expect(attempt).toBe(3);
+    errorCb?.(new Error("socket dropped"));
+    expect(released).toEqual([2, 3]);
+    expect(unsubscribed).toEqual([2, 3]);
+
+    // Attempt 4: succeeds and receives events.
+    clock += 10_000;
+    sampler.attach(host);
+    expect(attempt).toBe(4);
+    updateCb?.(makeEvent());
+    expect(recorded).toHaveLength(1);
+    sampler.dispose();
+  });
 });
