@@ -1,0 +1,127 @@
+# Data Model, Storage, and Caching
+
+Token Tally writes only to two subdirectories under `$PASEO_HOME` (default `~/.paseo`), plus standard Paseo plugin settings storage. All provider transcript directories and Git configs are opened read-only.
+
+## On-disk layout
+
+```
+$PASEO_HOME/
+├── plugin-data/token-tally/
+│   ├── scan-cache-v5.json        Incremental JSONL/OpenCode parse cache + ProjectMemory
+│   ├── antigravity-cache-v2.json Fingerprinted Antigravity SQLite conversation cache
+│   ├── litellm-rates.json        Cached LiteLLM pricing table (24h TTL)
+│   └── agent-directory.json      Snapshot (v1) of Paseo agent -> workspace bindings
+└── token-tally/
+    └── quota-history.sqlite      WAL SQLite database of quota snapshots & reset events
+```
+
+`$PASEO_HOME` resolution lives in `server/paseoHome.ts`. External consumers using `paseo-token-tally/core` or `paseo-token-tally/quota` can pass explicit cache/database paths via `createUsageService` and `createQuotaHistoryService`.
+
+## Incremental scan cache (`scan-cache-v5.json`)
+
+Implemented in `server/usage/scanCache.ts` and `server/usage/cacheFile.ts`.
+
+### Structure
+
+To keep the JSON file compact across tens of thousands of transcript turns, `scan-cache-v5.json` interns repeated strings into top-level tables (`models`, `sessions`, `paths`, `activities`) and stores compact integer-indexed records per file entry:
+
+- **Per-file state**: `size`, `mtimeMs`, `offset` (byte offset of last committed newline), `guard` (FNV-1a hash of the 64 bytes preceding `offset`), `records` (committed turns), `tailRecords` (parsed from an unterminated trailing line and replaced once completed), and optional `activities` + `needsActivityBackfill`.
+- **`projects` (`ProjectMemory`)**: Remembers resolved canonical project identities keyed by workspace path so deleted temporary worktrees keep their project attribution.
+
+### Versioning and v4 migration
+
+- `SCAN_CACHE_VERSION` is `5` (`scan-cache-v5.json`).
+- On startup, if `scan-cache-v5.json` does not exist but `scan-cache-v4.json` does, `scanCache.ts` loads v4 entries, marks them `needsActivityBackfill: true`, and backfills tool/skill/MCP/subagent activity without discarding historical token totals.
+- Do not bump `SCAN_CACHE_VERSION` casually: a version bump without a migration path forces a full re-parse of all local transcripts and loses records from transcripts that were already pruned or deleted.
+
+### Durability and corruption safeguards
+
+- **Atomic writes (`cacheFile.ts`)**: Writes serialize to a sibling temporary file and atomically rename into place.
+- **Transient read protection**: If reading an existing cache file fails with a transient I/O error (for example `EBUSY` or `EACCES` rather than `ENOENT` or corrupt JSON), the service marks the cache non-writable for that scan so it never overwrites a valid cache on disk with partial data.
+
+### Retention pruning (`server/usage/retention.ts`)
+
+- Configured by the host setting `history.retentionDays` (default `90`, `null` = unlimited).
+- When `retentionDays` is a positive integer, records older than `retentionDays + 2` days (a 2-day safety margin for timezone boundaries and comparison windows) are pruned during cache compaction.
+- **Never prune on unread/invalid settings**: If the `history` setting cannot be read or fails validation, retention defaults to no pruning rather than falling back to a destructive cutoff.
+
+## Antigravity conversation cache (`antigravity-cache-v2.json`)
+
+Implemented in `server/usage/antigravityCache.ts`.
+
+Antigravity stores conversations as protobuf-encoded blobs inside SQLite databases rather than append-only JSONL files. `antigravity-cache-v2.json` fingerprints each database file (`mtimeMs` / size) and caches decoded usage records separately from `scan-cache-v5.json` so unmodified conversation databases are skipped without reopening SQLite.
+
+## LiteLLM rates cache (`litellm-rates.json`)
+
+Implemented in `server/usage/rates.ts` and `server/usage/pricing.ts`.
+
+- **Source**: Fetches `model_prices_and_context_window.json` from `https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json`, falling back to the GitHub Contents API (`api.github.com/repos/BerriAI/litellm/contents/...`) with no credentials sent.
+- **Refresh policy**: 24-hour TTL (`RATES_TTL_MS`), with a 60-second minimum refresh floor. If a scan encounters an unlisted model and the cache is older than the floor, an early refresh is triggered once.
+- **Offline resilience**: If the network is unreachable, the cached `litellm-rates.json` continues to be used indefinitely. E2E tests pre-seed this file to run completely offline.
+
+## Agent directory snapshot (`agent-directory.json`)
+
+Implemented in `server/agentDirectory.ts`.
+
+When running inside Paseo, `server/usageSummary.ts` refreshes the host's Paseo agent list at most once every 10 seconds and writes a version-1 JSON snapshot (`agent-directory.json`) mapping agent session IDs to workspace paths and parent sessions. Standalone callers of `paseo-token-tally/core` without a live Paseo client can read this snapshot for identical session-to-project attribution.
+
+## SQLite quota history (`quota-history.sqlite`)
+
+Implemented in `server/quota/historyStore.ts`, `server/quota/service.ts`, `server/quota/passiveSampler.ts`, and `server/quota/codexRolloutQuota.ts`.
+
+### Runtime loading and pragmas
+
+- Loads Node's built-in `node:sqlite` lazily via `process.getBuiltinModule("node:sqlite")`. If SQLite is unavailable (for example when Node runs with `--no-experimental-sqlite`), `QuotaHistoryStore` fails open and returns empty history instead of crashing the plugin.
+- Opens the database with:
+  ```sql
+  PRAGMA busy_timeout = 5000;
+  PRAGMA journal_mode = WAL;
+  PRAGMA synchronous = NORMAL;
+  ```
+
+### Schema
+
+| Table | Primary key / unique constraint | Columns & purpose |
+| --- | --- | --- |
+| `quota_snapshots` | PK `(provider, account_key, window_id, captured_at_ms)` | Time-series samples: `account_label`, `plan_label`, `window_label`, `duration_seconds`, `used_pct`, `remaining_pct`, `resets_at_ms`, `source` (`"paseo" \| "oauth" \| "rpc" \| "cli" \| "codex_rollout"`). Indexed by `(provider, account_key, window_id, captured_at_ms DESC)` and `captured_at_ms`. |
+| `quota_resets` | `id` AUTOINCREMENT; UNIQUE `(provider, account_key, window_id, detected_at_ms)` | Detected window resets: `previous_used_pct`, `new_used_pct`, `previous_resets_at_ms`, `new_resets_at_ms`, `reason` (`"scheduled" \| "credit_redeemed" \| "rebound"`). |
+| `quota_credit_redemptions` | PK `(provider, account_key, at_ms)` | Explicit or inferred credit redemption markers (`provider`, `account_key`, `at_ms`) used to attribute subsequent usage drops. |
+| `quota_credit_balances` | PK `(provider, account_key)` | Last observed reset-credit count (`remaining`, `updated_at_ms`). When the balance drops outside `reset-credits.use` (for example redeemed in another client), a marker is inserted into `quota_credit_redemptions`. |
+
+### Startup migrations
+
+`QuotaHistoryStore` runs idempotent migrations on open:
+
+1. **Claude window normalization**: Merges legacy Claude `weekly` window rows into `seven_day` across `quota_snapshots` and `quota_resets` so historical and current Claude OAuth windows form a single continuous series.
+2. **Early-reset reclassification**: Reclassifies historical `scheduled` rows whose `detected_at_ms` occurred before `previous_resets_at_ms` when a matching redemption or rebound explains the drop.
+
+### Reset transition detection (`detectQuotaResetTransition`)
+
+When recording a new snapshot for `(provider, account_key, window_id)`, the store compares it against the immediately preceding snapshot:
+
+- **`credit_redeemed`**: Usage dropped significantly and a `quota_credit_redemptions` row exists within the redemption correlation window (or `creditRedeemed: true` was passed by `reset-credits.use`).
+- **`scheduled`**: `resets_at_ms` advanced to a later cycle boundary (or `detected_at_ms` passed `previous_resets_at_ms`) and usage dropped.
+- **`rebound`**: Usage dropped before the scheduled `previous_resets_at_ms` with no credit redemption marker (for example quota adjustment or rolling-window decay).
+
+### Passive quota collection
+
+Two background mechanisms populate `quota-history.sqlite` even when the user never opens the **Limits** tab:
+
+1. **Live Paseo notifications (`server/quota/passiveSampler.ts`)**: Attached on `agent.turn.after`, subscribes once to `status.usage_report_changed`, converts incoming reports with `readingToQuotaSnapshots`, and records only timestamps emitted by the provider/host (never synthesizes `Date.now()` for stale readings).
+2. **Passive Codex rollout backfill (`server/quota/codexRolloutQuota.ts`)**: When `limits.passiveCodexScan` is enabled, scans `$CODEX_HOME/{sessions,archived_sessions}` sorted by `mtimeMs`, extracts `token_count.rate_limits` lines, downsamples to 15-minute buckets under account key `codex-passive`, and stages file fingerprints that are published only after the SQLite write commits. Runs with a 5-minute cooldown, exponential failure backoff (15s base), and non-blocking execution whenever SQLite already holds snapshots.
+
+## Settings schemas
+
+Token Tally defines three host-scoped settings (`scope: "host"`, `version: 1`) and one device-scoped setting (`scope: "device"`, `version: 2`).
+
+| Setting ID | Scope | Schema file | Fields & defaults |
+| --- | --- | --- | --- |
+| `pricing` | `host` | `shared/priceSettings.ts` (`shared/contracts/settings.ts`) | `priceOverrides`: map of model ID -> `{ inputCostPerMillionTokens, outputCostPerMillionTokens, cacheReadCostPerMillionTokens?, cacheWriteCostPerMillionTokens? }`; `modelAliases`: map of model ID -> target model ID. |
+| `history` | `host` | `shared/historySettings.ts` (`shared/contracts/settings.ts`) | `retentionDays`: integer `>= 1` or `null` (default `90`). Controls both `scan-cache-v5.json` pruning and `quota-history.sqlite` retention. |
+| `limits` | `host` | `shared/limitsSettings.ts` (`shared/contracts/settings.ts`) | `piBalances` (`false`), `claudeExtraLogins` (`true`), `antigravityExtraLogins` (`true`), `codexResetCredits` (`true`), `quotaHistoryEnabled` (`true`), `passiveCodexScan` (`true`). |
+| `usage-page` | `device` | `client/usagePreferences.ts` | `metric` (`"cost"`), `range` (`"24h"`), `limitsScope` (`"now"`), `limitDisplayMode` (`"remaining"`), `maskEmails` (`false`), `pageSize` (`10`), `breakdown` (`"model"`), `chartStyle` (`"line"`), `quotaChartStyle` (`"line"`), `dayparts` (`DEFAULT_DAYPARTS`), `filter` (hidden `providers`, `machines`, `models`, `projects`). |
+
+### Preference migration and fault tolerance
+
+- Every field in `UsagePreferencesSchema` carries its own `.catch(...)` fallback, so a single unrecognized or corrupt field never resets unrelated preferences.
+- `migratePreferences` upgrades `usage-page` from version 1 (which stored *kept* filter values) to version 2 (which stores *hidden* filter values, inverting `filter.providers` against `PROVIDER_ORDER` and resetting dynamic lists to show all).

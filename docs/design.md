@@ -1,0 +1,79 @@
+# UI Design and Views
+
+Token Tally's client UI (`client/`) renders inside Paseo using React Native primitives (`react-native` on desktop/mobile and `react-native-web` on web) styled against Paseo's `PluginTheme`. Visual proportions, spacing, and typography follow a compact numeric scale derived from T3 Code (`client/scale.ts`).
+
+## Views
+
+### 1. Usage screen (`client/UsageScreen.tsx`)
+
+Opened from the sidebar footer (**Token Tally**) or Command Center (**Open usage**). It has three top-level metric tabs:
+
+- **Cost** and **Tokens**:
+  - **Header & breadcrumb**: Period selector (`Past 24h`, `7 days`, `30 days`, `90 days`), metric switcher (`Cost`, `Tokens`, `Limits`), refresh button, and **Custom model prices** button. Inline breadcrumb menus filter by provider, machine (when multiple hosts exist), project, and model.
+  - **Hero section**: Multi-provider `UsageChart` (`Line` or `Bar` mode; `7 days` adds static hollow node dots and hover day bands) paired with `UsageOverview` (headline total, period-over-period delta vs the preceding window, cache hit rate, estimated cache savings, and `ShareBar` split across uncached input, cache read, cache write, and output).
+  - **Breakdown section**: Switchable between **Model**, **Project**, **Activity** (Tools, Skills, MCP, Subagents), and **Hour** (24h dayparts with inline `DaypartEditor`) or **Day** (7d/30d/90d weekday/date bars with highest/lowest badges). Model and Project tabs pair an interactive `BreakdownDonut` (hover/click bidirectional highlight, two-tap open on touch) with paginated tables (`Pager`: `5 / 10 / 20 / 50 / All`, capped on shorter ranges).
+  - **Detail dialogs**: Clicking a model or project row/slice opens `ModelDialog` or `ProjectDialog` (scoped trend chart, cost/token split, per-model table, and direct **Set price** shortcut). `PriceEditorModal` (`client/PriceEditorModal.tsx`) edits host-scoped `pricing` overrides and aliases across one or all online machines, with Tab focus trapping and layered Escape handling (closes inner popover first, then dialog).
+- **Limits** (`client/LimitsView.tsx`):
+  - Displays live plan quota cards from Paseo's `providers.listUsage()`, merged with extra Claude and Antigravity profile cards (`limits.claude-logins`, `limits.antigravity-logins`).
+  - Pools multi-account capacity bars per provider and toggles between **Remaining** and **Used** display modes (`limitDisplayMode`) and **Now / 7d / 30d** scopes (`limitsScope`).
+  - Renders `PlanUsageHistoryChart` from `quota.history` in **Line**, **Bar**, or **Cycle Pace** burndown modes (showing ideal pace, projected exhaustion/reset, and annotated reset markers).
+  - Surfaces available Claude and Codex reset credits (`reset-credits.list`) with an explicit **Redeem** confirmation flow (`reset-credits.use`).
+
+### 2. Sidebar footer item (`client/UsageSidebarItem.tsx`)
+
+- Polls Paseo's `providers.listUsage()` every 60 seconds and reads cached `["claude-logins"]` and `["antigravity-logins"]` query data from TanStack Query without initiating external provider network calls on its own.
+- Measures its rendered label and inline quota meters off-screen (`client/sidebarSummary.ts`) before deciding between a single-row inline summary and a multi-column `SummaryGrid` so narrow sidebars never clip text.
+- Opens a detailed hover tooltip after a 500ms delay showing per-provider windows.
+
+### 3. Settings screen (`client/HistorySettings.tsx`)
+
+Mounted at **Settings → Plugins → Token Tally → Usage history** (`id: "history"`). Groups three sections:
+
+1. **Display** (device-scoped `usage-page`): email redaction toggle (`maskEmails`) and limit display mode (`remaining` / `used`).
+2. **Usage history** (host-scoped `history`): retention period in days or unlimited (`retentionDays`) per host.
+3. **Limits & quota sources** (host-scoped `limits`): toggles for `piBalances`, `claudeExtraLogins`, `antigravityExtraLogins`, `codexResetCredits`, `quotaHistoryEnabled`, and `passiveCodexScan`.
+
+## Responsive layout (`client/responsive.ts`)
+
+Layout decisions measure the plugin pane's actual width via `onLayout` rather than window width, because Paseo's sidebar and split panes change the available width independently of the viewport.
+
+| Constant | Width (px) | Behavior at or above threshold |
+| --- | --- | --- |
+| `PAGE_MAX_WIDTH` | `1360` | Maximum centered content width on wide monitors. |
+| `HEADER_WIDE_MIN_WIDTH` | `960` | Full segmented header controls on one row. |
+| `HEADER_INLINE_MIN_WIDTH` | `680` | Inline header layout; below this, period and metric collapse into compact dropdown selects. |
+| `HERO_SIDE_BY_SIDE_MIN_WIDTH` | `720` | `UsageChart` and `UsageOverview` sit side-by-side; below this, they stack vertically and breakdown switches to a Table/Chart toggle on compact screens. |
+| `TOTALS_FIVE_COL_MIN_WIDTH` | `640` | Totals grid renders 5 columns; below this, wraps to 2 columns. |
+| `TABLE_WIDE_MIN_WIDTH` | `600` | Full multi-column breakdown tables. |
+| `TABLE_MEDIUM_MIN_WIDTH` | `440` | Compact multi-column tables; below this, figures stack into a single right column. |
+| `DONUT_HORIZONTAL_MIN_WIDTH` | `400` | Donut ring and legend sit side-by-side when stacked above the table. |
+
+## Design tokens and surfaces
+
+- **Scale (`client/scale.ts`)**: Centralizes `TEXT` (`3xs` to `4xl` with paired line heights), `WEIGHT`, `MONO` (system monospace stack), `TABULAR` (`["tabular-nums"]` for aligned figures), `space(steps)` (`4px` grid), `RADIUS`, `ICON`, and `roles(theme)` mapping Paseo's `PluginTheme.colors` to semantic roles (`foreground`, `muted`, `border`, `hover`, `highlight`, `track`, `popover`, `background`, `destructive`, `warning`).
+- **Glass surface (`client/glass.ts`)**: Provides consistent translucent card surfaces and subtle borders across light and dark themes.
+- **Provider palette (`client/providers.tsx`, `client/glyphs.ts`)**: Assigns each of the 8 providers a fixed brand accent color and inline SVG glyph so charts, donuts, and badges match across views.
+
+## Keyboard shortcuts and privacy
+
+### Shortcuts (`client/shortcuts.ts`)
+
+Active on `UsageScreen` when no text input, popover, or dialog has focus:
+
+| Shortcut | Action |
+| --- | --- |
+| `C` / `T` / `L` | Switch metric tab to **Cost**, **Tokens**, or **Limits**. |
+| `Cmd/Ctrl + Shift + 1..4` | Switch time range (`24h`, `7d`, `30d`, `90d`). Suppressed on the **Limits** tab. |
+| `Escape` | Closes the topmost popover first, then the active dialog. |
+
+### Email redaction (`client/RedactedText.tsx`)
+
+When **Mask emails** (`usage-page.maskEmails`) is enabled, account emails rendered on the **Limits** tab and quota history cards pass through `RedactedText` so screenshots and screen-shares can hide account identifiers without changing underlying account keys.
+
+## The `UsageBackendContext` boundary
+
+All components exported from `paseo-token-tally/ui` (`client/publicUi.ts`) read host data exclusively through `useUsageBackend()` (`client/usageBackend.ts`):
+
+- `UsageBackend` abstracts `host`, `machines`, `summarize(serverId, input)`, `callRpc`, `limitsReader`, and `settings` transports (`pricing`, `history`, `limits`, `preferences`).
+- `PluginUsageBackend` (`client/PluginUsageBackend.tsx`) bridges Paseo's `usePaseo`, `useRpc`, `useHosts`, and settings hooks into `UsageBackendContext`.
+- Components under `client/publicUi.ts` must never import Paseo runtime hooks directly; `server/publicUiBoundary.test.ts` walks the TypeScript import graph to enforce this rule.

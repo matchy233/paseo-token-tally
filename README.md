@@ -20,6 +20,8 @@
   ·
   <a href="#development">Development</a>
   ·
+  <a href="#documentation">Documentation</a>
+  ·
   <a href="#license">License</a>
 </p>
 
@@ -159,6 +161,17 @@ To develop against a local daemon:
 paseo plugin install /absolute/path/to/paseo-token-tally
 paseo plugin reload token-tally
 ```
+
+## Documentation
+
+Technical documentation for contributors lives in `docs/` (indexed in [AGENTS.md](AGENTS.md)):
+
+- [Architecture](docs/architecture.md) — Plugin server/client layout, RPCs, multi-host aggregation, and exported `./contracts`, `./core`, `./quota`, `./ui` subpaths
+- [Providers & limits](docs/providers.md) — Transcript parsers, model aliases, worktree attribution, limits sources, and reset credits
+- [Data model & caching](docs/data-model.md) — Incremental scan cache v5, LiteLLM rates, SQLite quota history schema, and settings
+- [UI design & views](docs/design.md) — Screens, responsive breakpoints, keyboard shortcuts, design tokens, and `UsageBackendContext`
+- [Development workflow](docs/development.md) — Scripts, TypeScript configs, local daemon workflow, and debugging caches
+- [Testing](docs/testing.md) — Vitest unit/component/boundary suites and Playwright isolated daemon E2E harness
 
 ## License
 

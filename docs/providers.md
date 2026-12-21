@@ -1,0 +1,113 @@
+# Providers and Limits Sources
+
+Token Tally combines two kinds of provider integrations on the daemon host:
+
+1. **Usage and activity sources** (`server/usage/`) — 8 coding agent providers parsed into normalized token, cost, and tool/skill/MCP/subagent activity records.
+2. **Limits and reset-credit sources** (`server/resetCredits/`, `server/piUsageSource.ts`, `client/limitsReader.ts`) — live quota windows, multi-account profile probes, credit redemption, and opt-in API-key balances.
+
+## Usage and activity providers
+
+All providers emit `UsageRecord` entries (timestamp, provider, model, input/output/cache-read/cache-write tokens, optional `reportedCostUsd`, optional `speed`, optional `project`, `sessionId`) and optional `ActivityRecord` entries (tool, MCP server, skill, or subagent invocations).
+
+| Provider | Parser (`server/usage/`) | Default discovery paths | Env overrides | Format & key quirks |
+| --- | --- | --- | --- | --- |
+| **Claude Code** (`claude`) | `claude.ts` + `server/claudeHomes.ts` | `~/.claude/projects`, Paseo providers with `extends: "claude"` (`env.CLAUDE_CONFIG_DIR`), `$PASEO_HOME/zerosub/state.json` (`family: "claude"`) | `CLAUDE_CONFIG_DIR` | JSONL. Deduplicates across files via `messageId:requestId` (takes max per token channel). Tracks 1-hour cache-creation tokens (`cacheCreation1hInputTokens`), ignores `<synthetic>` models, extracts tool/MCP/skill/subagent activity. |
+| **Codex** (`codex`) | `codex.ts` | `~/.codex/sessions`, `~/.codex/archived_sessions` | `CODEX_HOME` | JSONL rollouts. Stateful per-file parser tracks turn deltas and session metadata. Extracts activity and also supplies passive `rate_limits` events for SQLite quota history (`server/quota/codexRolloutQuota.ts`). |
+| **Antigravity** (`antigravity.ts`, `antigravityActivity.ts`) | `antigravity.ts` + `server/antigravityHomes.ts` | `~/.gemini/{antigravity,antigravity-cli,antigravity-ide,antigravity-backup}`, `~/.config/antigravity`, `--gemini_dir` homes from Paseo provider commands / zerosub, `~/.t3/userdata/providers/antigravity/*/antigravity-acp` | `ANTIGRAVITY_DATA_DIR` (comma-separated) | Conversation SQLite DBs with protobuf metadata cached separately in `antigravity-cache-v2.json`. Activity is scanned incrementally from `brain/<id>/.system_generated/logs/transcript.jsonl`. |
+| **OpenCode** (`opencode`) | `opencode.ts` | `~/.local/share/opencode` | `OPENCODE_DATA_DIR`, `XDG_DATA_HOME` | Reads `opencode*.db` SQLite databases and legacy JSON message files. Deduplicates across 1.x/2.x storage formats via `opencode:<id>`. |
+| **Pi** (`pi`) | `pi.ts` | `~/.pi/agent/sessions` | `PI_CODING_AGENT_SESSION_DIR`, `PI_CODING_AGENT_DIR` | JSONL. Stateful parser tracks session header `id`/`cwd`, `pendingTools`, nested/forked sessions, and auxiliary `Tools/summaries` records. |
+| **Grok** (`grok`) | `grok.ts` | `~/.grok/sessions` | `GROK_HOME` | JSONL. Reports `costUsdTicks` (`1e10` ticks per USD) and inclusive `inputTokens`. Native parser with no external CLI. |
+| **Muse** (`muse`) | `muse.ts` | `~/.local/share/muse/sessions` | `XDG_DATA_HOME` | JSONL. Parses `model_completed` and `automated_review_completed` events and deduplicates across copied envelopes. |
+| **Cursor** (`cursor`) | `cursor.ts` | Local Cursor `state.vscdb` (Windows, macOS, Linux) or `~/.config/cursor/auth.json` | `CURSOR_ACCESS_TOKEN`, `CURSOR_TOKEN` | Fetches billed usage from `https://api2.cursor.sh/aiserver.v1.DashboardService` (`redirect: "error"`, 10s timeout, 5-minute in-memory cache). Uses KMP `boundaryOverlap` to deduplicate paginated event overlaps. |
+
+### Transcript scanning pipeline
+
+File-based providers (`claude`, `codex`, `pi`, `grok`, `muse`, and Antigravity activity logs) flow through `server/usage/transcriptScan.ts` and `server/usage/scanCache.ts`:
+
+- Every JSONL file stores its byte offset, file size, mtime, and a 64-byte FNV-1a guard hash of the bytes just before the offset.
+- When a file grows in place and the guard hash matches, only appended bytes are read.
+- Unterminated trailing lines are parsed into `tailRecords` and re-read on the next scan once a newline arrives, preventing torn JSON lines from losing usage or duplicating records.
+- If a file shrinks, rotates, or its guard hash changes, the file is rescanned from byte 0.
+
+See [data-model.md](data-model.md#incremental-scan-cache-scan-cache-v5json) for the cache layout and migration rules.
+
+### Model aliases and rate-model normalization
+
+Model IDs from transcripts are mapped before pricing lookup (`server/usage/modelAliases.ts`, `server/usage/pricing.ts`):
+
+1. **User aliases** (`pricing.modelAliases` in host settings): `resolveModelAliases` follows chains (`a -> b -> c` resolves to `c`) and leaves cyclic chains unmapped instead of looping.
+2. **Provider rate-model mapping** (`providerRateModel`): strips or translates provider-specific prefixes/names for `pi` (drops everything up to the first `/`), `cursor` (`cursorRateModel`), and `antigravity` (`antigravityRateModel`) so they match LiteLLM keys.
+3. **Pricing resolution order** (`server/usage/pricing.ts`):
+   - Custom per-model override in `pricing.priceOverrides` (always wins, applies retroactively).
+   - Provider-reported `reportedCostUsd` (split across input/output/cache buckets using LiteLLM list-price ratios when available).
+   - LiteLLM rate table (`litellm-rates.json`), honoring context-window tiers and speed multipliers (for example fast-mode pricing).
+   - Otherwise left unpriced (`unpricedTokens`), surfaced with an **Unpriced** badge in the UI.
+
+### Worktree-aware project attribution
+
+Sessions are mapped to a canonical project identity (`server/usage/projectResolver.ts`, `server/usage/attribution.ts`, `server/usage/projectRoots.ts`) using this precedence:
+
+1. **Paseo agent directory** (`server/agentDirectory.ts`): matches `sessionId` to a Paseo agent's workspace, following `parentSessionId` links up to 32 hops so subagents roll up to their parent workspace.
+2. **Git repository / worktree inspection**: walks up from the session `cwd` to locate `.git` (following worktree `gitdir` -> `commondir` files) and reads `.git/config` remote URLs. SSH aliases in `~/.ssh/config` are normalized so `git@my-alias:org/repo` and `https://github.com/org/repo` resolve to the same project.
+3. **Cached `ProjectMemory`**: reuses previously resolved path-to-project mappings stored in `scan-cache-v5.json` for directories that have since been removed (such as deleted worktrees).
+4. **Worktree path conventions**: recognizes Paseo worktree directory layouts (SHA-256 base36 IDs) and T3 worktree paths.
+5. **Existing directory fallback**: uses the resolved directory name (excluding the bare `$HOME` directory). On Windows, WSL `/mnt/<drive>/...` paths are normalized to `<DRIVE>:\...` before resolution.
+
+## Limits and reset-credit sources
+
+The **Limits** tab and sidebar footer aggregate five quota/balance channels:
+
+```
+Paseo host providers.listUsage() ─────────────────────────► LimitsView + Sidebar Footer
+  (includes opt-in token-tally-pi usage source)                     │
+                                                                    ▼ (client records via
+limits.claude-logins (Anthropic OAuth API) ───────────────►  quota.record-snapshots)
+limits.antigravity-logins (agy --gemini_dir usage --json) ─►        │
+reset-credits.list / .use (Claude API + codex app-server) ─►  SQLite quota-history.sqlite
+Passive hooks (agent.turn.after + Codex rollout backfill) ─►        │
+                                                                    ▼
+                                                            quota.history (charts & cycles)
+```
+
+### 1. Paseo built-in usage reports (`client/limitsReader.ts`)
+
+`limitsReader` calls Paseo's host API `providers.listUsage()` and normalizes readings via `readingToProviderUsage`. This covers every provider Paseo tracks natively plus any plugin-registered usage source (such as `token-tally-pi`). The sidebar footer polls this endpoint every 60 seconds and never calls external provider APIs directly.
+
+### 2. Extra Claude logins (`server/resetCredits/claudeLimits.ts`)
+
+- Gated by host setting `limits.claudeExtraLogins` (default `true`).
+- Discovers Claude homes from `$CLAUDE_CONFIG_DIR`, `~/.claude`, Paseo `extends: "claude"` providers, and `$PASEO_HOME/zerosub/state.json` (`server/claudeHomes.ts`).
+- Reads `.credentials.json` and `.claude.json` per home. On macOS, the default `~/.claude` home is skipped because its credentials live in the macOS Keychain, which the daemon does not access.
+- Calls `https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1` through `claudeUsageReader` (`server/resetCredits/claudeAccounts.ts`), which shares a 5-minute cache between `limits.claude-logins` and `reset-credits.list` and retains the last successful response on transient errors.
+- Records normalized snapshots (`claudeLimitsToSnapshots`) into SQLite with `source: "oauth"`.
+
+### 3. Extra Antigravity profiles (`server/resetCredits/antigravityLimits.ts`)
+
+- Gated by host setting `limits.antigravityExtraLogins` (default `true`).
+- Discovers `--gemini_dir` homes (`server/antigravityHomes.ts`) and keeps only personal consumer OAuth profiles (verified via `antigravity-cli/settings.json` and `antigravity-cli/antigravity-oauth-token` with `auth_method: "consumer"`).
+- Probes profiles sequentially via `agy --gemini_dir=<dir> usage --json` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and auth/gateway environment variables stripped.
+- Enforces a 30-second per-profile timeout, 5-minute fresh cache, 30-second error backoff, and email deduplication.
+- Records normalized snapshots (`antigravityLimitsToSnapshots`) into SQLite with `source: "cli"`.
+
+### 4. Claude and Codex reset credits (`server/resetCredits/`)
+
+- Exposed via `reset-credits.list` and `reset-credits.use`.
+- **Claude** (`claude.ts`): reuses `claudeUsageReader` for discovered `.credentials.json` homes; redeems via `POST https://api.anthropic.com/api/organizations/{org}/reset_rate_limits` with `program: "cedar_ember"`.
+- **Codex** (`codex.ts`): gated by `limits.codexResetCredits` (default `true`); spawns windowless `codex app-server` over stdio JSON-RPC (`account/read`, `account/rateLimits/read`, `account/rateLimitResetCredit/consume`). The plugin never reads Codex OAuth tokens directly. Live rate limits returned during `list` are normalized with `parseCodexRateLimitsPayload` and written to SQLite (`source: "rpc"`).
+- **Double-spend protection** (`service.ts`): requests are serialized per provider, cached for 5 minutes (`RESET_CREDITS_FRESH_MS`), and keyed by a caller-supplied `requestId`. Successful redemptions write a marker row to `quota_credit_redemptions` so quota history classifies the drop as `credit_redeemed` rather than `scheduled`.
+
+### 5. Pi API-key balances (`server/piUsageSource.ts`)
+
+- Registered as Paseo usage source `token-tally-pi` and **off by default** (`limits.piBalances: false`).
+- Reads literal keys (ignoring `!`-prefixed shell-command entries) from `~/.pi/agent/auth.json` (or `$PI_CODING_AGENT_DIR/auth.json`).
+- Queries balance endpoints for `deepseek` (`https://api.deepseek.com/user/balance`), `moonshotai-cn` (`https://api.moonshot.cn/v1/users/me/balance`), and `moonshotai` (`https://api.moonshot.ai/v1/users/me/balance`) with `redirect: "error"` and a 15-second timeout.
+
+## Adding a new usage provider
+
+When adding a provider to `server/usage/`, touch every layer below:
+
+1. **Contract**: Add the provider ID to `UsageProvider` in `shared/contracts/usage.ts` (re-exported by `shared/usage.ts` and `lib/contracts.ts`).
+2. **Parser & discovery**: Add `server/usage/<provider>.ts` implementing directory discovery and incremental parsing (use `transcriptScan.ts` for JSONL files) and wire it into `server/usage/sources.ts`.
+3. **Model mapping (if needed)**: Register a `providerRateModel` translator in `server/usage/modelAliases.ts` if the provider emits non-LiteLLM model names.
+4. **Client presentation**: Add display label, color, and glyph entries in `client/providers.tsx`, `client/glyphs.ts`, and `PROVIDER_ORDER` in `client/aggregate.ts`.
+5. **Tests & docs**: Add parser tests under `server/usage/`, update `client/aggregate.test.ts` if ordering changes, and update the provider table above and in `README.md` / `OVERVIEW.md`.
