@@ -62,7 +62,7 @@ import {
 import type { UsageTab } from "./shortcuts.js";
 import {
   type HeaderMode,
-  MODEL_BREADCRUMB_MIN_WIDTH,
+  headerIsStacked,
   modelFilterInBreadcrumb,
   PAGE_MAX_WIDTH,
   type PageDensity,
@@ -809,6 +809,7 @@ function BreadcrumbSeparator({ theme }: { readonly theme: PluginTheme }) {
 function ScreenHeader({
   theme,
   mode,
+  stacked,
   filter,
   onFilterChange,
   project,
@@ -819,6 +820,7 @@ function ScreenHeader({
 }: {
   readonly theme: PluginTheme;
   readonly mode: HeaderMode;
+  readonly stacked: boolean;
   readonly filter: ScreenFilter;
   readonly onFilterChange: FilterChange;
   /** The current breadcrumb item, after providers; null when there is no project to choose. */
@@ -834,6 +836,30 @@ function ScreenHeader({
   const role = roles(theme);
   const compact = mode === "compact";
   const crumbSlot = { flexShrink: 1, minWidth: 0 } as const;
+  const filterCrumbs = (
+    <>
+      <View style={crumbSlot}>
+        <ProviderFilter theme={theme} filter={filter} onChange={onFilterChange} />
+      </View>
+      {project ? (
+        <>
+          <View style={{ flexShrink: 0 }}>
+            <BreadcrumbSeparator theme={theme} />
+          </View>
+          <View style={crumbSlot}>{project}</View>
+        </>
+      ) : null}
+      {model ? (
+        <>
+          <View style={{ flexShrink: 0 }}>
+            <BreadcrumbSeparator theme={theme} />
+          </View>
+          <View style={crumbSlot}>{model}</View>
+        </>
+      ) : null}
+    </>
+  );
+
   return (
     <View
       style={{
@@ -841,70 +867,89 @@ function ScreenHeader({
         paddingLeft: compact ? 16 : 20,
         paddingRight: compact ? 8 : 12,
         paddingVertical: 8,
-        gap: 8,
+        gap: stacked ? 6 : 8,
         borderBottomWidth: 1,
         borderBottomColor: theme.colors.border,
       }}
     >
-      <View
-        style={{
-          zIndex: 30,
-          minHeight: 32,
-          columnGap: compact ? space(2) : space(3),
-          rowGap: space(1.5),
-          flexDirection: "row",
-          flexWrap: compact ? "wrap" : "nowrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-        }}
-      >
+      {stacked ? (
+        <>
+          <View
+            style={{
+              zIndex: 30,
+              minHeight: 32,
+              gap: space(2),
+              flexDirection: "row",
+              flexWrap: "nowrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <Text
+              accessibilityRole="header"
+              style={[breadcrumb, { color: role.muted, flexShrink: 0 }]}
+            >
+              Usage
+            </Text>
+            {controls}
+          </View>
+          <View
+            role="navigation"
+            aria-label="Usage breadcrumb"
+            style={{
+              zIndex: 20,
+              minHeight: 28,
+              minWidth: 0,
+              flexDirection: "row",
+              flexWrap: "nowrap",
+              alignItems: "center",
+              gap: space(1.5),
+            }}
+          >
+            {filterCrumbs}
+          </View>
+        </>
+      ) : (
         <View
-          role="navigation"
-          aria-label="Usage breadcrumb"
           style={{
-            flexGrow: 1,
-            flexShrink: 1,
-            flexBasis: compact ? 200 : 0,
-            minWidth: 0,
+            zIndex: 30,
+            minHeight: 32,
+            columnGap: compact ? space(2) : space(3),
             flexDirection: "row",
+            flexWrap: "nowrap",
             alignItems: "center",
-            gap: compact ? space(1.5) : space(3),
-            zIndex: 20,
+            justifyContent: "space-between",
           }}
         >
-          <Text
-            accessibilityRole="header"
-            style={[breadcrumb, { color: role.muted, flexShrink: 0 }]}
+          <View
+            role="navigation"
+            aria-label="Usage breadcrumb"
+            style={{
+              flexGrow: 1,
+              flexShrink: 1,
+              flexBasis: 0,
+              minWidth: 0,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: compact ? space(2) : space(3),
+            }}
           >
-            Usage
-          </Text>
-          <View style={{ flexShrink: 0 }}>
-            <BreadcrumbSeparator theme={theme} />
+            <Text
+              accessibilityRole="header"
+              style={[breadcrumb, { color: role.muted, flexShrink: 0 }]}
+            >
+              Usage
+            </Text>
+            <View style={{ flexShrink: 0 }}>
+              <BreadcrumbSeparator theme={theme} />
+            </View>
+            {filterCrumbs}
           </View>
-          <View style={crumbSlot}>
-            <ProviderFilter theme={theme} filter={filter} onChange={onFilterChange} />
-          </View>
-          {project ? (
-            <>
-              <View style={{ flexShrink: 0 }}>
-                <BreadcrumbSeparator theme={theme} />
-              </View>
-              <View style={crumbSlot}>{project}</View>
-            </>
-          ) : null}
-          {model ? (
-            <>
-              <View style={{ flexShrink: 0 }}>
-                <BreadcrumbSeparator theme={theme} />
-              </View>
-              <View style={crumbSlot}>{model}</View>
-            </>
-          ) : null}
+          {controls}
         </View>
-        {controls}
-      </View>
+      )}
       {filters ? (
-        <View style={{ zIndex: 20, minHeight: space(7) }}>{filters}</View>
+        <View style={{ zIndex: stacked ? 15 : 20, minHeight: space(7) }}>{filters}</View>
       ) : reserveFilterRow ? (
         <View aria-hidden style={{ height: space(7) }} />
       ) : null}
@@ -938,7 +983,6 @@ function ScreenControls({
           gap: 4,
           marginLeft: "auto",
           flexShrink: 0,
-          zIndex: 30,
         }}
       >
         {tab === "limits" ? null : (
@@ -962,7 +1006,7 @@ function ScreenControls({
     );
   }
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0, zIndex: 30 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
       <View
         style={{
           minWidth: RANGE_SLOT_MIN_WIDTH_WIDE,
@@ -1129,8 +1173,7 @@ function screenMenus(
     <DimensionMenu {...menu} dimension="models" summary={summary} />
   ) : null;
   const showFilterRow = !onLimits && (Boolean(machines) || (showModels && !inlineModel));
-  const reserveFilterRow =
-    onLimits && (hasMachines || (screenWidth > 0 && screenWidth < MODEL_BREADCRUMB_MIN_WIDTH));
+  const reserveFilterRow = onLimits && hasMachines;
   return {
     hasMachines,
     reserveFilterRow,
@@ -1146,6 +1189,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const compact = layout.compact;
   const [screenWidth, onScreenLayout] = useMeasuredWidth("screen");
   const headerMode = resolveHeaderMode(screenWidth, compact);
+  const stackedHeader = headerIsStacked(screenWidth, compact);
   const compactPage = pageIsCompact(screenWidth, compact);
   const density = pageDensity(screenWidth, compact);
   const { preferences, update } = useUsagePreferences();
@@ -1289,6 +1333,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
         <ScreenHeader
           theme={theme}
           mode={headerMode}
+          stacked={stackedHeader}
           filter={filter}
           onFilterChange={setFilter}
           project={menus.project}

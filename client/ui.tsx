@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Modal, ScrollView as SheetScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
 import { webDocument, webElement } from "./dom.js";
 import { withAlpha } from "./glass.js";
@@ -348,6 +348,57 @@ function focusMenuItem(menu: unknown, index: number | "first" | "last") {
   target?.focus();
 }
 
+const VIEWPORT_EDGE_MARGIN = 8;
+
+function useViewportClamp(
+  menuRef: RefObject<View | null>,
+  align: "start" | "end",
+): { readonly shift: number; readonly maxWidth: number } {
+  const [layout, setLayout] = useState<{ readonly shift: number; readonly maxWidth: number }>(() => {
+    const width = typeof window === "undefined" ? 0 : window.innerWidth;
+    return {
+      shift: 0,
+      maxWidth: width > 0 ? Math.min(340, Math.max(160, width - VIEWPORT_EDGE_MARGIN * 2)) : 340,
+    };
+  });
+  const shiftRef = useRef(0);
+  shiftRef.current = layout.shift;
+
+  useLayoutEffect(() => {
+    if (Platform.OS !== "web") return;
+    const measure = () => {
+      const el = webElement(menuRef.current);
+      const win = el?.ownerDocument.defaultView;
+      const vw = win?.innerWidth ?? 0;
+      if (!el || vw <= 0) return;
+      const maxWidth = Math.min(340, Math.max(160, vw - VIEWPORT_EDGE_MARGIN * 2));
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const naturalLeft = rect.left - shiftRef.current;
+      const naturalRight = rect.right - shiftRef.current;
+      let nextShift = 0;
+      if (naturalRight > vw - VIEWPORT_EDGE_MARGIN) {
+        nextShift = vw - VIEWPORT_EDGE_MARGIN - naturalRight;
+      }
+      if (naturalLeft + nextShift < VIEWPORT_EDGE_MARGIN) {
+        nextShift = VIEWPORT_EDGE_MARGIN - naturalLeft;
+      }
+      const rounded = Math.round(nextShift);
+      setLayout((current) =>
+        current.shift === rounded && current.maxWidth === maxWidth
+          ? current
+          : { shift: rounded, maxWidth },
+      );
+    };
+    measure();
+    const win = webElement(menuRef.current)?.ownerDocument.defaultView;
+    win?.addEventListener("resize", measure);
+    return () => win?.removeEventListener("resize", measure);
+  }, [menuRef, align]);
+
+  return layout;
+}
+
 function useOutsidePress(open: boolean, containerRef: RefObject<View | null>, close: () => void) {
   useEffect(() => {
     const page = webDocument();
@@ -515,7 +566,7 @@ export function SelectMenu<Value extends string>({
   const current = currentOption?.label ?? value;
   const lit = hovered || open;
   return (
-    <View ref={containerRef} style={{ zIndex: 30, flexShrink: 1, minWidth: 0 }}>
+    <View ref={containerRef} style={{ zIndex: open ? 60 : undefined, flexShrink: 1, minWidth: 0 }}>
       <Pressable
         ref={triggerRef}
         accessibilityRole="button"
@@ -601,6 +652,7 @@ function SelectMenuSurface<Value extends string>({
   readonly onSelect: (value: Value) => void;
 }) {
   const role = roles(theme);
+  const clamped = useViewportClamp(menuRef, align);
   const items = options.map((option) => (
     <SelectOptionItem
       key={option.value}
@@ -638,8 +690,8 @@ function SelectMenuSurface<Value extends string>({
         {
           top: space(7) + space(1),
           minWidth: menuMinWidth,
-          maxWidth: 340,
-          ...(align === "end" ? { right: 0 } : { left: 0 }),
+          maxWidth: clamped.maxWidth,
+          ...(align === "end" ? { right: -clamped.shift } : { left: clamped.shift }),
         },
       ]}
     >
@@ -691,7 +743,7 @@ export function FilterMenu({
   useOutsidePress(open, containerRef, close);
   const hasDetail = options.some((option) => Boolean(option.detail));
   return (
-    <View ref={containerRef} style={{ zIndex: 20, minWidth: 0, flexShrink: 1 }}>
+    <View ref={containerRef} style={{ zIndex: open ? 60 : undefined, minWidth: 0, flexShrink: 1 }}>
       <MenuTrigger
         theme={theme}
         triggerRef={triggerRef}
@@ -750,6 +802,8 @@ function FilterMenuSurface({
   readonly onClose: () => void;
 }) {
   const role = roles(theme);
+  const menuRef = useRef<View>(null);
+  const clamped = useViewportClamp(menuRef, "start");
   const header = (
     <>
       {searchable ? (
@@ -808,13 +862,16 @@ function FilterMenuSurface({
 
   return (
     <View
+      ref={menuRef}
+      role="menu"
+      aria-label={title}
       style={[
         popupSurfaceStyle(role),
         {
           top: (outline ? space(7) : TEXT.sm.lineHeight) + space(1),
-          left: 0,
+          left: clamped.shift,
           minWidth: hasDetail ? 240 : 180,
-          maxWidth: 340,
+          maxWidth: clamped.maxWidth,
         },
       ]}
     >

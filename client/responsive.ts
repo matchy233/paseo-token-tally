@@ -2,6 +2,8 @@ import { space } from "./scale.js";
 
 /** Fits 4 breadcrumb items plus inline segmented controls cleanly, matching T3's header pattern. */
 export const HEADER_WIDE_MIN_WIDTH = 960;
+/** Below this width the header uses two clean rows (title + controls, then full-width breadcrumbs). */
+export const HEADER_INLINE_MIN_WIDTH = 680;
 export const MODEL_BREADCRUMB_MIN_WIDTH = 560;
 export const HERO_SIDE_BY_SIDE_MIN_WIDTH = 720;
 export const TOTALS_FIVE_COL_MIN_WIDTH = 640;
@@ -52,6 +54,11 @@ export function resolveHeaderMode(width: number, compact: boolean): HeaderMode {
   return width >= HEADER_WIDE_MIN_WIDTH ? "wide" : "compact";
 }
 
+export function headerIsStacked(width: number, compact: boolean): boolean {
+  if (width <= 0) return compact;
+  return width < HEADER_INLINE_MIN_WIDTH;
+}
+
 export function pageIsCompact(width: number, compact: boolean): boolean {
   if (compact) return true;
   return width > 0 && width < TOTALS_FIVE_COL_MIN_WIDTH;
@@ -63,17 +70,15 @@ export function pageDensity(width: number, compact: boolean): PageDensity {
 }
 
 /**
- * When there is no multi-machine filter bar, place the model menu inline in the breadcrumb once
- * there is room for 4 breadcrumb items; on narrow widths keep it on the secondary filter row.
+ * When there is no multi-machine filter bar, keep the model menu inside the breadcrumb at every
+ * width; narrow screens give the breadcrumb its own full-width row so it never wraps or orphans.
  */
 export function modelFilterInBreadcrumb(
-  width: number,
-  compact: boolean,
+  _width: number,
+  _compact: boolean,
   hasMachines: boolean,
 ): boolean {
-  if (hasMachines) return false;
-  if (width <= 0) return !compact;
-  return width >= MODEL_BREADCRUMB_MIN_WIDTH;
+  return !hasMachines;
 }
 
 export function overviewLayout(width: number, compact: boolean): OverviewLayout {

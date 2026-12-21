@@ -12,6 +12,7 @@ import { getUsageSummary, UsageSummary } from "../shared/usage.js";
 import { withPluginUsageBackend } from "./PluginUsageBackend.js";
 import { type UsageBackend, UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageScreen } from "./UsageScreen.js";
+import { headerIsStacked, modelFilterInBreadcrumb } from "./responsive.js";
 
 const {
   summarizeHere,
@@ -58,6 +59,13 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: () => null,
   Modal: () => null,
   ScrollView: ({ children }: { children: ReactNode }) => children,
+  TextInput: (props: Record<string, unknown>) => (
+    <input
+      aria-label={typeof props.accessibilityLabel === "string" ? props.accessibilityLabel : undefined}
+      value={typeof props.value === "string" ? props.value : ""}
+      onChange={() => {}}
+    />
+  ),
   useToast: () => ({}),
 }));
 
@@ -434,4 +442,60 @@ it("loads per-window history on demand (24h/7d/30d) and refreshes active window 
   await waitFor(() => expect(listUsage).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(readHistory.mock.calls.length).toBeGreaterThan(callsBeforeRefresh));
+});
+
+it("keeps All models in the breadcrumb on compact mobile and clamps overflowing filter menus to the viewport", async () => {
+  expect(headerIsStacked(390, true)).toBe(true);
+  expect(headerIsStacked(800, false)).toBe(false);
+  expect(modelFilterInBreadcrumb(390, true, false)).toBe(true);
+  expect(modelFilterInBreadcrumb(1280, false, true)).toBe(false);
+
+  const sampleBuckets: UsageSummary["buckets"] = [
+    {
+      bucket: "2026-11-28T11",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      totals: { uncachedInputTokens: 1_000, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 100, reasoningTokens: 0 },
+      costUsd: 5,
+      categoryCostUsd: { input: 3, cacheRead: 0, cacheWrite: 0, output: 2 },
+      cacheSavingsUsd: 0,
+      records: 1,
+      unpricedRecords: 0,
+    },
+    {
+      bucket: "2026-11-28T11",
+      provider: "codex",
+      model: "gpt-5.4",
+      totals: { uncachedInputTokens: 1_000, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 100, reasoningTokens: 0 },
+      costUsd: 3,
+      categoryCostUsd: { input: 2, cacheRead: 0, cacheWrite: 0, output: 1 },
+      cacheSavingsUsd: 0,
+      records: 1,
+      unpricedRecords: 0,
+    },
+  ];
+  renderUsage({}, true, sampleBuckets);
+  await screen.findAllByText("$8.00");
+
+  const breadcrumb = screen.getByRole("navigation", { name: "Usage breadcrumb" });
+  expect(within(breadcrumb).getByRole("button", { name: "Filter providers" })).toBeTruthy();
+  expect(within(breadcrumb).getByRole("button", { name: "Filter projects" })).toBeTruthy();
+  expect(within(breadcrumb).getByRole("button", { name: "Filter models" })).toBeTruthy();
+
+  const origWidth = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+  const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.getAttribute("role") === "menu" && this.getAttribute("aria-label") === "Filter projects") {
+      return { x: 200, y: 80, left: 200, top: 80, right: 440, bottom: 300, width: 240, height: 220, toJSON: () => ({}) } as DOMRect;
+    }
+    return { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
+  });
+  try {
+    fireEvent.click(within(breadcrumb).getByRole("button", { name: "Filter projects" }));
+    const popup = screen.getByRole("menu", { name: "Filter projects" });
+    expect(parseFloat(popup.style.left)).toBeLessThan(0);
+  } finally {
+    rectSpy.mockRestore();
+    Object.defineProperty(window, "innerWidth", { value: origWidth, configurable: true });
+  }
 });
