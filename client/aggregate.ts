@@ -15,6 +15,9 @@ export const PROVIDER_ORDER: readonly UsageProvider[] = [
   "antigravity",
   "pi",
   "muse",
+  "copilot",
+  "omp",
+  "kilo",
 ];
 export const ALL_PROVIDERS: ReadonlySet<UsageProvider> = new Set(PROVIDER_ORDER);
 
@@ -27,6 +30,9 @@ export const PROVIDER_LABELS: Record<UsageProvider, string> = {
   antigravity: "Antigravity",
   pi: "Pi",
   muse: "Muse Code",
+  copilot: "GitHub Copilot",
+  omp: "OMP",
+  kilo: "Kilo Code",
 };
 
 export { knownProvider } from "../shared/contracts/quotaSnapshots.js";

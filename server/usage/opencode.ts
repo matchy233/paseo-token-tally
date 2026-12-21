@@ -16,9 +16,12 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 const LITELLM_PREFIXES = new Map([["opencode-go", "opencode_go"]]);
 const OPENCODE_GATEWAYS = new Set(["opencode", "opencode-go"]);
 
+type OpenCodeCompatible = "opencode" | "kilo";
+
 export function parseOpenCodeMessage(
   source: string,
   fallback: { id?: string; sessionId?: string; timestampMs?: number } = {},
+  provider: OpenCodeCompatible = "opencode",
 ): UsageRecord | null {
   let parsed: unknown;
   try {
@@ -49,7 +52,7 @@ export function parseOpenCodeMessage(
   const prefix = LITELLM_PREFIXES.get(providerId);
   const free = OPENCODE_GATEWAYS.has(providerId) && model.endsWith("-free");
   return {
-    provider: "opencode",
+    provider,
     timestampMs,
     model,
     ...(prefix !== undefined && !model.includes("/") ? { rateModel: `${prefix}/${model}` } : {}),
@@ -62,7 +65,7 @@ export function parseOpenCodeMessage(
         ? cost
         : null,
     speed: "standard",
-    dedupeKey: id ? `opencode:${id}` : null,
+    dedupeKey: id ? `${provider}:${id}` : null,
   };
 }
 
@@ -170,6 +173,7 @@ function readDatabaseParts(
   tables: ReadonlySet<string>,
   origins: ReadonlyMap<string, SessionOrigin>,
   sinceMs: number,
+  provider: OpenCodeCompatible,
 ): ActivityRecord[] {
   if (!tables.has("part")) return [];
   const columns = tableColumns(db, "part");
@@ -236,7 +240,7 @@ function readDatabaseParts(
     const origin = origins.get(sessionId);
     for (const [index, item] of items.entries()) {
       activities.push({
-        provider: "opencode",
+        provider,
         timestampMs,
         sessionId,
         ...origin,
@@ -250,8 +254,8 @@ function readDatabaseParts(
         ...(index === 0 && estOutputTokens > 0 ? { estOutputTokens } : {}),
         dedupeKey: callKey
           ? index === 0
-            ? `opencode:tool:${callKey}`
-            : `opencode:tool:${callKey}:${index}`
+            ? `${provider}:tool:${callKey}`
+            : `${provider}:tool:${callKey}:${index}`
           : null,
       });
     }
@@ -259,7 +263,12 @@ function readDatabaseParts(
   return activities;
 }
 
-function readDatabase(sqlite: Sqlite, path: string, sinceMs: number): OpenCodeDatabaseRead {
+function readDatabase(
+  sqlite: Sqlite,
+  path: string,
+  sinceMs: number,
+  provider: OpenCodeCompatible = "opencode",
+): OpenCodeDatabaseRead {
   const db = new sqlite.DatabaseSync(path, { readOnly: true });
   try {
     db.exec("PRAGMA busy_timeout = 100");
@@ -316,11 +325,15 @@ function readDatabase(sqlite: Sqlite, path: string, sinceMs: number): OpenCodeDa
         )
         .all(...(timestamp === "NULL" ? [] : [sinceMs])) as Row[];
       for (const row of rows) {
-        const record = parseOpenCodeMessage(text(row["data"]), {
-          id: text(row["id"]),
-          sessionId: text(row["session_id"]),
-          ...(typeof row["created"] === "number" ? { timestampMs: row["created"] } : {}),
-        });
+        const record = parseOpenCodeMessage(
+          text(row["data"]),
+          {
+            id: text(row["id"]),
+            sessionId: text(row["session_id"]),
+            ...(typeof row["created"] === "number" ? { timestampMs: row["created"] } : {}),
+          },
+          provider,
+        );
         if (record === null) continue;
         if (typeof row["seq"] === "number") {
           const copyOf = original(record.sessionId, row["seq"], record.timestampMs);
@@ -332,7 +345,7 @@ function readDatabase(sqlite: Sqlite, path: string, sinceMs: number): OpenCodeDa
     }
     let activities: ActivityRecord[] = [];
     try {
-      activities = readDatabaseParts(db, tables, origins, sinceMs);
+      activities = readDatabaseParts(db, tables, origins, sinceMs, provider);
     } catch {
       // Optional tool activity extraction must never discard already-parsed token usage.
       activities = [];
@@ -433,6 +446,56 @@ export async function readOpenCodeUsage(root: string, sinceMs: number): Promise<
     ),
   );
   return { files, missing: !state.found && !state.error, error: state.error };
+}
+
+/** Kilo Code (an OpenCode fork) keeps the same message schema in `kilo.db`. */
+export async function readKiloUsage(root: string, sinceMs: number): Promise<OpenCodeRead> {
+  const files: OpenCodeFile[] = [];
+  let missing = true;
+  let error = false;
+  const path = NodePath.join(root, "kilo.db");
+  if (
+    await NodeFS.stat(path).then(
+      (stat) => stat.isFile(),
+      () => false,
+    )
+  ) {
+    missing = false;
+    const file: OpenCodeFile = { path, records: [], activities: [] };
+    files.push(file);
+    try {
+      const sqlite = await import("node:sqlite").catch(() => null);
+      if (sqlite === null) throw new Error("node:sqlite is unavailable");
+      const read = readDatabase(sqlite, path, sinceMs, "kilo");
+      file.records.push(...read.records);
+      if (read.activities.length > 0) {
+        file.activities?.push(...read.activities);
+      } else {
+        delete (file as { activities?: ActivityRecord[] }).activities;
+      }
+    } catch {
+      delete (file as { activities?: ActivityRecord[] }).activities;
+      error = true;
+    }
+  }
+  return { files, missing, error };
+}
+
+export function kiloRoots(environment: NodeJS.ProcessEnv, home: string): string[] {
+  const configured = environment["KILO_DATA_DIR"]
+    ?.split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const dataHome = environment["XDG_DATA_HOME"]?.trim();
+  const defaults = [
+    NodePath.join(
+      dataHome && NodePath.isAbsolute(dataHome) ? dataHome : NodePath.join(home, ".local", "share"),
+      "kilo",
+    ),
+  ];
+  return [
+    ...new Set((configured?.length ? configured : defaults).map((root) => NodePath.resolve(root))),
+  ];
 }
 
 export function opencodeRoots(environment: NodeJS.ProcessEnv, home: string): string[] {

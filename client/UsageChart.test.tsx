@@ -129,6 +129,9 @@ describe("chart sparse-point geometry", () => {
       antigravity: "#8c7bd1",
       pi: "#4d9f8a",
       muse: "#0866ff",
+      copilot: "#6e7781",
+      omp: "#2f9e8f",
+      kilo: "#e8a33d",
     });
 
     expect(geom.series).toHaveLength(2);

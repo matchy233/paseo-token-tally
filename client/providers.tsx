@@ -18,6 +18,9 @@ const PROVIDER_SVG_ICONS: Readonly<Record<UsageProvider, { readonly svg: string 
   muse: { svg: PROVIDER_GLYPHS.muse },
   opencode: { svg: PROVIDER_GLYPHS.opencode },
   cursor: { svg: PROVIDER_GLYPHS.cursor },
+  copilot: { svg: PROVIDER_GLYPHS.copilot },
+  omp: { svg: PROVIDER_GLYPHS.omp },
+  kilo: { svg: PROVIDER_GLYPHS.kilo },
 };
 
 /** Codex draws in the theme's ink so it reads in light and dark themes. */
@@ -31,6 +34,9 @@ export function providerColors(theme: PluginTheme): Record<UsageProvider, string
     antigravity: "#8c7bd1",
     pi: "#4d9f8a",
     muse: "#0866ff",
+    copilot: "#6e7781",
+    omp: "#2f9e8f",
+    kilo: "#e8a33d",
   };
 }
 
