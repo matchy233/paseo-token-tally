@@ -159,8 +159,11 @@ interface CachedStatements {
   readonly insertCreditRedemption: NodeStatementSync;
   readonly upsertSnapshot: NodeStatementSync;
   readonly selectSnapshotsForKey: NodeStatementSync;
+  readonly selectLatestSnapshotForKey: NodeStatementSync;
   readonly selectCreditsForKey: NodeStatementSync;
   readonly selectCreditsForProvider: NodeStatementSync;
+  readonly hasCreditAtOrAfterForKey: NodeStatementSync;
+  readonly hasCreditAtOrAfterForProvider: NodeStatementSync;
   readonly hasCreditInWindow: NodeStatementSync;
   readonly selectCreditBalance: NodeStatementSync;
   readonly upsertCreditBalance: NodeStatementSync;
@@ -216,8 +219,19 @@ export class QuotaHistoryStore {
       this.db = dbOrPath.db;
       this.ownsDb = dbOrPath.ownsDb ?? false;
     }
-    this.initSchema();
-    this.stmts = this.prepareStatements();
+    try {
+      this.initSchema();
+      this.stmts = this.prepareStatements();
+    } catch (error) {
+      if (this.ownsDb) {
+        try {
+          this.db.close();
+        } catch {
+          // Ignore close errors while unwinding initialization failure.
+        }
+      }
+      throw error;
+    }
   }
 
   private prepareStatements(): CachedStatements {
@@ -259,6 +273,13 @@ export class QuotaHistoryStore {
         WHERE provider = ? AND account_key = ? AND window_id = ?
         ORDER BY captured_at_ms ASC
       `),
+      selectLatestSnapshotForKey: this.db.prepare(`
+        SELECT provider, account_key, window_id, captured_at_ms, remaining_pct, resets_at_ms
+        FROM quota_snapshots
+        WHERE provider = ? AND account_key = ? AND window_id = ?
+        ORDER BY captured_at_ms DESC
+        LIMIT 1
+      `),
       selectCreditsForKey: this.db.prepare(`
         SELECT at_ms FROM quota_credit_redemptions
         WHERE provider = ? AND account_key = ?
@@ -268,6 +289,16 @@ export class QuotaHistoryStore {
         SELECT at_ms FROM quota_credit_redemptions
         WHERE provider = ?
         ORDER BY at_ms ASC
+      `),
+      hasCreditAtOrAfterForKey: this.db.prepare(`
+        SELECT 1 FROM quota_credit_redemptions
+        WHERE provider = ? AND account_key = ? AND at_ms >= ?
+        LIMIT 1
+      `),
+      hasCreditAtOrAfterForProvider: this.db.prepare(`
+        SELECT 1 FROM quota_credit_redemptions
+        WHERE provider = ? AND at_ms >= ?
+        LIMIT 1
       `),
       hasCreditInWindow: this.db.prepare(`
         SELECT 1 FROM quota_credit_redemptions
@@ -788,17 +819,35 @@ export class QuotaHistoryStore {
   ): { recorded: number; resetsDetected: number } {
     if (!creditRedeemed && snapshots.length === 0) return { recorded: 0, resetsDetected: 0 };
 
-    const affectedKeys = new Map<
-      string,
-      { provider: UsageProvider; accountKey: string; windowId: string }
-    >();
+    type TransitionPoint = Pick<
+      StoredSnapshot,
+      "provider" | "accountKey" | "windowId" | "capturedAtMs" | "remainingPct" | "resetsAtMs"
+    >;
+    interface AffectedSeries {
+      readonly provider: UsageProvider;
+      readonly accountKey: string;
+      readonly windowId: string;
+      needsFullRebuild: boolean;
+      readonly priorLatest: TransitionPoint | null;
+      readonly appended: TransitionPoint[];
+      readonly seenTimestamps: Set<number>;
+    }
+
+    const affectedKeys = new Map<string, AffectedSeries>();
+    const priorLatestByKey = new Map<string, TransitionPoint | null>();
     let recorded = 0;
 
     this.db.exec("BEGIN");
     try {
       if (creditRedeemed) {
         for (const key of this.insertRedemptionAndCollectWindows(creditRedeemed)) {
-          affectedKeys.set(`${key.provider}\0${key.accountKey}\0${key.windowId}`, key);
+          affectedKeys.set(`${key.provider}\0${key.accountKey}\0${key.windowId}`, {
+            ...key,
+            needsFullRebuild: true,
+            priorLatest: null,
+            appended: [],
+            seenTimestamps: new Set(),
+          });
         }
       }
       for (const raw of snapshots) {
@@ -808,6 +857,14 @@ export class QuotaHistoryStore {
         const usedPct = clampPct(raw.usedPct);
         const remainingPct = clampPct(raw.remainingPct);
         const resetsAtMs = sanitizePositiveMs(raw.resetsAtMs);
+        const mapKey = `${raw.provider}\0${accountKey}\0${raw.windowId}`;
+
+        if (!priorLatestByKey.has(mapKey) && !affectedKeys.get(mapKey)?.needsFullRebuild) {
+          priorLatestByKey.set(
+            mapKey,
+            this.readLatestTransitionPoint(raw.provider, accountKey, raw.windowId),
+          );
+        }
 
         const result = this.stmts.upsertSnapshot.run(
           raw.provider,
@@ -827,17 +884,45 @@ export class QuotaHistoryStore {
         );
         if (Number(result.changes) > 0) {
           recorded += 1;
-          affectedKeys.set(`${raw.provider}\0${accountKey}\0${raw.windowId}`, {
-            provider: raw.provider,
-            accountKey,
-            windowId: raw.windowId,
-          });
+          let series = affectedKeys.get(mapKey);
+          if (!series) {
+            series = {
+              provider: raw.provider,
+              accountKey,
+              windowId: raw.windowId,
+              needsFullRebuild: false,
+              priorLatest: priorLatestByKey.get(mapKey) ?? null,
+              appended: [],
+              seenTimestamps: new Set(),
+            };
+            affectedKeys.set(mapKey, series);
+          }
+          if (!series.needsFullRebuild) {
+            if (
+              (series.priorLatest !== null && capturedAtMs <= series.priorLatest.capturedAtMs) ||
+              series.seenTimestamps.has(capturedAtMs)
+            ) {
+              series.needsFullRebuild = true;
+            } else {
+              series.seenTimestamps.add(capturedAtMs);
+              series.appended.push({
+                provider: raw.provider,
+                accountKey,
+                windowId: raw.windowId,
+                capturedAtMs,
+                remainingPct,
+                resetsAtMs,
+              });
+            }
+          }
         }
       }
 
       let resetsDetected = 0;
-      for (const key of affectedKeys.values()) {
-        resetsDetected += this.recomputeResetsForKey(key.provider, key.accountKey, key.windowId);
+      for (const series of affectedKeys.values()) {
+        resetsDetected += series.needsFullRebuild
+          ? this.recomputeResetsForKey(series.provider, series.accountKey, series.windowId)
+          : this.appendResetsForKey(series.provider, series.accountKey, series.windowId, series.priorLatest, series.appended);
       }
       this.db.exec("COMMIT");
       if (recorded > 0) this.cachedHasSnapshots = true;
@@ -846,6 +931,83 @@ export class QuotaHistoryStore {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  private readLatestTransitionPoint(
+    provider: UsageProvider,
+    accountKey: string,
+    windowId: string,
+  ): Pick<
+    StoredSnapshot,
+    "provider" | "accountKey" | "windowId" | "capturedAtMs" | "remainingPct" | "resetsAtMs"
+  > | null {
+    const row = this.stmts.selectLatestSnapshotForKey.get(provider, accountKey, windowId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return null;
+    return {
+      provider: row["provider"] as UsageProvider,
+      accountKey: String(row["account_key"]),
+      windowId: String(row["window_id"]),
+      capturedAtMs: Number(row["captured_at_ms"]),
+      remainingPct: Number(row["remaining_pct"]),
+      resetsAtMs: sanitizePositiveMs(
+        row["resets_at_ms"] == null ? null : Number(row["resets_at_ms"]),
+      ),
+    };
+  }
+
+  private appendResetsForKey(
+    provider: UsageProvider,
+    accountKey: string,
+    windowId: string,
+    priorLatest: Pick<
+      StoredSnapshot,
+      "provider" | "accountKey" | "windowId" | "capturedAtMs" | "remainingPct" | "resetsAtMs"
+    > | null,
+    appended: Array<
+      Pick<
+        StoredSnapshot,
+        "provider" | "accountKey" | "windowId" | "capturedAtMs" | "remainingPct" | "resetsAtMs"
+      >
+    >,
+  ): number {
+    if (appended.length === 0) return 0;
+    appended.sort((a, b) => a.capturedAtMs - b.capturedAtMs);
+    const earliestPrevMs = priorLatest ? priorLatest.capturedAtMs : appended[0]!.capturedAtMs;
+    const creditCutoffMs = earliestPrevMs - 5 * MINUTE_MS;
+    const hasNearbyCredit =
+      provider === "codex" && accountKey === CODEX_PASSIVE_ACCOUNT_KEY
+        ? this.stmts.hasCreditAtOrAfterForProvider.get("codex", creditCutoffMs) !== undefined
+        : this.stmts.hasCreditAtOrAfterForKey.get(provider, accountKey, creditCutoffMs) !==
+          undefined;
+    if (hasNearbyCredit) {
+      return this.recomputeResetsForKey(provider, accountKey, windowId);
+    }
+
+    let count = 0;
+    let prev = priorLatest;
+    for (const next of appended) {
+      if (prev !== null) {
+        const event = detectQuotaResetTransition(prev, next, []);
+        if (event !== null) {
+          this.stmts.insertReset.run(
+            event.provider,
+            event.accountKey,
+            event.windowId,
+            event.detectedAtMs,
+            event.previousResetsAtMs,
+            event.newResetsAtMs,
+            event.beforeRemainingPct,
+            event.afterRemainingPct,
+            event.reason,
+          );
+          count += 1;
+        }
+      }
+      prev = next;
+    }
+    return count;
   }
 
   /** Used inside `initSchema` before prepared statements are initialized. */

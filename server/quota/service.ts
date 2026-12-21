@@ -26,6 +26,7 @@ export { antigravityLimitsToSnapshots, claudeLimitsToSnapshots } from "./normali
 
 const PASSIVE_SCAN_COOLDOWN_MS = 5 * 60 * 1000;
 const PASSIVE_SCAN_FAILURE_BACKOFF_MS = 15 * 1000;
+const STORE_INIT_RETRY_MS = 30 * 1000;
 const PRUNE_INTERVAL_MS = 30 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_KNOWN_ROLLOUT_FILES = 4096;
@@ -102,14 +103,29 @@ export function createQuotaHistoryService(
   const onStorageError = options.onStorageError;
 
   let store: QuotaHistoryStore | null = null;
-  try {
-    store = new QuotaHistoryStore(
-      options.loadSqlite ? { path: dbPath, loadSqlite: options.loadSqlite } : dbPath,
-    );
-  } catch (error) {
-    onStorageError?.(error);
-    store = null;
+  let closed = false;
+  let nextStoreRetryAt = 0;
+
+  function ensureStore(): QuotaHistoryStore | null {
+    if (closed) return null;
+    if (store !== null) return store;
+    const currentMs = now();
+    if (nextStoreRetryAt > 0 && currentMs < nextStoreRetryAt) return null;
+    try {
+      store = new QuotaHistoryStore(
+        options.loadSqlite ? { path: dbPath, loadSqlite: options.loadSqlite } : dbPath,
+      );
+      nextStoreRetryAt = 0;
+      return store;
+    } catch (error) {
+      onStorageError?.(error);
+      store = null;
+      nextStoreRetryAt = currentMs + STORE_INIT_RETRY_MS;
+      return null;
+    }
   }
+
+  ensureStore();
 
   let lastPassiveScanCompletedAt = 0;
   let lastPassiveScanDays = 0;
@@ -182,7 +198,8 @@ export function createQuotaHistoryService(
     days: number,
     opts?: { readonly bypassFailureBackoff?: boolean },
   ): Promise<void> {
-    if (!isEnabled() || !isPassiveCodexScanEnabled() || store === null) {
+    const activeStore = ensureStore();
+    if (!isEnabled() || !isPassiveCodexScanEnabled() || activeStore === null) {
       return Promise.resolve();
     }
     const requestedDays = Math.max(30, Math.round(days));
@@ -217,7 +234,6 @@ export function createQuotaHistoryService(
       return Promise.resolve();
     }
 
-    const activeStore = store;
     inFlightTargetDays = effectiveScanDays;
     let scanPromise: Promise<void> | null = null;
     scanPromise = (async () => {
@@ -331,49 +347,58 @@ export function createQuotaHistoryService(
 
   return {
     get available() {
-      return store !== null;
+      return ensureStore() !== null;
     },
     recordSnapshots(snapshots, creditRedeemed) {
-      if (store === null || !isEnabled()) return { recorded: 0, resetsDetected: 0 };
+      const activeStore = ensureStore();
+      if (activeStore === null || !isEnabled()) return { recorded: 0, resetsDetected: 0 };
       try {
-        return store.recordSnapshots(snapshots, creditRedeemed);
+        const result = activeStore.recordSnapshots(snapshots, creditRedeemed);
+        if (result.recorded > 0) maybePrune(now());
+        return result;
       } catch (error) {
         onStorageError?.(error);
         return { recorded: 0, resetsDetected: 0 };
       }
     },
     recordClaudeLimits(accounts) {
-      if (store === null || !isEnabled()) return;
+      const activeStore = ensureStore();
+      if (activeStore === null || !isEnabled()) return;
       const snapshots = claudeLimitsToSnapshots(accounts, now());
       if (snapshots.length === 0) return;
       try {
-        store.recordSnapshots(snapshots);
+        const result = activeStore.recordSnapshots(snapshots);
+        if (result.recorded > 0) maybePrune(now());
       } catch (error) {
         onStorageError?.(error);
       }
     },
     recordAntigravityLimits(accounts) {
-      if (store === null || !isEnabled()) return;
+      const activeStore = ensureStore();
+      if (activeStore === null || !isEnabled()) return;
       const snapshots = antigravityLimitsToSnapshots(accounts, now());
       if (snapshots.length === 0) return;
       try {
-        store.recordSnapshots(snapshots);
+        const result = activeStore.recordSnapshots(snapshots);
+        if (result.recorded > 0) maybePrune(now());
       } catch (error) {
         onStorageError?.(error);
       }
     },
     recordCreditRedemption(marker) {
-      if (store === null || !isEnabled()) return;
+      const activeStore = ensureStore();
+      if (activeStore === null || !isEnabled()) return;
       try {
-        store.recordCreditRedemption(marker);
+        activeStore.recordCreditRedemption(marker);
       } catch (error) {
         onStorageError?.(error);
       }
     },
     observeResetCredits(accounts) {
-      if (store === null || !isEnabled() || accounts.length === 0) return 0;
+      const activeStore = ensureStore();
+      if (activeStore === null || !isEnabled() || accounts.length === 0) return 0;
       try {
-        return store.observeResetCreditBalances(accounts, now());
+        return activeStore.observeResetCreditBalances(accounts, now());
       } catch (error) {
         onStorageError?.(error);
         return 0;
@@ -383,12 +408,13 @@ export function createQuotaHistoryService(
       return schedulePassiveCodexScan(days, { bypassFailureBackoff: true });
     },
     async getHistory(input = {}) {
-      if (store === null || !isEnabled()) return emptyHistory(now(), input);
+      const initialStore = ensureStore();
+      if (initialStore === null || !isEnabled()) return emptyHistory(now(), input);
       const days = input.days ?? 30;
       // Never block foreground history reads on Codex rollout scanning when SQLite already has
       // committed history; only await initial backfill on a genuinely empty database.
       const passivePromise = schedulePassiveCodexScan(days);
-      if (!store.hasAnySnapshots()) {
+      if (!initialStore.hasAnySnapshots()) {
         await passivePromise;
         // If a wider pass was queued behind the initial scan, await it on an empty DB too.
         while (inFlightPassiveScan !== null) {
@@ -415,6 +441,7 @@ export function createQuotaHistoryService(
       }
     },
     close() {
+      closed = true;
       if (store === null) return;
       try {
         store.close();

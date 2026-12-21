@@ -917,4 +917,146 @@ describe("QuotaHistoryStore & service", () => {
       db.close();
     }
   });
+
+  it("closes owned SQLite handles on init failure, retries after backoff, and prunes on write paths", async () => {
+    const tmpDir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "quota-lifecycle-"));
+    try {
+      // 1. Owned SQLite handle is closed if schema init throws.
+      const closedEvents: number[] = [];
+      class FailingDb {
+        exec(): void {
+          throw new Error("schema init failed");
+        }
+        prepare(): never {
+          throw new Error("unreachable");
+        }
+        close(): void {
+          closedEvents.push(1);
+        }
+      }
+      expect(
+        () =>
+          new QuotaHistoryStore({
+            path: ":memory:",
+            loadSqlite: () => FailingDb as unknown as typeof DatabaseSync,
+          }),
+      ).toThrow("schema init failed");
+      expect(closedEvents).toEqual([1]);
+
+      // 2. Service retries initialization after 30s backoff once blocker is cleared.
+      const blocker = NodePath.join(tmpDir, "db-blocker");
+      await NodeFS.writeFile(blocker, "not-a-dir");
+      const dbPath = NodePath.join(blocker, "nested", "quota.sqlite");
+      let clock = Date.parse("2026-12-10T00:00:00Z");
+      const errors: unknown[] = [];
+      const service = createQuotaHistoryService({
+        dbPath,
+        now: () => clock,
+        enablePassiveCodexScan: false,
+        getRetentionDays: () => 1,
+        onStorageError: (err) => errors.push(err),
+      });
+      expect(service.available).toBe(false);
+      expect(errors.length).toBe(1);
+
+      await NodeFS.rm(blocker);
+      // Still within 30s backoff -> stays unavailable.
+      clock += 29_999;
+      expect(service.available).toBe(false);
+      // After 30s -> recovers cleanly.
+      clock += 1;
+      expect(service.available).toBe(true);
+
+      // 3. Sustained hourly writes prune expired snapshots without calling getHistory().
+      const startMs = clock;
+      for (let h = 0; h < 72; h += 1) {
+        clock = startMs + h * 3600_000;
+        service.recordSnapshots([
+          snap({
+            capturedAtMs: clock,
+            usedPct: h % 100,
+            remainingPct: 100 - (h % 100),
+            resetsAtMs: clock + 5 * 3600_000,
+          }),
+        ]);
+      }
+      service.close();
+
+      // Inspect raw SQLite row count directly without invoking getHistory().
+      const rawDb = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const row = rawDb.prepare("SELECT COUNT(*) AS cnt FROM quota_snapshots").get() as {
+          cnt: number;
+        };
+        expect(row.cnt).toBeLessThanOrEqual(26);
+      } finally {
+        rawDb.close();
+      }
+    } finally {
+      await NodeFS.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("matches full reset reconstruction across chronological appends, nearby credits, and out-of-order inserts", () => {
+    const incremental = new QuotaHistoryStore(":memory:");
+    const batch = new QuotaHistoryStore(":memory:");
+    const t0 = Date.parse("2026-12-15T00:00:00Z");
+    const samples: QuotaSnapshotInput[] = [
+      snap({ capturedAtMs: t0, usedPct: 30, remainingPct: 70, resetsAtMs: t0 + 5 * 3600_000 }),
+      snap({
+        capturedAtMs: t0 + 2 * 3600_000,
+        usedPct: 80,
+        remainingPct: 20,
+        resetsAtMs: t0 + 5 * 3600_000,
+      }),
+      // Scheduled rollover
+      snap({
+        capturedAtMs: t0 + 6 * 3600_000,
+        usedPct: 5,
+        remainingPct: 95,
+        resetsAtMs: t0 + 11 * 3600_000,
+      }),
+      // Mid-cycle rebound
+      snap({
+        capturedAtMs: t0 + 8 * 3600_000,
+        usedPct: 60,
+        remainingPct: 40,
+        resetsAtMs: t0 + 11 * 3600_000,
+      }),
+      snap({
+        capturedAtMs: t0 + 9 * 3600_000,
+        usedPct: 0,
+        remainingPct: 100,
+        resetsAtMs: t0 + 14 * 3600_000,
+      }),
+    ];
+    try {
+      for (const sample of samples) {
+        incremental.recordSnapshots([sample]);
+      }
+      batch.recordSnapshots(samples);
+
+      const nowMs = t0 + 12 * 3600_000;
+      const incResets = incremental.queryHistory({ nowMs, days: 1 }).series[0]?.resets;
+      const batchResets = batch.queryHistory({ nowMs, days: 1 }).series[0]?.resets;
+      expect(incResets).toEqual(batchResets);
+      expect(incResets?.map((r) => r.reason)).toEqual(["scheduled", "rebound"]);
+
+      // Out-of-order historical insert falls back to full rebuild and stays identical.
+      const backfill = snap({
+        capturedAtMs: t0 + 3 * 3600_000,
+        usedPct: 95,
+        remainingPct: 5,
+        resetsAtMs: t0 + 5 * 3600_000,
+      });
+      incremental.recordSnapshots([backfill]);
+      batch.recordSnapshots([backfill]);
+      expect(incremental.queryHistory({ nowMs, days: 1 }).series[0]?.resets).toEqual(
+        batch.queryHistory({ nowMs, days: 1 }).series[0]?.resets,
+      );
+    } finally {
+      incremental.close();
+      batch.close();
+    }
+  });
 });

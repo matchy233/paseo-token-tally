@@ -86,6 +86,10 @@ export default function contribute(server: PluginServerContext) {
     isEnabled: () => currentLimits.quotaHistoryEnabled,
     isPassiveCodexScanEnabled: () => currentLimits.passiveCodexScan,
     getRetentionDays: () => currentRetentionDays,
+    onStorageError: (error) => {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.warn(`Quota history storage error: ${detail}`);
+    },
   });
   // Warm passive Codex rollout history asynchronously at daemon boot so foreground chart reads
   // hit committed SQLite immediately without waiting on rollout directory scans.
