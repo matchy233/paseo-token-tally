@@ -21,6 +21,7 @@ import type { FetchApi } from "./cursor.js";
 import { museUsageFormat } from "./muse.js";
 import { readOpenCodeUsage } from "./opencode.js";
 import { createProjectFinder, type ProjectFileSystem } from "./projectRoots.js";
+import { paseoWorktreeId } from "./projectResolver.js";
 import {
   type CachedFile,
   decodeScanCache,
@@ -763,5 +764,68 @@ describe("usage service end-to-end", () => {
     expect(configReads).toBe(1);
     // Sibling lookups stop at the cached `packages/a` and `packages` ancestors (1 stat each).
     expect(statCalls - callsAfterFirst).toBe(2);
+  });
+
+  it("attributes deleted Paseo worktrees from custom worktrees.root using projects.json and names wks_* clones from their git remote", async () => {
+    const repoA = NodePath.join(root, "repos", "alpha-app");
+    const repoB = NodePath.join(root, "repos", "beta-lib");
+    const customWorktrees = NodePath.join(root, "custom-paseo-worktrees");
+    const paseoHome = NodePath.join(home, ".paseo");
+    const clonedWorkspace = NodePath.join(paseoHome, "workspaces", "wks_a65b58b686ff2284");
+    const customLocalClone = NodePath.join(root, "my-custom-folder");
+
+    for (const [dir, remoteUrl] of [
+      [repoA, "https://github.com/acme/alpha-app.git"],
+      [repoB, "https://github.com/acme/beta-lib.git"],
+      [clonedWorkspace, "https://github.com/acme/token-tally-hub.git"],
+      [customLocalClone, "https://github.com/acme/token-tally-hub.git"],
+    ] as const) {
+      await NodeFS.mkdir(NodePath.join(dir, ".git"), { recursive: true });
+      await NodeFS.writeFile(
+        NodePath.join(dir, ".git", "config"),
+        `[remote "origin"]\n\turl = ${remoteUrl}\n`,
+      );
+    }
+
+    await NodeFS.mkdir(NodePath.join(paseoHome, "projects"), { recursive: true });
+    await NodeFS.writeFile(
+      NodePath.join(paseoHome, "config.json"),
+      JSON.stringify({ worktrees: { root: customWorktrees } }),
+    );
+    await NodeFS.writeFile(
+      NodePath.join(paseoHome, "projects", "projects.json"),
+      JSON.stringify([
+        { projectId: "p-a", rootPath: repoA, displayName: "alpha-app" },
+        { projectId: "p-b", rootPath: repoB, displayName: "beta-lib" },
+      ]),
+    );
+
+    const deletedCustomWt = NodePath.join(customWorktrees, paseoWorktreeId(repoA), "feat-a");
+    const deletedDefaultWt = NodePath.join(paseoHome, "worktrees", paseoWorktreeId(repoB), "feat-b");
+
+    await write(NodePath.join(home, ".claude", "projects", "p", "wt.jsonl"), [
+      { ...claudeTurn("m-a", "2026-11-20T01:00:00Z", "s-a"), cwd: deletedCustomWt },
+      { ...claudeTurn("m-b", "2026-11-20T02:00:00Z", "s-b"), cwd: deletedDefaultWt },
+      { ...claudeTurn("m-w", "2026-11-20T03:00:00Z", "s-w"), cwd: clonedWorkspace },
+    ]);
+
+    const summary = await service().readSummary({
+      since: "2026-11-20T00:00:00Z",
+      until: "2026-11-21T00:00:00Z",
+      resolution: "hour",
+      timeZone: "UTC",
+    });
+
+    expect(summary.projects).toMatchObject({
+      "git:github.com/acme/alpha-app": { name: "alpha-app", sessions: 1 },
+      "git:github.com/acme/beta-lib": { name: "beta-lib", sessions: 1 },
+      "git:github.com/acme/token-tally-hub": { name: "token-tally-hub", sessions: 1 },
+    });
+    expect(summary.buckets.every((b) => b.project !== undefined)).toBe(true);
+
+    // Normal custom-named local checkouts keep their folder basename.
+    const find = createProjectFinder();
+    expect(find(clonedWorkspace)?.name).toBe("token-tally-hub");
+    expect(find(customLocalClone)?.name).toBe("my-custom-folder");
   });
 });

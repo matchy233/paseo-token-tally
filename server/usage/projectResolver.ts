@@ -8,7 +8,7 @@ export type ProjectMemory = Map<string, ProjectInfo>;
 
 /** Folders other tools put worktrees in, named after the project they belong to. */
 export interface ProjectConventions {
-  readonly paseoWorktrees: string;
+  readonly paseoWorktrees: string | readonly string[];
   readonly t3Home: string;
 }
 
@@ -114,8 +114,19 @@ class WorktreeIndex {
   }
 
   #paseoWorktree(path: string): ProjectInfo | null {
-    const [id = "", ...rest] = below(this.#conventions.paseoWorktrees, path);
-    return rest.length > 0 ? (this.#byWorktreeId.get(id) ?? null) : null;
+    const roots =
+      typeof this.#conventions.paseoWorktrees === "string"
+        ? [this.#conventions.paseoWorktrees]
+        : this.#conventions.paseoWorktrees;
+    for (const base of roots) {
+      const rel = NodePath.relative(base, path);
+      if (!rel || rel.startsWith("..") || NodePath.isAbsolute(rel)) continue;
+      const [id = "", ...rest] = rel.split(NodePath.sep);
+      if (rest.length === 0) continue;
+      const match = this.#byWorktreeId.get(id);
+      if (match !== undefined) return match;
+    }
+    return null;
   }
 
   #t3Worktree(path: string): ProjectInfo | null {

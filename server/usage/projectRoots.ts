@@ -93,6 +93,20 @@ function findRepositoryCached(
   return found;
 }
 
+const OPAQUE_WORKSPACE_DIR = /^wks_[0-9a-f]+$/i;
+
+function remoteRepositoryName(remote: string): string | null {
+  const withoutQuery = remote.trim().split(/[?#]/, 1)[0] ?? "";
+  const cleaned = withoutQuery.replace(/\/+$/, "").replace(/\.git$/i, "");
+  const segment = cleaned.split(/[/:\\]/).filter(Boolean).at(-1);
+  if (!segment) return null;
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 function identifyRepository(
   repository: RepositoryRoot,
   fs: ProjectFileSystem,
@@ -100,9 +114,13 @@ function identifyRepository(
 ): ProjectInfo {
   const config = readText(fs, NodePath.join(repository.gitDir, "config")) ?? "";
   const remote = parseOriginUrlFromGitConfig(config);
-  const name = NodePath.basename(repository.root);
+  const folderName = NodePath.basename(repository.root);
+  const name =
+    remote !== null && OPAQUE_WORKSPACE_DIR.test(folderName)
+      ? (remoteRepositoryName(remote) ?? folderName)
+      : folderName;
   return {
-    key: remote === null ? `dir:${name}` : `git:${repositoryKeyFromRemote(remote, hostNames)}`,
+    key: remote === null ? `dir:${folderName}` : `git:${repositoryKeyFromRemote(remote, hostNames)}`,
     name,
     root: repository.root,
     remote,

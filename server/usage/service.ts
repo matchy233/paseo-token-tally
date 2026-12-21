@@ -172,13 +172,64 @@ const hostPath: (cwd: string | undefined) => string | undefined =
     ? (cwd) => (cwd === undefined ? undefined : windowsPathOfWsl(cwd))
     : (cwd) => cwd;
 
+function paseoHomeDir(
+  environment: Readonly<Record<string, string | undefined>>,
+  home: string,
+): string {
+  return environment["PASEO_HOME"]?.trim() || NodePath.join(home, ".paseo");
+}
+
+function readJsonFile(path: string): unknown {
+  try {
+    return JSON.parse(NodeFSSync.readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function resolveConfiguredWorktreesRoot(paseoHome: string, home: string): string | null {
+  const parsed = readJsonFile(NodePath.join(paseoHome, "config.json"));
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const worktrees = (parsed as { readonly worktrees?: unknown }).worktrees;
+  if (typeof worktrees !== "object" || worktrees === null) return null;
+  const raw = (worktrees as { readonly root?: unknown }).root;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed === "~") return home;
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    return NodePath.join(home, trimmed.slice(2));
+  }
+  return NodePath.isAbsolute(trimmed)
+    ? NodePath.resolve(trimmed)
+    : NodePath.resolve(paseoHome, trimmed);
+}
+
+function readPaseoProjectRoots(paseoHome: string): string[] {
+  const parsed = readJsonFile(NodePath.join(paseoHome, "projects", "projects.json"));
+  if (!Array.isArray(parsed)) return [];
+  const roots: string[] = [];
+  for (const entry of parsed) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const rootPath = (entry as { readonly rootPath?: unknown }).rootPath;
+    if (typeof rootPath === "string" && rootPath.trim().length > 0) roots.push(rootPath.trim());
+  }
+  return roots;
+}
+
 function projectConventions(
   environment: Readonly<Record<string, string | undefined>>,
   home: string,
 ): ProjectConventions {
-  const paseoHome = environment["PASEO_HOME"]?.trim() || NodePath.join(home, ".paseo");
+  const paseoHome = paseoHomeDir(environment, home);
+  const defaultWorktrees = NodePath.join(paseoHome, "worktrees");
+  const configured = resolveConfiguredWorktreesRoot(paseoHome, home);
+  const paseoWorktrees =
+    configured !== null && configured !== defaultWorktrees
+      ? [configured, defaultWorktrees]
+      : [defaultWorktrees];
   return {
-    paseoWorktrees: NodePath.join(paseoHome, "worktrees"),
+    paseoWorktrees,
     t3Home: NodePath.join(home, ".t3"),
   };
 }
@@ -357,7 +408,12 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     );
     const directory = await directoryReady;
     const seen = attributionSessions(scanned).flatMap(({ cwd }) => (cwd === undefined ? [] : [cwd]));
-    projects.prime([...seen, ...[...directory.values()].map((agent) => agent.projectRoot)]);
+    const paseoRoots = readPaseoProjectRoots(paseoHomeDir(options.environment, options.home));
+    projects.prime([
+      ...seen,
+      ...[...directory.values()].map((agent) => agent.projectRoot),
+      ...paseoRoots,
+    ]);
     const attributed = attribute(attributionSessions(windowed), directory, projects.resolve);
     for (const cwd of seen) projects.remember(cwd);
     const aggregator = new UsageAggregator(
