@@ -12,6 +12,7 @@ import { asObject, tokenCount, type UsageRecord } from "./records.js";
 const API = "https://api2.cursor.sh/aiserver.v1.DashboardService";
 const PAGE_SIZE = 1000;
 const REQUEST_TIMEOUT_MS = 10_000;
+const SCOPE_CONCURRENCY = 3;
 
 // Grok's xAI first-party rate entry has no bare alias.
 export function cursorRateModel(model: string): string {
@@ -65,7 +66,11 @@ async function post(
   token: string,
   method: string,
   body: string,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
+  if (signal?.aborted) throw unreadable("aborted");
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const combinedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let response: Response;
   try {
     response = await fetchApi(`${API}/${method}`, {
@@ -78,7 +83,7 @@ async function post(
         "connect-protocol-version": "1",
       },
       body,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: combinedSignal,
     });
   } catch {
     throw unreadable("request failed");
@@ -193,12 +198,14 @@ async function readScope(
   accountKey: string,
   window: { sinceMs: number; untilMs: number },
   team: { teamId: number; userId: number } | undefined,
+  signal: AbortSignal,
 ): Promise<UsageRecord[]> {
   const normalized: Normalized[] = [];
   const pages: Page[] = [];
   let previousEvents: unknown[] = [];
   let total: number | undefined;
   for (let page = 1; ; page++) {
+    if (signal.aborted) throw unreadable("aborted");
     // A count can include overlapping page boundaries, so allow room to reconcile them.
     if (page > (total === undefined ? 1000 : Math.ceil(total / PAGE_SIZE) * 2 + 1)) {
       throw unreadable("page limit exceeded");
@@ -214,6 +221,7 @@ async function readScope(
         endDate: String(window.untilMs),
         ...(team === undefined ? {} : team),
       }),
+      signal,
     );
     const keys = Object.keys(body);
     const count = keys.length === 0 ? 0 : body["totalUsageEventsCount"];
@@ -292,9 +300,11 @@ export async function readCursorUsage(
       throw unreadable("invalid window");
     }
     const accountKey = accountOf(token);
+    const controller = new AbortController();
+    const { signal } = controller;
     const [teams, me] = await Promise.all([
-      post(fetchApi, token, "GetTeams", "{}"),
-      post(fetchApi, token, "GetMe", "{}"),
+      post(fetchApi, token, "GetTeams", "{}", signal),
+      post(fetchApi, token, "GetMe", "{}", signal),
     ]);
     const teamIds = [
       ...new Set(
@@ -305,13 +315,38 @@ export async function readCursorUsage(
     ];
     const userId = positiveId(me["userId"]);
     const window = { sinceMs, untilMs };
-    const scopes = [
-      readScope(fetchApi, token, accountKey, window, undefined),
-      ...teamIds.map((teamId) =>
-        readScope(fetchApi, token, accountKey, window, { teamId, userId }),
-      ),
+    const scopeTargets: Array<{ teamId: number; userId: number } | undefined> = [
+      undefined,
+      ...teamIds.map((teamId) => ({ teamId, userId })),
     ];
-    const records = (await Promise.all(scopes)).flat();
+    const scopeResults = new Array<UsageRecord[]>(scopeTargets.length);
+    let nextIndex = 0;
+    let firstError: unknown = null;
+    const workers = Array.from(
+      { length: Math.min(SCOPE_CONCURRENCY, scopeTargets.length) },
+      async () => {
+        while (nextIndex < scopeTargets.length && !signal.aborted) {
+          const index = nextIndex++;
+          try {
+            scopeResults[index] = await readScope(
+              fetchApi,
+              token,
+              accountKey,
+              window,
+              scopeTargets[index],
+              signal,
+            );
+          } catch (error) {
+            if (firstError === null) firstError = error;
+            controller.abort();
+            return;
+          }
+        }
+      },
+    );
+    await Promise.all(workers);
+    if (firstError !== null) throw firstError;
+    const records = scopeResults.flat();
     return { status: "ok", accountKey, records };
   } catch (error) {
     return error instanceof SignedOut ? { status: "signed-out" } : { status: "failed" };

@@ -95,14 +95,17 @@ export async function loadAgentDirectory(
 }
 
 const SAVED_VERSION = 1;
+const lastSavedTextByFile = new Map<string, string>();
 
 async function saveDirectory(file: string, directory: Map<string, AgentInfo>): Promise<void> {
   const text = JSON.stringify({ version: SAVED_VERSION, entries: [...directory] });
+  if (lastSavedTextByFile.get(file) === text) return;
   const temporary = `${file}.${process.pid}.tmp`;
   try {
     await NodeFS.mkdir(NodePath.dirname(file), { recursive: true });
     await NodeFS.writeFile(temporary, text);
     await NodeFS.rename(temporary, file);
+    lastSavedTextByFile.set(file, text);
   } catch {
     await NodeFS.rm(temporary, { force: true }).catch(() => undefined);
   }

@@ -206,10 +206,16 @@ export async function scanKilo(
 }
 
 const CURSOR_CACHE_MS = 5 * 60 * 1000;
+const CURSOR_ERROR_CACHE_MS = 30 * 1000;
 
-/** Cursor keeps no local history; its account usage is read from the dashboard and held briefly. */
+/** Cursor keeps no local history; its account usage is read from the dashboard and cached by covered interval. */
 export function createCursorScanner(fetchApi: FetchApi, now: () => number) {
-  let cached: { key: string; at: number; read: CursorRead } | null = null;
+  let cached: {
+    token: string;
+    coveredSinceMs: number;
+    at: number;
+    read: CursorRead;
+  } | null = null;
   return async (
     environment: NodeJS.ProcessEnv,
     home: string,
@@ -218,16 +224,27 @@ export function createCursorScanner(fetchApi: FetchApi, now: () => number) {
   ): Promise<ScannedDir[]> => {
     const token = await readCursorToken(environment, home);
     if (token === null) return [{ provider: "cursor", dir: "cursor", files: null, unreadPaths: 0 }];
-    const hour = 60 * 60 * 1000;
-    const key = `${token}:${Math.floor(windowStartMs / hour)}`;
-    if (refresh || cached?.key !== key || now() - cached.at > CURSOR_CACHE_MS) {
+    const currentMs = now();
+    const ttlMs = cached?.read.status === "ok" ? CURSOR_CACHE_MS : CURSOR_ERROR_CACHE_MS;
+    const validCache =
+      !refresh &&
+      cached !== null &&
+      cached.token === token &&
+      currentMs - cached.at < ttlMs &&
+      (cached.read.status !== "ok" || windowStartMs >= cached.coveredSinceMs);
+    if (!validCache) {
+      const fetchSinceMs =
+        !refresh && cached?.token === token && cached.read.status === "ok"
+          ? Math.min(windowStartMs, cached.coveredSinceMs)
+          : windowStartMs;
       cached = {
-        key,
+        token,
+        coveredSinceMs: fetchSinceMs,
         at: now(),
-        read: await readCursorUsage(token, windowStartMs, now(), fetchApi),
+        read: await readCursorUsage(token, fetchSinceMs, now(), fetchApi),
       };
     }
-    const { read } = cached;
+    const { read } = cached!;
     if (read.status !== "ok") {
       return [{ provider: "cursor", dir: "cursor", files: [], unreadPaths: 1 }];
     }

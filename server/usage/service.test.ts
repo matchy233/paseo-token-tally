@@ -7,6 +7,7 @@ import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { UsageSummaryInput } from "../../shared/contracts/usage.js";
+import { loadAgentDirectory, type AgentDirectoryClient } from "../agentDirectory.js";
 import { ActivityAggregator, estimatePayloadTokens } from "./activity.js";
 import { createAntigravityReader } from "./antigravity.js";
 import { listAntigravityActivityFiles } from "./antigravityActivity.js";
@@ -18,7 +19,7 @@ import {
 } from "./antigravity.fixtures.js";
 import { CacheFile, sameEntries } from "./cacheFile.js";
 import { claudeUsageFormat } from "./claude.js";
-import type { FetchApi } from "./cursor.js";
+import { readCursorUsage, type FetchApi } from "./cursor.js";
 import { museUsageFormat } from "./muse.js";
 import { readOpenCodeUsage } from "./opencode.js";
 import { createProjectFinder, type ProjectFileSystem } from "./projectRoots.js";
@@ -32,6 +33,7 @@ import {
   SCAN_CACHE_FILE_NAME,
   type ScanState,
 } from "./scanCache.js";
+import { createCursorScanner } from "./sources.js";
 import { scanTranscriptDir } from "./transcriptScan.js";
 import { createUsageService as createService } from "./service.js";
 import { listTranscriptFiles } from "./transcripts.js";
@@ -1389,5 +1391,151 @@ describe("usage service end-to-end", () => {
     expect(
       siblings.filter((name) => name.startsWith("atomic-target-dir.") && name.endsWith(".tmp")),
     ).toEqual([]);
+  });
+
+  it("caches Cursor by covered interval across alternating windows and retries errors after 30s", async () => {
+    let nowMs = Date.parse("2026-11-26T12:00:00Z");
+    let mode: "ok" | "fail" = "ok";
+    let requestCount = 0;
+    const token = `h.${Buffer.from(JSON.stringify({ sub: "u1" })).toString("base64url")}.s`;
+    const fetchApi: FetchApi = async (url) => {
+      requestCount += 1;
+      if (mode === "fail") return new Response("boom", { status: 500 });
+      const method = url.split("/").pop();
+      if (method === "GetTeams") return Response.json({ teams: [] });
+      if (method === "GetMe") return Response.json({ userId: 1 });
+      return Response.json({
+        usageEventsDisplay: [
+          {
+            timestamp: String(nowMs - 3600_000),
+            model: "claude-opus-5-5",
+            tokenUsage: { inputTokens: 100, outputTokens: 50, totalCents: 1 },
+          },
+        ],
+        totalUsageEventsCount: 1,
+      });
+    };
+
+    const scanner = createCursorScanner(fetchApi, () => nowMs);
+    const env = { CURSOR_TOKEN: token };
+    const currentSince = nowMs - 7 * 86_400_000;
+    const earlierSince = nowMs - 14 * 86_400_000;
+
+    // First current window -> 1 fetch (GetTeams + GetMe + personal events).
+    await scanner(env, home, currentSince, false);
+    const afterFirst = requestCount;
+    expect(afterFirst).toBeGreaterThan(0);
+
+    // Adjacent earlier window widens coveredSinceMs once.
+    await scanner(env, home, earlierSince, false);
+    const afterWidened = requestCount;
+    expect(afterWidened).toBeGreaterThan(afterFirst);
+
+    // Repeated alternating current/earlier calls stay served from cache.
+    await scanner(env, home, currentSince, false);
+    await scanner(env, home, earlierSince, false);
+    await scanner(env, home, currentSince, false);
+    await scanner(env, home, earlierSince, false);
+    expect(requestCount).toBe(afterWidened);
+
+    // Failures use 30s retry TTL rather than 5 minutes.
+    mode = "fail";
+    const errRes = await scanner(env, home, currentSince, true);
+    expect(errRes[0]?.unreadPaths).toBe(1);
+    const afterFail = requestCount;
+    nowMs += 29_999;
+    await scanner(env, home, currentSince, false);
+    expect(requestCount).toBe(afterFail);
+    mode = "ok";
+    nowMs += 1;
+    const recovered = await scanner(env, home, currentSince, false);
+    expect(recovered[0]?.unreadPaths).toBe(0);
+    expect(requestCount).toBeGreaterThan(afterFail);
+  });
+
+  it("aborts sibling Cursor scopes immediately when one scope fails", async () => {
+    let personalSignal: AbortSignal | undefined;
+    const token = `h.${Buffer.from(JSON.stringify({ sub: "u1" })).toString("base64url")}.s`;
+    const fetchApi: FetchApi = async (url, init) => {
+      const method = url.split("/").pop();
+      if (method === "GetTeams") return Response.json({ teams: [{ id: 42 }] });
+      if (method === "GetMe") return Response.json({ userId: 1 });
+      const body = JSON.parse(String(init.body ?? "{}")) as { teamId?: number };
+      if (body.teamId === 42) {
+        return new Response("team error", { status: 500 });
+      }
+      personalSignal = init.signal ?? undefined;
+      return await new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+    };
+
+    const result = await readCursorUsage(token, 1_000, 2_000, fetchApi);
+    expect(result.status).toBe("failed");
+    expect(personalSignal?.aborted).toBe(true);
+  });
+
+  it("reuses directory discovery for adjacent historical windows and skips unchanged agentDirectory rewrites", async () => {
+    const projectDir = NodePath.join(home, ".claude", "projects", "proj-a");
+    await write(NodePath.join(projectDir, "s1.jsonl"), [
+      claudeTurn("m1", "2026-11-25T10:00:00Z", "s1", 100),
+      claudeTurn("m2", "2026-11-18T10:00:00Z", "s1", 200),
+    ]);
+
+    const usage = service();
+    // Live current window (until > now) walks and populates directory snapshot.
+    const current = await usage.readSummary(input);
+    expect(current.buckets.length).toBeGreaterThan(0);
+
+    // Add a new file inside the historical range; within holdMs, adjacent historical window reuses
+    // the cached directory snapshot without re-walking disk, until refresh=true forces rediscovery.
+    await write(NodePath.join(projectDir, "s2.jsonl"), [
+      claudeTurn("m3", "2026-11-18T11:00:00Z", "s2", 300),
+    ]);
+    const earlierInput: UsageSummaryInput = {
+      since: "2026-11-13T00:00:00+08:00",
+      until: "2026-11-20T00:00:00+08:00",
+      resolution: "day",
+      timeZone: "Asia/Shanghai",
+    };
+    const earlierCached = await usage.readSummary(earlierInput);
+    expect(earlierCached.buckets[0]?.records).toBe(1);
+
+    const earlierRefreshed = await usage.readSummary({ ...earlierInput, refresh: true });
+    expect(earlierRefreshed.buckets[0]?.records).toBe(2);
+
+    // Identical agentDirectory listings skip redundant disk writes (mtime stays pinned).
+    const savedFile = NodePath.join(dataDir, "agents.json");
+    let title = "Agent 1";
+    const paseo: AgentDirectoryClient = {
+      agents: {
+        list: async () => ({
+          entries: [
+            {
+              agent: {
+                id: "a1",
+                title,
+                provider: "codex",
+                cwd: "/repo",
+                labels: {},
+                persistence: { sessionId: "s1" },
+              },
+              project: { checkout: { mainRepoRoot: "/repo" }, workspaceName: "main" },
+            },
+          ],
+          pageInfo: { nextCursor: null, hasMore: false },
+        }),
+      },
+    };
+    await loadAgentDirectory(paseo, savedFile);
+    const pinnedTime = new Date("2026-01-01T00:00:00Z");
+    await NodeFS.utimes(savedFile, pinnedTime, pinnedTime);
+    await loadAgentDirectory(paseo, savedFile);
+    expect((await NodeFS.stat(savedFile)).mtimeMs).toBe(pinnedTime.getTime());
+
+    title = "Agent 1 renamed";
+    await loadAgentDirectory(paseo, savedFile);
+    expect((await NodeFS.stat(savedFile)).mtimeMs).toBeGreaterThan(pinnedTime.getTime());
+    expect((await loadAgentDirectory(undefined, savedFile)).get("s1")?.title).toBe("Agent 1 renamed");
   });
 });

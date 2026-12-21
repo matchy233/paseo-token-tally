@@ -58,7 +58,8 @@ import {
 } from "./sources.js";
 import type { ProviderConfigClient } from "../claudeHomes.js";
 import { countActivity, countUsage, providerSource, windowDirs } from "./tally.js";
-import { scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
+import { scanTranscriptDir, type ScannedDir, type TranscriptFileLister } from "./transcriptScan.js";
+import { listTranscriptFiles } from "./transcripts.js";
 import { windowsPathOfWsl } from "./wslPath.js";
 
 // mtime slack covers a transcript written just before the window opened and touched again inside it.
@@ -342,6 +343,8 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     holdMs,
   );
   const holdResolver = holdFor<ProjectMemory, ProjectResolver>(holdMs);
+  type DirectoryListing = Awaited<ReturnType<typeof listTranscriptFiles>>;
+  const directoryListings = new Map<string, { at: number; listing: DirectoryListing }>();
   let antigravityReaderFor: {
     readonly databases: Map<string, DatabaseEntry>;
     readonly read: ReturnType<typeof createAntigravityReader>;
@@ -354,17 +357,54 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     return antigravityReaderFor.read;
   }
 
+  function makeDiscoveryLister(untilMs: number, refresh: boolean): TranscriptFileLister {
+    return async (root, sinceMs, fileName) => {
+      const key = `${root}\0${fileName ?? ""}`;
+      const currentMs = options.now();
+      const cached = directoryListings.get(key);
+      if (
+        !refresh &&
+        holdMs > 0 &&
+        cached !== undefined &&
+        currentMs - cached.at < holdMs &&
+        untilMs <= cached.at
+      ) {
+        return {
+          files: cached.listing.files.filter((file) => file.mtimeMs >= sinceMs),
+          walked: cached.listing.walked,
+          failedPaths: cached.listing.failedPaths,
+        };
+      }
+      if (holdMs > 0) {
+        const full = await listTranscriptFiles(root, 0, fileName);
+        if (full.failedPaths === 0) {
+          directoryListings.set(key, { at: currentMs, listing: full });
+        } else {
+          directoryListings.delete(key);
+        }
+        return {
+          files: full.files.filter((file) => file.mtimeMs >= sinceMs),
+          walked: full.walked,
+          failedPaths: full.failedPaths,
+        };
+      }
+      return listTranscriptFiles(root, sinceMs, fileName);
+    };
+  }
+
   async function scanTranscripts(
     cache: ScanCache,
     windowStartMs: number,
+    untilMs: number,
     refresh: boolean,
     paseo: ProviderConfigClient | undefined,
   ): Promise<ScannedDir[]> {
     // Directories scan in order: the first copy of a duplicate decides its bucket.
     const scanned: ScannedDir[] = [];
+    const listFiles = makeDiscoveryLister(untilMs, refresh);
     const sources = await transcriptSources(options.environment, options.home, paseo);
     for (const { format, dir } of sources) {
-      scanned.push(await scanTranscriptDir(cache, format, dir, windowStartMs, refresh));
+      scanned.push(await scanTranscriptDir(cache, format, dir, windowStartMs, refresh, listFiles));
     }
     scanned.push(...(await scanOpenCode(options.environment, options.home, windowStartMs)));
     scanned.push(...(await scanKilo(options.environment, options.home, windowStartMs)));
@@ -388,12 +428,15 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const windowStartMs = sinceMs - MTIME_SLACK_MS;
     const refresh = input.refresh === true;
     const [state, databases] = await Promise.all([cacheFile.load(), antigravityFile.load()]);
-    if (refresh) databases.clear();
+    if (refresh) {
+      databases.clear();
+      directoryListings.clear();
+    }
     const read = antigravityReader(databases);
     const { files: cache, projects: projectMemory } = state;
     // Antigravity has its own cache. Wait for all scans to settle before releasing the queue.
     const [transcripts, antigravity, antigravityActivity] = await Promise.allSettled([
-      scanTranscripts(cache, windowStartMs, refresh, paseo),
+      scanTranscripts(cache, windowStartMs, untilMs, refresh, paseo),
       scanAntigravity(read, options.environment, options.home, windowStartMs, paseo),
       scanAntigravityActivity(cache, options.environment, options.home, windowStartMs, refresh, paseo),
     ]);
