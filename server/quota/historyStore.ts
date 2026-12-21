@@ -642,28 +642,45 @@ export class QuotaHistoryStore {
   }
 
   recordCreditRedemption(marker: CreditRedemptionMarker): void {
+    this.db.exec("BEGIN");
+    try {
+      const affected = this.insertRedemptionAndCollectWindows(marker);
+      for (const key of affected) {
+        this.recomputeResetsForKey(key.provider, key.accountKey, key.windowId);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private insertRedemptionAndCollectWindows(
+    marker: CreditRedemptionMarker,
+  ): Array<{ provider: UsageProvider; accountKey: string; windowId: string }> {
     const accountKey = normalizeAccountKey(marker.accountKey);
     const result = this.stmts.insertCreditRedemption.run(
       marker.provider,
       accountKey,
       Math.round(marker.atMs),
     );
-    if (Number(result.changes) > 0) {
-      this.recomputeAllWindowsForAccount(marker.provider, accountKey);
-      if (marker.provider === "codex" && accountKey !== CODEX_PASSIVE_ACCOUNT_KEY) {
-        this.recomputeAllWindowsForAccount("codex", CODEX_PASSIVE_ACCOUNT_KEY);
-      }
+    if (Number(result.changes) <= 0) return [];
+    const collected = this.listWindowsForAccount(marker.provider, accountKey);
+    if (marker.provider === "codex" && accountKey !== CODEX_PASSIVE_ACCOUNT_KEY) {
+      collected.push(...this.listWindowsForAccount("codex", CODEX_PASSIVE_ACCOUNT_KEY));
     }
+    return collected;
   }
 
-  private recomputeAllWindowsForAccount(provider: UsageProvider, accountKey: string): void {
+  private listWindowsForAccount(
+    provider: UsageProvider,
+    accountKey: string,
+  ): Array<{ provider: UsageProvider; accountKey: string; windowId: string }> {
     const windows = this.stmts.selectWindowIdsForAccount.all(
       provider,
       accountKey,
     ) as unknown as Array<{ window_id: string }>;
-    for (const row of windows) {
-      this.recomputeResetsForKey(provider, accountKey, String(row.window_id));
-    }
+    return windows.map((row) => ({ provider, accountKey, windowId: String(row.window_id) }));
   }
 
   /**
@@ -678,72 +695,86 @@ export class QuotaHistoryStore {
     if (nowMs === null || accounts.length === 0) return 0;
 
     let inferred = 0;
-    for (const account of accounts) {
-      const accountKey = normalizeAccountKey(account.email ?? `${account.provider}-local`);
-      const expiries = account.options
-        .map((opt) => (opt.expiresAt ? Date.parse(opt.expiresAt) : Number.NaN))
-        .filter((ms) => Number.isFinite(ms) && ms > 0);
-      const earliestExpiresAtMs = expiries.length > 0 ? Math.round(Math.min(...expiries)) : null;
+    this.db.exec("BEGIN");
+    try {
+      for (const account of accounts) {
+        const accountKey = normalizeAccountKey(account.email ?? `${account.provider}-local`);
+        const expiries = account.options
+          .map((opt) => (opt.expiresAt ? Date.parse(opt.expiresAt) : Number.NaN))
+          .filter((ms) => Number.isFinite(ms) && ms > 0);
+        const earliestExpiresAtMs = expiries.length > 0 ? Math.round(Math.min(...expiries)) : null;
 
-      const prev = this.stmts.selectCreditBalance.get(
-        account.provider,
-        accountKey,
-      ) as
-        | {
-            available_count: number;
-            earliest_expires_at_ms: number | null;
-            observed_at_ms: number;
-          }
-        | undefined;
+        const prev = this.stmts.selectCreditBalance.get(
+          account.provider,
+          accountKey,
+        ) as
+          | {
+              available_count: number;
+              earliest_expires_at_ms: number | null;
+              observed_at_ms: number;
+            }
+          | undefined;
 
-      if (prev && nowMs < Number(prev.observed_at_ms)) continue;
+        if (prev && nowMs < Number(prev.observed_at_ms)) continue;
 
-      if (prev && account.availableCount < Number(prev.available_count)) {
-        const prevExpires =
-          prev.earliest_expires_at_ms == null ? null : Number(prev.earliest_expires_at_ms);
-        const couldBeExpiration = prevExpires !== null && prevExpires <= nowMs;
-        if (!couldBeExpiration) {
-          const windowStart = Number(prev.observed_at_ms) - 5 * MINUTE_MS;
-          const windowEnd = nowMs + 5 * MINUTE_MS;
-          const alreadyRecorded =
-            this.stmts.hasCreditInWindow.get(
-              account.provider,
-              accountKey,
-              windowStart,
-              windowEnd,
-            ) !== undefined;
-          if (!alreadyRecorded) {
-            const matched = (
-              this.stmts.selectRecentReboundForAccount.get(
+        if (prev && account.availableCount < Number(prev.available_count)) {
+          const prevExpires =
+            prev.earliest_expires_at_ms == null ? null : Number(prev.earliest_expires_at_ms);
+          const couldBeExpiration = prevExpires !== null && prevExpires <= nowMs;
+          if (!couldBeExpiration) {
+            const windowStart = Number(prev.observed_at_ms) - 5 * MINUTE_MS;
+            const windowEnd = nowMs + 5 * MINUTE_MS;
+            const alreadyRecorded =
+              this.stmts.hasCreditInWindow.get(
                 account.provider,
                 accountKey,
                 windowStart,
                 windowEnd,
-              ) ??
-              (account.provider === "codex"
-                ? this.stmts.selectRecentReboundForProvider.get(
-                    "codex",
-                    windowStart,
-                    windowEnd,
-                  )
-                : undefined)
-            ) as { detected_at_ms: number } | undefined;
-            const atMs = matched ? Number(matched.detected_at_ms) : nowMs;
-            this.recordCreditRedemption({ provider: account.provider, accountKey, atMs });
-            inferred += 1;
+              ) !== undefined;
+            if (!alreadyRecorded) {
+              const matched = (
+                this.stmts.selectRecentReboundForAccount.get(
+                  account.provider,
+                  accountKey,
+                  windowStart,
+                  windowEnd,
+                ) ??
+                (account.provider === "codex"
+                  ? this.stmts.selectRecentReboundForProvider.get(
+                      "codex",
+                      windowStart,
+                      windowEnd,
+                    )
+                  : undefined)
+              ) as { detected_at_ms: number } | undefined;
+              const atMs = matched ? Number(matched.detected_at_ms) : nowMs;
+              const affected = this.insertRedemptionAndCollectWindows({
+                provider: account.provider,
+                accountKey,
+                atMs,
+              });
+              for (const key of affected) {
+                this.recomputeResetsForKey(key.provider, key.accountKey, key.windowId);
+              }
+              inferred += 1;
+            }
           }
         }
-      }
 
-      this.stmts.upsertCreditBalance.run(
-        account.provider,
-        accountKey,
-        account.availableCount,
-        earliestExpiresAtMs,
-        nowMs,
-      );
+        this.stmts.upsertCreditBalance.run(
+          account.provider,
+          accountKey,
+          account.availableCount,
+          earliestExpiresAtMs,
+          nowMs,
+        );
+      }
+      this.db.exec("COMMIT");
+      return inferred;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
     }
-    return inferred;
   }
 
   /**
@@ -755,8 +786,7 @@ export class QuotaHistoryStore {
     snapshots: readonly QuotaSnapshotInput[],
     creditRedeemed?: CreditRedemptionMarker,
   ): { recorded: number; resetsDetected: number } {
-    if (creditRedeemed) this.recordCreditRedemption(creditRedeemed);
-    if (snapshots.length === 0) return { recorded: 0, resetsDetected: 0 };
+    if (!creditRedeemed && snapshots.length === 0) return { recorded: 0, resetsDetected: 0 };
 
     const affectedKeys = new Map<
       string,
@@ -766,6 +796,11 @@ export class QuotaHistoryStore {
 
     this.db.exec("BEGIN");
     try {
+      if (creditRedeemed) {
+        for (const key of this.insertRedemptionAndCollectWindows(creditRedeemed)) {
+          affectedKeys.set(`${key.provider}\0${key.accountKey}\0${key.windowId}`, key);
+        }
+      }
       for (const raw of snapshots) {
         const capturedAtMs = sanitizePositiveMs(raw.capturedAtMs);
         if (capturedAtMs === null) continue;

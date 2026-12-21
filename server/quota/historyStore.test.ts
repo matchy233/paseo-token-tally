@@ -1,6 +1,7 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import { QuotaHistoryOutput, type QuotaSnapshotInput } from "../../shared/contracts/quota.js";
@@ -850,6 +851,70 @@ describe("QuotaHistoryStore & service", () => {
       ]);
     } finally {
       store.close();
+    }
+  });
+
+  it("rolls back credit redemption markers and resets atomically when reset reconstruction fails", () => {
+    const db = new DatabaseSync(":memory:");
+    const store = new QuotaHistoryStore({ db, ownsDb: false });
+    const t1 = Date.parse("2026-12-15T10:00:00Z");
+    const t2 = Date.parse("2026-12-15T10:30:00Z");
+    const nowMs = Date.parse("2026-12-15T11:00:00Z");
+    try {
+      store.recordSnapshots([
+        snap({
+          provider: "claude",
+          accountKey: "alice@example.com",
+          capturedAtMs: t1,
+          usedPct: 90,
+          remainingPct: 10,
+          resetsAtMs: Date.parse("2026-12-15T14:00:00Z"),
+        }),
+        snap({
+          provider: "claude",
+          accountKey: "alice@example.com",
+          capturedAtMs: t2,
+          usedPct: 0,
+          remainingPct: 100,
+          resetsAtMs: Date.parse("2026-12-15T15:30:00Z"),
+        }),
+      ]);
+      expect(store.queryHistory({ nowMs, days: 1 }).series[0]?.resets.map((r) => r.reason)).toEqual([
+        "rebound",
+      ]);
+
+      // Inject an abort during reset reinsertion and verify the entire redemption rolls back.
+      db.exec(`
+        CREATE TRIGGER abort_reset_insert
+        BEFORE INSERT ON quota_resets
+        BEGIN
+          SELECT RAISE(ABORT, 'injected reset failure');
+        END;
+      `);
+      expect(() =>
+        store.recordCreditRedemption({
+          provider: "claude",
+          accountKey: "alice@example.com",
+          atMs: t2,
+        }),
+      ).toThrow("injected reset failure");
+
+      // Both the previous reset and absence of marker remain intact, so retrying succeeds.
+      expect(store.queryHistory({ nowMs, days: 1 }).series[0]?.resets.map((r) => r.reason)).toEqual([
+        "rebound",
+      ]);
+      db.exec("DROP TRIGGER abort_reset_insert;");
+
+      store.recordCreditRedemption({
+        provider: "claude",
+        accountKey: "alice@example.com",
+        atMs: t2,
+      });
+      expect(store.queryHistory({ nowMs, days: 1 }).series[0]?.resets.map((r) => r.reason)).toEqual([
+        "credit_redeemed",
+      ]);
+    } finally {
+      db.close();
     }
   });
 });
