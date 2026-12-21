@@ -164,6 +164,53 @@ describe("usage service end-to-end", () => {
     expect(summary.sessionPresence).toBeUndefined();
   });
 
+  it("names Paseo agents from the saved directory when a reader has no Paseo client", async () => {
+    await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
+      claudeTurn("m1", "2026-11-20T01:00:00Z", "sess-agent"),
+      claudeTurn("m2", "2026-11-20T02:00:00Z", "sess-plain"),
+    ]);
+    const agentDirectoryFile = NodePath.join(dataDir, "agent-directory.json");
+    const paseo = {
+      agents: {
+        list: async () => ({
+          entries: [
+            {
+              agent: {
+                id: "ag-1",
+                title: "Fix the widget",
+                provider: "claude",
+                cwd: home,
+                labels: {},
+                archivedAt: null,
+                persistence: { sessionId: "sess-agent" },
+              },
+              project: null,
+            },
+          ],
+          pageInfo: { nextCursor: null, hasMore: false },
+        }),
+      },
+    };
+    const withFile = () =>
+      createUsageService({
+        home,
+        environment: {},
+        dataDir,
+        fetchJson: async () => rates,
+        now: () => Date.parse("2026-11-26T12:00:00Z"),
+        agentDirectoryFile,
+      });
+
+    const plugin = withFile();
+    await plugin.readSummary(input, paseo);
+    await plugin.flush();
+    const standalone = await withFile().readSummary(input);
+
+    expect(standalone.agents?.["ag-1"]).toMatchObject({ title: "Fix the widget", sessions: 1 });
+    expect(standalone.outsideSessions).toBe(1);
+    expect((await service().readSummary(input)).agents).toEqual({});
+  });
+
   it("lists each counted session with the buckets it has records in when asked", async () => {
     await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
       claudeTurn("m1", "2026-11-20T01:00:00Z"),

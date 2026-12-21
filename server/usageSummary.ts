@@ -15,15 +15,22 @@ export function pluginDataDir(environment: NodeJS.ProcessEnv, home: string): str
   return NodePath.join(paseoHome(environment, home), "plugin-data", "token-tally");
 }
 
+/** The plugin saves its agent listing here so a reader outside the daemon can name agents. */
+export function agentDirectoryFile(dataDir: string): string {
+  return NodePath.join(dataDir, "agent-directory.json");
+}
+
 export function createDaemonUsageService(
   readPriceSettings: () => Promise<PriceSettingsRead>,
   readHistorySettings: () => Promise<HistorySettingsRead>,
 ): UsageService {
   const home = NodeOS.homedir();
+  const dataDir = pluginDataDir(process.env, home);
   return createUsageService({
     home,
     environment: process.env,
-    dataDir: pluginDataDir(process.env, home),
+    dataDir,
+    agentDirectoryFile: agentDirectoryFile(dataDir),
     fetchJson,
     now: Date.now,
     readPriceSettings,

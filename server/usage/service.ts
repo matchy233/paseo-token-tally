@@ -107,6 +107,8 @@ export interface UsageServiceOptions {
    * absent, 0 to look everything up again each time.
    */
   readonly holdMs?: number;
+  /** Where the agent directory is saved after each listing and read back without a Paseo client. */
+  readonly agentDirectoryFile?: string;
 }
 
 export type PriceSettingsRead =
@@ -317,7 +319,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
   ): Promise<UsageSummary> {
     const startedAt = performance.now();
     const { sinceMs, untilMs } = parseWindow(input);
-    const directoryReady = holdDirectory(paseo, () => loadAgentDirectory(paseo));
+    const directoryReady = holdDirectory(paseo, () => loadAgentDirectory(paseo, options.agentDirectoryFile));
     const ratesReady = rates.ensure();
     const windowStartMs = sinceMs - MTIME_SLACK_MS;
     const refresh = input.refresh === true;

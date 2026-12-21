@@ -4,6 +4,7 @@ export {
   type UsageService,
   type UsageServiceOptions,
 } from "../server/usage/service.js";
+export { agentDirectoryFile, pluginDataDir } from "../server/usageSummary.js";
 export { codexDirectories } from "../server/usage/codex.js";
 export { claudeHomes, type ProviderConfigClient } from "../server/claudeHomes.js";
 export {

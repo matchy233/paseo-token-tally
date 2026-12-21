@@ -1,3 +1,6 @@
+import * as NodeFS from "node:fs/promises";
+import * as NodePath from "node:path";
+
 import { asObject, nonEmptyString } from "./usage/records.js";
 
 export interface AgentInfo {
@@ -73,12 +76,82 @@ function unwrapSessionId(raw: string): string {
   return nonEmptyString(data?.["sessionId"]) ?? raw;
 }
 
-/** A failed or unavailable agent listing must never prevent local usage from loading. */
+/**
+ * A failed or unavailable agent listing must never prevent local usage from loading. With a
+ * `savedFile`, a successful listing is saved there, and a reader without a Paseo client (the
+ * Token Tally Hub agent, say) reads the last saved listing instead.
+ */
 export async function loadAgentDirectory(
   paseo: AgentDirectoryClient | undefined,
+  savedFile?: string,
 ): Promise<Map<string, AgentInfo>> {
+  if (paseo === undefined) {
+    return savedFile === undefined ? new Map() : readSavedDirectory(savedFile);
+  }
+  const listed = await listAgentDirectory(paseo);
+  if (listed === null) return new Map();
+  if (savedFile !== undefined) await saveDirectory(savedFile, listed);
+  return listed;
+}
+
+const SAVED_VERSION = 1;
+
+async function saveDirectory(file: string, directory: Map<string, AgentInfo>): Promise<void> {
+  const text = JSON.stringify({ version: SAVED_VERSION, entries: [...directory] });
+  const temporary = `${file}.${process.pid}.tmp`;
+  try {
+    await NodeFS.mkdir(NodePath.dirname(file), { recursive: true });
+    await NodeFS.writeFile(temporary, text);
+    await NodeFS.rename(temporary, file);
+  } catch {
+    await NodeFS.rm(temporary, { force: true }).catch(() => undefined);
+  }
+}
+
+function savedAgent(value: unknown): AgentInfo | null {
+  const raw = asObject(value);
+  const id = nonEmptyString(raw?.["id"]);
+  const provider = nonEmptyString(raw?.["provider"]);
+  const cwd = nonEmptyString(raw?.["cwd"]);
+  const projectRoot = nonEmptyString(raw?.["projectRoot"]);
+  if (raw == null || !id || !provider || !cwd || !projectRoot) return null;
+  const optional = (key: string) => nonEmptyString(raw[key]) ?? null;
+  return {
+    id,
+    title: optional("title"),
+    provider,
+    cwd,
+    parentId: optional("parentId"),
+    archived: raw["archived"] === true,
+    projectRoot,
+    workspace: optional("workspace"),
+  };
+}
+
+async function readSavedDirectory(file: string): Promise<Map<string, AgentInfo>> {
   const directory = new Map<string, AgentInfo>();
-  if (paseo === undefined) return directory;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await NodeFS.readFile(file, "utf8"));
+  } catch {
+    return directory;
+  }
+  const saved = asObject(parsed);
+  const entries = saved?.["version"] === SAVED_VERSION ? saved["entries"] : undefined;
+  if (!Array.isArray(entries)) return directory;
+  for (const entry of entries) {
+    if (!Array.isArray(entry)) continue;
+    const sessionId = nonEmptyString(entry[0]);
+    const agent = savedAgent(entry[1]);
+    if (sessionId && agent !== null) directory.set(sessionId, agent);
+  }
+  return directory;
+}
+
+async function listAgentDirectory(
+  paseo: AgentDirectoryClient,
+): Promise<Map<string, AgentInfo> | null> {
+  const directory = new Map<string, AgentInfo>();
   let cursor: string | undefined;
   try {
     for (;;) {
@@ -94,6 +167,6 @@ export async function loadAgentDirectory(
       cursor = result.pageInfo.nextCursor;
     }
   } catch {
-    return new Map();
+    return null;
   }
 }
