@@ -56,13 +56,25 @@ Worktree-aware project attribution inspects workspace `.git/config` and `~/.ssh/
 
 ## Screenshots
 
-**Usage overview** across Cost, Tokens, and Limits, with a switchable **Line / Bar** multi-provider trend chart, cache savings, type breakdown, inline breadcrumb filters, and container-responsive **Model / Project / Hour (Day)** breakdowns:
+**Usage overview** across Cost, Tokens, and Limits, with a switchable **Line / Bar** multi-provider trend chart (with 7-day node markers), cache savings, type breakdown, inline breadcrumb filters, and container-responsive **Model / Project / Activity / Hour (Day)** breakdowns:
 
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/overview-dark.png">
-    <img src="assets/overview-light.png" alt="Token Tally Usage overview showing 30-day cost trend chart with Line/Bar toggle, provider totals, cache savings, and breakdown donut">
+    <img src="assets/overview-light.png" alt="Token Tally Usage overview showing multi-provider cost trend chart with Line/Bar toggle, provider totals, cache savings, and breakdown donut">
   </picture>
+</p>
+
+**Plan limits** across Antigravity, Claude, Codex, and optional Pi API balances, featuring pooled multi-account capacity bars and a switchable **Now / Line** Cycle Pace burndown chart with ideal-pace and reset projections:
+
+<p>
+  <img src="assets/limits-dark.png" alt="Plan limits view showing pooled Antigravity capacity, Claude 5-hour Cycle Pace burndown chart with ideal pace and reset projection, and pooled weekly limits">
+</p>
+
+**Activity breakdown** categorizing **Tools**, **Skills**, **MCP** servers, and **Subagents** with category totals and a ranked invocation table:
+
+<p>
+  <img src="assets/breakdown-activity-dark.png" alt="Activity breakdown showing category totals for Tools, Skills, MCP, and Subagents with a ranked invocation table">
 </p>
 
 **Project & Model donut breakdown** with bidirectional row highlighting and pagination (`5 / 10 / 20 / 50 / All`):
