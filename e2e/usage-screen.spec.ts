@@ -480,11 +480,9 @@ test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes wi
     }
 
     // Hero stacks vertically so the chart stays fully visible inside the pane.
-    const chartHeaderRow = page
-      .getByRole("heading", { name: "Hourly cost" })
-      .locator("xpath=..");
-    await expect(chartHeaderRow).toBeVisible();
-    const chartBox = await chartHeaderRow.boundingBox();
+    const chartPlot = page.getByRole("img", { name: /Usage chart\. Point at or tap/ });
+    await expect(chartPlot).toBeVisible();
+    const chartBox = await chartPlot.boundingBox();
     expect(chartBox).not.toBeNull();
     expect(chartBox!.x + chartBox!.width).toBeLessThanOrEqual(801);
     expect(chartBox!.width).toBeGreaterThan(300);
