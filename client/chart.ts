@@ -7,7 +7,12 @@ import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js
 
 export const TICK_COUNT = 4;
 export const PLOT_TOP = 8;
+export const SPARSE_POINT_THRESHOLD = 14;
 export type ChartStyle = "line" | "bar";
+
+export function isSparsePointCount(count: number): boolean {
+  return count > 0 && count <= SPARSE_POINT_THRESHOLD;
+}
 
 interface Point {
   readonly x: number;
@@ -25,6 +30,7 @@ export interface ChartSeries {
   readonly provider: UsageProvider;
   readonly color: string;
   readonly total: number;
+  readonly ys: readonly number[];
   readonly line: string;
   readonly area: string;
 }
@@ -169,13 +175,15 @@ export function chartGeometry(
   const series = providers
     .map((provider): ChartSeries => {
       const values = periods.map((period) => valueOf(period, provider, metric));
+      const ys = values.map(toY);
       const line = curvePath(
-        smoothCurve(values.map((value, index) => ({ x: xs[index] ?? 0, y: toY(value) }))),
+        smoothCurve(ys.map((y, index) => ({ x: xs[index] ?? 0, y }))),
       );
       return {
         provider,
         color: colors[provider],
         total: values.reduce((sum, value) => sum + value, 0),
+        ys,
         line,
         area: line === "" ? "" : `${line} L${width},${height} L0,${height} Z`,
       };
@@ -230,6 +238,20 @@ export function periodIndexAt(
   return layout === "points"
     ? Math.round(fraction * (count - 1))
     : Math.min(count - 1, Math.floor(fraction * count));
+}
+
+export interface PointBand {
+  readonly left: number;
+  readonly width: number;
+}
+
+/** Exact horizontal snap zone corresponding to `periodIndexAt(..., "points")`. */
+export function pointBandRange(index: number, width: number, count: number): PointBand | null {
+  if (width <= 0 || index < 0 || index >= count) return null;
+  const stepX = width / (count - 1);
+  const left = index === 0 ? 0 : (index - 0.5) * stepX;
+  const right = index === count - 1 ? width : (index + 0.5) * stepX;
+  return { left, width: right - left };
 }
 
 export interface StackedColumn {

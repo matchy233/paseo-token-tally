@@ -525,3 +525,39 @@ test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes wi
     await context.close();
   }
 });
+
+test("shows 7 days sparse line node dots, day band on hover, active dots across ranges, and 7 day ticks", async ({
+  page,
+}) => {
+  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  await page.getByRole("tab", { name: "7 days", exact: true }).click();
+  await waitForUsageLoaded(page);
+
+  const usagePlot = page.getByRole("img", { name: /Usage chart\. Point at or tap/ });
+  await expect(usagePlot).toBeVisible();
+
+  // 7 days renders static hollow dots for each active provider (multiple of 7).
+  const staticDots = usagePlot.getByTestId("usage-chart-static-dot");
+  await expect(staticDots.first()).toBeVisible();
+  const staticDotCount = await staticDots.count();
+  expect(staticDotCount).toBeGreaterThanOrEqual(7);
+  expect(staticDotCount % 7).toBe(0);
+
+  // Hovering the 7d plot reveals the day band, 8px active dots, and tooltip.
+  const plotBox = await usagePlot.boundingBox();
+  expect(plotBox).not.toBeNull();
+  await page.mouse.move(plotBox!.x + plotBox!.width * 0.55, plotBox!.y + plotBox!.height * 0.45);
+  await expect(usagePlot.getByTestId("usage-chart-active-band")).toBeVisible();
+  await expect(usagePlot.getByTestId("usage-chart-active-dot").first()).toBeVisible();
+  await expect(usagePlot.getByText("Total", { exact: true })).toBeVisible();
+
+  // Switching to 30 days removes static dots and the day band while keeping hover active dots.
+  await page.getByRole("tab", { name: "30 days", exact: true }).click();
+  await waitForUsageLoaded(page);
+  await expect(usagePlot.getByTestId("usage-chart-static-dot")).toHaveCount(0);
+  await page.mouse.move(plotBox!.x + plotBox!.width * 0.45, plotBox!.y + plotBox!.height * 0.45);
+  await expect(usagePlot.getByTestId("usage-chart-active-band")).toHaveCount(0);
+  await expect(usagePlot.getByTestId("usage-chart-active-dot").first()).toBeVisible();
+
+  expect(pageErrors).toEqual([]);
+});

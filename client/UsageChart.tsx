@@ -17,10 +17,13 @@ import {
   chartCanvasSide,
   chartGeometry,
   chartSvg,
+  isSparsePointCount,
   periodIndexAt,
   PLOT_TOP,
+  pointBandRange,
   stackedColumns,
   tooltipPlacement,
+  type ChartSeries,
   type ChartStyle,
   type StackedColumn,
 } from "./chart.js";
@@ -36,6 +39,13 @@ import { textStyles, useMeasuredWidth } from "./ui.js";
 const PLOT_HEIGHT = 224;
 const AXIS_WIDTH = 56;
 const AXIS_GAP = 8;
+const STATIC_DOT_SIZE = 6;
+const STATIC_DOT_RADIUS = STATIC_DOT_SIZE / 2;
+const ACTIVE_DOT_SIZE = 8;
+const ACTIVE_DOT_RADIUS = ACTIVE_DOT_SIZE / 2;
+const MIN_ALL_TICK_STEP = 48;
+
+type SeriesPoints = Pick<ChartSeries, "provider" | "color" | "total" | "ys">;
 
 interface ChartProps {
   readonly theme: PluginTheme;
@@ -304,14 +314,128 @@ const BarPlotLayer = memo(function BarPlotLayer({
   );
 });
 
+const StaticDotsLayer = memo(function StaticDotsLayer({
+  xs,
+  series,
+  surfaceColor,
+}: {
+  readonly xs: readonly number[];
+  readonly series: readonly SeriesPoints[];
+  readonly surfaceColor: string;
+}) {
+  return (
+    <View
+      pointerEvents="none"
+      style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
+    >
+      {series.map((entry) =>
+        entry.total > 0
+          ? xs.map((x, index) => (
+              <View
+                key={`${entry.provider}-${index}`}
+                testID="usage-chart-static-dot"
+                style={{
+                  position: "absolute",
+                  left: x - STATIC_DOT_RADIUS,
+                  top: (entry.ys[index] ?? PLOT_HEIGHT) - STATIC_DOT_RADIUS,
+                  width: STATIC_DOT_SIZE,
+                  height: STATIC_DOT_SIZE,
+                  borderRadius: STATIC_DOT_RADIUS,
+                  backgroundColor: surfaceColor,
+                  borderWidth: 1.5,
+                  borderColor: entry.color,
+                }}
+              />
+            ))
+          : null,
+      )}
+    </View>
+  );
+});
+
+function canShowAllTicks(count: number, width: number, mode: ChartStyle): boolean {
+  if (!isSparsePointCount(count) || count <= 2) return false;
+  const step = mode === "bar" ? width / count : width / (count - 1);
+  return step >= MIN_ALL_TICK_STEP;
+}
+
 const XAxis = memo(function XAxis({
   theme,
   periods,
   resolution,
-}: Pick<ChartProps, "theme" | "periods" | "resolution">) {
+  width,
+  xs,
+  mode,
+  activeIndex,
+}: Pick<ChartProps, "theme" | "periods" | "resolution"> & {
+  readonly width: number;
+  readonly xs: readonly number[];
+  readonly mode: ChartStyle;
+  readonly activeIndex: number | null;
+}) {
   const axis = textStyles(theme).axis;
+  const activeAxis = { color: theme.colors.foreground, fontWeight: "600" as const };
   const label = (period: PeriodTotals | undefined) =>
     period === undefined ? "" : formatPeriod(resolution, period.period).toUpperCase();
+
+  if (canShowAllTicks(periods.length, width, mode)) {
+    if (mode === "bar") {
+      return (
+        <View
+          aria-hidden
+          style={{
+            flexDirection: "row",
+            height: TEXT["3xs"].lineHeight,
+            overflow: "hidden",
+          }}
+        >
+          {periods.map((period, index) => (
+            <Text
+              key={period.period}
+              numberOfLines={1}
+              style={[
+                axis,
+                { flex: 1, textAlign: "center" },
+                activeIndex === index ? activeAxis : null,
+              ]}
+            >
+              {label(period)}
+            </Text>
+          ))}
+        </View>
+      );
+    }
+
+    const step = width / (periods.length - 1);
+    return (
+      <View aria-hidden style={{ position: "relative", height: TEXT["3xs"].lineHeight }}>
+        {periods.map((period, index) => {
+          const position =
+            index === 0
+              ? ({ position: "absolute", left: 0, top: 0 } as const)
+              : index === periods.length - 1
+                ? ({ position: "absolute", right: 0, top: 0 } as const)
+                : ({
+                    position: "absolute",
+                    left: (xs[index] ?? 0) - step / 2,
+                    width: step,
+                    top: 0,
+                    textAlign: "center",
+                  } as const);
+          return (
+            <Text
+              key={period.period}
+              numberOfLines={1}
+              style={[axis, position, activeIndex === index ? activeAxis : null]}
+            >
+              {label(period)}
+            </Text>
+          );
+        })}
+      </View>
+    );
+  }
+
   return (
     <View
       aria-hidden
@@ -321,7 +445,6 @@ const XAxis = memo(function XAxis({
         gap: 8,
         height: TEXT["3xs"].lineHeight,
         overflow: "hidden",
-        paddingLeft: AXIS_WIDTH + AXIS_GAP,
       }}
     >
       <Text numberOfLines={1} style={axis}>{label(periods[0])}</Text>
@@ -338,22 +461,45 @@ function Selection(
     readonly pointer: Pointer;
     readonly width: number;
     readonly showGuide: boolean;
+    readonly seriesPoints: readonly SeriesPoints[];
   },
 ) {
   return (
     <>
       {props.showGuide ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: props.x - 0.5,
-            top: PLOT_TOP,
-            bottom: 0,
-            width: 1,
-            backgroundColor: props.theme.colors.foregroundMuted,
-          }}
-        />
+        <>
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: props.x - 0.5,
+              top: PLOT_TOP,
+              bottom: 0,
+              width: 1,
+              backgroundColor: withAlpha(props.theme.colors.foregroundMuted, 0.48),
+            }}
+          />
+          {props.seriesPoints.map((entry) =>
+            entry.total > 0 ? (
+              <View
+                key={entry.provider}
+                testID="usage-chart-active-dot"
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  left: props.x - ACTIVE_DOT_RADIUS,
+                  top: (entry.ys[props.pointer.index] ?? PLOT_HEIGHT) - ACTIVE_DOT_RADIUS,
+                  width: ACTIVE_DOT_SIZE,
+                  height: ACTIVE_DOT_SIZE,
+                  borderRadius: ACTIVE_DOT_RADIUS,
+                  backgroundColor: entry.color,
+                  borderWidth: 2,
+                  borderColor: props.theme.colors.surface0,
+                }}
+              />
+            ) : null,
+          )}
+        </>
       ) : null}
       <Tooltip {...props} plot={{ width: props.width, height: PLOT_HEIGHT }} />
     </>
@@ -511,6 +657,8 @@ interface UsagePlotInteractiveProps {
   readonly onPlotLayout: (event: LayoutChangeEvent) => void;
   readonly xs: readonly number[];
   readonly svgLayer: React.ReactNode;
+  readonly staticDotsLayer: React.ReactNode;
+  readonly seriesPoints: readonly SeriesPoints[];
   readonly barData: {
     readonly ticks: readonly { readonly value: number; readonly y: number }[];
     readonly columns: readonly StackedColumn[];
@@ -527,9 +675,11 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
   onPlotLayout,
   xs,
   svgLayer,
+  staticDotsLayer,
+  seriesPoints,
   barData,
 }: UsagePlotInteractiveProps) {
-  const { periods, theme } = chartProps;
+  const { periods, theme, resolution } = chartProps;
   const pointer = useChartPointer(width, periods.length, mode === "bar" ? "slots" : "points");
   const firstPeriod = periods[0]?.period;
   const clearPointer = pointer.clear;
@@ -558,49 +708,85 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
   const shown = pointer.shown;
   const shownPeriod = shown === null ? undefined : periods[shown.index];
   const activeIndex = shown?.index ?? null;
+  const activeBand =
+    mode === "line" && activeIndex !== null && isSparsePointCount(periods.length)
+      ? pointBandRange(activeIndex, width, periods.length)
+      : null;
 
   return (
-    <Pressable
-      ref={pointer.plotRef}
-      accessibilityRole="image"
-      accessibilityLabel="Usage chart. Point at or tap a day to see its values."
-      onLayout={handleLayout}
-      {...pointer.handlers}
-      style={[
-        { flex: 1, height: PLOT_HEIGHT },
-        Platform.OS === "web" ? { cursor: "auto" } : null,
-      ]}
-    >
-      {mode === "line" ? (
-        svgLayer
-      ) : barData ? (
-        <BarPlotLayer
-          width={width}
-          ticks={barData.ticks}
-          columns={barData.columns}
-          slot={barData.slot}
-          borderColor={theme.colors.border}
-          colors={barData.colors}
-          activeBackdrop={barData.activeBackdrop}
-          activeIndex={activeIndex}
-        />
-      ) : null}
-      {shown && shownPeriod && width > 0 ? (
-        <Selection
-          {...chartProps}
-          period={shownPeriod}
-          x={xs[shown.index] ?? 0}
-          pointer={shown}
-          width={width}
-          showGuide={mode === "line"}
-        />
-      ) : null}
-    </Pressable>
+    <View style={{ flex: 1, gap: 4 }}>
+      <Pressable
+        ref={pointer.plotRef}
+        accessibilityRole="image"
+        accessibilityLabel="Usage chart. Point at or tap a day to see its values."
+        onLayout={handleLayout}
+        {...pointer.handlers}
+        style={[
+          { height: PLOT_HEIGHT },
+          Platform.OS === "web" ? { cursor: "auto" } : null,
+        ]}
+      >
+        {activeBand ? (
+          <View
+            testID="usage-chart-active-band"
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: activeBand.left,
+              width: activeBand.width,
+              top: PLOT_TOP,
+              bottom: 0,
+              borderRadius: 4,
+              backgroundColor: withAlpha(theme.colors.foreground, 0.045),
+            }}
+          />
+        ) : null}
+        {mode === "line" ? (
+          <>
+            {svgLayer}
+            {staticDotsLayer}
+          </>
+        ) : barData ? (
+          <BarPlotLayer
+            width={width}
+            ticks={barData.ticks}
+            columns={barData.columns}
+            slot={barData.slot}
+            borderColor={theme.colors.border}
+            colors={barData.colors}
+            activeBackdrop={barData.activeBackdrop}
+            activeIndex={activeIndex}
+          />
+        ) : null}
+        {shown && shownPeriod && width > 0 ? (
+          <Selection
+            {...chartProps}
+            period={shownPeriod}
+            x={xs[shown.index] ?? 0}
+            pointer={shown}
+            width={width}
+            showGuide={mode === "line"}
+            seriesPoints={seriesPoints}
+          />
+        ) : null}
+      </Pressable>
+      <XAxis
+        theme={theme}
+        periods={periods}
+        resolution={resolution}
+        width={width}
+        xs={xs}
+        mode={mode}
+        activeIndex={activeIndex}
+      />
+    </View>
   );
 });
 
+const EMPTY_SERIES_POINTS: readonly SeriesPoints[] = [];
+
 export const UsageChart = memo(function UsageChart(props: ChartProps) {
-  const { theme, periods, providers, metric, resolution } = props;
+  const { theme, periods, providers, metric } = props;
   const [width, onPlotLayout] = useMeasuredWidth(props.widthCacheKey ?? "usage-chart");
   const mode: ChartStyle = !drawsSvgImages || props.chartStyle === "bar" ? "bar" : "line";
   const colors = useMemo(() => providerColors(theme), [theme]);
@@ -610,7 +796,13 @@ export const UsageChart = memo(function UsageChart(props: ChartProps) {
     const geometry = chartGeometry(periods, providers, metric, width, PLOT_HEIGHT, colors);
     const side = chartCanvasSide(geometry);
     const svg = chartSvg(geometry, theme.colors.border);
-    return { ticks: geometry.ticks, xs: geometry.xs, side, svg };
+    const seriesPoints: SeriesPoints[] = geometry.series.map(({ provider, color, total, ys }) => ({
+      provider,
+      color,
+      total,
+      ys,
+    }));
+    return { ticks: geometry.ticks, xs: geometry.xs, side, svg, seriesPoints };
   }, [mode, width, periods, providers, metric, colors, theme.colors.border]);
 
   const barData = useMemo(() => {
@@ -635,6 +827,7 @@ export const UsageChart = memo(function UsageChart(props: ChartProps) {
 
   const ticks = mode === "line" ? (lineData?.ticks ?? []) : (barData?.ticks ?? []);
   const xs = mode === "line" ? (lineData?.xs ?? []) : (barData?.xs ?? []);
+  const seriesPoints = lineData?.seriesPoints ?? EMPTY_SERIES_POINTS;
 
   const svgLayer = useMemo(() => {
     if (!lineData) return null;
@@ -648,21 +841,31 @@ export const UsageChart = memo(function UsageChart(props: ChartProps) {
     );
   }, [lineData, width, theme.colors.foreground]);
 
+  const staticDotsLayer = useMemo(() => {
+    if (!lineData || !isSparsePointCount(periods.length)) return null;
+    return (
+      <StaticDotsLayer
+        xs={lineData.xs}
+        series={lineData.seriesPoints}
+        surfaceColor={theme.colors.surface0}
+      />
+    );
+  }, [lineData, periods.length, theme.colors.surface0]);
+
   return (
-    <View style={{ gap: 4 }}>
-      <View style={{ flexDirection: "row", gap: AXIS_GAP }}>
-        <YAxis theme={theme} metric={metric} ticks={ticks} />
-        <UsagePlotInteractive
-          chartProps={props}
-          mode={mode}
-          width={width}
-          onPlotLayout={onPlotLayout}
-          xs={xs}
-          svgLayer={svgLayer}
-          barData={barData}
-        />
-      </View>
-      <XAxis theme={theme} periods={periods} resolution={resolution} />
+    <View style={{ flexDirection: "row", gap: AXIS_GAP }}>
+      <YAxis theme={theme} metric={metric} ticks={ticks} />
+      <UsagePlotInteractive
+        chartProps={props}
+        mode={mode}
+        width={width}
+        onPlotLayout={onPlotLayout}
+        xs={xs}
+        svgLayer={svgLayer}
+        staticDotsLayer={staticDotsLayer}
+        seriesPoints={seriesPoints}
+        barData={barData}
+      />
     </View>
   );
 });
