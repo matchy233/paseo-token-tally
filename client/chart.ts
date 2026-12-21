@@ -232,9 +232,11 @@ export function periodIndexAt(
   width: number,
   count: number,
   layout: "points" | "slots",
+  insetX = 0,
 ): number | null {
   if (count === 0 || width <= 0) return null;
-  const fraction = Math.min(1, Math.max(0, x / width));
+  const effectiveInset = insetX > 0 && width > insetX * 2 ? insetX : 0;
+  const fraction = Math.min(1, Math.max(0, (x - effectiveInset) / (width - effectiveInset * 2)));
   return layout === "points"
     ? Math.round(fraction * (count - 1))
     : Math.min(count - 1, Math.floor(fraction * count));

@@ -20,6 +20,7 @@ import {
   ensureChartContrast,
   presentResetReasons,
   QUOTA_PLOT_HEIGHT,
+  QUOTA_PLOT_INSET_X,
   quotaChartGeometry,
   quotaChartSvg,
   resetLabelPlacements,
@@ -614,7 +615,12 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
   readonly plotWidth: number;
   readonly onPlotLayout: (event: LayoutChangeEvent) => void;
 }) {
-  const pointer = useChartPointer(plotWidth, bars.length, mode === "bar" ? "slots" : "points");
+  const pointer = useChartPointer(
+    plotWidth,
+    bars.length,
+    mode === "bar" ? "slots" : "points",
+    mode === "line" ? QUOTA_PLOT_INSET_X : 0,
+  );
   const clearPointer = pointer.clear;
   const invalidateRect = pointer.invalidateRect;
 

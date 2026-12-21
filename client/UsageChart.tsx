@@ -138,7 +138,7 @@ const Tooltip = memo(function Tooltip({
         top: place.top,
         // Hidden for the first frame, until its size is known.
         opacity: size ? 1 : 0,
-        minWidth: 144,
+        minWidth: Math.min(144, plot.width),
         maxWidth: plot.width,
         paddingHorizontal: 10,
         paddingVertical: 8,
@@ -520,7 +520,12 @@ function samePointer(a: Pointer | null, b: Pointer | null): boolean {
  * layout/leave so pointer sweeps avoid 60 `setTimeout(0)` macrotasks and 60 forced reflows.
  * On Native, coalesces `measureInWindow` so at most one measurement is in flight.
  */
-export function useChartPointer(width: number, count: number, layout: "points" | "slots") {
+export function useChartPointer(
+  width: number,
+  count: number,
+  layout: "points" | "slots",
+  insetX = 0,
+) {
   const [selected, setSelected] = useState<Pointer | null>(null);
   const [hovered, setHovered] = useState<Pointer | null>(null);
   const plotRef = useRef<View>(null);
@@ -531,8 +536,8 @@ export function useChartPointer(width: number, count: number, layout: "points" |
   const pendingClientRef = useRef<{ x: number; y: number } | null>(null);
   const rectRef = useRef<{ readonly left: number; readonly top: number } | null>(null);
   const scrollCleanupRef = useRef<(() => void) | null>(null);
-  const paramsRef = useRef({ width, count, layout });
-  paramsRef.current = { width, count, layout };
+  const paramsRef = useRef({ width, count, layout, insetX });
+  paramsRef.current = { width, count, layout, insetX };
   hoveredRef.current = hovered;
 
   const invalidateRect = useCallback(() => {
@@ -578,8 +583,8 @@ export function useChartPointer(width: number, count: number, layout: "points" |
 
   const handlers = useMemo(() => {
     const pointerAt = (x: number, y: number): Pointer | null => {
-      const { width: w, count: c, layout: l } = paramsRef.current;
-      const index = periodIndexAt(x, w, c, l);
+      const { width: w, count: c, layout: l, insetX: inset } = paramsRef.current;
+      const index = periodIndexAt(x, w, c, l, inset);
       return index === null ? null : { index, x, y };
     };
     const commitHover = (next: Pointer | null) => {

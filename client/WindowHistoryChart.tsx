@@ -34,6 +34,7 @@ import { knownProvider, providerColors } from "./providers.js";
 import {
   ensureChartContrast,
   presentResetReasons,
+  QUOTA_PLOT_INSET_X,
   quotaChartGeometry,
   quotaChartSvg,
   resetLabelPlacements,
@@ -553,6 +554,7 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
     plotWidth,
     barCount,
     effectiveMode === "line" ? "points" : "slots",
+    effectiveMode === "line" ? QUOTA_PLOT_INSET_X : 0,
   );
 
   useEffect(() => {

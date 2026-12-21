@@ -331,4 +331,53 @@ describe("UsageChart 7d sparse line interactions", () => {
       layout.restore();
     }
   });
+
+  it("accounts for horizontal inset in periodIndexAt and caps tooltip minWidth on ultra-narrow plots", async () => {
+    // 3 points across width=108 with insetX=4 -> x positions at 4, 54, 104 (midpoints 29 and 79)
+    expect(periodIndexAt(0, 108, 3, "points", 4)).toBe(0);
+    expect(periodIndexAt(4, 108, 3, "points", 4)).toBe(0);
+    expect(periodIndexAt(28, 108, 3, "points", 4)).toBe(0);
+    expect(periodIndexAt(30, 108, 3, "points", 4)).toBe(1);
+    expect(periodIndexAt(78, 108, 3, "points", 4)).toBe(1);
+    expect(periodIndexAt(80, 108, 3, "points", 4)).toBe(2);
+    expect(periodIndexAt(108, 108, 3, "points", 4)).toBe(2);
+    // Width <= insetX * 2 falls back to full width without NaN/division by zero
+    expect(periodIndexAt(4, 8, 3, "points", 4)).toBe(1);
+
+    const layout = mockPlotLayout(100);
+    try {
+      const periods = makeDayPeriods(7);
+      const { container } = render(
+        <UsageChart
+          theme={theme}
+          periods={periods}
+          providers={["claude"]}
+          metric="cost"
+          resolution="day"
+          chartStyle="line"
+          widthCacheKey="usage-chart-test-ultra-narrow"
+        />,
+      );
+      await layout.flush();
+
+      const plot = screen.getByRole("img", { name: /Usage chart/ });
+      fireEvent.pointerMove(plot, { clientX: 50, clientY: 90, pointerType: "mouse" });
+      const tooltipText = screen.getByText("Claude Code");
+      let node: HTMLElement | null = tooltipText;
+      let matchedMaxWidth: string | null = null;
+      let matchedMinWidth: string | null = null;
+      while (node && node !== container) {
+        if (node.style.maxWidth === "100px") {
+          matchedMaxWidth = node.style.maxWidth;
+          matchedMinWidth = node.style.minWidth;
+          break;
+        }
+        node = node.parentElement;
+      }
+      expect(matchedMaxWidth).toBe("100px");
+      expect(matchedMinWidth).toBe("100px");
+    } finally {
+      layout.restore();
+    }
+  });
 });
