@@ -1,7 +1,7 @@
 import * as NodePath from "node:path";
 
 import type { AgentInfo } from "../agentDirectory.js";
-import { sanitizeGitRemoteUrl } from "./gitRemote.js";
+import { sanitizeGitRemoteUrl, sanitizeProjectKey } from "./gitRemote.js";
 import type { ProjectInfo } from "./projectRoots.js";
 
 export interface AttributionSession {
@@ -108,13 +108,14 @@ function recordAttribution(
 ): void {
   const { agent, inherited } = findAgent(session, inputSessions, directory);
   const project = findProject(session, agent, roots, projectOf);
+  const projectKey = project === null ? null : sanitizeProjectKey(project.key);
   sessions.set(session.sessionId, {
     agent: agent?.id ?? null,
-    project: project?.key ?? null,
+    project: projectKey,
     inherited,
   });
-  if (project !== null) {
-    projects.set(project.key, {
+  if (project !== null && projectKey !== null) {
+    projects.set(projectKey, {
       name: project.name,
       root: project.root,
       remote: project.remote === null ? null : sanitizeGitRemoteUrl(project.remote),
@@ -124,7 +125,7 @@ function recordAttribution(
     agents.set(agent.id, {
       title: agent.title,
       provider: agent.provider,
-      project: project?.key ?? null,
+      project: projectKey,
       workspace: agent.workspace,
       parentId: agent.parentId,
       archived: agent.archived,

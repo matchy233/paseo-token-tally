@@ -835,6 +835,7 @@ describe("usage service end-to-end", () => {
     const repoSsh = NodePath.join(root, "repos", "secret-ssh");
     const repoScp = NodePath.join(root, "repos", "secret-scp");
     const repoScpSpecial = NodePath.join(root, "repos", "secret-scp-special");
+    const repoScpSpaceAt = NodePath.join(root, "repos", "secret-scp-space-at");
 
     for (const [dir, remoteUrl] of [
       [repoHttps, "https://alice:ghp_topsecret@github.com/acme/secret-https.git?token=abc#frag"],
@@ -842,6 +843,7 @@ describe("usage service end-to-end", () => {
       [repoSsh, "ssh://git:sshpass@github.com/acme/secret-ssh.git"],
       [repoScp, "git:scppass@github.com:acme/secret-scp.git"],
       [repoScpSpecial, "git:p@ss:word@github.com:acme/secret-scp-special.git"],
+      [repoScpSpaceAt, "git:pw@github.com:acme/@scope/my repo.git"],
     ] as const) {
       await NodeFS.mkdir(NodePath.join(dir, ".git"), { recursive: true });
       await NodeFS.writeFile(
@@ -856,15 +858,17 @@ describe("usage service end-to-end", () => {
     expect(find(repoSsh)?.remote).toBe("ssh://git@github.com/acme/secret-ssh.git");
     expect(find(repoScp)?.remote).toBe("git@github.com:acme/secret-scp.git");
     expect(find(repoScpSpecial)?.remote).toBe("git@github.com:acme/secret-scp-special.git");
+    expect(find(repoScpSpaceAt)?.remote).toBe("git@github.com:acme/@scope/my repo.git");
+    expect(find(repoScpSpaceAt)?.key).not.toContain("pw");
 
-    // Legacy on-disk scan cache entries with raw credentials are also sanitized on decode.
+    // Legacy on-disk scan cache entries with raw credentials in remote or key are sanitized on decode.
     const legacyCache = encodeScanCache(
       new Map(),
       new Map([
         [
           NodePath.join(root, "deleted-repo"),
           {
-            key: "git:github.com/acme/deleted-repo",
+            key: "git:git:leakedpw@github.com:acme/deleted-repo",
             name: "deleted-repo",
             root: NodePath.join(root, "deleted-repo"),
             remote: "https://bob:ghp_cached@github.com/acme/deleted-repo.git?x=1",
@@ -873,8 +877,9 @@ describe("usage service end-to-end", () => {
       ]),
     );
     const decoded = decodeScanCache(legacyCache, new Map());
-    expect(decoded.projects.get(NodePath.join(root, "deleted-repo"))?.remote).toBe(
-      "https://github.com/acme/deleted-repo.git",
-    );
+    const decodedProject = decoded.projects.get(NodePath.join(root, "deleted-repo"));
+    expect(decodedProject?.remote).toBe("https://github.com/acme/deleted-repo.git");
+    expect(decodedProject?.key).toBe("git:github.com/acme/deleted-repo");
+    expect(decodedProject?.key).not.toContain("leakedpw");
   });
 });

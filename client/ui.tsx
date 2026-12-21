@@ -960,9 +960,21 @@ function FilterMenuSurface({
         },
       ]}
     >
-      {header}
-      <ScrollView style={{ flexShrink: 1, minHeight: 0, maxHeight: 320 }}>{listItems}</ScrollView>
-      {footerNode}
+      {clamped.maxHeight < 180 ? (
+        <ScrollView style={{ flexShrink: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled">
+          {header}
+          {listItems}
+          {footerNode}
+        </ScrollView>
+      ) : (
+        <>
+          {header}
+          <ScrollView style={{ flexShrink: 1, minHeight: 0, maxHeight: 320 }}>
+            {listItems}
+          </ScrollView>
+          {footerNode}
+        </>
+      )}
     </View>
   );
 }

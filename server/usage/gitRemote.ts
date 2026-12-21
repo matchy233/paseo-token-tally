@@ -76,9 +76,10 @@ function parseGitRemoteRepository(value: string): { host: string; path: string }
  * only over SSH, where it is a login name.
  */
 export function normalizeGitRemoteUrl(value: string): string {
-  const repository = parseGitRemoteRepository(value);
+  const sanitized = sanitizeGitRemoteUrl(value);
+  const repository = parseGitRemoteRepository(sanitized);
   if (repository !== null) return `${repository.host}/${repository.path}`;
-  const remote = lowerCaseRemote(value);
+  const remote = lowerCaseRemote(sanitized);
   const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
   if (url === null) return remote;
   const [, scheme = "", userinfo = "", rest = ""] = url;
@@ -103,19 +104,25 @@ export function sanitizeGitRemoteUrl(value: string): string {
     const keepUser = scheme.toLowerCase() === "ssh" && user ? `${user}@` : "";
     return `${scheme}://${keepUser}${host}${path}`;
   }
-  const at = trimmed.lastIndexOf("@");
-  if (at > 0) {
+  for (let at = trimmed.lastIndexOf("@"); at > 0; at = trimmed.lastIndexOf("@", at - 1)) {
     const userinfo = trimmed.slice(0, at);
     const hostAndPath = trimmed.slice(at + 1);
-    if (/^(?:\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/?[^\s]+$/i.test(hostAndPath)) {
+    if (/^(?:\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):[^\r\n]+$/i.test(hostAndPath)) {
       const colon = userinfo.indexOf(":");
       if (colon !== -1) {
         const user = userinfo.slice(0, colon);
         return user ? `${user}@${hostAndPath}` : hostAndPath;
       }
+      return trimmed;
     }
   }
   return trimmed;
+}
+
+/** Ensures a persisted `git:` project key never retains embedded credentials. */
+export function sanitizeProjectKey(key: string): string {
+  if (!key.startsWith("git:") || !key.includes("@")) return key;
+  return `git:${normalizeGitRemoteUrl(key.slice(4))}`;
 }
 
 // Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
