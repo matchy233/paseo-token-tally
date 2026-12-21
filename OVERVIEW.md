@@ -25,7 +25,7 @@ The **Usage** screen has three views:
 - **Settings**:
   - **Model prices** (accessible from the Usage screen): Set custom USD per-1M-token rates (input, output, cache read, cache write) or alias one model ID to another.
   - **Usage history** (`Settings > Plugins > Token Tally > Usage history`): Configure how many days of cached transcript parses and local SQLite quota history to keep (default `90` days, or unlimited).
-  - **Limits** (`Settings > Plugins > Token Tally > Limits`): Host-scoped toggles for `piBalances` (off by default), `claudeExtraLogins`, `antigravityExtraLogins`, `codexResetCredits`, `quotaHistoryEnabled`, and `passiveCodexScan` (all on by default).
+  - **Limits & quota sources** (`Settings > Plugins > Token Tally > Usage history`, **Limits & quota sources** section): Host-scoped toggles for `piBalances` (off by default), `claudeExtraLogins`, `antigravityExtraLogins`, `codexResetCredits`, `quotaHistoryEnabled`, and `passiveCodexScan` (all on by default).
 
 ## Data access, network requests, and limitations
 
@@ -42,7 +42,7 @@ The **Usage** screen has three views:
 - **Network requests & local CLI invocations**:
   - **Pricing table**: Fetches `model_prices_and_context_window.json` from `raw.githubusercontent.com/BerriAI/litellm` (falling back to the GitHub Contents API) with no credentials or user data sent, and caches it locally.
   - **Cursor usage** (optional, only if Cursor is signed in locally): Reads Cursor's local access token from `state.vscdb` or `~/.config/cursor/auth.json` and requests billed events only from `https://api2.cursor.sh/aiserver.v1.DashboardService` with HTTP redirects disabled.
-  - **Claude limits and reset credits** (on by default via `claudeExtraLogins`, only on the **Limits** tab when one of those Claude homes has a `.credentials.json`): Calls `https://api.anthropic.com` to read limit windows and available reset credits, and redeems a credit only when you explicitly trigger it. macOS Keychain is not accessed, so on macOS `~/.claude` itself is skipped.
+  - **Claude limits and reset credits** (only on the **Limits** tab when one of those Claude homes has a `.credentials.json`): Calls `https://api.anthropic.com` to read extra Claude account limit windows (on by default via `claudeExtraLogins`) and available Claude reset credits (always enabled on the **Limits** tab for discovered `.credentials.json` logins; redemption runs only when you explicitly trigger it). macOS Keychain is not accessed, so on macOS `~/.claude` itself is skipped.
   - **Antigravity extra profiles** (on by default via `antigravityExtraLogins`, only on the **Limits** tab when personal `--gemini_dir` profiles are present): Runs `agy --gemini_dir=<dir> usage --json` per profile to fetch Antigravity quota windows.
   - **Codex reset credits** (on by default via `codexResetCredits`, only on the **Limits** tab when the `codex` CLI is installed): Runs `codex app-server` over stdio to read and (when triggered) redeem Codex reset credits; the plugin does not read Codex tokens directly.
   - **Pi API-key balances** (opt-in via `piBalances`, off by default): Sends the literal API key from `~/.pi/agent/auth.json` to `https://api.deepseek.com/user/balance`, `https://api.moonshot.cn/v1/users/me/balance`, or `https://api.moonshot.ai/v1/users/me/balance` (with HTTP redirects disabled) via Paseo's usage-source interface.

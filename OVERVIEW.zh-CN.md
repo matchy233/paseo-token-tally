@@ -25,7 +25,7 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 - **内置设置**：
   - **Model prices**（在 Usage 页面内打开）：按每百万 token（USD）配置自定义 input / output / cache read / cache write 单价，或设置模型别名。
   - **Usage history**（`Settings > Plugins > Token Tally > Usage history`）：配置本机扫描缓存与本地 SQLite 配额历史的保留天数（默认 `90` 天，可设为不限）。
-  - **Limits**（`Settings > Plugins > Token Tally > Limits`）：宿主级开关组，包含 `piBalances`（默认关闭），以及 `claudeExtraLogins`、`antigravityExtraLogins`、`codexResetCredits`、`quotaHistoryEnabled`、`passiveCodexScan`（均默认开启）。
+  - **Limits & quota sources**（`Settings > Plugins > Token Tally > Usage history` 中的 **Limits & quota sources** 分区）：宿主级开关组，包含 `piBalances`（默认关闭），以及 `claudeExtraLogins`、`antigravityExtraLogins`、`codexResetCredits`、`quotaHistoryEnabled`、`passiveCodexScan`（均默认开启）。
 
 ## 数据访问、网络请求与限制
 
@@ -42,7 +42,7 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 - **外部网络请求与本机 CLI 调用**：
   - **模型价格表**：从 `raw.githubusercontent.com/BerriAI/litellm`（备用为 GitHub Contents API）拉取 `model_prices_and_context_window.json` 并缓存到本地，不附带任何凭据或用户数据。
   - **Cursor 用量**（可选，仅在本地已登录 Cursor 时触发）：读取本机 `state.vscdb` 或 `~/.config/cursor/auth.json` 中的访问令牌，并仅向 `https://api2.cursor.sh/aiserver.v1.DashboardService` 请求计费事件（禁用 HTTP 重定向）。
-  - **Claude 额度与 reset credits**（默认开启 `claudeExtraLogins`，仅在打开 **Limits** 页且上述某个 Claude 目录内有 `.credentials.json` 时触发）：请求 `https://api.anthropic.com` 查询额度窗口和可用重置次数，仅在用户主动点击兑换时发起兑换；不读取 macOS Keychain，因此在 macOS 上会跳过默认的 `~/.claude`。
+  - **Claude 额度与 reset credits**（仅在打开 **Limits** 页且上述某个 Claude 目录内有 `.credentials.json` 时触发）：请求 `https://api.anthropic.com` 查询额外 Claude 账号的额度窗口（由 `claudeExtraLogins` 控制，默认开启）以及可用的 Claude reset credits（打开 **Limits** 页时对已发现的 `.credentials.json` 账号始终启用，仅在用户主动点击兑换时发起兑换）；不读取 macOS Keychain，因此在 macOS 上会跳过默认的 `~/.claude`。
   - **Antigravity 多账号额度**（默认开启 `antigravityExtraLogins`，仅在打开 **Limits** 页且本机存在个人 `--gemini_dir` profile 时触发）：对每个 profile 执行本机 `agy --gemini_dir=<dir> usage --json` 查询额度窗口。
   - **Codex reset credits**（默认开启 `codexResetCredits`，仅在打开 **Limits** 页且本机安装了 `codex` CLI 时触发）：通过 stdio 调用本机 `codex app-server` 查询并在用户点击时兑换，插件不直接读取 Codex 凭据。
   - **Pi API-key 余额**（需手动开启 `piBalances`，默认关闭）：使用 `~/.pi/agent/auth.json` 中的明文 key 通过 Paseo usage source 接口请求 `https://api.deepseek.com/user/balance`、`https://api.moonshot.cn/v1/users/me/balance` 或 `https://api.moonshot.ai/v1/users/me/balance`（禁用 HTTP 重定向）。
