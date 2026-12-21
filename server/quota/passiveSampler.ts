@@ -1,10 +1,23 @@
-import type { PaseoApi } from "@getpaseo/client";
 import type { QuotaSnapshotInput } from "../../shared/contracts/quota.js";
 import { parseUsageReportChangedEvent } from "../../shared/contracts/quotaSnapshots.js";
 
 const USAGE_REPORT_CHANGED_EVENT = "status.usage_report_changed" as const;
 
-export type PassiveQuotaHost = Partial<Pick<PaseoApi, "observeEvents">>;
+export interface PassiveQuotaEventSubscription {
+  readonly ready?: Promise<unknown>;
+  subscribe(observer: {
+    snapshot(snapshot: unknown): void;
+    update(message: unknown): void;
+    error?(error: unknown): void;
+  }): () => void;
+  release(): Promise<unknown>;
+}
+
+export interface PassiveQuotaHost {
+  observeEvents?(
+    eventTypes: (typeof USAGE_REPORT_CHANGED_EVENT)[],
+  ): PassiveQuotaEventSubscription;
+}
 
 export interface PassiveQuotaSamplerOptions {
   readonly recordSnapshots: (snapshots: readonly QuotaSnapshotInput[]) => unknown;
@@ -13,16 +26,6 @@ export interface PassiveQuotaSamplerOptions {
 export interface PassiveQuotaSampler {
   attach(paseo: PassiveQuotaHost | null | undefined): void;
   dispose(): void;
-}
-
-interface EventSubscriptionHandle {
-  readonly ready?: Promise<unknown>;
-  subscribe(observer: {
-    snapshot(snapshot: unknown): void;
-    update(message: unknown): void;
-    error?(error: unknown): void;
-  }): () => void;
-  release(): Promise<unknown>;
 }
 
 /**
@@ -35,10 +38,13 @@ export function createPassiveQuotaSampler(
 ): PassiveQuotaSampler {
   let attached = false;
   let disposed = false;
-  let subscription: EventSubscriptionHandle | null = null;
+  let subscription: PassiveQuotaEventSubscription | null = null;
   let unsubscribe: (() => void) | null = null;
 
-  function releaseHandle(handle: EventSubscriptionHandle | null, stop: (() => void) | null): void {
+  function releaseHandle(
+    handle: PassiveQuotaEventSubscription | null,
+    stop: (() => void) | null,
+  ): void {
     if (stop) {
       try {
         stop();
@@ -71,7 +77,7 @@ export function createPassiveQuotaSampler(
       if (disposed || attached) return;
       if (!paseo || typeof paseo.observeEvents !== "function") return;
       attached = true;
-      let handle: EventSubscriptionHandle | null = null;
+      let handle: PassiveQuotaEventSubscription | null = null;
       try {
         handle = paseo.observeEvents([USAGE_REPORT_CHANGED_EVENT]);
         if (handle.ready && typeof handle.ready.catch === "function") {
