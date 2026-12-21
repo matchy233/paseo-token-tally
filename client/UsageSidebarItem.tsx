@@ -3,7 +3,7 @@ import { type PluginSidebarItemProps, usePaseo, useSettings } from "@getpaseo/pl
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { Fragment, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type LayoutChangeEvent, Pressable, Text, View, type ViewStyle } from "react-native";
+import { type LayoutChangeEvent, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
 import type { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import type { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { RpcOutput } from "@getpaseo/plugin";
@@ -67,9 +67,8 @@ function useSidebarSources() {
   return { sources, caption: mode === "used" ? "Used" : "Left" };
 }
 
-const SOURCE_GAP = 8;
-const GRID_LABEL_WIDTH = 48;
-const GRID_CELL_WIDTH = 38;
+const SOURCE_GAP = 6;
+const GRID_GAP = 8;
 
 function SummaryText({
   theme,
@@ -80,13 +79,14 @@ function SummaryText({
   readonly muted?: boolean;
   readonly children: ReactNode;
 }) {
+  const fontSize = theme.fontSize?.sm ?? 12;
   return (
     <Text
       numberOfLines={1}
       style={{
         color: muted ? theme.colors.foregroundMuted : theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 12,
-        lineHeight: 16,
+        fontSize,
+        lineHeight: Math.ceil(fontSize * 4 / 3),
         fontVariant: ["tabular-nums"],
         flexShrink: 0,
       }}
@@ -141,51 +141,85 @@ function SummaryGrid({
   sources,
   caption,
   available,
+  fontScale,
 }: {
   readonly theme: PluginTheme;
   readonly sources: readonly SidebarSource[];
   readonly caption: string;
   readonly available: number;
+  readonly fontScale: number;
 }) {
-  const columns = Math.max(1, Math.floor((available - GRID_LABEL_WIDTH) / GRID_CELL_WIDTH));
+  const scale = Math.max(1, ((theme.fontSize?.sm ?? 12) / 12) * fontScale);
+  const labelRoom = Math.ceil(58 * scale) + GRID_GAP;
+  const columnRoom = Math.ceil(36 * scale) + 14 + GRID_GAP;
+  const capacity = Math.max(1, Math.floor((available - labelRoom + GRID_GAP) / columnRoom));
+  const columns = Math.ceil(sources.length / Math.ceil(sources.length / capacity));
   const groups: SidebarSource[][] = [];
   for (let start = 0; start < sources.length; start += columns) {
     groups.push(sources.slice(start, start + columns));
   }
-  const rowOrder = (label: string) => label === "wk" ? 1 : label === "mo" || label === "" ? 2 : 0;
   return (
     <View style={{ flex: 1, rowGap: 4 }}>
-      {groups.map((group) => {
-        const labels = [...new Set(group.flatMap((source) => source.values.map((value) => value.shortLabel)))];
-        labels.sort((a, b) => rowOrder(a) - rowOrder(b));
-        return (
-          <View key={group[0]?.key} style={{ flexDirection: "row", alignItems: "flex-start" }}>
-            <View style={{ width: GRID_LABEL_WIDTH, rowGap: 1 }}>
-              <SummaryText theme={theme} muted>{caption}</SummaryText>
-              {labels.map((label) => (
-                <SummaryText key={label} theme={theme} muted>
-                  {label === "wk" ? "Week" : label || "Other"}
-                </SummaryText>
-              ))}
-            </View>
-            {group.map((source) => (
-              <View
-                key={source.key}
-                style={{ flex: 1, minWidth: 0, alignItems: "center", rowGap: 1 }}
-              >
-                <View style={{ height: 16, justifyContent: "center" }}>
-                  <ProviderMark provider={source.provider} size={14} theme={theme} />
-                </View>
-                {labels.map((label) => (
-                  <SummaryText key={label} theme={theme}>
-                    {source.values.find((value) => value.shortLabel === label)?.valueText ?? "—"}
-                  </SummaryText>
-                ))}
-              </View>
+      {groups.map((group) => (
+        <SummaryGridGroup
+          key={group[0]?.key}
+          theme={theme}
+          sources={group}
+          caption={caption}
+          maxColumnWidth={columnRoom + GRID_GAP}
+        />
+      ))}
+    </View>
+  );
+}
+
+function SummaryGridGroup({
+  theme,
+  sources,
+  caption,
+  maxColumnWidth,
+}: {
+  readonly theme: PluginTheme;
+  readonly sources: readonly SidebarSource[];
+  readonly caption: string;
+  readonly maxColumnWidth: number;
+}) {
+  const rowOrder = (label: string) => label === "wk" ? 1 : label === "mo" || label === "" ? 2 : 0;
+  const labels = [...new Set(sources.flatMap((source) => source.values.map((value) => value.shortLabel)))];
+  labels.sort((a, b) => rowOrder(a) - rowOrder(b));
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", columnGap: GRID_GAP }}>
+      <View style={{ flexDirection: "row", alignItems: "center", columnGap: 4 }}>
+        <SummaryText theme={theme} muted>{caption}</SummaryText>
+        <View style={{ alignItems: "flex-end" }}>
+          {labels.map((label) => (
+            <SummaryText key={label} theme={theme} muted>
+              {label === "wk" ? "Week" : label || "Other"}
+            </SummaryText>
+          ))}
+        </View>
+      </View>
+      {sources.map((source) => (
+        <View
+          key={source.key}
+          style={{
+            flex: 1,
+            maxWidth: maxColumnWidth,
+            flexDirection: "row",
+            alignItems: "center",
+            columnGap: 4,
+          }}
+        >
+          <ProviderMark provider={source.provider} size={14} theme={theme} />
+          <View style={{ alignItems: "flex-end" }}>
+            {labels.map((label) => (
+              <SummaryText key={label} theme={theme}>
+                {source.values.find((value) => value.shortLabel === label)?.valueText ?? "—"}
+              </SummaryText>
             ))}
           </View>
-        );
-      })}
+        </View>
+      ))}
     </View>
   );
 }
@@ -283,7 +317,8 @@ function SidebarSummary({
   readonly active: boolean;
   readonly onPress: () => void;
 }) {
-  const fontKey = String(theme.fontSize?.sm ?? "");
+  const { fontScale } = useWindowDimensions();
+  const fontKey = `${theme.fontSize?.sm ?? ""}:${fontScale}`;
   const measure = useSummaryLayout(sources, fontKey, caption);
   const touch = hostLayout.platform !== "web";
   const hover = withAlpha(theme.colors.foreground, 0.06);
@@ -331,7 +366,13 @@ function SidebarSummary({
           {measure.inline ? (
             <SummaryLine theme={theme} sources={sources} caption={caption} />
           ) : measure.available ? (
-            <SummaryGrid theme={theme} sources={sources} caption={caption} available={measure.available} />
+            <SummaryGrid
+              theme={theme}
+              sources={sources}
+              caption={caption}
+              available={measure.available}
+              fontScale={fontScale}
+            />
           ) : null}
         </View>
         {measure.measured ? null : (
