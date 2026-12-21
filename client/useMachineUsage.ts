@@ -61,7 +61,7 @@ export function useMachineList(host: { id: string; label: string }): readonly Pl
 
 function countedSummaries(
   machines: readonly PluginHostSummary[],
-  results: readonly UseQueryResult<{ readonly summary: UsageSummary }>[],
+  results: readonly { readonly data?: { readonly summary: UsageSummary } }[],
   merged: MergedUsage,
 ): MachineSummaryContribution[] {
   const contributions: MachineSummaryContribution[] = [];
@@ -110,7 +110,7 @@ function machineQuery(
 
 function mergedHostAnswer(
   machines: readonly PluginHostSummary[],
-  results: readonly UseQueryResult<HostAnswer>[],
+  results: readonly { readonly data?: HostAnswer }[],
   view: MachineView<HostAnswer>,
 ): MergedHostAnswer | undefined {
   if (view.usage === undefined) return undefined;
@@ -142,14 +142,13 @@ function combineResults(
   results: readonly UseQueryResult<HostAnswer>[],
   fallbacks: readonly (HostAnswer | undefined)[] = [],
 ): CurrentUsage {
-  const view = combineMachines(
-    machines.map((machine, index) => machineQuery(machine, results[index]!, fallbacks[index])),
-    localServerId,
-    new Set(hidden),
+  const queries = machines.map((machine, index) =>
+    machineQuery(machine, results[index]!, fallbacks[index]),
   );
+  const view = combineMachines(queries, localServerId, new Set(hidden));
   return {
     ...view,
-    usage: mergedHostAnswer(machines, results, view),
+    usage: mergedHostAnswer(machines, queries, view),
     fresh: machines.flatMap((machine, index) => {
       const result = results[index]!;
       return result.data && !result.isPlaceholderData ? [machine.serverId] : [];

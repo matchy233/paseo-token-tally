@@ -125,8 +125,27 @@ afterEach(() => {
 });
 
 it("keeps figures on screen across period changes, preserves Breakdown tab, and shows stale data with inline error", async () => {
-  renderUsage();
-  await screen.findAllByText("No activity in this window.");
+  const sampleBuckets: UsageSummary["buckets"] = [
+    {
+      bucket: "2026-11-28T11",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      totals: {
+        uncachedInputTokens: 1_000,
+        cachedInputTokens: 500,
+        cacheCreationTokens: 0,
+        outputTokens: 400,
+        reasoningTokens: 0,
+      },
+      costUsd: 12.34,
+      categoryCostUsd: { input: 6.34, cacheRead: 1, cacheWrite: 0, output: 5 },
+      cacheSavingsUsd: 0.5,
+      records: 3,
+      unpricedRecords: 0,
+    },
+  ];
+  renderUsage({}, true, sampleBuckets);
+  await screen.findAllByText("$12.34");
   const answered = await summarizeHere.mock.results[0]!.value;
 
   fireEvent.click(await screen.findByRole("tab", { name: "Project" }));
@@ -135,15 +154,22 @@ it("keeps figures on screen across period changes, preserves Breakdown tab, and 
   summarizeHere.mockReturnValue(new Promise((resolve) => (resolveNext = resolve)));
   chooseHeaderOption("Usage period", "7 days");
   expect(screen.getByText("Hourly cost")).toBeTruthy();
+  expect(screen.getAllByText("$12.34").length).toBeGreaterThan(0);
 
-  resolveNext({ ...answered, resolution: "day" });
+  resolveNext({
+    ...answered,
+    resolution: "day",
+    buckets: sampleBuckets.map((entry) => ({ ...entry, bucket: "2026-11-28" })),
+  });
   await screen.findByText("Daily cost");
+  expect(screen.getAllByText("$12.34").length).toBeGreaterThan(0);
   expect((await screen.findByRole("tab", { name: "Project" })).getAttribute("aria-selected")).toBe("true");
 
   summarizeHere.mockRejectedValue(Object.assign(new Error("Temporary read failure"), { name: "ZodError" }));
   chooseHeaderOption("Usage period", "30 days");
   await screen.findByText("Temporary read failure");
   expect(screen.getByText("Daily cost")).toBeTruthy();
+  expect(screen.getAllByText("$12.34").length).toBeGreaterThan(0);
 });
 
 it("loads Limits via providers.listUsage(), merges extra Claude/Antigravity logins, and degrades cleanly when RPCs are missing", async () => {
