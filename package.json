@@ -57,8 +57,7 @@
     "!**/*.test.ts",
     "!**/*.test.tsx",
     "!**/*.fixtures.ts",
-    "!client/fixture.ts",
-    "!assets/preview.png"
+    "!client/fixture.ts"
   ],
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.server.json && tsc -p tsconfig.lib.json --noEmit && tsc -p tsconfig.ui.json --noEmit && tsc -p tsconfig.e2e.json",

@@ -9,6 +9,7 @@
   },
   "icon": "assets/icon.png",
   "media": [
+    "assets/preview.png",
     "assets/overview-dark.png",
     "assets/overview-light.png",
     "assets/limits-dark.png",
