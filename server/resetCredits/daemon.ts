@@ -15,6 +15,7 @@ import {
 import { antigravityHomes } from "../antigravityHomes.js";
 import { claudeHomes, type ProviderConfigClient } from "../claudeHomes.js";
 import {
+  ANTIGRAVITY_USAGE_TIMEOUT_MS,
   antigravityUsageEnv,
   createAntigravityLimitsReader,
 } from "./antigravityLimits.js";
@@ -84,7 +85,8 @@ async function currentAntigravityHomes(paseo: ProviderConfigClient | undefined) 
 async function runAntigravityUsage(geminiDir: string): Promise<string> {
   const { command, shell } = windowlessLaunch("agy", process.platform);
   const { stdout } = await execCommand(command, [`--gemini_dir=${geminiDir}`, "usage", "--json"], {
-    timeout: 15_000,
+    timeout: ANTIGRAVITY_USAGE_TIMEOUT_MS,
+    maxBuffer: 1024 * 1024,
     shell,
     env: antigravityUsageEnv(process.env),
   });

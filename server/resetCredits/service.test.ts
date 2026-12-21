@@ -3,7 +3,12 @@ import { describe, expect, it } from "vitest";
 
 import type { AccountResetCredits, ResetCreditProvider } from "../../shared/resetCredits.js";
 import { geminiDirFromCommand } from "../antigravityHomes.js";
-import { parseAntigravityTokenEmail, parseAntigravityUsageJson } from "./antigravityLimits.js";
+import {
+  createAntigravityLimitsReader,
+  formatAntigravityUsageError,
+  parseAntigravityTokenEmail,
+  parseAntigravityUsageJson,
+} from "./antigravityLimits.js";
 import { claudeLogins, claudeUsageReader, type ClaudeDeps } from "./claude.js";
 import { readClaudeLimits } from "./claudeLimits.js";
 import { codexResetCredits } from "./codex.js";
@@ -211,5 +216,133 @@ describe("reset credits & extra login limits", () => {
       NodePath.join("/home/u", "agy-a"),
     );
     expect(geminiDirFromCommand(["agy", "--gemini-dir", "/b"], "/home/u")).toBe("/b");
+  });
+
+  it("probes Antigravity homes sequentially, retries errors after 30s, and keeps last good windows", async () => {
+    let clock = 1_000_000;
+    const dirs = [NodePath.join("/home", "u", ".gemini"), NodePath.join("/home", "u", "agy-b")];
+    const emails: Record<string, string> = {
+      [dirs[0]!]: "a@example.com",
+      [dirs[1]!]: "b@example.com",
+    };
+    const okJson = JSON.stringify({
+      status: "SUCCESS",
+      command: {
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  id: "gemini-weekly",
+                  name: "Weekly Limit Remaining",
+                  window: "weekly",
+                  remaining_fraction: 0.8,
+                  reset_time: "2026-12-26T00:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+
+    let active = 0;
+    let peakActive = 0;
+    let failSecond = false;
+    const calls: string[] = [];
+    const reader = createAntigravityLimitsReader(
+      {
+        now: () => clock,
+        readText: async (path) => {
+          if (path.endsWith("settings.json")) return null;
+          const owner = dirs.find((dir) => path.startsWith(dir));
+          return owner
+            ? JSON.stringify({ auth_method: "consumer", id_token_email: emails[owner] })
+            : null;
+        },
+        runUsage: async (geminiDir) => {
+          calls.push(geminiDir);
+          active += 1;
+          peakActive = Math.max(peakActive, active);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          active -= 1;
+          if (geminiDir === dirs[1] && failSecond) {
+            throw Object.assign(new Error(`Command failed: agy.exe --gemini_dir=${geminiDir} usage --json`), {
+              killed: true,
+              signal: "SIGTERM",
+              stderr: "",
+            });
+          }
+          return okJson;
+        },
+      },
+      async () => [
+        { geminiDir: dirs[0]!, isDefault: true },
+        { geminiDir: dirs[1]!, isDefault: false },
+      ],
+    );
+
+    const initial = await reader();
+    expect(peakActive).toBe(1);
+    expect(initial.accounts.map((a) => a.email)).toEqual(["a@example.com", "b@example.com"]);
+    expect(initial.accounts[1]?.windows[0]?.usedPct).toBe(20);
+
+    // Within 5 minutes, successful reads stay cached.
+    clock += 5 * 60_000 - 1;
+    await reader();
+    expect(calls).toHaveLength(2);
+
+    // After 5 minutes, second home times out -> clean error message while keeping last good windows.
+    failSecond = true;
+    clock += 1;
+    const failed = await reader();
+    expect(failed.accounts[1]?.error).toBe("Antigravity usage command timed out after 30s.");
+    expect(failed.accounts[1]?.windows[0]?.usedPct).toBe(20);
+    expect(calls).toHaveLength(4);
+
+    // Errors back off for 30s, not 5 minutes.
+    failSecond = false;
+    clock += 29_999;
+    await reader();
+    expect(calls).toHaveLength(4);
+
+    clock += 1;
+    const recovered = await reader();
+    expect(calls).toHaveLength(5);
+    expect(recovered.accounts[1]?.error).toBeNull();
+  });
+
+  it("formats Antigravity CLI errors clearly for timeouts, missing binary, and stderr", () => {
+    expect(
+      formatAntigravityUsageError(
+        Object.assign(new Error("Command failed: agy.exe --gemini_dir=/x usage --json"), {
+          killed: true,
+          signal: "SIGTERM",
+        }),
+        30_000,
+      ),
+    ).toBe("Antigravity usage command timed out after 30s.");
+    expect(
+      formatAntigravityUsageError(Object.assign(new Error("timed out"), { code: "ETIMEDOUT" })),
+    ).toBe("Antigravity usage command timed out after 30s.");
+    expect(
+      formatAntigravityUsageError(Object.assign(new Error("spawn agy.exe ENOENT"), { code: "ENOENT" })),
+    ).toBe("Antigravity CLI (agy) was not found in PATH.");
+    expect(
+      formatAntigravityUsageError(
+        Object.assign(new Error("Command failed: agy.exe usage --json"), {
+          stderr: "\n  not signed in  \nstack line\n",
+        }),
+      ),
+    ).toBe("not signed in");
+    expect(formatAntigravityUsageError(new Error("Command failed: agy.exe usage --json"))).toBe(
+      "Antigravity usage command failed.",
+    );
+    expect(formatAntigravityUsageError(new Error("Antigravity returned no quota windows."))).toBe(
+      "Antigravity returned no quota windows.",
+    );
+    expect(formatAntigravityUsageError("  quota api unavailable  ")).toBe("quota api unavailable");
+    expect(formatAntigravityUsageError(null)).toBe("Antigravity usage command failed.");
   });
 });

@@ -9,6 +9,8 @@ import type { AntigravityHome } from "../antigravityHomes.js";
 import type { ProviderConfigClient } from "../claudeHomes.js";
 
 const FRESH_MS = 5 * 60_000;
+const ERROR_RETRY_MS = 30_000;
+export const ANTIGRAVITY_USAGE_TIMEOUT_MS = 30_000;
 const SESSION_SECONDS = 5 * 60 * 60;
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
@@ -192,6 +194,44 @@ export function antigravityUsageEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
   return env;
 }
 
+const ExecErrorFields = z.object({
+  killed: z.boolean().optional(),
+  code: z.union([z.string(), z.number()]).optional(),
+  stderr: z.string().optional(),
+});
+
+function firstNonEmptyLine(value: string | undefined): string | null {
+  if (!value) return null;
+  for (const line of value.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed) return trimmed;
+  }
+  return null;
+}
+
+function rawErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message.trim();
+  return typeof err === "string" ? err.trim() : "";
+}
+
+export function formatAntigravityUsageError(
+  err: unknown,
+  timeoutMs: number = ANTIGRAVITY_USAGE_TIMEOUT_MS,
+): string {
+  const fields = ExecErrorFields.safeParse(err).data ?? {};
+  if (fields.killed === true || fields.code === "ETIMEDOUT") {
+    return `Antigravity usage command timed out after ${Math.round(timeoutMs / 1000)}s.`;
+  }
+  if (fields.code === "ENOENT") {
+    return "Antigravity CLI (agy) was not found in PATH.";
+  }
+  const stderrLine = firstNonEmptyLine(fields.stderr);
+  if (stderrLine) return stderrLine;
+  const raw = rawErrorMessage(err);
+  if (raw && !raw.startsWith("Command failed:")) return raw;
+  return "Antigravity usage command failed.";
+}
+
 async function isPersonalOAuthDir(deps: AntigravityLimitsDeps, geminiDir: string): Promise<boolean> {
   const raw = await deps
     .readText(NodePath.join(geminiDir, "antigravity-cli", "settings.json"))
@@ -236,7 +276,8 @@ export function createAntigravityLimitsReader(
     if (!email) return null;
 
     const existing = cache.get(home.geminiDir);
-    if (existing && existing.email === email && deps.now() - existing.checkedAt < FRESH_MS) {
+    const ttlMs = existing?.error ? ERROR_RETRY_MS : FRESH_MS;
+    if (existing && existing.email === email && deps.now() - existing.checkedAt < ttlMs) {
       return {
         email,
         isDefault: home.isDefault,
@@ -276,7 +317,7 @@ export function createAntigravityLimitsReader(
           error: null,
         };
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const message = formatAntigravityUsageError(err);
         const entry: CachedReading = {
           checkedAt: deps.now(),
           email,
@@ -304,9 +345,12 @@ export function createAntigravityLimitsReader(
 
   return async (paseo?: ProviderConfigClient): Promise<{ accounts: AntigravityLoginLimits[] }> => {
     const discovered = await homes(paseo);
-    const read = await Promise.all(
-      discovered.map((entry) => readOne(entry).catch(() => null)),
-    );
+    // Probe sequentially so cold-starting multiple `agy` homes does not contend on shared
+    // conversation caches and push each CLI call past its timeout.
+    const read: (AntigravityLoginLimits | null)[] = [];
+    for (const entry of discovered) {
+      read.push(await readOne(entry).catch(() => null));
+    }
     const byEmail = new Map<string, AntigravityLoginLimits>();
     for (const entry of read) {
       if (!entry) continue;
