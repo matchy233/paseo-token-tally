@@ -109,6 +109,8 @@ export const UsageSummaryInput = z.object({
   timeZone: z.string().min(1),
   /** Ignore the scan cache and re-read every transcript. */
   refresh: z.boolean().optional(),
+  /** Also list each counted session and the buckets it has records in. */
+  sessionPresence: z.boolean().optional(),
 });
 export type UsageSummaryInput = z.infer<typeof UsageSummaryInput>;
 
@@ -140,6 +142,22 @@ export const UsageAgent = z.object({
   childSessions: Count.optional(),
 });
 
+export const SessionPresence = z.object({
+  provider: UsageProvider,
+  sessionId: z.string(),
+  /** Buckets holding at least one counted record of this session, ascending. */
+  buckets: z.array(z.string()),
+  /** Null when the session counts toward its provider only, not toward projects or agents. */
+  attribution: z
+    .object({
+      project: z.string().nullable(),
+      agent: z.string().nullable(),
+      inherited: z.boolean(),
+    })
+    .nullable(),
+});
+export type SessionPresence = z.infer<typeof SessionPresence>;
+
 export const UsageSummary = z.object({
   readAt: z.string(),
   resolution: UsageResolution,
@@ -151,6 +169,8 @@ export const UsageSummary = z.object({
   agents: z.record(z.string(), UsageAgent).optional(),
   /** Distinct sessions inside the window that belong to no Paseo agent. Follows the window only. */
   outsideSessions: Count.optional(),
+  /** Present only when the input asked for `sessionPresence`. */
+  sessionPresence: z.array(SessionPresence).optional(),
   sources: z.array(ProviderSource),
   pricing: PricingInfo,
   scanDurationMs: Count,

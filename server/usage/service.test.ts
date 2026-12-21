@@ -161,6 +161,43 @@ describe("usage service end-to-end", () => {
       status: "ok",
       sessions: 3,
     });
+    expect(summary.sessionPresence).toBeUndefined();
+  });
+
+  it("lists each counted session with the buckets it has records in when asked", async () => {
+    await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
+      claudeTurn("m1", "2026-11-20T01:00:00Z"),
+      claudeTurn("m2", "2026-11-20T03:30:00Z"),
+      claudeTurn("m3", "2026-11-20T03:45:00Z"),
+    ]);
+    await write(NodePath.join(home, ".claude", "projects", "p", "fork.jsonl"), [
+      claudeTurn("m2", "2026-11-20T03:30:00Z", "s-fork"),
+      claudeTurn("m4", "2026-11-20T05:00:00Z", "s-fork"),
+    ]);
+    await write(
+      NodePath.join(home, ".codex", "sessions", "2026", "11", "20", "rollout.jsonl"),
+      codexRollout("c1", "2026-11-20T03:00:00Z"),
+    );
+
+    const summary = await service().readSummary({
+      since: "2026-11-20T00:00:00Z",
+      until: "2026-11-21T00:00:00Z",
+      resolution: "hour",
+      timeZone: "UTC",
+      sessionPresence: true,
+    });
+
+    const presence = (summary.sessionPresence ?? [])
+      .map((s) => [s.provider, s.sessionId, s.buckets])
+      .sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+    expect(presence).toEqual([
+      ["codex", "c1", ["2026-11-20T03"]],
+      ["claude", "s-fork", ["2026-11-20T05"]],
+      ["claude", "s1", ["2026-11-20T01", "2026-11-20T03"]],
+    ]);
+    expect(summary.sessionPresence?.[0]?.attribution).toEqual(
+      expect.objectContaining({ agent: null, inherited: false }),
+    );
   });
 
   it("reads Grok, Pi, OpenCode, Cursor (and signed-out error), and Muse", async () => {

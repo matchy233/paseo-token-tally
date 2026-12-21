@@ -44,6 +44,7 @@ import {
   type ProjectMemory,
   type ProjectResolver,
 } from "./projectResolver.js";
+import { PresenceRecorder } from "./presence.js";
 import { createProjectFinder } from "./projectRoots.js";
 import { retainSinceMs, type HistorySettingsRead } from "./retention.js";
 import {
@@ -381,7 +382,16 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       (record) =>
         attributed.sessions.get(record.sessionId) ?? { project: null, agent: null },
     );
-    const tallies = countUsage(windowed, aggregator, SHARED_SESSION_PROVIDERS);
+    const presence =
+      input.sessionPresence === true
+        ? new PresenceRecorder(input.timeZone, input.resolution)
+        : undefined;
+    const tallies = countUsage(
+      windowed,
+      aggregator,
+      SHARED_SESSION_PROVIDERS,
+      presence && ((record) => presence.add(record)),
+    );
     countActivity([...windowed, ...windowedExtraActivity], activityAggregator);
     const counted = countSessions(
       attributed,
@@ -396,6 +406,9 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       projects: counted.projects,
       agents: counted.agents,
       outsideSessions: counted.outsideSessions,
+      ...(presence === undefined
+        ? {}
+        : { sessionPresence: presence.finish(attributed.sessions) }),
       sources: PROVIDERS.map((provider) =>
         providerSource(
           provider,

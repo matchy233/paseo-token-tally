@@ -94,6 +94,7 @@ export function countUsage(
   dirs: readonly ScannedDir[],
   aggregator: UsageAggregator,
   sharedProviders: SharedSessionProviders,
+  onCounted?: (record: UsageRecord) => void,
 ): Map<UsageProvider, ProviderTally> {
   const shared = sharedSessions(
     dirs.flatMap((dir) => dir.files ?? []),
@@ -114,8 +115,10 @@ export function countUsage(
       if (file.records.length === 0) continue;
       tally.scannedFiles += 1;
       for (const record of keyedByContent(file, isShared)) {
-        if (aggregator.add(record) && record.sessionId.length > 0)
+        if (aggregator.add(record) && record.sessionId.length > 0) {
           tally.sessions.add(record.sessionId);
+          onCounted?.(record);
+        }
       }
     }
   }
