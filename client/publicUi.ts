@@ -14,6 +14,10 @@ export { ShareBar } from "./ShareBar.js";
 export { TimeBarChart, weekdayBarColor, type TimeBarRow } from "./TimeBarChart.js";
 export { UsageChart } from "./UsageChart.js";
 export { UsageOverview } from "./UsageOverview.js";
+export { UsageScreen } from "./UsageScreen.js";
+export { type RpcCall, type UsageBackend, UsageBackendContext } from "./usageBackend.js";
+export type { LimitsReader, LimitsReading } from "./limitsReader.js";
+export type { SettingsTransport } from "./settingsApi.js";
 export {
   ChangeNote,
   HoverRow,
