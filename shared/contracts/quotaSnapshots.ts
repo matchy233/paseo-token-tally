@@ -11,7 +11,6 @@ const PROVIDER_MARKERS = [
   ["opencode", ["opencode"]],
   ["muse", ["muse"]],
   ["copilot", ["copilot"]],
-  ["omp", ["omp"]],
   ["kilo", ["kilo"]],
 ] as const satisfies readonly (readonly [UsageProvider, readonly string[]])[];
 
@@ -19,6 +18,7 @@ const PROVIDER_MARKERS = [
 export function knownProvider(providerId: string): UsageProvider | null {
   const id = providerId.toLowerCase();
   if (id === "pi" || id === "token-tally-pi") return "pi";
+  if (id === "omp" || id === "token-tally-omp" || id === "oh-my-pi") return "omp";
   return (
     PROVIDER_MARKERS.find(([, markers]) =>
       markers.some((marker) => id.includes(marker)),

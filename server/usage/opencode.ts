@@ -413,38 +413,40 @@ export async function readOpenCodeUsage(root: string, sinceMs: number): Promise<
     )
       continue;
     state.found = true;
-    const file: OpenCodeFile = { path, records: [], activities: [] };
-    files.push(file);
     try {
       if (sqlite === null) throw new Error("node:sqlite is unavailable");
       const dbRead = readDatabase(sqlite, path, sinceMs);
+      const records: UsageRecord[] = [];
       for (const record of dbRead.records) {
         if (record.dedupeKey !== null) {
           if (seen.has(record.dedupeKey)) continue;
           seen.add(record.dedupeKey);
         }
-        file.records.push(record);
+        records.push(record);
       }
-      if (dbRead.activities.length > 0) {
-        file.activities?.push(...dbRead.activities);
-      } else {
-        delete (file as { activities?: ActivityRecord[] }).activities;
-      }
+      files.push({
+        path,
+        records,
+        ...(dbRead.activities.length > 0 ? { activities: dbRead.activities } : {}),
+      });
     } catch {
-      delete (file as { activities?: ActivityRecord[] }).activities;
+      files.push({ path, records: [] });
       state.error = true;
     }
   }
-  files.push(
-    ...(await readLegacyMessages(root, sinceMs, (key) => seen.has(key), state)).filter((file) =>
-      file.records.every((record) => {
+  const legacyFiles = await readLegacyMessages(root, sinceMs, (key) => seen.has(key), state);
+  for (const legacyFile of legacyFiles) {
+    if (
+      legacyFile.records.every((record) => {
         if (record.dedupeKey === null) return true;
         if (seen.has(record.dedupeKey)) return false;
         seen.add(record.dedupeKey);
         return true;
-      }),
-    ),
-  );
+      })
+    ) {
+      files.push(legacyFile);
+    }
+  }
   return { files, missing: !state.found && !state.error, error: state.error };
 }
 
@@ -461,28 +463,30 @@ export async function readKiloUsage(root: string, sinceMs: number): Promise<Open
     )
   ) {
     missing = false;
-    const file: OpenCodeFile = { path, records: [], activities: [] };
-    files.push(file);
     try {
       const sqlite = await import("node:sqlite").catch(() => null);
       if (sqlite === null) throw new Error("node:sqlite is unavailable");
       const read = readDatabase(sqlite, path, sinceMs, "kilo");
-      file.records.push(...read.records);
-      if (read.activities.length > 0) {
-        file.activities?.push(...read.activities);
-      } else {
-        delete (file as { activities?: ActivityRecord[] }).activities;
-      }
+      files.push({
+        path,
+        records: read.records,
+        ...(read.activities.length > 0 ? { activities: read.activities } : {}),
+      });
     } catch {
-      delete (file as { activities?: ActivityRecord[] }).activities;
+      files.push({ path, records: [] });
       error = true;
     }
   }
   return { files, missing, error };
 }
 
-export function kiloRoots(environment: NodeJS.ProcessEnv, home: string): string[] {
-  const configured = environment["KILO_DATA_DIR"]
+function dataRoots(
+  environment: NodeJS.ProcessEnv,
+  home: string,
+  envKey: string,
+  subdir: string,
+): string[] {
+  const configured = environment[envKey]
     ?.split(",")
     .map((value) => value.trim())
     .filter(Boolean);
@@ -490,7 +494,7 @@ export function kiloRoots(environment: NodeJS.ProcessEnv, home: string): string[
   const defaults = [
     NodePath.join(
       dataHome && NodePath.isAbsolute(dataHome) ? dataHome : NodePath.join(home, ".local", "share"),
-      "kilo",
+      subdir,
     ),
   ];
   return [
@@ -498,19 +502,10 @@ export function kiloRoots(environment: NodeJS.ProcessEnv, home: string): string[
   ];
 }
 
+export function kiloRoots(environment: NodeJS.ProcessEnv, home: string): string[] {
+  return dataRoots(environment, home, "KILO_DATA_DIR", "kilo");
+}
+
 export function opencodeRoots(environment: NodeJS.ProcessEnv, home: string): string[] {
-  const configured = environment["OPENCODE_DATA_DIR"]
-    ?.split(",")
-    .map((value) => value.trim())
-    .filter(Boolean);
-  const dataHome = environment["XDG_DATA_HOME"]?.trim();
-  const defaults = [
-    NodePath.join(
-      dataHome && NodePath.isAbsolute(dataHome) ? dataHome : NodePath.join(home, ".local", "share"),
-      "opencode",
-    ),
-  ];
-  return [
-    ...new Set((configured?.length ? configured : defaults).map((root) => NodePath.resolve(root))),
-  ];
+  return dataRoots(environment, home, "OPENCODE_DATA_DIR", "opencode");
 }

@@ -10,6 +10,7 @@ import {
   cycleSlotIndexAt,
   multiCycleResetSummaries,
 } from "./cycleChart.js";
+import { knownProvider } from "../shared/contracts/quotaSnapshots.js";
 import { limitAccounts } from "./limitAccounts.js";
 import { hatchSvg, hatchWidthPercent, paceMark } from "./limitBar.js";
 import { poolBarLayout } from "./limitCards.js";
@@ -173,10 +174,18 @@ describe("limits accounts, balances, logins, and credits", () => {
       }),
       usage({ providerId: "claude", windows: [WEEKLY_WINDOW], balances: [balance] }),
       usage({ providerId: "codex", displayName: "Codex", windows: [WEEKLY_WINDOW] }),
+      usage({ providerId: "kimi", displayName: "Kimi", windows: [WEEKLY_WINDOW] }),
+      usage({ providerId: "kilo", displayName: "Kilo Code", windows: [WEEKLY_WINDOW] }),
+      usage({ providerId: "omp", displayName: "OMP", windows: [WEEKLY_WINDOW] }),
       usage({ status: "error", error: "Login rejected", displayName: "Claude (bad@x.com)" }),
     ]);
 
-    expect(read.accounts.map((a) => a.driver)).toEqual(["codex", "claude"]);
+    expect(read.accounts.map((a) => a.driver)).toEqual(["codex", "claude", "omp", "kilo", "kimi"]);
+    expect(knownProvider("omp")).toBe("omp");
+    expect(knownProvider("token-tally-omp")).toBe("omp");
+    expect(knownProvider("oh-my-pi")).toBe("omp");
+    expect(knownProvider("compatible")).toBeNull();
+    expect(knownProvider("composer")).toBeNull();
     expect(read.accounts[1]?.balances).toEqual([{ ...balance, resetsAt: null }]);
     expect(read.balances).toHaveLength(1);
     expect(read.balances[0]?.balances?.[0]).toMatchObject({

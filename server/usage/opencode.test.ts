@@ -174,6 +174,50 @@ describe("Kilo Code usage", () => {
     ]);
   });
 
+  it.skipIf(sqlite === null)("reads Kilo Code tool activity from the part table", async () => {
+    const path = NodePath.join(root, "kilo.db");
+    const db = new sqlite!.DatabaseSync(path);
+    db.exec(
+      "CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);" +
+        "CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT);" +
+        "CREATE TABLE part (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);",
+    );
+    db.prepare("INSERT INTO session VALUES (?, ?, ?)").run("ks1", "/work/kilo", null);
+    db.prepare("INSERT INTO part VALUES (?, ?, ?, ?)").run(
+      "kp1",
+      "ks1",
+      1_795_000_000_100,
+      JSON.stringify({
+        type: "tool",
+        tool: "bash",
+        callID: "kc1",
+        state: {
+          status: "error",
+          time: { start: 1_795_000_000_100, end: 1_795_000_000_350 },
+          input: { command: "npm test" },
+          output: "failed",
+        },
+      }),
+    );
+    db.close();
+
+    const read = await readKiloUsage(root, 1_794_000_000_000);
+
+    expect(read).toMatchObject({ missing: false, error: false });
+    expect(read.files[0]?.activities).toMatchObject([
+      {
+        provider: "kilo",
+        sessionId: "ks1",
+        cwd: "/work/kilo",
+        kind: "tool",
+        name: "bash",
+        calls: 1,
+        errors: 1,
+        durationMs: 250,
+      },
+    ]);
+  });
+
   it("honours KILO_DATA_DIR, then XDG_DATA_HOME, then ~/.local/share", () => {
     expect(kiloRoots({ KILO_DATA_DIR: "/a, /b" }, "/h")).toEqual([
       expect.stringMatching(/[\\/]a$/),

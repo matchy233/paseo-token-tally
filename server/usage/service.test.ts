@@ -481,6 +481,169 @@ describe("usage service end-to-end", () => {
     );
   });
 
+  it("resumes incremental Copilot scans across appended events and counts OMP/Kilo tool activity", async () => {
+    const workDir = NodePath.join(root, "work-proj");
+    await NodeFS.mkdir(workDir, { recursive: true });
+    const copilotEvents = NodePath.join(home, ".copilot", "session-state", "cs-inc", "events.jsonl");
+    const firstBatch = [
+      {
+        type: "session.start",
+        timestamp: "2026-11-20T00:30:00Z",
+        data: { sessionId: "cs-inc", context: { cwd: workDir } },
+      },
+      {
+        type: "session.usage_record",
+        id: "evt-1",
+        timestamp: "2026-11-20T01:00:00Z",
+        data: {
+          usage: {
+            model: "gpt-6-luna",
+            inputTokens: 200,
+            outputTokens: 50,
+            accounting: { sourceSessionId: "cs-inc", usageId: "u-1" },
+          },
+        },
+      },
+    ];
+    await write(copilotEvents, firstBatch);
+
+    await write(NodePath.join(home, ".omp", "agent", "sessions", "proj", "act.jsonl"), [
+      { type: "session", id: "omp-act", timestamp: "2026-11-20T01:00:00Z", cwd: workDir },
+      {
+        type: "model_usage",
+        id: "mu-1",
+        parentId: null,
+        timestamp: "2026-11-20T01:01:00Z",
+        purpose: "title",
+        api: "anthropic-messages",
+        provider: "anthropic",
+        model: "claude-haiku-4-5",
+        usage: { input: 300, output: 30, cacheRead: 0, cacheWrite: 0, cost: { total: 0.01 } },
+        stopReason: "stop",
+      },
+      {
+        type: "message",
+        id: "m-tool-1",
+        timestamp: "2026-11-20T01:02:00Z",
+        message: {
+          role: "assistant",
+          content: [{ type: "toolCall", id: "omp-call-1", name: "bash", arguments: { command: "ls" } }],
+        },
+      },
+      {
+        type: "message",
+        id: "m-res-1",
+        timestamp: "2026-11-20T01:02:01Z",
+        message: { role: "toolResult", toolCallId: "omp-call-1", toolName: "bash", isError: true, content: "err" },
+      },
+    ]);
+
+    const kiloDir = NodePath.join(home, ".local", "share", "kilo");
+    await NodeFS.mkdir(kiloDir, { recursive: true });
+    const kilo = new DatabaseSync(NodePath.join(kiloDir, "kilo.db"));
+    kilo.exec(
+      "CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);" +
+        "CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT);" +
+        "CREATE TABLE part (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);",
+    );
+    kilo.prepare("INSERT INTO session VALUES (?, ?, ?)").run("ks-act", workDir, null);
+    kilo
+      .prepare("INSERT INTO part VALUES (?, ?, ?, ?)")
+      .run(
+        "kp-act",
+        "ks-act",
+        Date.parse("2026-11-20T02:00:00Z"),
+        JSON.stringify({
+          type: "tool",
+          tool: "read",
+          callID: "k-call-1",
+          state: {
+            status: "completed",
+            time: {
+              start: Date.parse("2026-11-20T02:00:00Z"),
+              end: Date.parse("2026-11-20T02:00:01Z"),
+            },
+            input: { filePath: "a.ts" },
+          },
+        }),
+      );
+    kilo.close();
+
+    const svc = service();
+    const initial = await svc.readSummary(input);
+    expect(initial.buckets).toContainEqual(
+      expect.objectContaining({
+        provider: "copilot",
+        model: "gpt-6-luna",
+        project: "dir:work-proj",
+        records: 1,
+      }),
+    );
+    expect(initial.buckets).toContainEqual(
+      expect.objectContaining({
+        provider: "omp",
+        model: "anthropic/claude-haiku-4-5",
+        project: "dir:work-proj",
+        records: 1,
+        costUsd: 0.01,
+      }),
+    );
+    expect(initial.activityBuckets).toContainEqual(
+      expect.objectContaining({ provider: "omp", kind: "tool", name: "bash", calls: 1, errors: 1 }),
+    );
+    expect(initial.activityBuckets).toContainEqual(
+      expect.objectContaining({ provider: "kilo", kind: "tool", name: "read", calls: 1, durationMs: 1000 }),
+    );
+
+    // Append a replayed usageId (different event id) and a genuinely new event without repeating session.start.
+    const appended = [
+      {
+        type: "session.usage_record",
+        id: "evt-1-replay",
+        timestamp: "2026-11-20T01:00:05Z",
+        data: {
+          usage: {
+            model: "gpt-6-luna",
+            inputTokens: 200,
+            outputTokens: 50,
+            accounting: { sourceSessionId: "cs-inc", usageId: "u-1" },
+          },
+        },
+      },
+      {
+        type: "session.usage_record",
+        id: "evt-2",
+        timestamp: "2026-11-20T01:05:00Z",
+        data: {
+          usage: {
+            model: "gpt-6-luna",
+            inputTokens: 400,
+            outputTokens: 100,
+            accounting: { sourceSessionId: "cs-inc", usageId: "u-2" },
+          },
+        },
+      },
+    ];
+    await NodeFS.appendFile(
+      copilotEvents,
+      `${appended.map((line) => JSON.stringify(line)).join("\n")}\n`,
+    );
+
+    const resumed = await svc.readSummary(input);
+    expect(resumed.buckets).toContainEqual(
+      expect.objectContaining({
+        provider: "copilot",
+        model: "gpt-6-luna",
+        project: "dir:work-proj",
+        records: 2,
+        totals: expect.objectContaining({ uncachedInputTokens: 600, outputTokens: 150 }),
+      }),
+    );
+    expect(resumed.sources).toContainEqual(
+      expect.objectContaining({ provider: "copilot", status: "ok", sessions: 1, scannedFiles: 1 }),
+    );
+  });
+
   it("attributes Antigravity conversations across plugin-wrapped agents, worktree cwd, and parent chains across restarts", async () => {
     const conversations = NodePath.join(home, ".gemini", "antigravity", "conversations");
     await NodeFS.mkdir(conversations, { recursive: true });

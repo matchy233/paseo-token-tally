@@ -66,7 +66,7 @@ function parseCopilotRecord(parsed: unknown, state: CopilotState): readonly Usag
 
   const accounting = asObject(usage["accounting"]);
   const sessionId = state.sessionId || text(accounting?.["sourceSessionId"]) || "";
-  const id = text(entry["id"]) ?? text(accounting?.["usageId"]) ?? text(usage["serviceRequestId"]);
+  const id = text(accounting?.["usageId"]) ?? text(entry["id"]) ?? text(usage["serviceRequestId"]);
   return [
     {
       provider: "copilot",
