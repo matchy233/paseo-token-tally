@@ -68,6 +68,15 @@ function below(base: string, path: string): string[] {
   return NodePath.relative(base, path).split(NodePath.sep);
 }
 
+function isSamePath(a: string, b: string): boolean {
+  const resolvedA = NodePath.resolve(a);
+  const resolvedB = NodePath.resolve(b);
+  if (process.platform === "darwin" || process.platform === "win32") {
+    return resolvedA.toLowerCase() === resolvedB.toLowerCase();
+  }
+  return resolvedA === resolvedB;
+}
+
 function sameProject(a: ProjectInfo | undefined, b: ProjectInfo): boolean {
   return a?.key === b.key && a.name === b.name && a.root === b.root && a.remote === b.remote;
 }
@@ -156,8 +165,8 @@ class LayeredResolver implements ProjectResolver {
       ...[...cwds].map((cwd) => find(NodePath.resolve(cwd)) ?? memory.get(NodePath.resolve(cwd))),
     ];
     for (const project of projects) {
-      if (project !== null && project !== undefined)
-        learned = this.#worktrees.add(project) || learned;
+      const kept = this.#dropHome(project ?? null);
+      if (kept !== null) learned = this.#worktrees.add(kept) || learned;
     }
     if (learned) this.#resolved = new Map();
   }
@@ -168,7 +177,10 @@ class LayeredResolver implements ProjectResolver {
     if (held !== undefined) return held;
     const { find, memory } = this.#options;
     const project =
-      find(path) ?? memory.get(path) ?? this.#worktrees.find(path) ?? this.#existingFolder(path);
+      this.#dropHome(find(path)) ??
+      this.#dropHome(memory.get(path) ?? null) ??
+      this.#worktrees.find(path) ??
+      this.#existingFolder(path);
     this.#resolved.set(path, project);
     return project;
   }
@@ -177,13 +189,19 @@ class LayeredResolver implements ProjectResolver {
     const { find, memory } = this.#options;
     const path = NodePath.resolve(cwd);
     const inferred = memory.has(path) || this.#worktrees.find(path) !== null;
-    const project = find(path) ?? (inferred ? null : this.#existingFolder(path));
+    const project =
+      this.#dropHome(find(path)) ?? (inferred ? null : this.#existingFolder(path));
     if (project !== null && !sameProject(memory.get(path), project)) memory.set(path, project);
+  }
+
+  #dropHome(project: ProjectInfo | null): ProjectInfo | null {
+    if (project === null || project.root === null) return project;
+    return isSamePath(project.root, this.#options.home) ? null : project;
   }
 
   #existingFolder(path: string): ProjectInfo | null {
     const { fs, home } = this.#options;
-    return NodePath.relative(home, path) !== "" && isDirectory(fs, path)
+    return !isSamePath(path, home) && isDirectory(fs, path)
       ? folderProject(path)
       : null;
   }

@@ -274,6 +274,58 @@ describe("usage service end-to-end", () => {
     expect(summary.buckets.some((b) => b.agent === "ag-home" && b.project === null)).toBe(true);
   });
 
+  it("never treats home as a project even when home has .git or different path casing", async () => {
+    const projectDir = NodePath.join(home, "my-app");
+    const homeGitDir = NodePath.join(home, ".git");
+    await NodeFS.mkdir(projectDir, { recursive: true });
+    await NodeFS.mkdir(homeGitDir, { recursive: true });
+    await NodeFS.writeFile(
+      NodePath.join(homeGitDir, "config"),
+      '[remote "origin"]\n\turl = https://github.com/example/home-dots.git\n',
+    );
+    const homeCwd =
+      process.platform === "darwin" || process.platform === "win32" ? home.toUpperCase() : home;
+    await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
+      { ...claudeTurn("m1", "2026-11-20T01:00:00Z", "sess-home-agent"), cwd: homeCwd },
+      { ...claudeTurn("m2", "2026-11-20T02:00:00Z", "sess-my-app"), cwd: projectDir },
+    ]);
+    const agentDirectoryFile = NodePath.join(dataDir, "agent-directory.json");
+    const paseo = {
+      agents: {
+        list: async () => ({
+          entries: [
+            {
+              agent: {
+                id: "ag-home",
+                title: "Home scratch",
+                provider: "pi",
+                cwd: homeCwd,
+                labels: {},
+                archivedAt: "2026-11-20T03:00:00Z",
+                persistence: { sessionId: "sess-home-agent" },
+              },
+              project: null,
+            },
+          ],
+          pageInfo: { nextCursor: null, hasMore: false },
+        }),
+      },
+    };
+    const plugin = createUsageService({
+      home,
+      environment: {},
+      dataDir,
+      fetchJson: async () => rates,
+      now: () => Date.parse("2026-11-26T12:00:00Z"),
+      agentDirectoryFile,
+    });
+    const summary = await plugin.readSummary(input, paseo);
+
+    expect(summary.projects?.["dir:my-app"]).toMatchObject({ name: "my-app", sessions: 1 });
+    expect(summary.projects?.["git:github.com/example/home-dots"]).toBeUndefined();
+    expect(summary.buckets.some((b) => b.agent === "ag-home" && b.project === null)).toBe(true);
+  });
+
   it("lists each counted session with the buckets it has records in when asked", async () => {
     await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
       claudeTurn("m1", "2026-11-20T01:00:00Z"),
