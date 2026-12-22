@@ -2,7 +2,7 @@
 
 Token Tally combines two kinds of provider integrations on the daemon host:
 
-1. **Usage and activity sources** (`server/usage/`) — 8 coding agent providers parsed into normalized token, cost, and tool/skill/MCP/subagent activity records.
+1. **Usage and activity sources** (`server/usage/`) — 11 coding agent providers parsed into normalized token, cost, and tool/skill/MCP/subagent activity records.
 2. **Limits and reset-credit sources** (`server/resetCredits/`, `server/piUsageSource.ts`, `client/limitsReader.ts`) — live quota windows, multi-account profile probes, credit redemption, and opt-in API-key balances.
 
 ## Usage and activity providers
@@ -16,13 +16,16 @@ All providers emit `UsageRecord` entries (timestamp, provider, model, input/outp
 | **Antigravity** (`antigravity.ts`, `antigravityActivity.ts`) | `antigravity.ts` + `server/antigravityHomes.ts` | `~/.gemini/{antigravity,antigravity-cli,antigravity-ide,antigravity-backup}`, `~/.config/antigravity`, `--gemini_dir` homes from Paseo provider commands / zerosub, `~/.t3/userdata/providers/antigravity/*/antigravity-acp` | `ANTIGRAVITY_DATA_DIR` (comma-separated) | Conversation SQLite DBs with protobuf metadata cached separately in `antigravity-cache-v2.json`. Activity is scanned incrementally from `brain/<id>/.system_generated/logs/transcript.jsonl`. |
 | **OpenCode** (`opencode`) | `opencode.ts` | `~/.local/share/opencode` | `OPENCODE_DATA_DIR`, `XDG_DATA_HOME` | Reads `opencode*.db` SQLite databases and legacy JSON message files. Deduplicates across 1.x/2.x storage formats via `opencode:<id>`. |
 | **Pi** (`pi`) | `pi.ts` | `~/.pi/agent/sessions` | `PI_CODING_AGENT_SESSION_DIR`, `PI_CODING_AGENT_DIR` | JSONL. Stateful parser tracks session header `id`/`cwd`, `pendingTools`, nested/forked sessions, and auxiliary `Tools/summaries` records. |
+| **OMP** (`omp`) | `pi.ts` | `~/.omp/agent/sessions` | `OMP_CODING_AGENT_SESSION_DIR`, `OMP_CODING_AGENT_DIR` | Uses the Pi parser with separate provider attribution. Reads `model_usage` entries and reasoning tokens. |
+| **Kilo Code** (`kilo`) | `opencode.ts` | `~/.local/share/kilo/kilo.db` | `KILO_DATA_DIR`, `XDG_DATA_HOME` | Reads usage and tool activity from the OpenCode-compatible SQLite schema. |
+| **GitHub Copilot** (`copilot`) | `copilot.ts` | `~/.copilot/session-state` | `COPILOT_HOME` | Reads `session.start` and `session.usage_record` from CLI `events.jsonl` files. Separates cache reads and writes from the input total. |
 | **Grok** (`grok`) | `grok.ts` | `~/.grok/sessions` | `GROK_HOME` | JSONL. Reports `costUsdTicks` (`1e10` ticks per USD) and inclusive `inputTokens`. Native parser with no external CLI. |
 | **Muse** (`muse`) | `muse.ts` | `~/.local/share/muse/sessions` | `XDG_DATA_HOME` | JSONL. Parses `model_completed` and `automated_review_completed` events and deduplicates across copied envelopes. |
 | **Cursor** (`cursor`) | `cursor.ts` | Local Cursor `state.vscdb` (Windows, macOS, Linux) or `~/.config/cursor/auth.json` | `CURSOR_ACCESS_TOKEN`, `CURSOR_TOKEN` | Fetches billed usage from `https://api2.cursor.sh/aiserver.v1.DashboardService` (`redirect: "error"`, 10s timeout, bounded scope concurrency of 3, sibling-scope abort on failure). Cached by covered interval (5-minute success TTL, 30-second error TTL) and deduplicated across paginated overlaps with KMP `boundaryOverlap`. |
 
 ### Transcript scanning pipeline
 
-File-based providers (`claude`, `codex`, `pi`, `grok`, `muse`, and Antigravity activity logs) flow through `server/usage/transcriptScan.ts` and `server/usage/scanCache.ts`:
+File-based providers (`claude`, `codex`, `pi`, `omp`, `copilot`, `grok`, `muse`, and Antigravity activity logs) flow through `server/usage/transcriptScan.ts` and `server/usage/scanCache.ts`:
 
 - Every JSONL file stores its byte offset, file size, mtime, and a 64-byte FNV-1a guard hash of the bytes just before the offset.
 - When a file grows in place and the guard hash matches, only appended bytes are read.
@@ -36,7 +39,7 @@ See [data-model.md](data-model.md#incremental-scan-cache-scan-cache-v5json) for 
 Model IDs from transcripts are mapped before pricing lookup (`server/usage/modelAliases.ts`, `server/usage/pricing.ts`):
 
 1. **User aliases** (`pricing.modelAliases` in host settings): `resolveModelAliases` follows chains (`a -> b -> c` resolves to `c`) and leaves cyclic chains unmapped instead of looping.
-2. **Provider rate-model mapping** (`providerRateModel`): strips or translates provider-specific prefixes/names for `pi` (drops everything up to the first `/`), `cursor` (`cursorRateModel`), and `antigravity` (`antigravityRateModel`) so they match LiteLLM keys.
+2. **Provider rate-model mapping** (`providerRateModel`): strips or translates provider-specific prefixes/names for `pi` and `omp` (drops everything up to the first `/`), `cursor` (`cursorRateModel`), and `antigravity` (`antigravityRateModel`) so they match LiteLLM keys.
 3. **Pricing resolution order** (`server/usage/pricing.ts`):
    - Custom per-model override in `pricing.priceOverrides` (always wins, applies retroactively).
    - Provider-reported `reportedCostUsd` (split across input/output/cache buckets using LiteLLM list-price ratios when available).
@@ -44,6 +47,8 @@ Model IDs from transcripts are mapped before pricing lookup (`server/usage/model
    - Otherwise left unpriced (`unpricedTokens`), surfaced with an **Unpriced** badge in the UI.
 
 ### Worktree-aware project attribution
+
+The home directory itself stays under **No project**. Git discovery stops before reaching home, and the resolver ignores worktrees and cached projects rooted there. For sessions without a matching agent, only valid agent roots can group child directories. This lets a nested project resolve independently even when an agent started in the home directory.
 
 Sessions are mapped to a canonical project identity (`server/usage/projectResolver.ts`, `server/usage/attribution.ts`, `server/usage/projectRoots.ts`) using this precedence:
 
@@ -88,6 +93,7 @@ Passive hooks (agent.turn.after + Codex rollout backfill) ─►        │
 - Probes profiles through a reader-wide single-worker queue via `agy --gemini_dir=<dir> usage --json` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and auth/gateway environment variables stripped.
 - Enforces a 30-second per-profile timeout, a 60-second overall deadline returning cached partial results, a 5-minute fresh cache, a 30-second error backoff, and email deduplication.
 - Records normalized snapshots (`antigravityLimitsToSnapshots`) into SQLite with `source: "cli"`.
+- The client merges a single unnamed Antigravity report into the default login, retaining balances. A sole login can stand in for the default if its default status is unknown. Multiple unnamed reports stay separate.
 
 ### 4. Claude and Codex reset credits (`server/resetCredits/`)
 

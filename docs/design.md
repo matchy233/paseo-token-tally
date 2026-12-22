@@ -52,7 +52,7 @@ Layout decisions measure the plugin pane's actual width via `onLayout` rather th
 
 - **Scale (`client/scale.ts`)**: Centralizes `TEXT` (`3xs` to `4xl` with paired line heights), `WEIGHT`, `MONO` (system monospace stack), `TABULAR` (`["tabular-nums"]` for aligned figures), `space(steps)` (`4px` grid), `RADIUS`, `ICON`, and `roles(theme)` mapping Paseo's `PluginTheme.colors` to semantic roles (`foreground`, `muted`, `border`, `hover`, `highlight`, `track`, `popover`, `background`, `destructive`, `warning`).
 - **Glass surface (`client/glass.ts`)**: Provides consistent translucent card surfaces and subtle borders across light and dark themes.
-- **Provider palette (`client/providers.tsx`, `client/glyphs.ts`)**: Assigns each of the 8 providers a fixed brand accent color and inline SVG glyph so charts, donuts, and badges match across views.
+- **Provider palette (`client/providers.tsx`, `client/glyphs.ts`)**: Assigns each of the 11 providers a fixed brand accent color and inline SVG glyph so charts, donuts, and badges match across views.
 
 ## Keyboard shortcuts and privacy
 

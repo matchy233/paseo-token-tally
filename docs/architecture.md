@@ -1,6 +1,6 @@
 # Architecture
 
-Token Tally (`paseo-token-tally`) is a trusted [Paseo](https://paseo.sh) plugin (`id: "token-tally"`, requires Paseo `>=0.22.0`) that tracks token usage, API-equivalent cost, tool/skill/MCP/subagent activity, and plan quota limits across eight coding agent providers.
+Token Tally (`paseo-token-tally`) is a trusted [Paseo](https://paseo.sh) plugin (`id: "token-tally"`, requires Paseo `>=0.22.0`) that tracks token usage, API-equivalent cost, tool/skill/MCP/subagent activity, and plan quota limits across 11 coding agent providers.
 
 In addition to running as a Paseo plugin, the package exports four standalone ESM subpaths (`./contracts`, `./core`, `./quota`, `./ui`) so external Node services and web dashboards can reuse the schemas, transcript scanners, SQLite quota store, and presentational components without a Paseo runtime.
 
@@ -11,7 +11,7 @@ In addition to running as a Paseo plugin, the package exports four standalone ES
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  index.server.ts  (Plugin server entry)                                 │
 │  ├── Usage Service (server/usage/)                                      │
-│  │     ├── 8 provider parsers (local JSONL/SQLite + Cursor API)         │
+│  │     ├── 11 usage providers (local JSONL/SQLite + Cursor API)         │
 │  │     ├── Incremental scan cache v5 + Antigravity cache v2             │
 │  │     ├── LiteLLM pricing cache + custom overrides & aliases           │
 │  │     └── Project resolver (Paseo agents -> Git remote -> paths)       │

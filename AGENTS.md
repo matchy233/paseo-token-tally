@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Token Tally (`paseo-token-tally`) is a trusted Paseo plugin (`id: "token-tally"`, requires Paseo `>=0.22.0`) and reusable ESM library (`./contracts`, `./core`, `./quota`, `./ui`) that tracks token usage, API-equivalent cost, tool/skill/MCP/subagent activity, and plan limits across eight coding agent providers.
+Token Tally (`paseo-token-tally`) is a trusted Paseo plugin (`id: "token-tally"`, requires Paseo `>=0.22.0`) and reusable ESM library (`./contracts`, `./core`, `./quota`, `./ui`) that tracks token usage, API-equivalent cost, tool/skill/MCP/subagent activity, and plan limits across 11 coding agent providers.
 
 ## Documentation
 
@@ -9,7 +9,7 @@ Read the relevant doc before making changes in that area:
 | Doc | Scope |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | System topology, plugin contributions, RPC surface, multi-host fan-out, and exported package subpaths. |
-| [docs/providers.md](docs/providers.md) | All 8 usage/activity parsers, model aliases, project attribution, and limits/reset-credit sources. |
+| [docs/providers.md](docs/providers.md) | Usage and activity sources for all 11 providers, model aliases, project attribution, and limits/reset-credit sources. |
 | [docs/data-model.md](docs/data-model.md) | On-disk caches (`scan-cache-v5.json`, `antigravity-cache-v2.json`, `litellm-rates.json`), SQLite `quota-history.sqlite` schema, and settings namespaces. |
 | [docs/design.md](docs/design.md) | UI views, responsive breakpoints, design tokens, keyboard shortcuts, redaction, and the `UsageBackendContext` / `./ui` boundary. |
 | [docs/development.md](docs/development.md) | Prerequisites, npm scripts, TypeScript config split, local daemon install/reload, and debugging caches. |
