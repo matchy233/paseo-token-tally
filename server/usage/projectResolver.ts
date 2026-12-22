@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import * as NodePath from "node:path";
 
-import type { ProjectFileSystem, ProjectInfo } from "./projectRoots.js";
+import { isSamePath, type ProjectFileSystem, type ProjectInfo } from "./projectRoots.js";
 
 /** The project each working folder had when it was last seen, keyed by resolved path. */
 export type ProjectMemory = Map<string, ProjectInfo>;
@@ -66,15 +66,6 @@ function otherDriveCase(path: string): string {
 /** The folders of `path` under `base`; outside `base` the first one is `..` or a drive. */
 function below(base: string, path: string): string[] {
   return NodePath.relative(base, path).split(NodePath.sep);
-}
-
-function isSamePath(a: string, b: string): boolean {
-  const resolvedA = NodePath.resolve(a);
-  const resolvedB = NodePath.resolve(b);
-  if (process.platform === "darwin" || process.platform === "win32") {
-    return resolvedA.toLowerCase() === resolvedB.toLowerCase();
-  }
-  return resolvedA === resolvedB;
 }
 
 function sameProject(a: ProjectInfo | undefined, b: ProjectInfo): boolean {
@@ -161,7 +152,9 @@ class LayeredResolver implements ProjectResolver {
     const { find, home, memory } = this.#options;
     let learned = false;
     const projects = [
-      ...memory.values(),
+      ...[...memory.entries()]
+        .filter(([path]) => !isSamePath(path, home))
+        .map(([, project]) => project),
       ...[...cwds]
         .map((cwd) => NodePath.resolve(cwd))
         .filter((path) => !isSamePath(path, home))

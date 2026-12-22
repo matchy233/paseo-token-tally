@@ -67,15 +67,27 @@ function repositoryAt(folder: string, fs: ProjectFileSystem): RepositoryRoot | n
   return worktreeRepository(folder, dotGit, fs);
 }
 
+/** Compares resolved paths, ignoring case on macOS and Windows. */
+export function isSamePath(a: string, b: string): boolean {
+  const resolvedA = NodePath.resolve(a);
+  const resolvedB = NodePath.resolve(b);
+  if (process.platform === "darwin" || process.platform === "win32") {
+    return resolvedA.toLowerCase() === resolvedB.toLowerCase();
+  }
+  return resolvedA === resolvedB;
+}
+
 function findRepositoryCached(
   cwd: string,
   fs: ProjectFileSystem,
   repoByFolder: Map<string, RepositoryRoot | null>,
+  home?: string,
 ): RepositoryRoot | null {
   let folder = NodePath.resolve(cwd);
   const visited: string[] = [];
   let found: RepositoryRoot | null = null;
   for (;;) {
+    if (home !== undefined && isSamePath(folder, home)) break;
     if (repoByFolder.has(folder)) {
       found = repoByFolder.get(folder) ?? null;
       break;
@@ -133,6 +145,7 @@ function identifyRepository(
 export function createProjectFinder(
   fs: ProjectFileSystem = NodeFS,
   sshConfigPath = NodePath.join(NodeOS.homedir(), ".ssh", "config"),
+  home?: string,
 ): (cwd: string) => ProjectInfo | null {
   const cache = new Map<string, ProjectInfo | null>();
   const repoByFolder = new Map<string, RepositoryRoot | null>();
@@ -141,7 +154,7 @@ export function createProjectFinder(
   return function findProject(cwd: string): ProjectInfo | null {
     const path = NodePath.resolve(cwd);
     if (cache.has(path)) return cache.get(path) ?? null;
-    const repository = findRepositoryCached(path, fs, repoByFolder);
+    const repository = findRepositoryCached(path, fs, repoByFolder, home);
     let project: ProjectInfo | null = null;
     if (repository !== null) {
       project = infoByGitDir.get(repository.gitDir) ?? null;

@@ -407,7 +407,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
 
     const projects = holdResolver(projectMemory, () =>
       createProjectResolver({
-        find: createProjectFinder(),
+        find: createProjectFinder(NodeFSSync, undefined, options.home),
         fs: NodeFSSync,
         memory: projectMemory,
         home: options.home,

@@ -347,12 +347,18 @@ describe("usage service end-to-end", () => {
     await NodeFS.writeFile(NodePath.join(wtGitDir, "commondir"), "../..\n");
     await NodeFS.writeFile(NodePath.join(home, ".git"), `gitdir: ${wtGitDir}\n`);
 
+    const staleHomeWorktree = {
+      key: "git:github.com/example/home-dots",
+      name: "home-dots",
+      root: mainRepo,
+      remote: null,
+    };
     const memory = new Map([
-      [home, staleHomeProject],
+      [home, staleHomeWorktree],
       [appDir, staleHomeProject],
     ]);
     const options = {
-      find: createProjectFinder(fs, NodePath.join(dataDir, "no-ssh-config")),
+      find: createProjectFinder(fs, NodePath.join(dataDir, "no-ssh-config"), home),
       fs,
       memory,
       home,
@@ -364,6 +370,7 @@ describe("usage service end-to-end", () => {
     expect(resolver.resolve(home)).toBeNull();
     expect(memory.has(home)).toBe(false);
     expect(resolver.resolve(NodePath.join(options.conventions.paseoWorktrees, paseoWorktreeId(mainRepo), "feat"))).toBeNull();
+    expect(resolver.resolve(appDir)).toMatchObject({ key: "dir:my-app", name: "my-app", root: appDir });
 
     // Switch home from worktree to a regular home .git dir so appDir resolves to a folder project.
     await NodeFS.rm(NodePath.join(home, ".git"));
