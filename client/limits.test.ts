@@ -339,7 +339,26 @@ describe("limits accounts, balances, logins, and credits", () => {
       "Antigravity (main@example.com)",
       "Antigravity (alt@example.com)",
     ]);
-    const duplicateBare = withAntigravityLogins(
+    // A sole login explicitly marked isDefault: false must not absorb a bare report.
+    const soleNonDefault = withAntigravityLogins(
+      [
+        usage({
+          providerId: "antigravity",
+          displayName: "Antigravity",
+          sourceLabel: "Antigravity",
+          fetchedAt: "2026-12-20T05:00:00Z",
+          windows: [{ ...agyWin, usedPct: 10 }],
+        }),
+      ],
+      [agyLogin({ email: "alt@example.com", isDefault: false, windows: [{ ...agyWin, usedPct: 50 }] })],
+    );
+    expect(soleNonDefault.map((m) => m.displayName)).toEqual([
+      "Antigravity",
+      "Antigravity (alt@example.com)",
+    ]);
+
+    // Multiple bare reports can represent distinct ANTIGRAVITY_HOME accounts; never collapse them.
+    const multipleBare = withAntigravityLogins(
       [
         usage({
           providerId: "antigravity",
@@ -358,9 +377,37 @@ describe("limits accounts, balances, logins, and credits", () => {
       ],
       [agyLogin({ email: "main@example.com", isDefault: true })],
     );
-    expect(duplicateBare).toHaveLength(1);
-    expect(duplicateBare[0]?.displayName).toBe("Antigravity (main@example.com)");
-    expect(duplicateBare[0]?.windows[0]?.usedPct).toBe(45);
+    expect(multipleBare.map((m) => m.displayName)).toEqual([
+      "Antigravity",
+      "Antigravity",
+      "Antigravity (main@example.com)",
+    ]);
+
+    // Preserve balances from an older/balance-only bare report when the matched card lacks them.
+    const balance = { id: "credits", label: "Credits", remaining: 12, unit: "credits" as const };
+    const keptBalances = withAntigravityLogins(
+      [
+        usage({
+          providerId: "antigravity",
+          displayName: "Antigravity",
+          sourceLabel: "Antigravity",
+          fetchedAt: "2026-12-20T04:00:00Z",
+          windows: [],
+          balances: [balance],
+        }),
+        usage({
+          providerId: "antigravity",
+          displayName: "Antigravity (main@example.com)",
+          sourceLabel: "Antigravity",
+          fetchedAt: "2026-12-20T06:00:00Z",
+          windows: [{ ...agyWin, usedPct: 31 }],
+        }),
+      ],
+      [agyLogin({ email: "main@example.com", isDefault: true, windows: [{ ...agyWin, usedPct: 31 }] })],
+    );
+    expect(keptBalances).toHaveLength(1);
+    expect(keptBalances[0]?.balances).toEqual([balance]);
+    expect(keptBalances[0]?.windows[0]?.usedPct).toBe(31);
   });
 
   it("matches reset credits by provider/email and masks PII emails deterministically", () => {

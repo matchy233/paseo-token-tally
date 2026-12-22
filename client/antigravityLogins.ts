@@ -25,22 +25,24 @@ function isNewerReading(candidate: ProviderUsage, existing: ProviderUsage): bool
 }
 
 function mergeReading(base: ProviderUsage, incoming: ProviderUsage): ProviderUsage {
-  if (isNewerReading(incoming, base)) {
-    return {
-      ...incoming,
-      providerId: base.providerId,
-      displayName: base.displayName,
-      planLabel: incoming.planLabel ?? base.planLabel,
-      ...(base.balances?.length ? { balances: base.balances } : {}),
-    };
-  }
-  return incoming.planLabel && !base.planLabel
-    ? { ...base, planLabel: incoming.planLabel }
-    : base;
+  const incomingWins = isNewerReading(incoming, base);
+  const primary = incomingWins ? incoming : base;
+  const fallback = incomingWins ? base : incoming;
+  const planLabel = primary.planLabel || fallback.planLabel;
+  const balances = base.balances?.length ? base.balances : incoming.balances;
+  return {
+    ...primary,
+    providerId: base.providerId,
+    displayName: base.displayName,
+    ...(planLabel ? { planLabel } : {}),
+    ...(balances?.length ? { balances } : {}),
+  };
 }
 
 function defaultLoginEmail(logins: readonly AntigravityLoginLimits[]): string | undefined {
-  const target = logins.find((login) => login.isDefault) ?? (logins.length === 1 ? logins[0] : undefined);
+  const target =
+    logins.find((login) => login.isDefault) ??
+    (logins.length === 1 && logins[0]?.isDefault !== false ? logins[0] : undefined);
   return target?.email.toLowerCase();
 }
 
@@ -52,24 +54,23 @@ function mergeBareAntigravity(
   matchedIndex: Map<string, number>,
 ): Set<number> {
   const dropped = new Set<number>();
-  if (defaultEmail === undefined) return dropped;
-  for (const index of bareIndices) {
-    const usage = result[index]!;
-    const existingIndex = matchedIndex.get(defaultEmail);
-    if (existingIndex !== undefined) {
-      result[existingIndex] = mergeReading(result[existingIndex]!, usage);
-      dropped.add(index);
-      continue;
-    }
-    const defaultEntry = own.get(defaultEmail);
-    if (!defaultEntry) continue;
-    own.delete(defaultEmail);
-    matchedIndex.set(defaultEmail, index);
-    result[index] = mergeReading(
-      { ...usage, displayName: defaultEntry.card.displayName },
-      defaultEntry.card,
-    );
+  if (defaultEmail === undefined || bareIndices.length !== 1) return dropped;
+  const index = bareIndices[0]!;
+  const usage = result[index]!;
+  const existingIndex = matchedIndex.get(defaultEmail);
+  if (existingIndex !== undefined) {
+    result[existingIndex] = mergeReading(result[existingIndex]!, usage);
+    dropped.add(index);
+    return dropped;
   }
+  const defaultEntry = own.get(defaultEmail);
+  if (!defaultEntry) return dropped;
+  own.delete(defaultEmail);
+  matchedIndex.set(defaultEmail, index);
+  result[index] = mergeReading(
+    { ...usage, displayName: defaultEntry.card.displayName },
+    defaultEntry.card,
+  );
   return dropped;
 }
 
