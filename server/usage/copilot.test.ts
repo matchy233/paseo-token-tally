@@ -69,6 +69,37 @@ describe("Copilot CLI usage", () => {
     expect(record?.cwd).toBeUndefined();
   });
 
+  it("prefers accounting.usageId over entry.id so replayed events share one dedupe key", () => {
+    const first = JSON.stringify({
+      type: "session.usage_record",
+      id: "evt-1",
+      timestamp: "2026-11-27T10:01:00.000Z",
+      data: {
+        usage: {
+          model: "gpt-6-luna",
+          inputTokens: 100,
+          outputTokens: 20,
+          accounting: { sourceSessionId: "cs1", usageId: "usage-abc" },
+        },
+      },
+    });
+    const replay = JSON.stringify({
+      type: "session.usage_record",
+      id: "evt-2",
+      timestamp: "2026-11-27T10:01:05.000Z",
+      data: {
+        usage: {
+          model: "gpt-6-luna",
+          inputTokens: 100,
+          outputTokens: 20,
+          accounting: { sourceSessionId: "cs1", usageId: "usage-abc" },
+        },
+      },
+    });
+    const records = parseCopilotLines([start(), first, replay]);
+    expect(records.map((r) => r.dedupeKey)).toEqual(["copilot:usage-abc", "copilot:usage-abc"]);
+  });
+
   it("looks in COPILOT_HOME, then ~/.copilot/session-state", () => {
     expect(copilotDirectory({ COPILOT_HOME: "/c" }, "/home/u")).toMatch(/[\\/]c[\\/]session-state$/);
     expect(copilotDirectory({}, "/home/u")).toMatch(

@@ -30,6 +30,8 @@ const PROVIDER_ORDER = [
   "pi",
   "muse",
   "copilot",
+  "omp",
+  "kilo",
   "kimi",
   "minimax",
   "zai",
