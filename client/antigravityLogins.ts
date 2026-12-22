@@ -24,11 +24,60 @@ function isNewerReading(candidate: ProviderUsage, existing: ProviderUsage): bool
   return Number.isFinite(candidateMs) && Number.isFinite(existingMs) && candidateMs > existingMs;
 }
 
+function mergeReading(base: ProviderUsage, incoming: ProviderUsage): ProviderUsage {
+  if (isNewerReading(incoming, base)) {
+    return {
+      ...incoming,
+      providerId: base.providerId,
+      displayName: base.displayName,
+      planLabel: incoming.planLabel ?? base.planLabel,
+      ...(base.balances?.length ? { balances: base.balances } : {}),
+    };
+  }
+  return incoming.planLabel && !base.planLabel
+    ? { ...base, planLabel: incoming.planLabel }
+    : base;
+}
+
+function defaultLoginEmail(logins: readonly AntigravityLoginLimits[]): string | undefined {
+  const target = logins.find((login) => login.isDefault) ?? (logins.length === 1 ? logins[0] : undefined);
+  return target?.email.toLowerCase();
+}
+
+function mergeBareAntigravity(
+  result: ProviderUsage[],
+  bareIndices: readonly number[],
+  defaultEmail: string | undefined,
+  own: Map<string, { login: AntigravityLoginLimits; card: ProviderUsage }>,
+  matchedIndex: Map<string, number>,
+): Set<number> {
+  const dropped = new Set<number>();
+  if (defaultEmail === undefined) return dropped;
+  for (const index of bareIndices) {
+    const usage = result[index]!;
+    const existingIndex = matchedIndex.get(defaultEmail);
+    if (existingIndex !== undefined) {
+      result[existingIndex] = mergeReading(result[existingIndex]!, usage);
+      dropped.add(index);
+      continue;
+    }
+    const defaultEntry = own.get(defaultEmail);
+    if (!defaultEntry) continue;
+    own.delete(defaultEmail);
+    matchedIndex.set(defaultEmail, index);
+    result[index] = mergeReading(
+      { ...usage, displayName: defaultEntry.card.displayName },
+      defaultEntry.card,
+    );
+  }
+  return dropped;
+}
+
 /**
  * Paseo's reports plus the Antigravity logins this plugin read itself. Matches email-bearing
- * Antigravity entries by email, and enriches a bare `Antigravity` report (no email in its display
- * name) with the default `~/.gemini` login (or sole remaining login) so the default account is not
- * duplicated.
+ * Antigravity entries by email, and merges bare `Antigravity` reports (no email in display name)
+ * into the default `~/.gemini` login (or sole login) so the default account is never duplicated or
+ * assigned to another account.
  */
 export function withAntigravityLogins(
   providers: readonly ProviderUsage[],
@@ -39,48 +88,41 @@ export function withAntigravityLogins(
     logins.map((login) => [login.email.toLowerCase(), { login, card: loginCard(login) }]),
   );
 
-  const firstPass = providers.map((usage) => {
-    if (knownProvider(usage.providerId) !== "antigravity") return usage;
+  const result: ProviderUsage[] = [];
+  const matchedIndex = new Map<string, number>();
+  const bareIndices: number[] = [];
+
+  for (const usage of providers) {
+    if (knownProvider(usage.providerId) !== "antigravity") {
+      result.push(usage);
+      continue;
+    }
     const email = accountEmail(usage.displayName);
-    if (!email) return usage;
+    if (!email) {
+      bareIndices.push(result.length);
+      result.push(usage);
+      continue;
+    }
     const entry = own.get(email);
-    if (!entry) return usage;
+    if (!entry) {
+      result.push(usage);
+      continue;
+    }
     own.delete(email);
-    if (isNewerReading(entry.card, usage)) {
-      return {
-        ...entry.card,
-        providerId: usage.providerId,
-        displayName: usage.displayName,
-        ...(usage.balances?.length ? { balances: usage.balances } : {}),
-      };
-    }
-    return entry.card.planLabel && !usage.planLabel
-      ? { ...usage, planLabel: entry.card.planLabel }
-      : usage;
-  });
+    matchedIndex.set(email, result.length);
+    result.push(mergeReading(usage, entry.card));
+  }
 
-  const merged = firstPass.map((usage) => {
-    if (knownProvider(usage.providerId) !== "antigravity") return usage;
-    if (accountEmail(usage.displayName)) return usage;
-    const defaultEntry =
-      [...own.values()].find((item) => item.login.isDefault) ??
-      (own.size === 1 ? [...own.values()][0] : undefined);
-    if (!defaultEntry) return usage;
-    own.delete(defaultEntry.login.email.toLowerCase());
-    if (isNewerReading(defaultEntry.card, usage)) {
-      return {
-        ...defaultEntry.card,
-        providerId: usage.providerId,
-        displayName: defaultEntry.card.displayName,
-        ...(usage.balances?.length ? { balances: usage.balances } : {}),
-      };
-    }
-    return {
-      ...usage,
-      displayName: defaultEntry.card.displayName,
-      planLabel: usage.planLabel ?? defaultEntry.card.planLabel,
-    };
-  });
+  const dropped = mergeBareAntigravity(
+    result,
+    bareIndices,
+    defaultLoginEmail(logins),
+    own,
+    matchedIndex,
+  );
 
-  return [...merged, ...[...own.values()].map((item) => item.card)];
+  return [
+    ...result.filter((_, index) => !dropped.has(index)),
+    ...[...own.values()].map((item) => item.card),
+  ];
 }

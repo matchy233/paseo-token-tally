@@ -245,6 +245,122 @@ describe("limits accounts, balances, logins, and credits", () => {
     expect(errored).toHaveLength(1);
     expect(errored[0]?.displayName).toBe("Antigravity (main@example.com)");
     expect(errored[0]?.windows[0]?.usedPct).toBe(33);
+
+    const withAllEmails = withAntigravityLogins(
+      [
+        usage({
+          providerId: "antigravity",
+          displayName: "Antigravity",
+          sourceLabel: "Antigravity",
+          fetchedAt: "2026-12-20T05:00:00Z",
+          windows: [{ ...agyWin, usedPct: 0 }],
+        }),
+        usage({
+          providerId: "antigravity",
+          displayName: "Antigravity (main@example.com)",
+          sourceLabel: "Antigravity",
+          fetchedAt: "2026-12-20T06:00:00Z",
+          windows: [{ ...agyWin, usedPct: 31 }],
+        }),
+        usage({
+          providerId: "antigravity",
+          displayName: "Antigravity (alt@example.com)",
+          sourceLabel: "Antigravity",
+          fetchedAt: "2026-12-20T06:00:00Z",
+          windows: [{ ...agyWin, usedPct: 0 }],
+        }),
+      ],
+      [
+        agyLogin({ email: "main@example.com", isDefault: true, windows: [{ ...agyWin, usedPct: 31 }] }),
+        agyLogin({ email: "alt@example.com", isDefault: false, windows: [{ ...agyWin, usedPct: 0 }] }),
+      ],
+    );
+    expect(withAllEmails.map((m) => m.displayName)).toEqual([
+      "Antigravity (main@example.com)",
+      "Antigravity (alt@example.com)",
+    ]);
+    expect(withAllEmails[0]?.windows[0]?.usedPct).toBe(31);
+
+    const bareNewerThanEmail = withAntigravityLogins(
+      [
+        usage({
+          providerId: "antigravity",
+          displayName: "Antigravity",
+          sourceLabel: "Antigravity",
+          fetchedAt: "2026-12-20T07:00:00Z",
+          windows: [{ ...agyWin, usedPct: 40 }],
+        }),
+        usage({
+          providerId: "antigravity",
+          displayName: "Antigravity (main@example.com)",
+          sourceLabel: "Antigravity",
+          fetchedAt: "2026-12-20T05:00:00Z",
+          windows: [{ ...agyWin, usedPct: 10 }],
+        }),
+      ],
+      [
+        agyLogin({ email: "main@example.com", isDefault: true, windows: [{ ...agyWin, usedPct: 25 }] }),
+        agyLogin({ email: "alt@example.com", isDefault: false, windows: [{ ...agyWin, usedPct: 0 }] }),
+      ],
+    );
+    expect(bareNewerThanEmail.map((m) => m.displayName)).toEqual([
+      "Antigravity (main@example.com)",
+      "Antigravity (alt@example.com)",
+    ]);
+    expect(bareNewerThanEmail[0]?.windows[0]?.usedPct).toBe(40);
+
+    const claudeReport = usage({ providerId: "claude", displayName: "Claude", sourceLabel: "Claude" });
+    const unknownAgy = usage({
+      providerId: "antigravity",
+      displayName: "Antigravity (other@example.com)",
+      sourceLabel: "Antigravity",
+    });
+    const soleLogin = [agyLogin({ email: "only@example.com", windows: [{ ...agyWin, usedPct: 50 }] })];
+    expect(withAntigravityLogins([claudeReport], [])).toEqual([claudeReport]);
+    expect(withAntigravityLogins([claudeReport, unknownAgy], soleLogin).map((m) => m.displayName)).toEqual([
+      "Claude",
+      "Antigravity (other@example.com)",
+      "Antigravity (only@example.com)",
+    ]);
+    // Without isDefault across multiple logins, bare Antigravity must not be mislabeled as alt.
+    const ambiguous = withAntigravityLogins(
+      [
+        usage({ providerId: "antigravity", displayName: "Antigravity", sourceLabel: "Antigravity" }),
+        usage({
+          providerId: "antigravity",
+          displayName: "Antigravity (main@example.com)",
+          sourceLabel: "Antigravity",
+        }),
+      ],
+      [agyLogin({ email: "main@example.com" }), agyLogin({ email: "alt@example.com" })],
+    );
+    expect(ambiguous.map((m) => m.displayName)).toEqual([
+      "Antigravity",
+      "Antigravity (main@example.com)",
+      "Antigravity (alt@example.com)",
+    ]);
+    const duplicateBare = withAntigravityLogins(
+      [
+        usage({
+          providerId: "antigravity",
+          displayName: "Antigravity",
+          sourceLabel: "Antigravity",
+          fetchedAt: "2026-12-20T05:00:00Z",
+          windows: [{ ...agyWin, usedPct: 10 }],
+        }),
+        usage({
+          providerId: "antigravity",
+          displayName: "Antigravity",
+          sourceLabel: "Antigravity",
+          fetchedAt: "2026-12-20T07:00:00Z",
+          windows: [{ ...agyWin, usedPct: 45 }],
+        }),
+      ],
+      [agyLogin({ email: "main@example.com", isDefault: true })],
+    );
+    expect(duplicateBare).toHaveLength(1);
+    expect(duplicateBare[0]?.displayName).toBe("Antigravity (main@example.com)");
+    expect(duplicateBare[0]?.windows[0]?.usedPct).toBe(45);
   });
 
   it("matches reset credits by provider/email and masks PII emails deterministically", () => {
