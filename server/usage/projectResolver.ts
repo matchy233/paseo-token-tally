@@ -158,11 +158,14 @@ class LayeredResolver implements ProjectResolver {
   }
 
   prime(cwds: Iterable<string>): void {
-    const { find, memory } = this.#options;
+    const { find, home, memory } = this.#options;
     let learned = false;
     const projects = [
       ...memory.values(),
-      ...[...cwds].map((cwd) => find(NodePath.resolve(cwd)) ?? memory.get(NodePath.resolve(cwd))),
+      ...[...cwds]
+        .map((cwd) => NodePath.resolve(cwd))
+        .filter((path) => !isSamePath(path, home))
+        .map((path) => find(path) ?? memory.get(path)),
     ];
     for (const project of projects) {
       const kept = this.#dropHome(project ?? null);
@@ -175,10 +178,14 @@ class LayeredResolver implements ProjectResolver {
     const path = NodePath.resolve(cwd);
     const held = this.#resolved.get(path);
     if (held !== undefined) return held;
-    const { find, memory } = this.#options;
+    const { find, home } = this.#options;
+    if (isSamePath(path, home)) {
+      this.#resolved.set(path, null);
+      return null;
+    }
     const project =
       this.#dropHome(find(path)) ??
-      this.#dropHome(memory.get(path) ?? null) ??
+      this.#validMemory(path) ??
       this.#worktrees.find(path) ??
       this.#existingFolder(path);
     this.#resolved.set(path, project);
@@ -186,12 +193,26 @@ class LayeredResolver implements ProjectResolver {
   }
 
   remember(cwd: string): void {
-    const { find, memory } = this.#options;
+    const { find, home, memory } = this.#options;
     const path = NodePath.resolve(cwd);
-    const inferred = memory.has(path) || this.#worktrees.find(path) !== null;
+    if (isSamePath(path, home)) {
+      memory.delete(path);
+      return;
+    }
+    const held = this.#validMemory(path);
+    const inferred = held !== null || this.#worktrees.find(path) !== null;
     const project =
       this.#dropHome(find(path)) ?? (inferred ? null : this.#existingFolder(path));
-    if (project !== null && !sameProject(memory.get(path), project)) memory.set(path, project);
+    if (project !== null && !sameProject(held ?? undefined, project)) memory.set(path, project);
+  }
+
+  #validMemory(path: string): ProjectInfo | null {
+    const { memory } = this.#options;
+    const raw = memory.get(path);
+    if (raw === undefined) return null;
+    const kept = this.#dropHome(raw);
+    if (kept === null) memory.delete(path);
+    return kept;
   }
 
   #dropHome(project: ProjectInfo | null): ProjectInfo | null {

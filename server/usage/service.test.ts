@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from "node:fs";
 import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -21,7 +22,7 @@ import type { FetchApi } from "./cursor.js";
 import { museUsageFormat } from "./muse.js";
 import { readOpenCodeUsage } from "./opencode.js";
 import { createProjectFinder, type ProjectFileSystem } from "./projectRoots.js";
-import { paseoWorktreeId } from "./projectResolver.js";
+import { createProjectResolver, paseoWorktreeId } from "./projectResolver.js";
 import {
   type CachedFile,
   decodeScanCache,
@@ -324,6 +325,56 @@ describe("usage service end-to-end", () => {
     expect(summary.projects?.["dir:my-app"]).toMatchObject({ name: "my-app", sessions: 1 });
     expect(summary.projects?.["git:github.com/example/home-dots"]).toBeUndefined();
     expect(summary.buckets.some((b) => b.agent === "ag-home" && b.project === null)).toBe(true);
+  });
+
+  it("excludes home git worktrees and replaces stale home-rooted memory entries", async () => {
+    const fs: ProjectFileSystem = { statSync, readFileSync };
+    const mainRepo = NodePath.join(dataDir, "dotfiles-repo");
+    const wtGitDir = NodePath.join(mainRepo, ".git", "worktrees", "home");
+    const appDir = NodePath.join(home, "my-app");
+    const staleHomeProject = {
+      key: "git:github.com/example/home-dots",
+      name: "home-dots",
+      root: home,
+      remote: null,
+    };
+    await NodeFS.mkdir(wtGitDir, { recursive: true });
+    await NodeFS.mkdir(appDir, { recursive: true });
+    await NodeFS.writeFile(
+      NodePath.join(mainRepo, ".git", "config"),
+      '[remote "origin"]\n\turl = https://github.com/example/home-dots.git\n',
+    );
+    await NodeFS.writeFile(NodePath.join(wtGitDir, "commondir"), "../..\n");
+    await NodeFS.writeFile(NodePath.join(home, ".git"), `gitdir: ${wtGitDir}\n`);
+
+    const memory = new Map([
+      [home, staleHomeProject],
+      [appDir, staleHomeProject],
+    ]);
+    const options = {
+      find: createProjectFinder(fs, NodePath.join(dataDir, "no-ssh-config")),
+      fs,
+      memory,
+      home,
+      conventions: { paseoWorktrees: NodePath.join(dataDir, "wt"), t3Home: NodePath.join(dataDir, "t3") },
+    };
+    const resolver = createProjectResolver(options);
+    resolver.prime([home]);
+    resolver.remember(home);
+    expect(resolver.resolve(home)).toBeNull();
+    expect(memory.has(home)).toBe(false);
+    expect(resolver.resolve(NodePath.join(options.conventions.paseoWorktrees, paseoWorktreeId(mainRepo), "feat"))).toBeNull();
+
+    // Switch home from worktree to a regular home .git dir so appDir resolves to a folder project.
+    await NodeFS.rm(NodePath.join(home, ".git"));
+    await NodeFS.mkdir(NodePath.join(home, ".git"), { recursive: true });
+    const afterCleanup = createProjectResolver(options);
+    afterCleanup.remember(appDir);
+    expect(memory.get(appDir)).toMatchObject({ key: "dir:my-app", name: "my-app", root: appDir });
+
+    await NodeFS.rm(appDir, { recursive: true, force: true });
+    const afterDelete = createProjectResolver(options);
+    expect(afterDelete.resolve(appDir)).toMatchObject({ key: "dir:my-app", name: "my-app", root: appDir });
   });
 
   it("lists each counted session with the buckets it has records in when asked", async () => {
