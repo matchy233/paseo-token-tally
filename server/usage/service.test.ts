@@ -212,6 +212,68 @@ describe("usage service end-to-end", () => {
     expect((await service().readSummary(input)).agents).toEqual({});
   });
 
+  it("does not let an agent whose projectRoot is home swallow unrelated subdirectories", async () => {
+    const projectDir = NodePath.join(home, "my-app");
+    const parentDir = NodePath.join(home, "parent-proj");
+    const nestedDir = NodePath.join(parentDir, "sub");
+    await NodeFS.mkdir(projectDir, { recursive: true });
+    await NodeFS.mkdir(nestedDir, { recursive: true });
+    await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
+      { ...claudeTurn("m1", "2026-11-20T01:00:00Z", "sess-home-agent"), cwd: home },
+      { ...claudeTurn("m2", "2026-11-20T02:00:00Z", "sess-my-app"), cwd: projectDir },
+      { ...claudeTurn("m3", "2026-11-20T02:30:00Z", "sess-parent-agent"), cwd: parentDir },
+      { ...claudeTurn("m4", "2026-11-20T02:45:00Z", "sess-nested"), cwd: nestedDir },
+    ]);
+    const agentDirectoryFile = NodePath.join(dataDir, "agent-directory.json");
+    const paseo = {
+      agents: {
+        list: async () => ({
+          entries: [
+            {
+              agent: {
+                id: "ag-home",
+                title: "Home scratch",
+                provider: "pi",
+                cwd: home,
+                labels: {},
+                archivedAt: "2026-11-20T03:00:00Z",
+                persistence: { sessionId: "sess-home-agent" },
+              },
+              project: null,
+            },
+            {
+              agent: {
+                id: "ag-parent",
+                title: "Parent work",
+                provider: "claude",
+                cwd: parentDir,
+                labels: {},
+                archivedAt: null,
+                persistence: { sessionId: "sess-parent-agent" },
+              },
+              project: null,
+            },
+          ],
+          pageInfo: { nextCursor: null, hasMore: false },
+        }),
+      },
+    };
+    const plugin = createUsageService({
+      home,
+      environment: {},
+      dataDir,
+      fetchJson: async () => rates,
+      now: () => Date.parse("2026-11-26T12:00:00Z"),
+      agentDirectoryFile,
+    });
+    const summary = await plugin.readSummary(input, paseo);
+
+    expect(summary.projects?.["dir:my-app"]).toMatchObject({ name: "my-app", sessions: 1 });
+    expect(summary.projects?.["dir:parent-proj"]).toMatchObject({ name: "parent-proj", sessions: 2 });
+    expect(summary.buckets.some((b) => b.project === "dir:my-app")).toBe(true);
+    expect(summary.buckets.some((b) => b.agent === "ag-home" && b.project === null)).toBe(true);
+  });
+
   it("lists each counted session with the buckets it has records in when asked", async () => {
     await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
       claudeTurn("m1", "2026-11-20T01:00:00Z"),

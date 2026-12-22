@@ -142,7 +142,9 @@ export function attribute(
   const sessions = new Map<string, SessionAttribution>();
   const projects = new Map<string, AttributedProject>();
   const agents = new Map<string, AgentAttribution>();
-  const roots = [...new Set([...directory.values()].map((info) => info.projectRoot))];
+  const roots = [...new Set([...directory.values()].map((info) => info.projectRoot))].filter(
+    (root) => projectOf(root) !== null,
+  );
   for (const session of inputSessions.values()) {
     recordAttribution(
       session,
