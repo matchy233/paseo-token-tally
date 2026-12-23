@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { AccountResetCredits, ResetCreditProvider } from "../../shared/resetCredits.js";
 import { geminiDirFromCommand } from "../antigravityHomes.js";
 import {
+  antigravityUsageEnv,
   createAntigravityLimitsReader,
   formatAntigravityUsageError,
   parseAntigravityTokenEmail,
@@ -434,6 +435,20 @@ describe("reset credits & extra login limits", () => {
     );
     expect(formatAntigravityUsageError("  quota api unavailable  ")).toBe("quota api unavailable");
     expect(formatAntigravityUsageError(null)).toBe("Antigravity usage command failed.");
+  });
+
+  it("disables auto-updates, forces file token storage, and strips auth env keys for agy usage", () => {
+    const env = antigravityUsageEnv({
+      PATH: "/usr/bin",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "false",
+      GEMINI_API_KEY: "secret",
+      AGY_LLM_GATEWAY_URL: "https://example.invalid",
+    });
+    expect(env.PATH).toBe("/usr/bin");
+    expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+    expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
+    expect(env.GEMINI_API_KEY).toBeUndefined();
+    expect(env.AGY_LLM_GATEWAY_URL).toBeUndefined();
   });
 
   it("rejects pending Codex RPC calls and closes cleanly on malformed stdout or stdin errors", async () => {

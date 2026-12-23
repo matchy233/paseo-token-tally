@@ -189,9 +189,13 @@ export interface AntigravityLimitsDeps {
   readonly overallDeadlineMs?: number;
 }
 
-/** Builds a clean env for `agy usage --json` so file-backed tokens are isolated from keyring/gateways. */
+/** Builds a clean env for `agy usage --json` so file-backed tokens are isolated and auto-update stays off. */
 export function antigravityUsageEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...base, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
+  const env: NodeJS.ProcessEnv = {
+    ...base,
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+  };
   for (const key of ANTIGRAVITY_AUTH_ENV_KEYS) delete env[key];
   return env;
 }
