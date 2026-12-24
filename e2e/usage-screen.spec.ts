@@ -559,3 +559,26 @@ test("shows 7 days sparse line node dots, day band on hover, active dots across 
 
   expect(pageErrors).toEqual([]);
 });
+
+test("opens again on the days picked in the calendar", async ({ page }) => {
+  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  await page.getByRole("tab", { name: "Custom" }).click();
+  await page.getByRole("button", { name: "Previous month" }).click();
+  const days = page
+    .getByRole("dialog", { name: "Custom period" })
+    .getByRole("group")
+    .getByRole("button");
+  await days.nth(2).click();
+  await days.nth(11).click();
+  await page.getByRole("button", { name: "Apply" }).click();
+  const picked = page
+    .getByRole("tablist", { name: "Usage period" })
+    .getByRole("tab", { name: /^[A-Z][a-z]{2} 3 – [A-Z][a-z]{2} 12/ });
+  await expect(picked).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText("Daily cost", { exact: true })).toBeVisible();
+
+  await page.waitForTimeout(400);
+  const reloadSession = await openUsageScreen(page, daemon.baseUrl);
+  await expect(picked).toHaveAttribute("aria-selected", "true");
+  expect([...pageErrors, ...reloadSession.pageErrors]).toEqual([]);
+});
