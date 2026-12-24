@@ -278,6 +278,41 @@ describe("usage service end-to-end", () => {
     expect(summary.buckets.some((b) => b.agent === "ag-home" && b.project === null)).toBe(true);
   });
 
+  it("leaves project totals alone for a saved entry without a project root", async () => {
+    const parentDir = NodePath.join(home, "parent-proj");
+    const nestedDir = NodePath.join(parentDir, "sub");
+    await NodeFS.mkdir(nestedDir, { recursive: true });
+    await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
+      { ...claudeTurn("m1", "2026-11-20T01:00:00Z", "sess-entry"), cwd: parentDir },
+      { ...claudeTurn("m2", "2026-11-20T02:00:00Z", "sess-nested"), cwd: nestedDir },
+    ]);
+    const agentDirectoryFile = NodePath.join(dataDir, "agent-directory.json");
+    await NodeFS.mkdir(dataDir, { recursive: true });
+    await NodeFS.writeFile(
+      agentDirectoryFile,
+      JSON.stringify({
+        version: 1,
+        entries: [
+          ["sess-entry", { id: "cli", title: "Terminal", provider: "claude", cwd: parentDir, projectRoot: null }],
+        ],
+      }),
+    );
+    const summary = await createUsageService({
+      home,
+      environment: {},
+      dataDir,
+      fetchJson: async () => rates,
+      now: () => Date.parse("2026-11-26T12:00:00Z"),
+      agentDirectoryFile,
+    }).readSummary(input);
+
+    expect(summary.agents?.["cli"]).toMatchObject({ project: "dir:parent-proj", sessions: 1 });
+    expect(summary.projects).toMatchObject({
+      "dir:parent-proj": { sessions: 1 },
+      "dir:sub": { sessions: 1 },
+    });
+  });
+
   it("never treats home as a project even when home has .git or different path casing", async () => {
     const projectDir = NodePath.join(home, "my-app");
     const homeGitDir = NodePath.join(home, ".git");

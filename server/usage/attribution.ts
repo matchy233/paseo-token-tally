@@ -58,6 +58,12 @@ function longestProjectRoot(cwd: string, roots: readonly string[]): string | nul
   return longest;
 }
 
+export function agentProjectRoots(directory: ReadonlyMap<string, AgentInfo>): ReadonlySet<string> {
+  return new Set(
+    [...directory.values()].flatMap(({ projectRoot }) => (projectRoot === null ? [] : [projectRoot])),
+  );
+}
+
 interface FoundAgent {
   readonly agent: AgentInfo | null;
   readonly inherited: boolean;
@@ -91,7 +97,7 @@ function findProject(
   roots: readonly string[],
   projectOf: (cwd: string) => ProjectInfo | null,
 ): ProjectInfo | null {
-  if (agent !== null) return projectOf(agent.projectRoot);
+  if (agent !== null && agent.projectRoot !== null) return projectOf(agent.projectRoot);
   if (!session.cwd) return null;
   return projectOf(longestProjectRoot(session.cwd, roots) ?? session.cwd);
 }
@@ -142,9 +148,7 @@ export function attribute(
   const sessions = new Map<string, SessionAttribution>();
   const projects = new Map<string, AttributedProject>();
   const agents = new Map<string, AgentAttribution>();
-  const roots = [...new Set([...directory.values()].map((info) => info.projectRoot))].filter(
-    (root) => projectOf(root) !== null,
-  );
+  const roots = [...agentProjectRoots(directory)].filter((root) => projectOf(root) !== null);
   for (const session of inputSessions.values()) {
     recordAttribution(
       session,

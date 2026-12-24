@@ -63,7 +63,7 @@ Implemented in `server/usage/rates.ts` and `server/usage/pricing.ts`.
 
 Implemented in `server/agentDirectory.ts`.
 
-When running inside Paseo, `server/usageSummary.ts` refreshes the host's Paseo agent list at most once every 10 seconds and writes a version-1 JSON snapshot (`agent-directory.json`) mapping agent session IDs to workspace paths and parent sessions. Standalone callers of `paseo-token-tally/core` without a live Paseo client can read this snapshot for identical session-to-project attribution.
+When running inside Paseo, `server/usageSummary.ts` refreshes the host's Paseo agent list at most once every 10 seconds and writes a version-1 JSON snapshot (`agent-directory.json`) mapping agent session IDs to workspace paths and parent sessions. Standalone callers of `paseo-token-tally/core` without a live Paseo client can read this snapshot for identical session-to-project attribution. An entry whose `projectRoot` is null or missing only names its session: the session keeps the project of its own folder, and no other session is grouped under it, so adding such entries never moves project totals.
 
 ## SQLite quota history (`quota-history.sqlite`)
 

@@ -10,7 +10,11 @@ export interface AgentInfo {
   readonly cwd: string;
   readonly parentId: string | null;
   readonly archived: boolean;
-  readonly projectRoot: string;
+  /**
+   * Null when the entry only names the session: its project then comes from the session's own
+   * folder, and other sessions are not grouped under it.
+   */
+  readonly projectRoot: string | null;
   readonly workspace: string | null;
 }
 
@@ -116,8 +120,7 @@ function savedAgent(value: unknown): AgentInfo | null {
   const id = nonEmptyString(raw?.["id"]);
   const provider = nonEmptyString(raw?.["provider"]);
   const cwd = nonEmptyString(raw?.["cwd"]);
-  const projectRoot = nonEmptyString(raw?.["projectRoot"]);
-  if (raw == null || !id || !provider || !cwd || !projectRoot) return null;
+  if (raw == null || !id || !provider || !cwd) return null;
   const optional = (key: string) => nonEmptyString(raw[key]) ?? null;
   return {
     id,
@@ -126,7 +129,7 @@ function savedAgent(value: unknown): AgentInfo | null {
     cwd,
     parentId: optional("parentId"),
     archived: raw["archived"] === true,
-    projectRoot,
+    projectRoot: optional("projectRoot"),
     workspace: optional("workspace"),
   };
 }

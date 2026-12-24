@@ -14,7 +14,12 @@ import {
 import { ActivityAggregator } from "./activity.js";
 import { UsageAggregator } from "./aggregate.js";
 import { antigravityTranscriptFormat } from "./antigravityActivity.js";
-import { attribute, countSessions, type AttributionSession } from "./attribution.js";
+import {
+  agentProjectRoots,
+  attribute,
+  countSessions,
+  type AttributionSession,
+} from "./attribution.js";
 import { createAntigravityReader, type DatabaseEntry } from "./antigravity.js";
 import { ANTIGRAVITY_CACHE_FILE_NAME, ANTIGRAVITY_CODEC } from "./antigravityCache.js";
 import { CacheFile, sameEntries, type CacheCodec } from "./cacheFile.js";
@@ -467,7 +472,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const paseoRoots = readPaseoProjectRoots(paseoHomeDir(options.environment, options.home));
     projects.prime([
       ...seen,
-      ...[...directory.values()].map((agent) => agent.projectRoot),
+      ...agentProjectRoots(directory),
       ...paseoRoots,
     ]);
     const attributed = attribute(attributionSessions(windowed), directory, projects.resolve);
