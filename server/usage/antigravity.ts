@@ -4,6 +4,7 @@
 import * as NodeFSSync from "node:fs";
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
 import type { TokenTotals } from "../../shared/contracts/usage.js";
@@ -381,7 +382,7 @@ export interface DatabaseUsage {
   readonly models: ReadonlyMap<number, string | null>;
 }
 
-type Sqlite = typeof import("node:sqlite");
+type Sqlite = Pick<typeof import("node:sqlite"), "DatabaseSync">;
 type Row = Record<string, unknown>;
 
 /** Null for a database that is not a conversation store, e.g. agy's conversation_summaries.db. */
@@ -556,6 +557,23 @@ async function fingerprint(
   return { fingerprint: `${dbPart}/${walPart}`, mtimeMs: stat.mtimeMs };
 }
 
+/** Header bytes 18 and 19 are 2 in WAL mode: https://www.sqlite.org/fileformat.html */
+async function isWalDatabase(path: string): Promise<boolean> {
+  const file = await NodeFS.open(path);
+  try {
+    const { buffer } = await file.read(Buffer.alloc(20), 0, 20, 0);
+    return buffer[18] === 2 && buffer[19] === 2;
+  } finally {
+    await file.close();
+  }
+}
+
+function immutableUrl(path: string): string {
+  const url = NodeURL.pathToFileURL(path);
+  url.searchParams.set("immutable", "1");
+  return url.href;
+}
+
 const isMissing = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";
 
@@ -619,7 +637,17 @@ class DatabaseCache {
     const { fingerprint: print, mtimeMs } = await fingerprint(path, hasWal);
     const cached = this.#entries.get(canonical);
     if (cached?.fingerprint === print) return cached.data;
-    const data = readDatabase(sqlite, path, NodePath.basename(path, ".db"), mtimeMs);
+    const sessionId = NodePath.basename(path, ".db");
+    let data: DatabaseUsage | null;
+    try {
+      data = readDatabase(sqlite, path, sessionId, mtimeMs);
+    } catch (error) {
+      // Apple's SQLite, which Bun uses on macOS, cannot read a WAL database without its -wal file.
+      if (hasWal || !(await isWalDatabase(path))) throw error;
+      data = readDatabase(sqlite, immutableUrl(path), sessionId, mtimeMs);
+      // An immutable read takes no lock, so it counts only if nothing wrote to the file meanwhile.
+      if ((await fingerprint(path, true)).fingerprint !== print) throw error;
+    }
     this.#entries.set(canonical, { fingerprint: print, data });
     return data;
   }
@@ -696,6 +724,7 @@ async function discoverDatabases(
  */
 export function createAntigravityReader(
   entries: Map<string, DatabaseEntry> = new Map(),
+  loadSqlite: () => Promise<Sqlite | null> = () => import("node:sqlite").catch(() => null),
 ): (roots: readonly string[], sinceMs: number) => Promise<AntigravityScan> {
   const cache = new DatabaseCache(entries);
   let lastResolved: {
@@ -705,7 +734,7 @@ export function createAntigravityReader(
   return async (roots, sinceMs) => {
     const files: AntigravityScan["files"] = [];
     const errors: string[] = [];
-    const sqlite = await import("node:sqlite").catch(() => null);
+    const sqlite = await loadSqlite();
     if (sqlite === null) return { files, errors: [...roots] };
     const { discovered, visited } = await discoverDatabases(roots, errors);
     const readResults = await readAllDatabases(discovered, cache, sqlite);

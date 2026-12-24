@@ -51,6 +51,8 @@ Implemented in `server/usage/antigravityCache.ts`.
 
 Antigravity stores conversations as protobuf-encoded blobs inside SQLite databases rather than append-only JSONL files. `antigravity-cache-v2.json` fingerprints each database file (`mtimeMs` / size) and caches decoded usage records separately from `scan-cache-v5.json` so unmodified conversation databases are skipped without reopening SQLite.
 
+Each database is opened read-only. Apple's SQLite, which Bun uses on macOS, cannot read a WAL-mode database that way once its `-wal` file is gone, so such a database is then read with `immutable=1`. That read ignores locks: its result is kept only if the database is unchanged and still has no `-wal` file afterwards. Otherwise the scan reports the path as unreadable and the next one reads it again.
+
 ## LiteLLM rates cache (`litellm-rates.json`)
 
 Implemented in `server/usage/rates.ts` and `server/usage/pricing.ts`.

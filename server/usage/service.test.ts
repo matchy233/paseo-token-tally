@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -1371,6 +1371,95 @@ describe("usage service end-to-end", () => {
     expect(configReads).toBe(1);
     // Sibling lookups stop at the cached `packages/a` and `packages` ancestors (1 stat each).
     expect(statCalls - callsAfterFirst).toBe(2);
+  });
+
+  describe("Antigravity databases closed in WAL mode", () => {
+    const at = Date.parse("2026-04-10T10:00:00Z");
+    const step = (id: string) => [
+      ...protoBytes(9, [...protoNumber(2, 100), ...protoText(11, id)]),
+      ...protoBytes(8, protoNumber(1, at / 1000)),
+      ...protoBytes(24, protoText(12, "Gemini 4 Neon (High)")),
+    ];
+    const addStep = (db: DatabaseSync, idx: number) =>
+      db
+        .prepare("INSERT INTO steps (idx, metadata) VALUES (?, ?)")
+        .run(idx, new Uint8Array(step(`m${idx}`)));
+
+    /** Fails like Apple's SQLite, which Bun uses on macOS, when a WAL database has no -wal file. */
+    const appleSqlite = (onImmutableOpen: () => void = () => {}) =>
+      Promise.resolve({
+        DatabaseSync: class extends DatabaseSync {
+          constructor(path: string, options?: { readOnly?: boolean }) {
+            if (path.startsWith("file:")) onImmutableOpen();
+            else if (!existsSync(`${path}-wal`)) throw new Error("unable to open database file");
+            super(path, options);
+          }
+        },
+      });
+
+    let folder: string;
+    let dbPath: string;
+    beforeEach(async () => {
+      folder = NodePath.join(root, "conversations");
+      dbPath = NodePath.join(folder, "session #1 %41.db");
+      await NodeFS.mkdir(folder, { recursive: true });
+      seedAntigravityDatabase(dbPath, { steps: [[0, step("m0")]] });
+    });
+    const closeInWalMode = () => {
+      const db = new DatabaseSync(dbPath);
+      db.exec("PRAGMA journal_mode = WAL");
+      addStep(db, 1);
+      db.close();
+      expect(existsSync(`${dbPath}-wal`)).toBe(false);
+    };
+
+    it("reads one that the runtime's SQLite cannot open read-only", async () => {
+      closeInWalMode();
+      const { files, errors } = await createAntigravityReader(new Map(), () => appleSqlite())(
+        [folder],
+        0,
+      );
+      expect(errors).toEqual([]);
+      expect(files[0]?.records).toHaveLength(2);
+    });
+
+    it.each(["stays open", "closes again"])(
+      "reads it again later when a session writes to it during the read and %s",
+      async (writer) => {
+        closeInWalMode();
+        let session: DatabaseSync | null = null;
+        let writes = 0;
+        const read = createAntigravityReader(new Map(), () =>
+          appleSqlite(() => {
+            if (writes++ > 0) return;
+            session = new DatabaseSync(dbPath);
+            addStep(session, 2);
+            if (writer === "closes again") session.close();
+          }),
+        );
+        try {
+          const during = await read([folder], 0);
+          expect(during.errors).toEqual([dbPath]);
+          const after = await read([folder], 0);
+          expect(after.errors).toEqual([]);
+          expect(after.files[0]?.records).toHaveLength(3);
+        } finally {
+          if (writer === "stays open") session!.close();
+        }
+      },
+    );
+
+    it("does not read past the lock of a database that is not in WAL mode", async () => {
+      const session = new DatabaseSync(dbPath);
+      try {
+        session.exec("BEGIN EXCLUSIVE");
+        const { files, errors } = await createAntigravityReader()([folder], 0);
+        expect(errors).toEqual([dbPath]);
+        expect(files).toEqual([]);
+      } finally {
+        session.close();
+      }
+    });
   });
 
   it("attributes deleted Paseo worktrees from custom worktrees.root using projects.json and names wks_* clones from their git remote", async () => {
