@@ -41,10 +41,8 @@ import type { ProviderUsage } from "./usageReports.js";
 import {
   accountChipLabel,
   accountLineColors,
-  defaultWindowHistoryDays,
   matchWindowHistory,
   mergePassiveCodexBackfill,
-  windowHistoryRangeOptions,
 } from "./windowHistory.js";
 
 const NOW = Date.parse("2026-09-03T12:00:00.000Z");
@@ -600,9 +598,6 @@ describe("pace, projections, bar geometry, and window history matching", () => {
       runsOutInMs: null,
       resets: [],
     };
-    expect(defaultWindowHistoryDays(sessionWindow)).toBe(1);
-    expect(windowHistoryRangeOptions(sessionWindow).map((o) => o.label)).toEqual(["24h", "7d"]);
-
     const pool: LimitPool = { driver: "codex", label: "Codex", accounts: [acct], windows: [] };
     const matched = matchWindowHistory(pool, sessionWindow, [
       makeSeries({ windowId: "codex:spark", windowLabel: "Spark · 5h" }),

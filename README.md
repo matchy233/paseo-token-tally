@@ -70,7 +70,7 @@ Worktree-aware project attribution inspects workspace `.git/config` and `~/.ssh/
   </picture>
 </p>
 
-**Plan limits** across Antigravity, Claude, Codex, and optional Pi API balances, featuring pooled multi-account capacity bars and a switchable **Now / Line** Cycle Pace burndown chart with ideal-pace and reset projections:
+**Plan limits** across Antigravity, Claude, Codex, and optional Pi API balances, featuring pooled multi-account capacity bars and a switchable **Progress / Line / Bar** Cycle Pace burndown chart for weekly and longer windows with ideal-pace and reset projections:
 
 <p>
   <img src="assets/limits-dark.png" alt="Plan limits view showing pooled Antigravity capacity, Claude 5-hour Cycle Pace burndown chart with ideal pace and reset projection, and pooled weekly limits">

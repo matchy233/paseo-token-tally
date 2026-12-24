@@ -46,9 +46,9 @@ import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 import { WindowHistoryChart } from "./WindowHistoryChart.js";
 import {
-  defaultWindowHistoryRange,
-  historyQueryKeyForRange,
-  type QuotaHistoryBucketKey,
+  historyDaysForRange,
+  isShortLimitWindow,
+  type QuotaHistoryDays,
   type WindowHistoryRange,
   type WindowViewMode,
 } from "./windowHistory.js";
@@ -59,10 +59,10 @@ export interface QuotaHistorySlice {
   readonly error?: unknown;
 }
 
-export type QuotaHistoryByDays = Partial<Record<QuotaHistoryBucketKey, QuotaHistorySlice>>;
+export type QuotaHistoryByDays = Partial<Record<QuotaHistoryDays, QuotaHistorySlice>>;
 
 const WINDOW_VIEW_OPTIONS = [
-  { value: "now", label: "Now" },
+  { value: "now", label: "Progress" },
   { value: "line", label: "Line" },
   { value: "bar", label: "Bar" },
 ] as const;
@@ -724,8 +724,8 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
   readonly now: number;
   readonly displayMode: LimitDisplayMode;
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
-  readonly onRequestHistoryDays?: (days: QuotaHistoryBucketKey) => void;
-  readonly onPrefetchHistoryDays?: (days: QuotaHistoryBucketKey) => void;
+  readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
+  readonly onPrefetchHistoryDays?: (days: QuotaHistoryDays) => void;
 }) {
   const {
     theme,
@@ -746,38 +746,37 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
     [pool.members, now],
   );
   const [historyRange, setHistoryRange] = useState<WindowHistoryRange>(() =>
-    defaultWindowHistoryRange(pool, hasActiveCycle),
+    hasActiveCycle ? "cycle" : 7,
   );
   const effectiveRange: WindowHistoryRange =
-    historyRange === "cycle" && !hasActiveCycle
-      ? defaultWindowHistoryRange(pool, false)
-      : historyRange;
+    historyRange === "cycle" && !hasActiveCycle ? 7 : historyRange;
   const layout = cardLayout(compact);
-  const historyEnabled = Boolean(onRequestHistoryDays || quotaHistoryByDays);
-  const historyKey = historyQueryKeyForRange(pool, effectiveRange);
-  const historySlice = quotaHistoryByDays?.[historyKey];
+  const historyEnabled =
+    !isShortLimitWindow(pool) && Boolean(onRequestHistoryDays || quotaHistoryByDays);
+  const historyDays = historyDaysForRange(effectiveRange);
+  const historySlice = quotaHistoryByDays?.[historyDays];
 
   const handleViewModeChange = useCallback(
     (next: WindowViewMode) => {
       setViewMode(next);
-      if (next !== "now") onRequestHistoryDays?.(historyQueryKeyForRange(pool, effectiveRange));
+      if (next !== "now") onRequestHistoryDays?.(historyDays);
     },
-    [onRequestHistoryDays, pool, effectiveRange],
+    [onRequestHistoryDays, historyDays],
   );
 
   const handleHoverViewMode = useCallback(
     (next: WindowViewMode) => {
-      if (next !== "now") onPrefetchHistoryDays?.(historyQueryKeyForRange(pool, effectiveRange));
+      if (next !== "now") onPrefetchHistoryDays?.(historyDays);
     },
-    [onPrefetchHistoryDays, pool, effectiveRange],
+    [onPrefetchHistoryDays, historyDays],
   );
 
   const handleRangeChange = useCallback(
     (next: WindowHistoryRange) => {
       setHistoryRange(next);
-      onRequestHistoryDays?.(historyQueryKeyForRange(pool, next));
+      onRequestHistoryDays?.(historyDaysForRange(next));
     },
-    [onRequestHistoryDays, pool],
+    [onRequestHistoryDays],
   );
 
   return (
@@ -1165,8 +1164,8 @@ const PoolSection = memo(function PoolSection({
   readonly now: number;
   readonly displayMode: LimitDisplayMode;
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
-  readonly onRequestHistoryDays?: (days: QuotaHistoryBucketKey) => void;
-  readonly onPrefetchHistoryDays?: (days: QuotaHistoryBucketKey) => void;
+  readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
+  readonly onPrefetchHistoryDays?: (days: QuotaHistoryDays) => void;
 }) {
   const provider = knownProvider(pool.driver);
   const color = provider ? providerColors(theme)[provider] : theme.colors.foreground;
@@ -1372,8 +1371,8 @@ export const LimitsView = memo(function LimitsView({
   readonly logins: readonly ClaudeLoginLimits[] | undefined;
   readonly antigravityLogins?: readonly AntigravityLoginLimits[] | undefined;
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
-  readonly onRequestHistoryDays?: (days: QuotaHistoryBucketKey) => void;
-  readonly onPrefetchHistoryDays?: (days: QuotaHistoryBucketKey) => void;
+  readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
+  readonly onPrefetchHistoryDays?: (days: QuotaHistoryDays) => void;
   /** The host the limits were read on. */
   readonly machine?: string;
   readonly visible: ReadonlySet<UsageProvider>;

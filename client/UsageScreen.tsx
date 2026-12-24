@@ -79,7 +79,7 @@ import { useUsagePreferences } from "./useUsagePreferences.js";
 import { useRetentionShortfall } from "./useRetentionShortfall.js";
 import { useUsageShortcuts } from "./useUsageShortcuts.js";
 import { earlierWindow, localTimeZone, RANGE_OPTIONS, type UsageRange } from "./window.js";
-import type { QuotaHistoryBucketKey } from "./windowHistory.js";
+import type { QuotaHistoryDays } from "./windowHistory.js";
 
 type FilterChange = (next: ScreenFilter) => void;
 
@@ -256,13 +256,13 @@ function PricesButton({
 
 function useLimitsData(onLimits: boolean) {
   const [requestedHistoryDays, setRequestedHistoryDays] = useState<
-    ReadonlySet<QuotaHistoryBucketKey>
+    ReadonlySet<QuotaHistoryDays>
   >(() => new Set());
-  const requestHistoryDays = useCallback((key: QuotaHistoryBucketKey) => {
+  const requestHistoryDays = useCallback((days: QuotaHistoryDays) => {
     setRequestedHistoryDays((current) => {
-      if (current.has(key)) return current;
+      if (current.has(days)) return current;
       const next = new Set(current);
-      next.add(key);
+      next.add(days);
       return next;
     });
   }, []);
@@ -313,25 +313,21 @@ function useLimitsData(onLimits: boolean) {
   const readHistory = backend.readQuotaHistory;
   const recordSnapshots = backend.recordQuotaSnapshots;
   const canQueryHistory = onLimits && Boolean(readLimits);
-  const historyQueryInput = useCallback((key: QuotaHistoryBucketKey) => {
-    if (key === "5h") return { days: 1, bucketMinutes: 10 } as const;
-    return { days: key } as const;
-  }, []);
   const prefetchHistoryDays = useCallback(
-    (key: QuotaHistoryBucketKey) => {
+    (days: QuotaHistoryDays) => {
       if (!canQueryHistory) return;
       void queryClient.prefetchQuery({
-        queryKey: ["quota-history", key],
-        queryFn: () => readHistory(historyQueryInput(key)),
+        queryKey: ["quota-history", days],
+        queryFn: () => readHistory({ days }),
         staleTime: 60_000,
         gcTime: KEEP_MS,
       });
     },
-    [canQueryHistory, historyQueryInput, queryClient, readHistory],
+    [canQueryHistory, queryClient, readHistory],
   );
-  const [pollingHistoryKey, setPollingHistoryKey] = useState<QuotaHistoryBucketKey | null>(null);
+  const [pollingHistoryDays, setPollingHistoryDays] = useState<QuotaHistoryDays | null>(null);
   const backfillIntervalFor = useCallback(
-    (key: QuotaHistoryBucketKey) =>
+    (days: QuotaHistoryDays) =>
       (query: {
         readonly state: {
           readonly data?: { readonly passiveScanPending?: boolean };
@@ -347,28 +343,10 @@ function useLimitsData(onLimits: boolean) {
         ) {
           return false;
         }
-        return pollingHistoryKey === key && query.state.data?.passiveScanPending ? 350 : false;
+        return pollingHistoryDays === days && query.state.data?.passiveScanPending ? 350 : false;
       },
-    [pollingHistoryKey],
+    [pollingHistoryDays],
   );
-  const history5h = useQuery({
-    queryKey: ["quota-history", "5h"],
-    queryFn: () => readHistory({ days: 1, bucketMinutes: 10 }),
-    staleTime: 60_000,
-    gcTime: KEEP_MS,
-    enabled: canQueryHistory && requestedHistoryDays.has("5h"),
-    refetchInterval: backfillIntervalFor("5h"),
-    retry: false,
-  });
-  const history1 = useQuery({
-    queryKey: ["quota-history", 1],
-    queryFn: () => readHistory({ days: 1 }),
-    staleTime: 60_000,
-    gcTime: KEEP_MS,
-    enabled: canQueryHistory && requestedHistoryDays.has(1),
-    refetchInterval: backfillIntervalFor(1),
-    retry: false,
-  });
   const history7 = useQuery({
     queryKey: ["quota-history", 7],
     queryFn: () => readHistory({ days: 7 }),
@@ -390,54 +368,38 @@ function useLimitsData(onLimits: boolean) {
 
   // Only one enabled history query polls during passive backfill (preferring the widest pending
   // range); when it finishes, refresh only sibling queries still holding stale pending data.
-  const pending5h = Boolean(
-    canQueryHistory && requestedHistoryDays.has("5h") && history5h.data?.passiveScanPending && !history5h.error,
-  );
-  const pending1 = Boolean(
-    canQueryHistory && requestedHistoryDays.has(1) && history1.data?.passiveScanPending && !history1.error,
-  );
   const pending7 = Boolean(
     canQueryHistory && requestedHistoryDays.has(7) && history7.data?.passiveScanPending && !history7.error,
   );
   const pending30 = Boolean(
     canQueryHistory && requestedHistoryDays.has(30) && history30.data?.passiveScanPending && !history30.error,
   );
-  const nextPollingKey: QuotaHistoryBucketKey | null = pending30
-    ? 30
-    : pending7
-      ? 7
-      : pending1
-        ? 1
-        : pending5h
-          ? "5h"
-          : null;
-  const prevPollingKeyRef = useRef<QuotaHistoryBucketKey | null>(null);
+  const nextPollingDays: QuotaHistoryDays | null = pending30 ? 30 : pending7 ? 7 : null;
+  const prevPollingDaysRef = useRef<QuotaHistoryDays | null>(null);
   useEffect(() => {
-    const prevKey = prevPollingKeyRef.current;
-    const pendingMap: Record<QuotaHistoryBucketKey, boolean> = {
-      "5h": pending5h,
-      1: pending1,
+    const prevDays = prevPollingDaysRef.current;
+    const pendingMap: Record<QuotaHistoryDays, boolean> = {
       7: pending7,
       30: pending30,
     };
-    if (prevKey !== null && !pendingMap[prevKey]) {
-      for (const key of ["5h", 1, 7, 30] as const) {
-        if (key !== prevKey && pendingMap[key]) {
+    if (prevDays !== null && !pendingMap[prevDays]) {
+      for (const days of [7, 30] as const) {
+        if (days !== prevDays && pendingMap[days]) {
           void queryClient.invalidateQueries({
-            queryKey: ["quota-history", key],
+            queryKey: ["quota-history", days],
             exact: true,
             refetchType: "active",
           });
         }
       }
     }
-    prevPollingKeyRef.current = nextPollingKey;
-    setPollingHistoryKey(nextPollingKey);
-  }, [nextPollingKey, pending5h, pending1, pending7, pending30, queryClient]);
+    prevPollingDaysRef.current = nextPollingDays;
+    setPollingHistoryDays(nextPollingDays);
+  }, [nextPollingDays, pending7, pending30, queryClient]);
 
   const anyHistoryRequested = requestedHistoryDays.size > 0;
   const anyHistoryFetching =
-    history5h.isFetching || history1.isFetching || history7.isFetching || history30.isFetching;
+    history7.isFetching || history30.isFetching;
 
   // If a snapshot write completes while an initial/in-flight history query is still running,
   // TanStack Query deduplicates invalidateQueries onto the stale in-flight promise. Defer the
@@ -538,18 +500,10 @@ function useLimitsData(onLimits: boolean) {
 
   const quotaHistoryByDays = useMemo<QuotaHistoryByDays>(
     () => ({
-      "5h": { data: history5h.data, loading: history5h.isLoading, error: history5h.error },
-      1: { data: history1.data, loading: history1.isLoading, error: history1.error },
       7: { data: history7.data, loading: history7.isLoading, error: history7.error },
       30: { data: history30.data, loading: history30.isLoading, error: history30.error },
     }),
     [
-      history5h.data,
-      history5h.isLoading,
-      history5h.error,
-      history1.data,
-      history1.isLoading,
-      history1.error,
       history7.data,
       history7.isLoading,
       history7.error,

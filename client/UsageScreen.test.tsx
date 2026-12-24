@@ -382,7 +382,7 @@ it("refetches quota history after an initial delayed history response when snaps
   await screen.findByText(/Through /);
 });
 
-it("loads per-window history on demand (24h/7d/30d) and refreshes active window history on manual refresh", async () => {
+it("loads weekly history on demand (7d/30d), never for the 5h window, and refreshes active window history on manual refresh", async () => {
   const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
   listUsage.mockResolvedValue({
     requestId: "limits-1",
@@ -413,8 +413,7 @@ it("loads per-window history on demand (24h/7d/30d) and refreshes active window 
   await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(1));
   expect(readHistory).not.toHaveBeenCalled();
 
-  fireEvent.click(within(screen.getByRole("tablist", { name: "Session view" })).getByRole("tab", { name: "Line" }));
-  await waitFor(() => expect(readHistory).toHaveBeenCalledWith({ days: 1 }));
+  expect(screen.queryByRole("tablist", { name: "Session view" })).toBeNull();
 
   fireEvent.click(within(screen.getByRole("tablist", { name: "Weekly view" })).getByRole("tab", { name: "Bar" }));
   await waitFor(() => expect(readHistory).toHaveBeenCalledWith({ days: 7 }));
@@ -536,21 +535,21 @@ it("polls only one active history range during passive backfill and refreshes si
   renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] }, false);
 
   let pending = true;
-  let callsFor1d = 0;
   let callsFor7d = 0;
+  let callsFor30d = 0;
   readHistory.mockReset().mockImplementation(async (params) => {
     const days = params?.days ?? 7;
-    if (days === 1) {
-      callsFor1d += 1;
-    } else if (days === 7) {
+    if (days === 7) {
       callsFor7d += 1;
-      // Third 7d call (initial + 2 polls) signals passive backfill completion.
-      if (callsFor7d >= 3) pending = false;
+    } else if (days === 30) {
+      callsFor30d += 1;
+      // Third 30d call (initial + 2 polls) signals passive backfill completion.
+      if (callsFor30d >= 3) pending = false;
     }
     return {
       generatedAt: "2026-11-28T12:00:00Z",
       days,
-      bucketHours: days === 1 ? 1 : 4,
+      bucketHours: 4,
       series: [],
       ...(pending ? { passiveScanPending: true } : {}),
     };
@@ -560,16 +559,16 @@ it("polls only one active history range during passive backfill and refreshes si
   await screen.findByText("80%");
   await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(1));
 
-  // Open both 1d (Session Line) and 7d (Weekly Bar) while passive backfill is pending.
-  fireEvent.click(within(screen.getByRole("tablist", { name: "Session view" })).getByRole("tab", { name: "Line" }));
+  // Open both 7d and 30d while passive backfill is pending.
   fireEvent.click(within(screen.getByRole("tablist", { name: "Weekly view" })).getByRole("tab", { name: "Bar" }));
+  fireEvent.click(within(screen.getByRole("tablist", { name: "Weekly history range" })).getByRole("tab", { name: "30d" }));
 
-  // Widest range (7d) polls while narrower range (1d) stays at its single initial call.
+  // Widest range (30d) polls while narrower range (7d) stays at its single initial call.
+  await waitFor(() => expect(callsFor30d).toBe(2), { timeout: 2000 });
+  expect(callsFor7d).toBe(1);
+
+  // Once 30d finishes backfill on call #3, 7d refreshes once to 2 and 30d does not refetch again.
+  await waitFor(() => expect(callsFor30d).toBe(3), { timeout: 2000 });
   await waitFor(() => expect(callsFor7d).toBe(2), { timeout: 2000 });
-  expect(callsFor1d).toBe(1);
-
-  // Once 7d finishes backfill on call #3, 1d refreshes once to 2 and 7d does not refetch again.
-  await waitFor(() => expect(callsFor7d).toBe(3), { timeout: 2000 });
-  await waitFor(() => expect(callsFor1d).toBe(2), { timeout: 2000 });
-  expect(callsFor7d).toBe(3);
+  expect(callsFor30d).toBe(3);
 });

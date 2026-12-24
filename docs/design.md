@@ -15,7 +15,8 @@ Opened from the sidebar footer (**Token Tally**) or Command Center (**Open usage
   - **Detail dialogs**: Clicking a model or project row/slice opens `ModelDialog` or `ProjectDialog` (scoped trend chart, cost/token split, per-model table, and direct **Set price** shortcut). `PriceEditorModal` (`client/PriceEditorModal.tsx`) edits host-scoped `pricing` overrides and aliases across one or all online machines, with Tab focus trapping and layered Escape handling (closes inner popover first, then dialog).
 - **Limits** (`client/LimitsView.tsx`):
   - Displays live plan quota cards from Paseo's `providers.listUsage()`, merged with extra Claude and Antigravity profile cards (`limits.claude-logins`, `limits.antigravity-logins`).
-  - Pools multi-account capacity bars per provider and toggles between **Remaining** and **Used** display modes (`limitDisplayMode`) and **Now / 7d / 30d** scopes (`limitsScope`).
+  - Pools multi-account capacity bars per provider and toggles between **Remaining** and **Used** display modes (`limitDisplayMode`).
+  - Short windows (12 hours or less, such as Claude Session or Codex 5-hour) show only their progress bar. Longer windows switch between **Progress**, **Line**, and **Bar**, with **This week / 7d / 30d** history ranges. Snapshots are recorded for every window either way.
   - Renders `PlanUsageHistoryChart` from `quota.history` in **Line**, **Bar**, or **Cycle Pace** burndown modes (showing ideal pace, projected exhaustion/reset, and annotated reset markers).
   - Surfaces available Claude and Codex reset credits (`reset-credits.list`) with an explicit **Redeem** confirmation flow (`reset-credits.use`).
 

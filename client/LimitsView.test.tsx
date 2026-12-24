@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import type { PluginTheme } from "@getpaseo/plugin";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ALL_PROVIDERS } from "./aggregate.js";
 import { LimitsView } from "./LimitsView.js";
@@ -285,7 +285,7 @@ describe("LimitsView balances", () => {
     expect(screen.queryByText("Ahead of pace")).toBeNull();
   });
 
-  it("toggles per-window Now | Line | Bar inline history with multi-account profile chips and zero raw email leakage", () => {
+  it("toggles per-window Progress | Line | Bar inline history with multi-account profile chips and zero raw email leakage", () => {
     const providers: ProviderUsage[] = [
       {
         providerId: "claude",
@@ -821,8 +821,8 @@ describe("LimitsView balances", () => {
     expect(screen.queryByText("left")).toBeNull();
   });
 
-  it("defaults 5h history view to This 5h cycle chart, requests 5h buckets, and renders Pace status", () => {
-    const requested: Array<string | number> = [];
+  it("keeps a 5h window to its progress bar while a weekly window can switch to its history", () => {
+    const requested: number[] = [];
     const providers: ProviderUsage[] = [
       {
         providerId: "claude",
@@ -835,10 +835,18 @@ describe("LimitsView balances", () => {
           {
             id: "session",
             label: "Session",
-            usedPct: 62,
-            remainingPct: 38,
+            usedPct: 20,
+            remainingPct: 80,
             resetsAt: "2026-12-20T14:30:00Z",
             durationSeconds: 5 * 3600,
+          },
+          {
+            id: "weekly",
+            label: "Weekly",
+            usedPct: 62,
+            remainingPct: 38,
+            resetsAt: "2026-12-24T00:00:00Z",
+            durationSeconds: 7 * 24 * 3600,
           },
         ],
         error: null,
@@ -862,20 +870,26 @@ describe("LimitsView balances", () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "Line" }));
-    expect(requested).toEqual(["5h"]);
-    expect(screen.getByRole("tab", { name: "This 5h" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("tab", { name: "24h" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "7d" })).toBeTruthy();
-    // 2.5h elapsed of 5h -> pace is 50% remaining, actual is 38% -> Pace 50% (-12%) & Runs out projection.
+    expect(screen.getByText("80%")).toBeTruthy();
+    expect(screen.queryByRole("tablist", { name: "Session view" })).toBeNull();
+    const weekly = within(screen.getByRole("tablist", { name: "Weekly view" }));
+    expect(weekly.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Progress",
+      "Line",
+      "Bar",
+    ]);
+
+    fireEvent.click(weekly.getByRole("tab", { name: "Line" }));
+    expect(requested).toEqual([7]);
+    expect(screen.getByRole("tab", { name: "This week" }).getAttribute("aria-selected")).toBe("true");
+    // 3.5d elapsed of 7d -> pace is 50% remaining, actual is 38% -> Pace 50% (-12%) & Runs out projection.
     expect(screen.getByText(/Pace 50% \(-12%\)/)).toBeTruthy();
-    expect(screen.getByText(/Runs out in 1h 31m/)).toBeTruthy();
-    expect(screen.getByText(/Runs out \d/)).toBeTruthy();
+    expect(screen.getByText(/Runs out in 2d 3h/)).toBeTruthy();
   });
 
   it("holds a loading frame instead of flashing an unfilled cycle chart while history is loading, prefetches on hover without subscribing, and surfaces cycle errors", () => {
-    const requested: Array<string | number> = [];
-    const prefetched: Array<string | number> = [];
+    const requested: number[] = [];
+    const prefetched: number[] = [];
     const providers: ProviderUsage[] = [
       {
         providerId: "codex",
@@ -886,12 +900,12 @@ describe("LimitsView balances", () => {
         fetchedAt: "2026-12-20T11:55:00Z",
         windows: [
           {
-            id: "session",
-            label: "Session",
+            id: "weekly",
+            label: "Weekly",
             usedPct: 62,
             remainingPct: 38,
-            resetsAt: "2026-12-20T14:30:00Z",
-            durationSeconds: 5 * 3600,
+            resetsAt: "2026-12-24T00:00:00Z",
+            durationSeconds: 7 * 24 * 3600,
           },
         ],
         error: null,
@@ -908,7 +922,7 @@ describe("LimitsView balances", () => {
           credits={{ accounts: [], errors: [] }}
           logins={[]}
           quotaHistoryByDays={{
-            "5h": { data: undefined, loading: true, error: null },
+            7: { data: undefined, loading: true, error: null },
           }}
           onRequestHistoryDays={(key) => requested.push(key)}
           onPrefetchHistoryDays={(key) => prefetched.push(key)}
@@ -922,14 +936,14 @@ describe("LimitsView balances", () => {
     const lineTab = screen.getByRole("tab", { name: "Line" });
     // Hovering Line prefetches cache without subscribing to active invalidations.
     fireEvent.pointerEnter(lineTab, { pointerType: "mouse" });
-    expect(prefetched).toEqual(["5h"]);
+    expect(prefetched).toEqual([7]);
     expect(requested).toEqual([]);
 
     // Clicking Line subscribes and shows the fixed-height loading state instead of flashing
     // a partial cycle chart without the observed area fill.
     fireEvent.click(lineTab);
-    expect(requested).toEqual(["5h"]);
-    expect(screen.getByTestId("window-history-loading-session")).toBeTruthy();
+    expect(requested).toEqual([7]);
+    expect(screen.getByTestId("window-history-loading-weekly")).toBeTruthy();
     expect(screen.queryByText(/Pace 50% \(-12%\)/)).toBeNull();
 
     // While Codex passive backfill is pending with no Codex bars yet, hold the loading frame.
@@ -942,12 +956,11 @@ describe("LimitsView balances", () => {
           credits={{ accounts: [], errors: [] }}
           logins={[]}
           quotaHistoryByDays={{
-            "5h": {
+            7: {
               data: {
                 generatedAt: new Date(now).toISOString(),
-                days: 1,
-                bucketHours: 1,
-                bucketMinutes: 10,
+                days: 7,
+                bucketHours: 4,
                 passiveScanPending: true,
                 series: [],
               },
@@ -963,7 +976,7 @@ describe("LimitsView balances", () => {
         />
       </QueryClientProvider>,
     );
-    expect(screen.getByTestId("window-history-loading-session")).toBeTruthy();
+    expect(screen.getByTestId("window-history-loading-weekly")).toBeTruthy();
 
     // Even when a single populated current bucket exists alongside empty allocated buckets,
     // keep holding the loading frame while Codex backfill is pending (no observed fill run yet).
@@ -973,19 +986,19 @@ describe("LimitsView balances", () => {
         accountKey: "dev@example.com",
         accountLabel: "dev@example.com",
         planLabel: "Pro",
-        windowId: "five_hour",
-        windowLabel: "Session",
-        durationSeconds: 5 * 3600,
+        windowId: "weekly",
+        windowLabel: "Weekly",
+        durationSeconds: 7 * 24 * 3600,
         currentRemainingPct: 38,
         historyThroughMs: now,
         mostRecentResetAtMs: null,
         mostRecentResetReason: null,
         mostRecentResetObserved: false,
-        nextResetAtMs: Date.parse("2026-12-20T14:30:00Z"),
+        nextResetAtMs: Date.parse("2026-12-24T00:00:00Z"),
         bars: [
           {
-            bucketStartMs: Date.parse("2026-12-20T10:00:00Z"),
-            bucketEndMs: Date.parse("2026-12-20T10:10:00Z"),
+            bucketStartMs: Date.parse("2026-12-17T08:00:00Z"),
+            bucketEndMs: Date.parse("2026-12-17T12:00:00Z"),
             remainingPct: null,
             minRemainingPct: null,
             maxRemainingPct: null,
@@ -994,7 +1007,7 @@ describe("LimitsView balances", () => {
             resetReasons: [],
           },
           {
-            bucketStartMs: now - 5 * 60_000,
+            bucketStartMs: now - 4 * 3_600_000,
             bucketEndMs: now,
             remainingPct: 38,
             minRemainingPct: 38,
@@ -1016,12 +1029,11 @@ describe("LimitsView balances", () => {
           credits={{ accounts: [], errors: [] }}
           logins={[]}
           quotaHistoryByDays={{
-            "5h": {
+            7: {
               data: {
                 generatedAt: new Date(now).toISOString(),
-                days: 1,
-                bucketHours: 1,
-                bucketMinutes: 10,
+                days: 7,
+                bucketHours: 4,
                 passiveScanPending: true,
                 series: singleLiveBucketSeries,
               },
@@ -1037,7 +1049,7 @@ describe("LimitsView balances", () => {
         />
       </QueryClientProvider>,
     );
-    expect(screen.getByTestId("window-history-loading-session")).toBeTruthy();
+    expect(screen.getByTestId("window-history-loading-weekly")).toBeTruthy();
 
     // Once backfill settles with still only that single live bucket, allow live-only fallback.
     rerender(
@@ -1049,12 +1061,11 @@ describe("LimitsView balances", () => {
           credits={{ accounts: [], errors: [] }}
           logins={[]}
           quotaHistoryByDays={{
-            "5h": {
+            7: {
               data: {
                 generatedAt: new Date(now).toISOString(),
-                days: 1,
-                bucketHours: 1,
-                bucketMinutes: 10,
+                days: 7,
+                bucketHours: 4,
                 series: singleLiveBucketSeries,
               },
               loading: false,
@@ -1069,7 +1080,7 @@ describe("LimitsView balances", () => {
         />
       </QueryClientProvider>,
     );
-    expect(screen.queryByTestId("window-history-loading-session")).toBeNull();
+    expect(screen.queryByTestId("window-history-loading-weekly")).toBeNull();
     expect(screen.getByText(/Pace 50% \(-12%\)/)).toBeTruthy();
 
     // Query failure with stale passiveScanPending=true and no populated bars surfaces an error
@@ -1083,12 +1094,11 @@ describe("LimitsView balances", () => {
           credits={{ accounts: [], errors: [] }}
           logins={[]}
           quotaHistoryByDays={{
-            "5h": {
+            7: {
               data: {
                 generatedAt: new Date(now).toISOString(),
-                days: 1,
-                bucketHours: 1,
-                bucketMinutes: 10,
+                days: 7,
+                bucketHours: 4,
                 passiveScanPending: true,
                 series: [],
               },
@@ -1110,8 +1120,8 @@ describe("LimitsView balances", () => {
     // Once history arrives, the full cycle chart renders immediately.
     const cycleBars = [
       {
-        bucketStartMs: Date.parse("2026-12-20T10:00:00Z"),
-        bucketEndMs: Date.parse("2026-12-20T10:10:00Z"),
+        bucketStartMs: Date.parse("2026-12-17T08:00:00Z"),
+        bucketEndMs: Date.parse("2026-12-17T12:00:00Z"),
         remainingPct: 92,
         minRemainingPct: 92,
         maxRemainingPct: 92,
@@ -1120,8 +1130,8 @@ describe("LimitsView balances", () => {
         resetReasons: [],
       },
       {
-        bucketStartMs: Date.parse("2026-12-20T11:00:00Z"),
-        bucketEndMs: Date.parse("2026-12-20T11:10:00Z"),
+        bucketStartMs: Date.parse("2026-12-19T08:00:00Z"),
+        bucketEndMs: Date.parse("2026-12-19T12:00:00Z"),
         remainingPct: 64,
         minRemainingPct: 64,
         maxRemainingPct: 64,
@@ -1139,27 +1149,26 @@ describe("LimitsView balances", () => {
           credits={{ accounts: [], errors: [] }}
           logins={[]}
           quotaHistoryByDays={{
-            "5h": {
+            7: {
               data: {
                 generatedAt: new Date(now).toISOString(),
-                days: 1,
-                bucketHours: 1,
-                bucketMinutes: 10,
+                days: 7,
+                bucketHours: 4,
                 series: [
                   {
                     provider: "codex",
                     accountKey: "dev@example.com",
                     accountLabel: "dev@example.com",
                     planLabel: "Pro",
-                    windowId: "five_hour",
-                    windowLabel: "Session",
-                    durationSeconds: 5 * 3600,
+                    windowId: "weekly",
+                    windowLabel: "Weekly",
+                    durationSeconds: 7 * 24 * 3600,
                     currentRemainingPct: 38,
-                    historyThroughMs: Date.parse("2026-12-20T11:10:00Z"),
+                    historyThroughMs: Date.parse("2026-12-19T12:00:00Z"),
                     mostRecentResetAtMs: null,
                     mostRecentResetReason: null,
                     mostRecentResetObserved: false,
-                    nextResetAtMs: Date.parse("2026-12-20T14:30:00Z"),
+                    nextResetAtMs: Date.parse("2026-12-24T00:00:00Z"),
                     bars: cycleBars,
                     resets: [],
                   },
@@ -1177,7 +1186,7 @@ describe("LimitsView balances", () => {
         />
       </QueryClientProvider>,
     );
-    expect(screen.queryByTestId("window-history-loading-session")).toBeNull();
+    expect(screen.queryByTestId("window-history-loading-weekly")).toBeNull();
     expect(screen.getByText(/Pace 50% \(-12%\)/)).toBeTruthy();
   });
 

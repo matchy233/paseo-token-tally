@@ -13,7 +13,6 @@ import {
   CHART_GAP,
   CycleHistoryPlot,
   EstimatedBarFill,
-  formatShortTime,
   GridLines,
   INLINE_PLOT_HEIGHT,
   RESET_STRIP_HEIGHT,
@@ -55,7 +54,6 @@ import {
   matchWindowHistory,
   windowHistoryRangeOptions,
   type MatchedAccountHistory,
-  type QuotaHistoryDays,
   type WindowHistoryRange,
 } from "./windowHistory.js";
 
@@ -81,10 +79,6 @@ interface ActiveAccountLayer {
   readonly series: QuotaWindowSeries;
   readonly color: string;
   readonly geometry: QuotaChartGeometry;
-}
-
-function formatAxisTick(timestampMs: number, days: QuotaHistoryDays): string {
-  return days <= 1 ? formatShortTime(timestampMs) : formatShortDate(timestampMs);
 }
 
 function slotRemainingPct(bar: QuotaBarPoint | undefined, slot: QuotaSlot | undefined): number | null {
@@ -698,8 +692,8 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
 }: WindowHistoryChartProps) {
   const provider = knownProvider(pool.driver);
   const rangeOptions = useMemo(
-    () => windowHistoryRangeOptions(limitWindow, hasActiveCycle),
-    [limitWindow, hasActiveCycle],
+    () => windowHistoryRangeOptions(hasActiveCycle),
+    [hasActiveCycle],
   );
   const matched = useMemo(
     () => matchWindowHistory(pool, limitWindow, series),
@@ -712,7 +706,6 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
   const isMultiAccount = matched.length > 1;
   const effectiveMode: "line" | "bar" = !drawsSvgImages || mode === "bar" ? "bar" : "line";
   const isCycleRange = range === "cycle";
-  const historyDays: QuotaHistoryDays = range === "cycle" ? 1 : range;
 
   const [selectedProfile, setSelectedProfile] = useState<number | null>(null);
   const [plotWidth, onPlotLayout] = useMeasuredWidth(`window-history:${pool.driver}:${limitWindow.id}`);
@@ -905,7 +898,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
               return;
             }
             const parsed = Number(next);
-            if (parsed === 1 || parsed === 7 || parsed === 30) onRangeChange(parsed);
+            if (parsed === 7 || parsed === 30) onRangeChange(parsed);
           }}
         />
       </View>
@@ -1122,10 +1115,10 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
           <View style={{ flexDirection: "row", height: X_AXIS_HEIGHT }}>
             <View style={{ flex: 1, flexDirection: "row", justifyContent: "space-between" }}>
               <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
-                {firstBar ? formatAxisTick(firstBar.bucketStartMs, historyDays) : ""}
+                {firstBar ? formatShortDate(firstBar.bucketStartMs) : ""}
               </Text>
               <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
-                {midBar ? formatAxisTick(midBar.bucketStartMs, historyDays) : ""}
+                {midBar ? formatShortDate(midBar.bucketStartMs) : ""}
               </Text>
               <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
                 Now

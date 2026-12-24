@@ -11,8 +11,7 @@ import { providerColors } from "./providers.js";
 import { ensureChartContrast } from "./quotaChart.js";
 import { accountEmail } from "./resetCredits.js";
 
-export type QuotaHistoryDays = 1 | 7 | 30;
-export type QuotaHistoryBucketKey = "5h" | QuotaHistoryDays;
+export type QuotaHistoryDays = 7 | 30;
 export type WindowHistoryRange = "cycle" | QuotaHistoryDays;
 export type WindowViewMode = "now" | "line" | "bar";
 
@@ -32,15 +31,9 @@ const SHORT_WINDOW_MAX_MINS = 12 * 60;
 const WEEK_SECONDS = 6 * 24 * 3600;
 const MONTH_SECONDS = 28 * 24 * 3600;
 
-const SHORT_CYCLE_OPTION: HistoryRangeOption = { value: "cycle", label: "This 5h" };
-const LONG_CYCLE_OPTION: HistoryRangeOption = { value: "cycle", label: "This week" };
+const CYCLE_OPTION: HistoryRangeOption = { value: "cycle", label: "This week" };
 
-const SHORT_RANGE_OPTIONS: readonly HistoryRangeOption[] = [
-  { value: 1, label: "24h" },
-  { value: 7, label: "7d" },
-];
-
-const LONG_RANGE_OPTIONS: readonly HistoryRangeOption[] = [
+const RANGE_OPTIONS: readonly HistoryRangeOption[] = [
   { value: 7, label: "7d" },
   { value: 30, label: "30d" },
 ];
@@ -63,33 +56,12 @@ export function isShortLimitWindow(window: LimitPoolWindow): boolean {
   return id === "five_hour" || id.endsWith("-5h") || id === "session";
 }
 
-export function windowHistoryRangeOptions(
-  window: LimitPoolWindow,
-  includeCycle: boolean = false,
-): readonly HistoryRangeOption[] {
-  const short = isShortLimitWindow(window);
-  const base = short ? SHORT_RANGE_OPTIONS : LONG_RANGE_OPTIONS;
-  return includeCycle ? [short ? SHORT_CYCLE_OPTION : LONG_CYCLE_OPTION, ...base] : base;
+export function windowHistoryRangeOptions(hasActiveCycle: boolean): readonly HistoryRangeOption[] {
+  return hasActiveCycle ? [CYCLE_OPTION, ...RANGE_OPTIONS] : RANGE_OPTIONS;
 }
 
-export function defaultWindowHistoryDays(window: LimitPoolWindow): QuotaHistoryDays {
-  return isShortLimitWindow(window) ? 1 : 7;
-}
-
-export function defaultWindowHistoryRange(
-  window: LimitPoolWindow,
-  hasActiveCycle: boolean,
-): WindowHistoryRange {
-  return hasActiveCycle ? "cycle" : defaultWindowHistoryDays(window);
-}
-
-/** Maps a UI range selection to the backend history query bucket key (`"5h"` for 10m 5h buckets). */
-export function historyQueryKeyForRange(
-  window: LimitPoolWindow,
-  range: WindowHistoryRange,
-): QuotaHistoryBucketKey {
-  if (range !== "cycle") return range;
-  return isShortLimitWindow(window) ? "5h" : 7;
+export function historyDaysForRange(range: WindowHistoryRange): QuotaHistoryDays {
+  return range === "cycle" ? 7 : range;
 }
 
 /** Returns contrast-checked harmonious line colors for 1..N accounts in a window card. */
