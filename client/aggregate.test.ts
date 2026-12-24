@@ -283,6 +283,18 @@ describe("usage aggregation, splits, and multi-host merge", () => {
     expect(ny24h.periods).toHaveLength(24);
     expect(ny24h.periods.at(-1)).toBe("2026-11-26T12");
 
+    // Clocks that go forward at midnight: the day starts at 1 AM, the first instant of its own date.
+    const santiago = usageWindow("7d", new Date("2026-09-12T15:00:00Z"), "America/Santiago");
+    expect(santiago.input.since).toBe("2026-09-06T04:00:00.000Z");
+    const cairo = usageWindow("7d", new Date("2026-04-30T15:00:00Z"), "Africa/Cairo");
+    expect(cairo.input.since).toBe("2026-04-23T22:00:00.000Z");
+
+    // Hours that start at half past in UTC.
+    expect(usageWindow("7d", now, "Asia/Kolkata").input.since).toBe("2026-11-19T18:30:00.000Z");
+    const kolkata24h = usageWindow("24h", now, "Asia/Kolkata");
+    expect(kolkata24h.input.since).toBe("2026-11-25T18:30:00.000Z");
+    expect(kolkata24h.periods.at(-1)).toBe("2026-11-26T23");
+
     const weekdays = aggregateWeekdays(
       [
         { period: "2026-11-23", costUsd: 10, totalTokens: 100, byProvider: {} },
