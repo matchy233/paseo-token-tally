@@ -71,7 +71,7 @@ import {
   resolveHeaderMode,
 } from "./responsive.js";
 import { FilterMenu, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
-import { useUsageBackend } from "./usageBackend.js";
+import { UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { UsageRangeControl } from "./UsageRangeControl.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
@@ -1059,6 +1059,7 @@ function ScreenDialog({
   readonly localServerId: string;
   readonly onClose: () => void;
 }) {
+  const backend = useUsageBackend();
   if (dialog.kind === "prices") {
     return (
       <PriceEditor
@@ -1082,11 +1083,14 @@ function ScreenDialog({
       }}
     >
       <Modal.Content>
-        <HistorySettingsView
-          theme={theme}
-          machines={priceTargets(shown, () => true)}
-          localServerId={localServerId}
-        />
+        {/* On a narrow screen Paseo renders this outside the screen's own providers. */}
+        <UsageBackendContext.Provider value={backend}>
+          <HistorySettingsView
+            theme={theme}
+            machines={priceTargets(shown, () => true)}
+            localServerId={localServerId}
+          />
+        </UsageBackendContext.Provider>
       </Modal.Content>
     </Modal>
   );

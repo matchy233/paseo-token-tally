@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { openUsageScreen } from "./support/app.js";
+import { openUsageScreen, waitForUsageLoaded } from "./support/app.js";
 import { startIsolatedDaemon, type IsolatedDaemon } from "./support/daemon.js";
 import { E2E_MODELS, E2E_PROJECTS } from "./support/fixtures.js";
 
@@ -137,6 +137,29 @@ test("persists Usage history retention days across reload in Plugin settings", a
   await expect(page.getByLabel(/Days of history on/)).toHaveValue("120");
 
   expect([...pageErrors, ...reloadSession.pageErrors]).toEqual([]);
+});
+
+test("opens Usage history from the note on the change, also on a narrow screen", async ({ page }) => {
+  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  await page.getByRole("tab", { name: "90 days" }).click();
+  await waitForUsageLoaded(page);
+  const note = page.getByRole("link", { name: /^Keep at least 180 days of history/ });
+  const daysInput = page.getByLabel(/Days of history on/);
+
+  await note.click();
+  await expect(daysInput).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(daysInput).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await note.click();
+  await expect(daysInput).toBeVisible();
+  await daysInput.fill("400");
+  await page.getByRole("button", { name: /Save history on/ }).click();
+  await expect(page.getByText(/Keeps 400 days/i)).toBeVisible();
+  await expect(note).toHaveCount(0);
+
+  expect(pageErrors).toEqual([]);
 });
 
 test("project dialog shows headline stats and Models breakdown and closes on Escape", async ({
