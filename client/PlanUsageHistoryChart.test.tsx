@@ -310,7 +310,18 @@ describe("PlanUsageHistoryChart & snapshot conversion", () => {
         byProvider,
       };
     });
-    const geom = chartGeometry(periods as never, providers, "cost", 800, 180, colors);
+    const series = providers.map((key) => ({
+      key,
+      color: colors[key],
+      values: periods.map((entry) => entry.byProvider[key]!.costUsd),
+    }));
+    const geom = chartGeometry(
+      periods.map(({ period }) => period),
+      series,
+      "cost",
+      800,
+      180,
+    );
     const svg = chartSvg(geom, "#d0d0d0");
     expect(new TextEncoder().encode(svg).length).toBeLessThan(55_000);
     expect(findSvgIconProblem(svg)).toBeNull();

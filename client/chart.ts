@@ -2,8 +2,7 @@
 // apps/web/src/components/usage/UsageProviderChart.tsx (scale and monotone curve math).
 // The plugin cannot use react-native-svg, so the chart becomes an SVG string the web build shows
 // as an image; native builds draw stackedColumns() with Views instead.
-import type { UsageProvider } from "../shared/usage.js";
-import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js";
+import type { UsageMetric } from "./aggregate.js";
 
 export const TICK_COUNT = 4;
 export const PLOT_TOP = 8;
@@ -26,8 +25,15 @@ interface CurveSegment {
   readonly to: Point;
 }
 
+/** One line or bar part: a value for every period of the chart. */
+export interface SeriesValues {
+  readonly key: string;
+  readonly color: string;
+  readonly values: readonly number[];
+}
+
 export interface ChartSeries {
-  readonly provider: UsageProvider;
+  readonly key: string;
   readonly color: string;
   readonly total: number;
   readonly ys: readonly number[];
@@ -145,26 +151,16 @@ function curvePath(segments: readonly CurveSegment[]): string {
   return parts.join(" ");
 }
 
-function valueOf(period: PeriodTotals, provider: UsageProvider, metric: UsageMetric): number {
-  const amount = period.byProvider[provider];
-  return amount === undefined ? 0 : metricValue(amount, metric);
-}
-
 export function chartGeometry(
-  periods: readonly PeriodTotals[],
-  providers: readonly UsageProvider[],
+  periods: readonly string[],
+  series: readonly SeriesValues[],
   metric: UsageMetric,
   width: number,
   height: number,
-  colors: Readonly<Record<UsageProvider, string>>,
 ): ChartGeometry {
   // Layered series each start at zero; summing peaks would waste plot height.
-  const peak = periods.reduce(
-    (max, period) =>
-      providers.reduce(
-        (inner, provider) => Math.max(inner, valueOf(period, provider, metric)),
-        max,
-      ),
+  const peak = series.reduce(
+    (max, entry) => entry.values.reduce((inner, value) => Math.max(inner, value), max),
     0,
   );
   const scale = niceScale(peak, TICK_COUNT, minTickStep(metric));
@@ -172,16 +168,15 @@ export function chartGeometry(
     scale.max === 0 ? height : height - (value / scale.max) * (height - PLOT_TOP);
   const stepX = periods.length < 2 ? 0 : width / (periods.length - 1);
   const xs = periods.map((_, index) => index * stepX);
-  const series = providers
-    .map((provider): ChartSeries => {
-      const values = periods.map((period) => valueOf(period, provider, metric));
+  const drawn = series
+    .map(({ key, color, values }): ChartSeries => {
       const ys = values.map(toY);
       const line = curvePath(
         smoothCurve(ys.map((y, index) => ({ x: xs[index] ?? 0, y }))),
       );
       return {
-        provider,
-        color: colors[provider],
+        key,
+        color,
         total: values.reduce((sum, value) => sum + value, 0),
         ys,
         line,
@@ -195,7 +190,7 @@ export function chartGeometry(
     max: scale.max,
     ticks: scale.ticks.map((value) => ({ value, y: toY(value) })),
     xs,
-    series,
+    series: drawn,
   };
 }
 
@@ -261,8 +256,8 @@ export interface StackedColumn {
   readonly total: number;
   /** Column height as a share of the scale's max, 0–1. */
   readonly height: number;
-  /** Each provider's part of this column, bottom first. */
-  readonly segments: readonly { readonly provider: UsageProvider; readonly share: number }[];
+  /** Each series' part of this column, bottom first. */
+  readonly segments: readonly { readonly key: string; readonly color: string; readonly share: number }[];
 }
 
 export interface StackedChart {
@@ -273,24 +268,24 @@ export interface StackedChart {
 
 /** Native fallback: one stacked bar per period. */
 export function stackedColumns(
-  periods: readonly PeriodTotals[],
-  providers: readonly UsageProvider[],
+  periods: readonly string[],
+  series: readonly SeriesValues[],
   metric: UsageMetric,
 ): StackedChart {
-  const totals = periods.map((period) =>
-    providers.reduce((sum, provider) => sum + valueOf(period, provider, metric), 0),
+  const totals = periods.map((_, index) =>
+    series.reduce((sum, entry) => sum + (entry.values[index] ?? 0), 0),
   );
   const scale = niceScale(Math.max(0, ...totals), TICK_COUNT, minTickStep(metric));
   const columns = periods.map((period, index): StackedColumn => {
     const total = totals[index] ?? 0;
     return {
-      period: period.period,
+      period,
       total,
       height: scale.max > 0 ? total / scale.max : 0,
       segments:
         total > 0
-          ? providers
-              .map((provider) => ({ provider, share: valueOf(period, provider, metric) / total }))
+          ? series
+              .map(({ key, color, values }) => ({ key, color, share: (values[index] ?? 0) / total }))
               .filter((segment) => segment.share > 0)
           : [],
     };

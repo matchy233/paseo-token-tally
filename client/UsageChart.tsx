@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/web/src/components/usage/UsageProviderChart.tsx (layout, axes, tooltip content).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Platform,
   Pressable,
@@ -25,6 +25,7 @@ import {
   tooltipPlacement,
   type ChartSeries,
   type ChartStyle,
+  type SeriesValues,
   type StackedColumn,
 } from "./chart.js";
 import { formatMetric, formatPeriod } from "./format.js";
@@ -45,12 +46,18 @@ const ACTIVE_DOT_SIZE = 8;
 const ACTIVE_DOT_RADIUS = ACTIVE_DOT_SIZE / 2;
 const MIN_ALL_TICK_STEP = 48;
 
-type SeriesPoints = Pick<ChartSeries, "provider" | "color" | "total" | "ys">;
+type SeriesPoints = Pick<ChartSeries, "key" | "color" | "total" | "ys">;
+
+export interface SeriesChartEntry extends SeriesValues {
+  readonly label: string;
+  /** Shown before the label in the tooltip; a dot in the series colour when left out. */
+  readonly mark?: ReactNode;
+}
 
 interface ChartProps {
   readonly theme: PluginTheme;
-  readonly periods: readonly PeriodTotals[];
-  readonly providers: readonly UsageProvider[];
+  readonly periods: readonly string[];
+  readonly series: readonly SeriesChartEntry[];
   readonly metric: UsageMetric;
   readonly resolution: UsageResolution;
   readonly chartStyle?: ChartStyle;
@@ -92,19 +99,19 @@ export interface Pointer {
   readonly y: number;
 }
 
-/** T3's chart tooltip: frosted, beside the pointer, each provider's mark, name and value. */
+/** T3's chart tooltip: frosted, beside the pointer, each series' mark, name and value. */
 const Tooltip = memo(function Tooltip({
   theme,
   period,
-  providers,
+  series,
   metric,
   resolution,
   pointer,
   plot,
 }: {
   readonly theme: PluginTheme;
-  readonly period: PeriodTotals;
-  readonly providers: readonly UsageProvider[];
+  readonly period: string;
+  readonly series: readonly SeriesChartEntry[];
   readonly metric: UsageMetric;
   readonly resolution: UsageResolution;
   readonly pointer: Pointer;
@@ -152,18 +159,17 @@ const Tooltip = memo(function Tooltip({
         shadowOffset: { width: 0, height: 10 },
       }}
     >
-      <Text style={[muted, { marginBottom: 4 }]}>{formatPeriod(resolution, period.period)}</Text>
-      {providers.map((provider) => (
-        <View key={provider} style={row}>
+      <Text style={[muted, { marginBottom: 4 }]}>{formatPeriod(resolution, period)}</Text>
+      {series.map((entry) => (
+        <View key={entry.key} style={row}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <ProviderMark provider={provider} size={12} theme={theme} />
-            <Text style={muted}>{PROVIDER_LABELS[provider]}</Text>
+            {entry.mark ?? (
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: entry.color }} />
+            )}
+            <Text style={muted}>{entry.label}</Text>
           </View>
           <Text style={figure}>
-            {formatMetric(
-              metric,
-              period.byProvider[provider] ? metricValue(period.byProvider[provider], metric) : 0,
-            )}
+            {formatMetric(metric, entry.values[pointer.index] ?? 0)}
           </Text>
         </View>
       ))}
@@ -174,7 +180,12 @@ const Tooltip = memo(function Tooltip({
         ]}
       >
         <Text style={muted}>Total</Text>
-        <Text style={figure}>{formatMetric(metric, metricValue(period, metric))}</Text>
+        <Text style={figure}>
+          {formatMetric(
+            metric,
+            series.reduce((sum, entry) => sum + (entry.values[pointer.index] ?? 0), 0),
+          )}
+        </Text>
       </View>
     </View>
   );
@@ -212,13 +223,11 @@ const SvgPlotLayer = memo(function SvgPlotLayer({
 const BarColumn = memo(function BarColumn({
   column,
   paddingHorizontal,
-  colors,
   activeBackdrop,
   active,
 }: {
   readonly column: StackedColumn;
   readonly paddingHorizontal: number;
-  readonly colors: Readonly<Record<UsageProvider, string>>;
   readonly activeBackdrop: string;
   readonly active: boolean;
 }) {
@@ -244,8 +253,8 @@ const BarColumn = memo(function BarColumn({
       >
         {column.segments.map((segment) => (
           <View
-            key={segment.provider}
-            style={{ flex: segment.share, backgroundColor: colors[segment.provider] }}
+            key={segment.key}
+            style={{ flex: segment.share, backgroundColor: segment.color }}
           />
         ))}
       </View>
@@ -259,7 +268,6 @@ const BarPlotLayer = memo(function BarPlotLayer({
   columns,
   slot,
   borderColor,
-  colors,
   activeBackdrop,
   activeIndex,
 }: {
@@ -268,7 +276,6 @@ const BarPlotLayer = memo(function BarPlotLayer({
   readonly columns: readonly StackedColumn[];
   readonly slot: number;
   readonly borderColor: string;
-  readonly colors: Readonly<Record<UsageProvider, string>>;
   readonly activeBackdrop: string;
   readonly activeIndex: number | null;
 }) {
@@ -304,7 +311,6 @@ const BarPlotLayer = memo(function BarPlotLayer({
             key={column.period}
             column={column}
             paddingHorizontal={paddingHorizontal}
-            colors={colors}
             activeBackdrop={activeBackdrop}
             active={activeIndex === index}
           />
@@ -332,7 +338,7 @@ const StaticDotsLayer = memo(function StaticDotsLayer({
         entry.total > 0
           ? xs.map((x, index) => (
               <View
-                key={`${entry.provider}-${index}`}
+                key={`${entry.key}-${index}`}
                 testID="usage-chart-static-dot"
                 style={{
                   position: "absolute",
@@ -375,8 +381,8 @@ const XAxis = memo(function XAxis({
 }) {
   const axis = textStyles(theme).axis;
   const activeAxis = { color: theme.colors.foreground, fontWeight: "600" as const };
-  const label = (period: PeriodTotals | undefined) =>
-    period === undefined ? "" : formatPeriod(resolution, period.period).toUpperCase();
+  const label = (period: string | undefined) =>
+    period === undefined ? "" : formatPeriod(resolution, period).toUpperCase();
 
   if (canShowAllTicks(periods.length, width, mode)) {
     if (mode === "bar") {
@@ -391,7 +397,7 @@ const XAxis = memo(function XAxis({
         >
           {periods.map((period, index) => (
             <Text
-              key={period.period}
+              key={period}
               numberOfLines={1}
               style={[
                 axis,
@@ -424,7 +430,7 @@ const XAxis = memo(function XAxis({
                   } as const);
           return (
             <Text
-              key={period.period}
+              key={period}
               numberOfLines={1}
               style={[axis, position, activeIndex === index ? activeAxis : null]}
             >
@@ -456,7 +462,7 @@ const XAxis = memo(function XAxis({
 
 function Selection(
   props: ChartProps & {
-    readonly period: PeriodTotals;
+    readonly period: string;
     readonly x: number;
     readonly pointer: Pointer;
     readonly width: number;
@@ -482,7 +488,7 @@ function Selection(
           {props.seriesPoints.map((entry) =>
             entry.total > 0 ? (
               <View
-                key={entry.provider}
+                key={entry.key}
                 testID="usage-chart-active-dot"
                 pointerEvents="none"
                 style={{
@@ -668,7 +674,6 @@ interface UsagePlotInteractiveProps {
     readonly ticks: readonly { readonly value: number; readonly y: number }[];
     readonly columns: readonly StackedColumn[];
     readonly slot: number;
-    readonly colors: Readonly<Record<UsageProvider, string>>;
     readonly activeBackdrop: string;
   } | null;
 }
@@ -686,7 +691,7 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
 }: UsagePlotInteractiveProps) {
   const { periods, theme, resolution } = chartProps;
   const pointer = useChartPointer(width, periods.length, mode === "bar" ? "slots" : "points");
-  const firstPeriod = periods[0]?.period;
+  const firstPeriod = periods[0];
   const clearPointer = pointer.clear;
   const invalidateRect = pointer.invalidateRect;
 
@@ -758,7 +763,6 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
             columns={barData.columns}
             slot={barData.slot}
             borderColor={theme.colors.border}
-            colors={barData.colors}
             activeBackdrop={barData.activeBackdrop}
             activeIndex={activeIndex}
           />
@@ -790,29 +794,29 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
 
 const EMPTY_SERIES_POINTS: readonly SeriesPoints[] = [];
 
-export const UsageChart = memo(function UsageChart(props: ChartProps) {
-  const { theme, periods, providers, metric } = props;
+/** Cost or tokens per period, one line or bar part per series. */
+export const SeriesChart = memo(function SeriesChart(props: ChartProps) {
+  const { theme, periods, series, metric } = props;
   const [width, onPlotLayout] = useMeasuredWidth(props.widthCacheKey ?? "usage-chart");
   const mode: ChartStyle = !drawsSvgImages || props.chartStyle === "bar" ? "bar" : "line";
-  const colors = useMemo(() => providerColors(theme), [theme]);
 
   const lineData = useMemo(() => {
     if (mode !== "line" || width <= 0) return null;
-    const geometry = chartGeometry(periods, providers, metric, width, PLOT_HEIGHT, colors);
+    const geometry = chartGeometry(periods, series, metric, width, PLOT_HEIGHT);
     const side = chartCanvasSide(geometry);
     const svg = chartSvg(geometry, theme.colors.border);
-    const seriesPoints: SeriesPoints[] = geometry.series.map(({ provider, color, total, ys }) => ({
-      provider,
+    const seriesPoints: SeriesPoints[] = geometry.series.map(({ key, color, total, ys }) => ({
+      key,
       color,
       total,
       ys,
     }));
     return { ticks: geometry.ticks, xs: geometry.xs, side, svg, seriesPoints };
-  }, [mode, width, periods, providers, metric, colors, theme.colors.border]);
+  }, [mode, width, periods, series, metric, theme.colors.border]);
 
   const barData = useMemo(() => {
     if (mode !== "bar" || width <= 0) return null;
-    const stacked = stackedColumns(periods, providers, metric);
+    const stacked = stackedColumns(periods, series, metric);
     const toY = (value: number) =>
       stacked.max === 0
         ? PLOT_HEIGHT
@@ -825,10 +829,9 @@ export const UsageChart = memo(function UsageChart(props: ChartProps) {
       xs,
       columns: stacked.columns,
       slot,
-      colors,
       activeBackdrop: withAlpha(theme.colors.foreground, 0.06),
     };
-  }, [mode, width, periods, providers, metric, colors, theme.colors.foreground]);
+  }, [mode, width, periods, series, metric, theme.colors.foreground]);
 
   const ticks = mode === "line" ? (lineData?.ticks ?? []) : (barData?.ticks ?? []);
   const xs = mode === "line" ? (lineData?.xs ?? []) : (barData?.xs ?? []);
@@ -873,4 +876,31 @@ export const UsageChart = memo(function UsageChart(props: ChartProps) {
       />
     </View>
   );
+});
+
+/** The chart with one series per provider. */
+export const UsageChart = memo(function UsageChart({
+  periods,
+  providers,
+  ...chart
+}: Omit<ChartProps, "periods" | "series"> & {
+  readonly periods: readonly PeriodTotals[];
+  readonly providers: readonly UsageProvider[];
+}) {
+  const { theme, metric } = chart;
+  const keys = useMemo(() => periods.map((entry) => entry.period), [periods]);
+  const series = useMemo(() => {
+    const colors = providerColors(theme);
+    return providers.map((provider): SeriesChartEntry => ({
+      key: provider,
+      label: PROVIDER_LABELS[provider],
+      color: colors[provider],
+      mark: <ProviderMark provider={provider} size={12} theme={theme} />,
+      values: periods.map(({ byProvider }) => {
+        const amount = byProvider[provider];
+        return amount === undefined ? 0 : metricValue(amount, metric);
+      }),
+    }));
+  }, [periods, providers, metric, theme]);
+  return <SeriesChart {...chart} periods={keys} series={series} />;
 });

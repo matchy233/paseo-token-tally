@@ -12,7 +12,7 @@ export { PlanUsageHistoryChart } from "./PlanUsageHistoryChart.js";
 export { ProjectDialog } from "./ProjectDialog.js";
 export { ShareBar } from "./ShareBar.js";
 export { TimeBarChart, weekdayBarColor, type TimeBarRow } from "./TimeBarChart.js";
-export { UsageChart } from "./UsageChart.js";
+export { SeriesChart, type SeriesChartEntry, UsageChart } from "./UsageChart.js";
 export { UsageOverview } from "./UsageOverview.js";
 export { UsageScreen } from "./UsageScreen.js";
 export { type RpcCall, type UsageBackend, UsageBackendContext } from "./usageBackend.js";

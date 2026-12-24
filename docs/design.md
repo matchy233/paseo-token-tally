@@ -78,3 +78,4 @@ All components exported from `paseo-token-tally/ui` (`client/publicUi.ts`) read 
 - `UsageBackend` abstracts `host`, `machines`, `summarize(serverId, input)`, `callRpc`, `limitsReader`, and `settings` transports (`pricing`, `history`, `limits`, `preferences`).
 - `PluginUsageBackend` (`client/PluginUsageBackend.tsx`) bridges Paseo's `usePaseo`, `useRpc`, `useHosts`, and settings hooks into `UsageBackendContext`.
 - Components under `client/publicUi.ts` must never import Paseo runtime hooks directly; `server/publicUiBoundary.test.ts` walks the TypeScript import graph to enforce this rule.
+- `SeriesChart` is `UsageChart` for figures that are not split by provider: pass the periods and one entry (`key`, `label`, `color`, `values`) per line.

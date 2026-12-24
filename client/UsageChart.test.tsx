@@ -120,7 +120,7 @@ afterEach(cleanup);
 describe("chart sparse-point geometry", () => {
   it("exposes per-point y coordinates on each ChartSeries matching niceScale bounds", () => {
     const periods = makeDayPeriods(7);
-    const geom = chartGeometry(periods, ["claude", "codex"], "cost", 600, 224, {
+    const colors: Record<string, string> = {
       codex: "#111111",
       claude: "#d97757",
       grok: "#666666",
@@ -132,7 +132,19 @@ describe("chart sparse-point geometry", () => {
       copilot: "#6e7781",
       omp: "#2f9e8f",
       kilo: "#e8a33d",
-    });
+    };
+    const series = (["claude", "codex"] as const).map((key) => ({
+      key,
+      color: colors[key]!,
+      values: periods.map((entry) => entry.byProvider[key]?.costUsd ?? 0),
+    }));
+    const geom = chartGeometry(
+      periods.map(({ period }) => period),
+      series,
+      "cost",
+      600,
+      224,
+    );
 
     expect(geom.series).toHaveLength(2);
     for (const series of geom.series) {
@@ -142,7 +154,7 @@ describe("chart sparse-point geometry", () => {
         expect(y).toBeLessThanOrEqual(224);
       }
     }
-    const codex = geom.series.find((s) => s.provider === "codex");
+    const codex = geom.series.find((s) => s.key === "codex");
     expect(codex?.ys[2]).toBe(224);
   });
 
