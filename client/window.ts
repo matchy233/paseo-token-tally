@@ -33,6 +33,13 @@ export interface UsageWindow {
   readonly input: UsageSummaryInput;
   /** Every bucket key in the window, oldest first: `YYYY-MM-DD` or `YYYY-MM-DDTHH`. */
   readonly periods: readonly string[];
+  /** Today counts in full, so the numbers hold until midnight. */
+  readonly historyDays: {
+    /** The whole days of history the window needs. */
+    readonly shown: number;
+    /** The same with the period before it, see `earlierWindow`. */
+    readonly compared: number;
+  };
 }
 
 interface WallTime {
@@ -131,6 +138,7 @@ function hourWindow(now: Date, timeZone: string): UsageWindow {
       timeZone,
     },
     periods: hoursBetween(since, current + HOUR_MS, timeZone),
+    historyDays: { shown: 1, compared: 2 },
   };
 }
 
@@ -142,6 +150,7 @@ function dayWindow({ start, end }: DayRange, now: Date, timeZone: string): Usage
   const since = startOfDay(first, timeZone);
   const until = Math.min(now.getTime(), startOfDay(addDays(last, 1), timeZone));
   const hourly = days.length <= MAX_HOURLY_DAYS;
+  const shown = daysOf({ start: first, end: today }).length;
   return {
     input: {
       since: new Date(since).toISOString(),
@@ -150,6 +159,7 @@ function dayWindow({ start, end }: DayRange, now: Date, timeZone: string): Usage
       timeZone,
     },
     periods: hourly ? hoursBetween(since, until, timeZone) : days,
+    historyDays: { shown, compared: shown + days.length },
   };
 }
 

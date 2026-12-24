@@ -495,7 +495,7 @@ it("shows the days picked in the calendar, both ends included, and opens on them
 });
 
 it("says that usage may be missing when the days picked are older than the history kept", async () => {
-  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 28, 15, 30) });
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 28, 9, 0) });
   try {
     renderUsage({}, false, [], {
       machines: [{ serverId: "desk", label: "Desk", status: "online" }],

@@ -30,7 +30,7 @@ import {
   storedPreferences,
 } from "./usagePreferences.js";
 import { aggregateWeekdays } from "./weekday.js";
-import { usageWindow } from "./window.js";
+import { type UsageRange, usageWindow } from "./window.js";
 
 const PERIODS = ["2026-11-24", "2026-11-25", "2026-11-26"];
 
@@ -46,12 +46,20 @@ const emptySummary = (overrides: Partial<UsageSummary> = {}): UsageSummary => ({
 });
 
 describe("usage aggregation, splits, and multi-host merge", () => {
-  it("counts a day with a clock change as one day of history", () => {
-    // 90 days in New York that end at 11:30 PM and hold the 25-hour 2026-11-01.
-    const since = Date.parse("2026-09-25T00:00:00-04:00");
-    const now = Date.parse("2026-12-23T23:30:00-05:00");
-    expect(retentionShortfall([90], since, now)).toBeNull();
-    expect(retentionShortfall([90, 89], since, now)).toBe(90);
+  it("asks for the same days of history all day long, also across a clock change", () => {
+    // Its 90 days hold 2026-11-01, which has 25 hours in New York.
+    for (const time of ["00:10", "09:00", "23:50"]) {
+      const now = new Date(`2026-12-23T${time}:00-05:00`);
+      const needed = (range: UsageRange) => usageWindow(range, now, "America/New_York").historyDays;
+      expect(needed("24h")).toEqual({ shown: 1, compared: 2 });
+      expect(needed("90d")).toEqual({ shown: 90, compared: 180 });
+      expect(needed({ start: "2026-10-20", end: "2026-10-23" })).toEqual({
+        shown: 65,
+        compared: 69,
+      });
+    }
+    expect(retentionShortfall([90, null], 90)).toBeNull();
+    expect(retentionShortfall([90, 89], 90)).toBe(90);
   });
 
   it.each([

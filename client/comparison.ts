@@ -104,24 +104,18 @@ export function changeLabel(change: ComparedChange): string {
   return change.ratio < 0 ? `Down ${size} from ${span}` : `No change from ${span}`;
 }
 
-const DAY_MS = 86_400_000;
-/** A day on which clocks go back is this much longer than `DAY_MS`. */
-const CLOCK_CHANGE_MS = 3_600_000;
-
 /** A machine's stored history limit in days, null for unlimited, or one it could not read. */
 export type RetentionSetting = number | null | "unreadable";
 
 /**
  * A machine prunes usage whose transcripts are older than its limit, and that usage may exist
  * nowhere else, so a window starting before any counted machine's limit reads too low. Returns the
- * whole days of history a window from `since` needs, or null when every machine keeps them.
+ * days of history the window needs, or null when every machine keeps them.
  */
 export function retentionShortfall(
   counted: readonly RetentionSetting[],
-  since: number,
-  now: number,
+  needed: number,
 ): number | null {
-  const needed = Math.ceil((now - since - CLOCK_CHANGE_MS) / DAY_MS);
   const short = counted.some((setting) => {
     const days = setting === "unreadable" ? DEFAULT_RETENTION_DAYS : setting;
     return days !== null && days < needed;

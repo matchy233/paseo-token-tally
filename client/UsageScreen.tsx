@@ -81,7 +81,6 @@ import { useRetentionShortfall } from "./useRetentionShortfall.js";
 import { useUsageShortcuts } from "./useUsageShortcuts.js";
 import {
   type DayRange,
-  earlierWindow,
   localTimeZone,
   rangeKey,
   type UsageRange,
@@ -1284,10 +1283,9 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
     [hosts, filter],
   );
   const onLimits = tab === "limits";
-  const earlierSince = data.usage && Date.parse(earlierWindow(data.usage.request.input).since);
-  const historyShortfall = useRetentionShortfall(merged.counted, host.id, earlierSince);
-  const shownSince = data.usage && Date.parse(data.usage.request.input.since);
-  const shownShortfall = useRetentionShortfall(merged.counted, host.id, shownSince);
+  const needed = data.usage?.request.historyDays;
+  const historyShortfall = useRetentionShortfall(merged.counted, host.id, needed?.compared);
+  const shownShortfall = useRetentionShortfall(merged.counted, host.id, needed?.shown);
   const root = useRef<View>(null);
   useUsageShortcuts(root, onLimits, (shortcut) =>
     shortcut.kind === "tab" ? setTab(shortcut.tab) : setRange(shortcut.range),
