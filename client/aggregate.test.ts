@@ -16,6 +16,7 @@ import {
   summarizeUsage,
   tokenTypeSegments,
 } from "./aggregate.js";
+import { retentionShortfall } from "./comparison.js";
 import { DEFAULT_DAYPARTS, summarizeDayparts } from "./dayparts.js";
 import { donutSvg, projectDonutGeometry } from "./donut.js";
 import { bucket, summary } from "./fixture.js";
@@ -45,6 +46,14 @@ const emptySummary = (overrides: Partial<UsageSummary> = {}): UsageSummary => ({
 });
 
 describe("usage aggregation, splits, and multi-host merge", () => {
+  it("counts a day with a clock change as one day of history", () => {
+    // 90 days in New York that end at 11:30 PM and hold the 25-hour 2026-11-01.
+    const since = Date.parse("2026-09-25T00:00:00-04:00");
+    const now = Date.parse("2026-12-23T23:30:00-05:00");
+    expect(retentionShortfall([90], since, now)).toBeNull();
+    expect(retentionShortfall([90, 89], since, now)).toBe(90);
+  });
+
   it.each([
     ["2026-12-14", "2026-12-14", "Dec 14"],
     ["2026-11-28", "2026-12-14", "Nov 28 – Dec 14"],

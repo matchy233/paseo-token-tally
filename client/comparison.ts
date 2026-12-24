@@ -105,6 +105,8 @@ export function changeLabel(change: ComparedChange): string {
 }
 
 const DAY_MS = 86_400_000;
+/** A day on which clocks go back is this much longer than `DAY_MS`. */
+const CLOCK_CHANGE_MS = 3_600_000;
 
 /** A machine's stored history limit in days, null for unlimited, or one it could not read. */
 export type RetentionSetting = number | null | "unreadable";
@@ -119,7 +121,7 @@ export function retentionShortfall(
   earlierSince: number,
   now: number,
 ): number | null {
-  const needed = Math.ceil((now - earlierSince) / DAY_MS);
+  const needed = Math.ceil((now - earlierSince - CLOCK_CHANGE_MS) / DAY_MS);
   const short = counted.some((setting) => {
     const days = setting === "unreadable" ? DEFAULT_RETENTION_DAYS : setting;
     return days !== null && days < needed;
