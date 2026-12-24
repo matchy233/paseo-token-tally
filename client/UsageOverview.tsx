@@ -119,7 +119,7 @@ interface OverviewProps {
   readonly onSetPrice?: (model?: string) => void;
   /** The window before under the same filter; absent until every machine has answered for it. */
   readonly comparison?: Comparison;
-  /** Why there is no comparison: a machine keeps too little history. Shown where the change goes. */
+  /** What a machine that keeps too little history leaves out. Shown where the change goes. */
   readonly historyNote?: string;
   readonly onOpenHistory?: () => void;
   /** A model's own figures, for its dialog. */

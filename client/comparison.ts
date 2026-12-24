@@ -113,15 +113,15 @@ export type RetentionSetting = number | null | "unreadable";
 
 /**
  * A machine prunes usage whose transcripts are older than its limit, and that usage may exist
- * nowhere else, so an earlier window starting before any counted machine's limit reads too low.
- * Returns the whole days of history the comparison needs, or null when every machine keeps them.
+ * nowhere else, so a window starting before any counted machine's limit reads too low. Returns the
+ * whole days of history a window from `since` needs, or null when every machine keeps them.
  */
 export function retentionShortfall(
   counted: readonly RetentionSetting[],
-  earlierSince: number,
+  since: number,
   now: number,
 ): number | null {
-  const needed = Math.ceil((now - earlierSince - CLOCK_CHANGE_MS) / DAY_MS);
+  const needed = Math.ceil((now - since - CLOCK_CHANGE_MS) / DAY_MS);
   const short = counted.some((setting) => {
     const days = setting === "unreadable" ? DEFAULT_RETENTION_DAYS : setting;
     return days !== null && days < needed;
@@ -131,4 +131,8 @@ export function retentionShortfall(
 
 export function retentionNote(days: number, span: string): string {
   return `Keep at least ${days} days of history to compare with ${span}`;
+}
+
+export function missingUsageNote(days: number): string {
+  return `Older usage may be missing: this period needs ${days} days of history`;
 }

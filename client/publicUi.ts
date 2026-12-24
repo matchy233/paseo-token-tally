@@ -47,6 +47,7 @@ export {
   comparison,
   earlierSpan,
   formatChange,
+  missingUsageNote,
   modelChange,
   overviewChange,
   retentionNote,

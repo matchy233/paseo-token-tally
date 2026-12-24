@@ -10,13 +10,13 @@ function setting(read: SettingsReadResult<HistorySettings> | undefined): Retenti
 }
 
 /**
- * The days of history the window before needs when a counted machine keeps less, null when every
- * one keeps enough, undefined until each machine's setting has been read.
+ * The days of history a window from `since` needs when a counted machine keeps less, null when
+ * every one keeps enough, undefined until each machine's setting has been read.
  */
 export function useRetentionShortfall(
   counted: readonly string[],
   localServerId: string,
-  earlierSince: number | undefined,
+  since: number | undefined,
 ): number | null | undefined {
   const apis = useSettingsApis("history", HistorySettings, counted, localServerId);
   return useQueries({
@@ -30,14 +30,14 @@ export function useRetentionShortfall(
       };
     }),
     combine: (results) => {
-      if (earlierSince === undefined) return undefined;
+      if (since === undefined) return undefined;
       const settled = results.every(
         (result, index) => !apis.has(counted[index]!) || !result.isPending,
       );
       if (!settled) return undefined;
       return retentionShortfall(
         results.map((result) => setting(result.data)),
-        earlierSince,
+        since,
         Date.now(),
       );
     },

@@ -31,7 +31,7 @@ import {
 import { withAntigravityLogins } from "./antigravityLogins.js";
 import { DimensionMenu, FilterBar, offersModels } from "./FilterBar.js";
 import { HistorySettingsView } from "./HistorySettings.js";
-import { comparison, earlierSpan, retentionNote } from "./comparison.js";
+import { comparison, earlierSpan, missingUsageNote, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
 import { modelUsage, projectAgents, projectUsage, screenFigures } from "./figures.js";
 import type { LimitsReader } from "./limitsReader.js";
@@ -645,6 +645,8 @@ interface ContentProps {
   readonly onSetPrice: (model?: string) => void;
   /** See `useRetentionShortfall`: a number hides every change and says what to keep instead. */
   readonly historyShortfall: number | null | undefined;
+  /** The same for the window on screen itself, whose figures then read too low. */
+  readonly shownShortfall: number | null | undefined;
   readonly onOpenHistory: () => void;
   readonly onOpenAgent?: (agentId: string) => void;
 }
@@ -679,8 +681,14 @@ function UsageFigures({
     resolution: usage.request.input.resolution,
     periods: usage.request.periods.length,
   });
-  const { historyShortfall } = props;
+  const { historyShortfall, shownShortfall } = props;
   const compared = useComparison(span, data.machines.earlier, historyShortfall, visible, filter);
+  const historyNote =
+    typeof shownShortfall === "number"
+      ? missingUsageNote(shownShortfall)
+      : typeof historyShortfall === "number"
+        ? retentionNote(historyShortfall, span)
+        : undefined;
   const notices = useMemo(
     () => [...usageNotices(usage.summary, visible), ...overrideNotices(shown)],
     [usage, visible, shown],
@@ -729,9 +737,7 @@ function UsageFigures({
         notices={notices}
         onSetPrice={props.onSetPrice}
         comparison={compared}
-        historyNote={
-          typeof historyShortfall === "number" ? retentionNote(historyShortfall, span) : undefined
-        }
+        historyNote={historyNote}
         onOpenHistory={props.onOpenHistory}
         modelUsage={handleModelUsage}
         projectUsage={handleProjectUsage}
@@ -1280,6 +1286,8 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const onLimits = tab === "limits";
   const earlierSince = data.usage && Date.parse(earlierWindow(data.usage.request.input).since);
   const historyShortfall = useRetentionShortfall(merged.counted, host.id, earlierSince);
+  const shownSince = data.usage && Date.parse(data.usage.request.input.since);
+  const shownShortfall = useRetentionShortfall(merged.counted, host.id, shownSince);
   const root = useRef<View>(null);
   useUsageShortcuts(root, onLimits, (shortcut) =>
     shortcut.kind === "tab" ? setTab(shortcut.tab) : setRange(shortcut.range),
@@ -1398,6 +1406,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
               shown={shown}
               onSetPrice={handleSetPrice}
               historyShortfall={historyShortfall}
+              shownShortfall={shownShortfall}
               onOpenHistory={handleOpenHistory}
               onOpenAgent={onOpenAgent}
             />

@@ -488,6 +488,30 @@ it("shows the days picked in the calendar, both ends included, and opens on them
   }
 });
 
+it("says that usage may be missing when the days picked are older than the history kept", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 28, 15, 30) });
+  try {
+    renderUsage({}, false, [], {
+      machines: [{ serverId: "desk", label: "Desk", status: "online" }],
+      summarize: async (_serverId, input) => oneRecord(input, 10),
+    });
+    fireEvent.click(await screen.findByRole("tab", { name: "90 days" }));
+    await screen.findByText("Keep at least 180 days of history to compare with the previous 90 days");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Custom" }));
+    for (let month = 0; month < 3; month += 1) {
+      fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Aug 20, 2026" }));
+    fireEvent.click(screen.getByRole("button", { name: "Aug 21, 2026" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    await screen.findByText("Older usage may be missing: this period needs 101 days of history");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("asks a single machine for no session detail", async () => {
   renderUsage();
   await waitFor(() => expect(summarizeHere).toHaveBeenCalled());
