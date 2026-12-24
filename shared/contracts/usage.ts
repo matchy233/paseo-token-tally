@@ -161,6 +161,11 @@ export const ToolPresence = z.object({
   buckets: z.array(z.string()),
   /** Calls counted in each of `buckets`, in the same order. */
   calls: z.array(Count),
+  /**
+   * Errors, milliseconds and estimated output tokens of those calls, added up: more in the copy
+   * of a session that goes on to a call's result.
+   */
+  results: z.array(Count),
   /** Epoch ms of the earliest call in each of `buckets`, in the same order. */
   firstAtMs: z.array(Count),
   attribution: PresenceAttribution,

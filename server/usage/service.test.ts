@@ -546,6 +546,11 @@ describe("usage service end-to-end", () => {
         timestamp: "2026-11-20T01:59:00Z",
         payload: { type: "function_call", name: "shell", call_id: "call-1", arguments: "{}" },
       },
+      {
+        type: "response_item",
+        timestamp: "2026-11-20T01:59:30Z",
+        payload: { type: "function_call_output", call_id: "call-1", output: "12345678" },
+      },
       { ...tokens, timestamp: "2026-11-20T02:01:00Z" },
     ]);
     const summary = await service().readSummary({
@@ -563,6 +568,7 @@ describe("usage service end-to-end", () => {
         sessionId: "c1",
         buckets: ["2026-11-20T01"],
         calls: [1],
+        results: [2],
         firstAtMs: [Date.parse("2026-11-20T01:59:00Z")],
       },
     ]);

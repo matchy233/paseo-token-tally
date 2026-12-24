@@ -509,7 +509,9 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       },
       (record) =>
         attributed.sessions.get(record.sessionId) ?? { project: null, agent: null },
-      presence && ((record) => presence.tools.add(record, record.calls)),
+      presence &&
+        (({ calls, errors, durationMs = 0, estOutputTokens = 0, ...record }) =>
+          presence.tools.add(record, calls, errors + durationMs + estOutputTokens)),
     );
     const tallies = countUsage(windowed, aggregator, SHARED_SESSION_PROVIDERS);
     countActivity([...windowed, ...windowedExtraActivity], activityAggregator);
@@ -533,7 +535,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
         : {
             sessionPresence: presence.usage
               .finish(attributed.sessions)
-              .map(({ amounts, ...session }) => ({ ...session, tokens: amounts })),
+              .map(({ amounts, results: _, ...session }) => ({ ...session, tokens: amounts })),
             toolPresence: presence.tools
               .finish(attributed.sessions)
               .map(({ amounts, ...session }) => ({ ...session, calls: amounts })),

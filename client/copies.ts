@@ -20,6 +20,8 @@ interface SessionSlice {
   readonly bucket: string;
   /** Tokens or tool calls. */
   readonly amount: number;
+  /** What the tool calls returned; 0 for usage. */
+  readonly results: number;
   readonly firstAtMs: number;
   readonly attribution: NonNullable<UsageSummary["sessionPresence"]>[number]["attribution"];
 }
@@ -51,14 +53,16 @@ interface PresentSession
   extends Pick<SessionSlice, "provider" | "sessionId" | "attribution"> {
   readonly buckets: readonly string[];
   readonly amounts: readonly number[];
+  readonly results?: readonly number[];
   readonly firstAtMs: readonly number[];
 }
 
-function slicesOf({ buckets, amounts, firstAtMs, ...session }: PresentSession): SessionSlice[] {
+function slicesOf({ buckets, amounts, results, firstAtMs, ...session }: PresentSession): SessionSlice[] {
   return buckets.map((bucket, index) => ({
     ...session,
     bucket,
     amount: amounts[index] ?? 0,
+    results: results?.[index] ?? 0,
     firstAtMs: firstAtMs[index] ?? 0,
   }));
 }
@@ -99,6 +103,9 @@ function copiedStores(holders: readonly Holder[]): SkippedProvider[] {
 const sliceKey = ({ provider, sessionId, bucket, firstAtMs }: SessionSlice) =>
   JSON.stringify([provider, sessionId, bucket, firstAtMs]);
 
+const isLonger = (slice: SessionSlice, held: SessionSlice) =>
+  slice.amount === held.amount ? slice.results > held.results : slice.amount > held.amount;
+
 /**
  * The machine whose copy of each slice counts. Session logs only grow, so of two that start at the
  * same time the one with more in it contains the other. The first machine wins a tie.
@@ -107,14 +114,12 @@ function fullestCopies(
   holders: readonly Holder[],
   ledger: keyof Ledgers<unknown>,
 ): ReadonlyMap<string, string> {
-  const fullest = new Map<string, { serverId: string; amount: number }>();
+  const fullest = new Map<string, { serverId: string; slice: SessionSlice }>();
   for (const { serverId, slices } of holders) {
     for (const slice of slices?.[ledger] ?? []) {
       const key = sliceKey(slice);
       const held = fullest.get(key);
-      if (held === undefined || slice.amount > held.amount) {
-        fullest.set(key, { serverId, amount: slice.amount });
-      }
+      if (held === undefined || isLonger(slice, held.slice)) fullest.set(key, { serverId, slice });
     }
   }
   return new Map([...fullest].map(([key, { serverId }]) => [key, serverId]));

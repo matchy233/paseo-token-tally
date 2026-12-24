@@ -27,9 +27,10 @@ interface MachineOptions {
 
 interface ToolCalls extends Pick<Held, "id" | "day" | "project" | "agent" | "firstAtMs"> {
   readonly calls?: number;
+  readonly errors?: number;
 }
 
-const toolCall = ({ day, project, agent, calls = 1 }: ToolCalls) =>
+const toolCall = ({ day, project, agent, calls = 1, errors = 0 }: ToolCalls) =>
   ({
     bucket: day,
     provider: "claude",
@@ -39,7 +40,7 @@ const toolCall = ({ day, project, agent, calls = 1 }: ToolCalls) =>
     namespace: null,
     name: "Bash",
     calls,
-    errors: 0,
+    errors,
   }) satisfies ActivityBucket;
 
 function attribution({ project, agent, inherited = false }: Partial<Held>) {
@@ -124,6 +125,7 @@ function machine(
             sessionId: entry.id,
             buckets: [entry.day],
             calls: [entry.calls ?? 1],
+            results: [entry.errors ?? 0],
             firstAtMs: [entry.firstAtMs ?? 1],
             attribution: attribution(entry),
           })),
@@ -144,6 +146,7 @@ function shown(...hosts: readonly HostUsage[]) {
   return {
     tokens,
     calls: (usage.activityBuckets ?? []).reduce((sum, { calls }) => sum + calls, 0),
+    errors: (usage.activityBuckets ?? []).reduce((sum, { errors }) => sum + errors, 0),
     sessions: usage.sources.find(({ provider }) => provider === "claude")?.sessions,
     outsideSessions: usage.outsideSessions,
     projectSessions: usage.projects?.["app"]?.sessions,
@@ -199,6 +202,7 @@ describe("usage of sessions held by several machines", () => {
     expect(shown(machine("a", held), machine("b", held), machine("c", held))).toEqual({
       tokens: { [MON]: 100, [TUE]: 50 },
       calls: 2,
+      errors: 0,
       sessions: 2,
       outsideSessions: 2,
       projectSessions: 2,
@@ -290,6 +294,14 @@ describe("usage of sessions held by several machines", () => {
     const whole = machine("b", [old], { tools: [{ id: "called", day: TUE, calls: 3 }] });
     expect(shown(partial, whole).calls).toBe(4);
     expect(shown(whole, partial).calls).toBe(4);
+  });
+
+  it("keeps the copy that goes on to the result of its last tool call", () => {
+    const called = { id: "called", day: TUE };
+    const cut = machine("a", [], { tools: [called] });
+    const whole = machine("b", [], { tools: [{ ...called, errors: 1 }] });
+    expect(shown(cut, whole)).toMatchObject({ calls: 1, errors: 1 });
+    expect(shown(whole, cut)).toMatchObject({ calls: 1, errors: 1 });
   });
 
   it.each([100, 0])(
