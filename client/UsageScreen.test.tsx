@@ -290,6 +290,7 @@ it("counts sessions two machines share once, in this period and the one before",
             attribution: { project, agent: null, inherited: false },
           }))
         : undefined,
+      toolPresence: input.sessionPresence ? [] : undefined,
       sources: [
         {
           provider: "claude",

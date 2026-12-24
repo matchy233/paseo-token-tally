@@ -132,6 +132,14 @@ export const UsageAgent = z.object({
   childSessions: Count.optional(),
 });
 
+const PresenceAttribution = z
+  .object({
+    project: z.string().nullable(),
+    agent: z.string().nullable(),
+    inherited: z.boolean(),
+  })
+  .nullable();
+
 export const SessionPresence = z.object({
   provider: UsageProvider,
   sessionId: z.string(),
@@ -142,15 +150,22 @@ export const SessionPresence = z.object({
   /** Epoch ms of the earliest record in each of `buckets`, in the same order. Absent from older servers. */
   firstAtMs: z.array(Count).optional(),
   /** Null when the session counts toward its provider only, not toward projects or agents. */
-  attribution: z
-    .object({
-      project: z.string().nullable(),
-      agent: z.string().nullable(),
-      inherited: z.boolean(),
-    })
-    .nullable(),
+  attribution: PresenceAttribution,
 });
 export type SessionPresence = z.infer<typeof SessionPresence>;
+
+/** The tool calls of one session, listed as `SessionPresence` lists its usage. */
+export const ToolPresence = z.object({
+  provider: UsageProvider,
+  sessionId: z.string(),
+  buckets: z.array(z.string()),
+  /** Calls counted in each of `buckets`, in the same order. */
+  calls: z.array(Count),
+  /** Epoch ms of the earliest call in each of `buckets`, in the same order. */
+  firstAtMs: z.array(Count),
+  attribution: PresenceAttribution,
+});
+export type ToolPresence = z.infer<typeof ToolPresence>;
 
 export const UsageSummary = z.object({
   readAt: z.string(),
@@ -166,10 +181,10 @@ export const UsageSummary = z.object({
   /** Present only when the input asked for `sessionPresence`. */
   sessionPresence: z.array(SessionPresence).optional(),
   /**
-   * Sessions with tool calls in buckets where they have no counted record, listed with zero tokens.
-   * They add to no session count. Present only when the input asked for `sessionPresence`.
+   * The sessions behind `activityBuckets`; one that only called tools is in no session count.
+   * Present only when the input asked for `sessionPresence`.
    */
-  toolPresence: z.array(SessionPresence).optional(),
+  toolPresence: z.array(ToolPresence).optional(),
   sources: z.array(ProviderSource),
   pricing: PricingInfo,
   scanDurationMs: Count,

@@ -509,15 +509,11 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       },
       (record) =>
         attributed.sessions.get(record.sessionId) ?? { project: null, agent: null },
-      presence &&
-        ((record) => {
-          if (!presence.usage.has(record)) presence.tools.add(record, 0);
-        }),
+      presence && ((record) => presence.tools.add(record, record.calls)),
     );
     const tallies = countUsage(windowed, aggregator, SHARED_SESSION_PROVIDERS);
-    // Usage first: a tool call is listed apart only when its session has no usage beside it.
-    const buckets = aggregator.finish();
     countActivity([...windowed, ...windowedExtraActivity], activityAggregator);
+    const buckets = aggregator.finish();
     const activityBuckets = activityAggregator.finish();
     const counted = countSessions(
       attributed,
@@ -535,8 +531,12 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       ...(presence === undefined
         ? {}
         : {
-            sessionPresence: presence.usage.finish(attributed.sessions),
-            toolPresence: presence.tools.finish(attributed.sessions),
+            sessionPresence: presence.usage
+              .finish(attributed.sessions)
+              .map(({ amounts, ...session }) => ({ ...session, tokens: amounts })),
+            toolPresence: presence.tools
+              .finish(attributed.sessions)
+              .map(({ amounts, ...session }) => ({ ...session, calls: amounts })),
           }),
       sources: PROVIDERS.map((provider) =>
         providerSource(

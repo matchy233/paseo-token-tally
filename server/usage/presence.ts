@@ -1,13 +1,9 @@
-import type {
-  SessionPresence,
-  UsageProvider,
-  UsageResolution,
-} from "../../shared/contracts/usage.js";
+import type { UsageProvider, UsageResolution } from "../../shared/contracts/usage.js";
 import { makeBucketLabeler } from "./aggregate.js";
 import type { SessionAttribution } from "./attribution.js";
 
 interface HeldBucket {
-  tokens: number;
+  amount: number;
   firstAtMs: number;
 }
 
@@ -23,8 +19,17 @@ interface PresentRecord {
   readonly timestampMs: number;
 }
 
-const sessionKey = ({ provider, sessionId }: PresentRecord) => `${provider}\u0000${sessionId}`;
+interface Presence {
+  readonly provider: UsageProvider;
+  readonly sessionId: string;
+  readonly buckets: string[];
+  /** What was added in each of `buckets`, in the same order. */
+  readonly amounts: number[];
+  readonly firstAtMs: number[];
+  readonly attribution: Pick<SessionAttribution, "project" | "agent" | "inherited"> | null;
+}
 
+/** Collects which sessions a summary counted, and how much of each in every bucket. */
 export class PresenceRecorder {
   readonly #label: (timestampMs: number) => string;
   readonly #sessions = new Map<string, HeldSession>();
@@ -33,15 +38,9 @@ export class PresenceRecorder {
     this.#label = makeBucketLabeler(timeZone, resolution);
   }
 
-  has(record: PresentRecord): boolean {
-    return (
-      this.#sessions.get(sessionKey(record))?.buckets.has(this.#label(record.timestampMs)) ?? false
-    );
-  }
-
-  add(record: PresentRecord, tokens: number): void {
+  add(record: PresentRecord, amount: number): void {
     if (record.sessionId.length === 0) return;
-    const key = sessionKey(record);
+    const key = `${record.provider}\u0000${record.sessionId}`;
     let held = this.#sessions.get(key);
     if (held === undefined) {
       held = { provider: record.provider, sessionId: record.sessionId, buckets: new Map() };
@@ -50,14 +49,14 @@ export class PresenceRecorder {
     const label = this.#label(record.timestampMs);
     const bucket = held.buckets.get(label);
     if (bucket === undefined) {
-      held.buckets.set(label, { tokens, firstAtMs: record.timestampMs });
+      held.buckets.set(label, { amount, firstAtMs: record.timestampMs });
       return;
     }
-    bucket.tokens += tokens;
+    bucket.amount += amount;
     bucket.firstAtMs = Math.min(bucket.firstAtMs, record.timestampMs);
   }
 
-  finish(attributed: ReadonlyMap<string, SessionAttribution>): SessionPresence[] {
+  finish(attributed: ReadonlyMap<string, SessionAttribution>): Presence[] {
     return [...this.#sessions.values()].map(({ provider, sessionId, buckets }) => {
       const found = attributed.get(sessionId);
       const ascending = [...buckets].sort(([left], [right]) => (left < right ? -1 : 1));
@@ -65,7 +64,7 @@ export class PresenceRecorder {
         provider,
         sessionId,
         buckets: ascending.map(([label]) => label),
-        tokens: ascending.map(([, bucket]) => bucket.tokens),
+        amounts: ascending.map(([, bucket]) => bucket.amount),
         firstAtMs: ascending.map(([, bucket]) => bucket.firstAtMs),
         attribution:
           found === undefined

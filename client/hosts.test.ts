@@ -20,12 +20,16 @@ interface MachineOptions {
   readonly storeId?: string;
   /** Tokens per day of records that name no session. */
   readonly unnamed?: Readonly<Record<string, number>>;
-  /** Tool calls of sessions without usage on that day. */
-  readonly toolsOnly?: readonly Pick<Held, "id" | "day" | "project">[];
+  /** Tool calls beside the one every `held` session makes per day. */
+  readonly tools?: readonly ToolCalls[];
   readonly server?: "current" | "without-presence" | "without-tokens";
 }
 
-const toolCall = ({ day, project, agent }: Pick<Held, "day" | "project" | "agent">) =>
+interface ToolCalls extends Pick<Held, "id" | "day" | "project" | "agent" | "firstAtMs"> {
+  readonly calls?: number;
+}
+
+const toolCall = ({ day, project, agent, calls = 1 }: ToolCalls) =>
   ({
     bucket: day,
     provider: "claude",
@@ -34,15 +38,21 @@ const toolCall = ({ day, project, agent }: Pick<Held, "day" | "project" | "agent
     kind: "tool",
     namespace: null,
     name: "Bash",
-    calls: 1,
+    calls,
     errors: 0,
   }) satisfies ActivityBucket;
+
+function attribution({ project, agent, inherited = false }: Partial<Held>) {
+  return project || agent
+    ? { project: project ?? null, agent: agent ?? null, inherited }
+    : null;
+}
 
 /** A machine whose Claude usage is `held`: one bucket row and one tool call per session and day. */
 function machine(
   serverId: string,
   held: readonly Held[],
-  { storeId, unnamed = {}, toolsOnly = [], server = "current" }: MachineOptions = {},
+  { storeId, unnamed = {}, tools = [], server = "current" }: MachineOptions = {},
 ): HostUsage {
   const ids = [...new Set(held.map(({ id }) => id))];
   const base = summary(
@@ -63,7 +73,7 @@ function machine(
     sources: base.sources
       .filter(({ provider }) => provider === "claude")
       .map((source) => ({ ...source, ...(storeId === undefined ? {} : { storeId }) })),
-    activityBuckets: [...held, ...toolsOnly].map(toolCall),
+    activityBuckets: [...held, ...tools].map(toolCall),
     outsideSessions: new Set(held.filter(({ agent }) => !agent).map(({ id }) => id)).size,
     agents: Object.fromEntries(
       agents.map((id) => [
@@ -106,23 +116,16 @@ function machine(
                     tokens: days.map(({ tokens }) => tokens),
                     firstAtMs: days.map(({ firstAtMs = 1 }) => firstAtMs),
                   }),
-              attribution:
-                days[0]?.project || days[0]?.agent
-                  ? {
-                      project: days[0].project ?? null,
-                      agent: days[0].agent ?? null,
-                      inherited: days[0].inherited ?? false,
-                    }
-                  : null,
+              attribution: attribution(days[0] ?? {}),
             };
           }),
-          toolPresence: toolsOnly.map(({ id, day, project }) => ({
+          toolPresence: [...held, ...tools].map((entry: ToolCalls) => ({
             provider: "claude" as const,
-            sessionId: id,
-            buckets: [day],
-            tokens: [0],
-            firstAtMs: [1],
-            attribution: project ? { project, agent: null, inherited: false } : null,
+            sessionId: entry.id,
+            buckets: [entry.day],
+            calls: [entry.calls ?? 1],
+            firstAtMs: [entry.firstAtMs ?? 1],
+            attribution: attribution(entry),
           })),
         }),
   };
@@ -256,7 +259,7 @@ describe("usage of sessions held by several machines", () => {
 
   it("keeps tool calls of its own on a day without usage beside a copy", () => {
     const old = { id: "old", day: MON, tokens: 100 };
-    const own = machine("b", [old], { toolsOnly: [{ id: "own", day: TUE }] });
+    const own = machine("b", [old], { tools: [{ id: "own", day: TUE }] });
     expect(shown(machine("a", [old]), own)).toMatchObject({
       tokens: { [MON]: 100 },
       calls: 2,
@@ -269,9 +272,9 @@ describe("usage of sessions held by several machines", () => {
     const old = { id: "old", day: MON, tokens: 100 };
     const called = { id: "called", day: TUE };
     const result = shown(
-      machine("a", [old], { toolsOnly: [called] }),
-      machine("b", [old], { toolsOnly: [called] }),
-      machine("c", [old], { toolsOnly: [{ id: "own", day: MON }] }),
+      machine("a", [old], { tools: [called] }),
+      machine("b", [old], { tools: [called] }),
+      machine("c", [old], { tools: [{ id: "own", day: MON }] }),
     );
     // One call for each of `old`, `called` and `own`, and one more for the copy beside `own`.
     expect(result).toMatchObject({
@@ -280,6 +283,35 @@ describe("usage of sessions held by several machines", () => {
       skipped: [{ serverId: "b", provider: "claude", duplicateOf: "a" }],
     });
   });
+
+  it("keeps the longer of two copied lists of tool calls", () => {
+    const old = { id: "old", day: MON, tokens: 100 };
+    const partial = machine("a", [old], { tools: [{ id: "called", day: TUE, calls: 1 }] });
+    const whole = machine("b", [old], { tools: [{ id: "called", day: TUE, calls: 3 }] });
+    expect(shown(partial, whole).calls).toBe(4);
+    expect(shown(whole, partial).calls).toBe(4);
+  });
+
+  it.each([100, 0])(
+    "counts a tool call once when only one copy goes on to its usage of %i tokens",
+    (tokens) => {
+      const cut = machine("a", [], { tools: [{ id: "s", day: MON }] });
+      const whole = machine("b", [{ id: "s", day: MON, tokens, firstAtMs: 2 }]);
+      const result = shown(cut, {
+        ...whole,
+        summary: {
+          ...whole.summary!,
+          toolPresence: cut.summary!.toolPresence,
+        },
+      });
+      expect(result).toMatchObject({
+        tokens: { [MON]: tokens },
+        calls: 1,
+        sessions: 1,
+        skipped: [],
+      });
+    },
+  );
 
   it.each(["without-presence", "without-tokens"] as const)(
     "compares whole stores with a server %s",

@@ -562,7 +562,7 @@ describe("usage service end-to-end", () => {
         provider: "codex",
         sessionId: "c1",
         buckets: ["2026-11-20T01"],
-        tokens: [0],
+        calls: [1],
         firstAtMs: [Date.parse("2026-11-20T01:59:00Z")],
       },
     ]);
