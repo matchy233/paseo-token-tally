@@ -319,6 +319,76 @@ it("counts sessions two machines share once, in this period and the one before",
   expect(screen.queryByText(/skipped, same files/)).toBeNull();
 });
 
+it("compares every machine over the period just before the one on screen, also while it refreshes", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T12:59:50Z") });
+  try {
+    const asked: { serverId: string; input: UsageSummaryInput }[] = [];
+    let answerMini = () => {};
+    let ready = new Promise<void>((resolve) => (answerMini = resolve));
+    const shownSince = "2026-11-27T13:00:00.000Z";
+    const summarize = vi.fn<UsageBackend["summarize"]>(async (serverId, input) => {
+      asked.push({ serverId, input });
+      const costUsd = input.since < shownSince ? 8 : 10;
+      if (serverId === "mini") await ready;
+      return UsageSummary.parse({
+        readAt: new Date().toISOString(),
+        resolution: input.resolution,
+        timeZone: input.timeZone,
+        buckets: [
+          {
+            bucket: input.since.slice(0, 13),
+            provider: "claude",
+            model: "claude-sonnet-4-5",
+            totals: {
+              uncachedInputTokens: 1_000,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 0,
+              reasoningTokens: 0,
+            },
+            costUsd,
+            categoryCostUsd: { input: costUsd, cacheRead: 0, cacheWrite: 0, output: 0 },
+            cacheSavingsUsd: 0,
+            records: 1,
+            unpricedRecords: 0,
+          },
+        ],
+        sources: [{ provider: "claude", status: "ok", sessions: 0, scannedFiles: 0, message: null }],
+        pricing: { status: "fresh", fetchedAt: null, knownModels: 1 },
+        scanDurationMs: 0,
+      });
+    });
+    renderUsage({}, false, [], {
+      machines: [
+        { serverId: "desk", label: "Desk", status: "online" },
+        { serverId: "mini", label: "Mini", status: "online" },
+      ],
+      summarize,
+    });
+    const earlierAsks = (serverId: string) =>
+      asked.flatMap(({ serverId: id, input }) =>
+        id === serverId && input.since < shownSince ? [input] : [],
+      );
+    vi.setSystemTime(new Date("2026-11-28T13:05:00Z"));
+    await waitFor(() => expect(earlierAsks("desk")).toHaveLength(1));
+    vi.setSystemTime(new Date("2026-11-28T13:10:00Z"));
+    answerMini();
+    await waitFor(() => expect(earlierAsks("mini")).toHaveLength(1));
+
+    expect(earlierAsks("desk")[0]?.until).toBe(shownSince);
+    expect(earlierAsks("mini")).toEqual(earlierAsks("desk"));
+    await screen.findByText("+25.0% vs the previous 24 hours");
+
+    vi.setSystemTime(new Date("2026-11-28T13:40:00Z"));
+    ready = new Promise(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+    await waitFor(() => expect(earlierAsks("desk")).toHaveLength(2));
+    expect(screen.getByText("+25.0% vs the previous 24 hours")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("asks a single machine for no session detail", async () => {
   renderUsage();
   await waitFor(() => expect(summarizeHere).toHaveBeenCalled());

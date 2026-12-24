@@ -1,6 +1,7 @@
 import type { PluginHostSummary } from "@getpaseo/plugin/client";
 import {
   type QueryKey,
+  skipToken,
   type UseQueryResult,
   useQueries,
   useQueryClient,
@@ -32,11 +33,6 @@ interface CurrentUsage extends Omit<MachineView<HostAnswer>, "usage"> {
   readonly refresh: () => void;
 }
 
-interface EarlierUsage {
-  readonly summary: MergedUsageSummary | undefined;
-  readonly refresh: () => void;
-}
-
 export interface MachineUsage extends Omit<CurrentUsage, "fresh"> {
   /** The same length of time just before the window, merged as the window is; absent until every counted machine has answered. */
   readonly earlier: MergedUsageSummary | undefined;
@@ -46,9 +42,6 @@ export interface MachineUsage extends Omit<CurrentUsage, "fresh"> {
 export function usageSummaryKey(serverId: string) {
   return ["usage-summary", serverId] as const;
 }
-
-/** Machines asked for the earlier window within this time are asked for the same one. */
-const EARLIER_HOLD_MS = 60_000;
 
 const SUMMARY_QUERY = {
   staleTime: 60_000,
@@ -125,25 +118,26 @@ function combineResults(
   };
 }
 
+/** Every machine the figures were read from; one whose usage is all copies may have its own earlier. */
+function readMachines({ merged }: CurrentUsage): ReadonlySet<string> {
+  return new Set([...merged.counted, ...merged.skipped.map(({ serverId }) => serverId)]);
+}
+
 function combineEarlier(
   machines: readonly PluginHostSummary[],
   current: CurrentUsage,
   results: readonly UseQueryResult<{ readonly summary: UsageSummary }>[],
-): EarlierUsage {
-  const asked = current.live.filter((serverId) => current.fresh.includes(serverId));
-  const refresh = () => refreshMachines(machines, results, asked);
-  const { merged } = current;
-  // A machine whose usage is all copies now may have had its own in the earlier window.
-  const read = new Set([...merged.counted, ...merged.skipped.map(({ serverId }) => serverId)]);
+): MergedUsageSummary | undefined {
+  const read = readMachines(current);
   const hosts = current.hosts.map((host) => ({
     ...host,
     summary: results[machines.findIndex(({ serverId }) => serverId === host.serverId)]?.data
       ?.summary,
   }));
   const complete = hosts.every(({ serverId, summary }) => !read.has(serverId) || summary);
-  if (!current.usage || current.stale || !complete) return { summary: undefined, refresh };
-  const { contributions } = mergeHostUsage(hosts, read);
-  return { summary: mergeMachineSummaries(current.usage.summary, contributions), refresh };
+  if (current.stale || !complete) return undefined;
+  const { summary, contributions } = mergeHostUsage(hosts, read);
+  return summary === null ? undefined : mergeMachineSummaries(summary, contributions);
 }
 
 export function useMachineUsage(
@@ -199,41 +193,38 @@ export function useMachineUsage(
       combineEarlier(machines, current, results),
     [machines, current],
   );
-  // The earlier window starts at a time of day, not on a bucket edge. Cut at another instant for each
-  // machine, copies of a session running then would differ and count twice.
-  const earlierAsOf = useRef(0);
-  const earlierNow = () => {
-    if (Date.now() - earlierAsOf.current > EARLIER_HOLD_MS) earlierAsOf.current = Date.now();
-    return new Date(earlierAsOf.current);
-  };
-  const earlier = useQueries({
+  const earlierInput =
+    current.usage && !current.stale ? earlierWindow(current.usage.request.input) : undefined;
+  const answeredEarlier = useQueries({
     queries: machines.map((machine) => ({
+      // The window is in the key so that all machines answer for the same one. It starts at a time of
+      // day, not on a bucket edge: cut elsewhere, copies of a session running then would differ and
+      // count twice.
       queryKey: [
         ...usageSummaryKey(machine.serverId),
         "earlier",
-        range,
-        timeZone,
+        earlierInput,
         comparesSessions,
       ] as const,
-      queryFn: async () => {
-        const input = earlierWindow(usageWindow(range, earlierNow(), timeZone).input);
-        return { summary: await ask(machine.serverId, input) };
-      },
+      queryFn: earlierInput
+        ? async () => ({ summary: await ask(machine.serverId, earlierInput) })
+        : skipToken,
       // Asked only once the machine's current figures are in, so it never delays them.
       enabled: enabled && machine.status === "online" && current.fresh.includes(machine.serverId),
       ...SUMMARY_QUERY,
     })),
     combine: combineEarlierResults,
   });
+  // A refresh moves the window, so its comparison stays until the new one is in.
+  const comparedWith = JSON.stringify([range, timeZone, ...readMachines(current)]);
+  const lastEarlier = useRef<{ comparedWith: string; summary: MergedUsageSummary } | null>(null);
+  useEffect(() => {
+    if (answeredEarlier) lastEarlier.current = { comparedWith, summary: answeredEarlier };
+  }, [comparedWith, answeredEarlier]);
   return useMemo(() => {
     const { fresh: _fresh, ...usage } = current;
-    return {
-      ...usage,
-      earlier: earlier.summary,
-      refresh: () => {
-        current.refresh();
-        earlier.refresh();
-      },
-    };
-  }, [current, earlier]);
+    const last = lastEarlier.current;
+    const held = last?.comparedWith === comparedWith ? last.summary : undefined;
+    return { ...usage, earlier: answeredEarlier ?? held };
+  }, [current, answeredEarlier, comparedWith]);
 }

@@ -11,7 +11,8 @@ export const RANGE_OPTIONS: readonly { readonly value: UsageRange; readonly labe
 
 const RANGE_DAYS: Record<Exclude<UsageRange, "24h">, number> = { "7d": 7, "30d": 30, "90d": 90 };
 
-const HOUR_MS = 3_600_000;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
 export interface UsageWindow {
@@ -114,9 +115,12 @@ export function usageWindow(range: UsageRange, now: Date, timeZone: string): Usa
   return range === "24h" ? hourWindow(now, timeZone) : dayWindow(RANGE_DAYS[range], now, timeZone);
 }
 
-/** The same length of time that ends where `input` starts, for the period comparison. */
+/**
+ * The same length of time that ends where `input` starts, for the period comparison. Whole minutes,
+ * so machines asked for the same range moments apart are compared over one window.
+ */
 export function earlierWindow(input: UsageSummaryInput): UsageSummaryInput {
   const since = Date.parse(input.since);
-  const length = Date.parse(input.until) - since;
+  const length = Math.ceil((Date.parse(input.until) - since) / MINUTE_MS) * MINUTE_MS;
   return { ...input, since: new Date(since - length).toISOString(), until: input.since };
 }
