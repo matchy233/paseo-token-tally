@@ -30,7 +30,7 @@ import {
 } from "./aggregate.js";
 import { withAntigravityLogins } from "./antigravityLogins.js";
 import { DimensionMenu, FilterBar, offersModels } from "./FilterBar.js";
-import { HistorySettingsView } from "./HistorySettings.js";
+import { HISTORY_INFO, HistorySettingsCard } from "./HistorySettings.js";
 import { comparison, earlierSpan, missingUsageNote, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
 import { modelUsage, projectAgents, projectUsage, screenFigures } from "./figures.js";
@@ -1090,7 +1090,8 @@ function ScreenDialog({
       <Modal.Content>
         {/* On a narrow screen Paseo renders this outside the screen's own providers. */}
         <UsageBackendContext.Provider value={backend}>
-          <HistorySettingsView
+          <Text style={{ color: roles(theme).muted, ...TEXT.sm }}>{HISTORY_INFO}</Text>
+          <HistorySettingsCard
             theme={theme}
             machines={priceTargets(shown, () => true)}
             localServerId={localServerId}

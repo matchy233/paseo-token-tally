@@ -148,6 +148,9 @@ test("opens Usage history from the note on the change, also on a narrow screen",
 
   await note.click();
   await expect(daysInput).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Usage history", { exact: true })).toHaveCount(1);
+  await expect(dialog.getByText(/^Each machine keeps the usage it has read/)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(daysInput).toHaveCount(0);
 

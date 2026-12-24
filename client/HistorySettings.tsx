@@ -35,7 +35,7 @@ const KEEP_OPTIONS = [
   { value: "unlimited", label: "Unlimited" },
 ] as const;
 
-const HISTORY_INFO =
+export const HISTORY_INFO =
   "Each machine keeps the usage it has read, so totals stay right after Claude Code deletes old " +
   "transcripts (after 30 days by default). Lowering the limit deletes older history on the next " +
   "refresh; raising it does not bring deleted history back.";
@@ -225,7 +225,7 @@ function MachineHistory(props: MachineProps) {
 }
 
 /** How long each machine keeps usage whose transcripts are gone, and the form to change it. */
-export function HistorySettingsView({
+export function HistorySettingsCard({
   theme,
   machines,
   localServerId,
@@ -247,23 +247,21 @@ export function HistorySettingsView({
   };
   const reachable = machines.filter((machine) => apis.has(machine.serverId));
   return (
-    <SettingsSection title="Usage history" info={HISTORY_INFO}>
-      <SettingsCard>
-        {reachable.length === 0 ? (
-          <SettingsRow label="No machine here can change its history setting." />
-        ) : (
-          reachable.map((target) => (
-            <MachineHistory
-              key={target.serverId}
-              theme={theme}
-              target={target}
-              api={apis.get(target.serverId)!}
-              onSaved={reload}
-            />
-          ))
-        )}
-      </SettingsCard>
-    </SettingsSection>
+    <SettingsCard>
+      {reachable.length === 0 ? (
+        <SettingsRow label="No machine here can change its history setting." />
+      ) : (
+        reachable.map((target) => (
+          <MachineHistory
+            key={target.serverId}
+            theme={theme}
+            target={target}
+            api={apis.get(target.serverId)!}
+            onSaved={reload}
+          />
+        ))
+      )}
+    </SettingsCard>
   );
 }
 
@@ -544,7 +542,9 @@ export function HistorySettingsScreen({ theme, host }: PluginSurfaceProps) {
     <ScrollView>
       <View style={{ gap: space(6) }}>
         <DisplaySettingsView theme={theme} />
-        <HistorySettingsView theme={theme} machines={machines} localServerId={host.id} />
+        <SettingsSection title="Usage history" info={HISTORY_INFO}>
+          <HistorySettingsCard theme={theme} machines={machines} localServerId={host.id} />
+        </SettingsSection>
         <LimitsSettingsView theme={theme} machines={machines} localServerId={host.id} />
       </View>
     </ScrollView>
