@@ -177,13 +177,17 @@ export class UsageAggregator {
   readonly #label: (timestampMs: number) => string;
   readonly #options: AggregateOptions;
   readonly #attribution: AttributionLookup;
+  readonly #onCounted: ((record: UsageRecord) => void) | undefined;
 
   constructor(
     options: AggregateOptions,
     attribution: AttributionLookup = () => ({ project: null, agent: null }),
+    /** Gets each counted record once, with its copies merged; keyed ones arrive during `finish()`. */
+    onCounted?: (record: UsageRecord) => void,
   ) {
     this.#options = options;
     this.#attribution = attribution;
+    this.#onCounted = onCounted;
     this.#label = makeBucketLabeler(options.timeZone, options.resolution);
   }
 
@@ -250,6 +254,7 @@ export class UsageAggregator {
   }
 
   #accumulate(bucket: MutableBucket, record: UsageRecord): void {
+    this.#onCounted?.(record);
     const priced = priceUsage(this.#options.rates, record, this.#options.priceOverrides);
     const totals = record.totals;
     bucket.totals.uncachedInputTokens += totals.uncachedInputTokens;

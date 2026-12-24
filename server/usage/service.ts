@@ -472,6 +472,10 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     ]);
     const attributed = attribute(attributionSessions(windowed), directory, projects.resolve);
     for (const cwd of seen) projects.remember(cwd);
+    const presence =
+      input.sessionPresence === true
+        ? new PresenceRecorder(input.timeZone, input.resolution)
+        : undefined;
     const aggregator = new UsageAggregator(
       {
         timeZone: input.timeZone,
@@ -485,6 +489,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       },
       (record) =>
         attributed.sessions.get(record.sessionId) ?? { project: null, agent: null },
+      presence && ((record) => presence.add(record)),
     );
     const activityAggregator = new ActivityAggregator(
       {
@@ -496,26 +501,18 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       (record) =>
         attributed.sessions.get(record.sessionId) ?? { project: null, agent: null },
     );
-    const presence =
-      input.sessionPresence === true
-        ? new PresenceRecorder(input.timeZone, input.resolution)
-        : undefined;
-    const tallies = countUsage(
-      windowed,
-      aggregator,
-      SHARED_SESSION_PROVIDERS,
-      presence && ((record) => presence.add(record)),
-    );
+    const tallies = countUsage(windowed, aggregator, SHARED_SESSION_PROVIDERS);
     countActivity([...windowed, ...windowedExtraActivity], activityAggregator);
     const counted = countSessions(
       attributed,
       [...tallies.values()].flatMap((tally) => [...tally.sessions]),
     );
+    const buckets = aggregator.finish();
     const summary: UsageSummary = {
       readAt: new Date(options.now()).toISOString(),
       resolution: input.resolution,
       timeZone: input.timeZone,
-      buckets: aggregator.finish(),
+      buckets,
       activityBuckets: activityAggregator.finish(),
       projects: counted.projects,
       agents: counted.agents,

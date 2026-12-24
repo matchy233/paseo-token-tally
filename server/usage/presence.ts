@@ -27,6 +27,7 @@ export class PresenceRecorder {
   }
 
   add(record: UsageRecord): void {
+    if (record.sessionId.length === 0) return;
     const key = `${record.provider}\u0000${record.sessionId}`;
     let held = this.#sessions.get(key);
     if (held === undefined) {

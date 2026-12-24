@@ -445,6 +445,20 @@ describe("usage service end-to-end", () => {
     ).toBe(counted);
   });
 
+  it("lists a session's tokens as counted when a fork holds a fuller copy of its turn", async () => {
+    const at = "2026-11-20T01:00:00Z";
+    await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
+      claudeTurn("m1", at, "s1", 400),
+    ]);
+    await write(NodePath.join(home, ".claude", "projects", "p", "fork.jsonl"), [
+      claudeTurn("m1", at, "s-fork", 1_000),
+    ]);
+    const summary = await service().readSummary({ ...input, sessionPresence: true });
+
+    expect(summary.buckets.map(({ totals }) => totals.outputTokens)).toEqual([1_000]);
+    expect(summary.sessionPresence).toMatchObject([{ sessionId: "s1", tokens: [1_000] }]);
+  });
+
   it("reads Grok, Pi, OpenCode, Cursor (and signed-out error), and Muse", async () => {
     await write(NodePath.join(home, ".grok", "sessions", "proj", "g1", "updates.jsonl"), [
       {
