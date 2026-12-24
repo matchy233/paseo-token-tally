@@ -560,7 +560,7 @@ test("shows 7 days sparse line node dots, day band on hover, active dots across 
   expect(pageErrors).toEqual([]);
 });
 
-test("opens again on the days picked in the calendar", async ({ page }) => {
+test("opens again on the days picked in the calendar with mouse and keyboard", async ({ page }) => {
   const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
   await page.getByRole("tab", { name: "Custom" }).click();
   await page.getByRole("button", { name: "Previous month" }).click();
@@ -569,7 +569,14 @@ test("opens again on the days picked in the calendar", async ({ page }) => {
     .getByRole("group")
     .getByRole("button");
   await days.nth(2).click();
-  await days.nth(11).click();
+  // The focus follows the arrow keys into the month before and back.
+  await page.keyboard.press("ArrowUp");
+  await expect(page.locator(":focus")).toHaveAccessibleName(/ 2[4-7], /);
+  await page.keyboard.press("ArrowDown");
+  await expect(days.nth(2)).toBeFocused();
+  for (const key of ["ArrowDown", "ArrowRight", "ArrowRight"]) await page.keyboard.press(key);
+  await expect(days.nth(11)).toBeFocused();
+  await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Apply" }).click();
   const picked = page
     .getByRole("tablist", { name: "Usage period" })
