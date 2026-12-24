@@ -1,6 +1,7 @@
 import type { ActivityBucket } from "../shared/activity.js";
 import type { ProviderSource, UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
 import { PROVIDER_ORDER, sumBucketFigures } from "./aggregate.js";
+import { type HostContribution, type SkippedProvider, withoutCopies } from "./copies.js";
 
 export type HostState = "ok" | "loading" | "offline" | "not-installed" | "incompatible" | "failed";
 
@@ -15,8 +16,10 @@ export interface HostUsage {
 
 export interface MergedUsage {
   summary: UsageSummary | null;
+  /** Each counted machine's own summary, without the usage another machine already holds. */
+  contributions: readonly HostContribution[];
   counted: readonly string[];
-  skipped: readonly { serverId: string; provider: UsageProvider; duplicateOf: string }[];
+  skipped: readonly SkippedProvider[];
 }
 
 const SOURCE_STATUS_RANK = { ok: 0, missing: 1, failed: 2 } satisfies Record<
@@ -106,32 +109,6 @@ function addSource(
   });
 }
 
-function duplicateProviders(
-  sources: readonly ProviderSource[],
-  serverId: string,
-  storeOwners: Map<string, string>,
-  skipped: MergedUsage["skipped"][number][],
-): ReadonlySet<UsageProvider> {
-  const duplicates = new Set<UsageProvider>();
-  for (const { provider, storeId } of sources) {
-    if (storeId === undefined) continue;
-    const key = `${provider}:${storeId}`;
-    const duplicateOf = storeOwners.get(key);
-    if (duplicateOf === undefined) {
-      storeOwners.set(key, serverId);
-    } else {
-      duplicates.add(provider);
-      skipped.push({ serverId, provider, duplicateOf });
-    }
-  }
-  return duplicates;
-}
-
-interface HostContribution {
-  label: string;
-  summary: UsageSummary;
-}
-
 function combineSummaries(contributions: readonly HostContribution[]): UsageSummary | null {
   const [first] = contributions;
   if (!first) return null;
@@ -174,30 +151,21 @@ export function mergeHostUsage(
   hosts: readonly HostUsage[],
   selected: ReadonlySet<string>,
 ): MergedUsage {
-  const counted: string[] = [];
-  const contributions: HostContribution[] = [];
-  const storeOwners = new Map<string, string>();
-  const skipped: MergedUsage["skipped"][number][] = [];
-  for (const host of hosts) {
-    if (!selected.has(host.serverId) || host.state !== "ok" || !host.summary) continue;
-    let summary = host.summary;
-    const duplicates = duplicateProviders(summary.sources, host.serverId, storeOwners, skipped);
-    if (duplicates.size > 0) {
-      const buckets = summary.buckets.filter((entry) => !duplicates.has(entry.provider));
-      const activityBuckets = summary.activityBuckets?.filter(
-        (entry) => !duplicates.has(entry.provider),
-      );
-      const sources = summary.sources.filter((source) => !duplicates.has(source.provider));
-      if (buckets.length === 0 && sources.length === 0) continue;
-      summary = {
-        ...summary,
-        buckets,
-        ...(activityBuckets === undefined ? {} : { activityBuckets }),
-        sources,
-      };
-    }
-    counted.push(host.serverId);
-    contributions.push({ label: host.label, summary });
-  }
-  return { summary: combineSummaries(contributions), counted, skipped };
+  const { contributions: held, skipped } = withoutCopies(
+    hosts.flatMap(({ serverId, label, state, summary }) =>
+      selected.has(serverId) && state === "ok" && summary ? [{ serverId, label, summary }] : [],
+    ),
+  );
+  const contributions = held.filter(
+    ({ serverId, summary }) =>
+      summary.buckets.length > 0 ||
+      summary.sources.length > 0 ||
+      !skipped.some((entry) => entry.serverId === serverId),
+  );
+  return {
+    summary: combineSummaries(contributions),
+    contributions,
+    counted: contributions.map(({ serverId }) => serverId),
+    skipped,
+  };
 }

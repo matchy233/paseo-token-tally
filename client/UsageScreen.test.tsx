@@ -8,7 +8,7 @@ import { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import { getQuotaHistory, recordQuotaSnapshots } from "../shared/quotaHistory.js";
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
-import { getUsageSummary, UsageSummary } from "../shared/usage.js";
+import { getUsageSummary, UsageSummary, type UsageSummaryInput } from "../shared/usage.js";
 import { withPluginUsageBackend } from "./PluginUsageBackend.js";
 import { type UsageBackend, UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageScreen } from "./UsageScreen.js";
@@ -244,6 +244,85 @@ it("reads every machine an embedding page supplies and adds their costs together
   const asked = new Set(summarize.mock.calls.map(([serverId]) => serverId));
   expect(asked).toEqual(new Set(["desk", "mini"]));
   expect(summarizeHere).not.toHaveBeenCalled();
+});
+
+it("counts sessions two machines share once, in this period and the one before", async () => {
+  const day = (iso: string) => iso.slice(0, 10);
+  // Both machines hold s1; it ran in both periods. Only Mini has s2, from this period.
+  const held = (serverId: string, input: UsageSummaryInput) => {
+    const current = Date.parse(input.until) > Date.now() - 24 * 60 * 60_000;
+    return [
+      { sessionId: "s1", costUsd: current ? 10 : 8 },
+      ...(serverId === "mini" && current ? [{ sessionId: "s2", costUsd: 5 }] : []),
+    ].map((session, index) => ({ ...session, project: `p${index}`, bucket: day(input.since) }));
+  };
+  const summarize = vi.fn<UsageBackend["summarize"]>(async (serverId, input) =>
+    UsageSummary.parse({
+      readAt: "2026-11-28T12:00:00Z",
+      resolution: input.resolution,
+      timeZone: input.timeZone,
+      buckets: held(serverId, input).map(({ costUsd, project, bucket }) => ({
+        bucket,
+        provider: "claude",
+        model: "claude-sonnet-4-5",
+        project,
+        agent: null,
+        totals: {
+          uncachedInputTokens: costUsd * 100,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+        },
+        costUsd,
+        categoryCostUsd: { input: costUsd, cacheRead: 0, cacheWrite: 0, output: 0 },
+        cacheSavingsUsd: 0,
+        records: 1,
+        unpricedRecords: 0,
+      })),
+      sessionPresence: input.sessionPresence
+        ? held(serverId, input).map(({ sessionId, costUsd, project, bucket }) => ({
+            provider: "claude",
+            sessionId,
+            buckets: [bucket],
+            tokens: [costUsd * 100],
+            firstAtMs: [Date.parse(input.since)],
+            attribution: { project, agent: null, inherited: false },
+          }))
+        : undefined,
+      sources: [
+        {
+          provider: "claude",
+          status: "ok",
+          sessions: held(serverId, input).length,
+          scannedFiles: 1,
+          message: null,
+          storeId: "same-oldest-files",
+        },
+      ],
+      pricing: { status: "fresh", fetchedAt: null, knownModels: 1 },
+      scanDurationMs: 0,
+    }),
+  );
+  renderUsage({}, false, [], {
+    machines: [
+      { serverId: "desk", label: "Desk", status: "online" },
+      { serverId: "mini", label: "Mini", status: "online" },
+    ],
+    summarize,
+  });
+  fireEvent.click(await screen.findByRole("tab", { name: "7 days" }));
+
+  await screen.findAllByText("$15.00");
+  // 15 now against 8 before.
+  await screen.findByText("+87.5% vs the previous 7 days");
+  expect(screen.queryByText(/skipped, same files/)).toBeNull();
+});
+
+it("asks a single machine for no session detail", async () => {
+  renderUsage();
+  await waitFor(() => expect(summarizeHere).toHaveBeenCalled());
+  expect(summarizeHere.mock.calls[0]![0]).not.toHaveProperty("sessionPresence");
 });
 
 it("loads Limits via providers.listUsage(), merges extra Claude/Antigravity logins, and degrades cleanly when RPCs are missing", async () => {

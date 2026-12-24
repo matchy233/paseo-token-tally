@@ -109,9 +109,15 @@ All custom RPCs are declared with Zod schemas in `shared/` and handled in `index
 
 Paseo can connect to multiple daemon hosts simultaneously. `useMachineUsage` fans out `usage.summary` to every online host using TanStack Query's `useQueries`:
 
-- **Stale-while-revalidating across ranges**: Each host query tracks the last answered range in a ref (`answeredRanges`) and passes it as both `placeholderData` and an error fallback, so switching ranges or hitting a transient host failure keeps the last numbers visible alongside an inline error instead of blanking the screen.
-- **Deferred comparison window**: The preceding period (`earlierWindow`) is queried only after a host's current range resolves (`current.fresh.includes(serverId)`), so comparison deltas never delay primary metrics.
-- **Merging (`client/hosts.ts`, `client/aggregate.ts`)**: `combineMachines` filters out user-hidden machines, skips duplicate cloud-scoped providers (such as `cursor` when multiple machines share one Cursor account) based on host deduplication rules, and merges remaining bucket arrays into a single `MergedUsageSummary`.
+- **Stale-while-revalidating across ranges**: Each host query tracks the last answered query key in a ref (`answeredKeys`) and passes it as both `placeholderData` and an error fallback, so switching ranges or hitting a transient host failure keeps the last numbers visible alongside an inline error instead of blanking the screen.
+- **Deferred comparison window**: The preceding period (`earlierWindow`) is queried only after a host's current range resolves (`current.fresh.includes(serverId)`), so comparison deltas never delay primary metrics. Machines asked within a minute share one cut-off instant, because the earlier window starts at a time of day and a session running then would otherwise look different on each.
+- **Merging (`client/hosts.ts`, `client/aggregate.ts`)**: `combineMachines` filters out user-hidden machines, `mergeHostUsage` leaves out copied usage, and `mergeMachineSummaries` joins the remaining `contributions` into a single `MergedUsageSummary`.
+- **Copied usage (`client/copies.ts`)**: session files that were moved or synced exist on several machines. With more than one machine listed, requests set `sessionPresence`, and each session's tokens and first record time per bucket are compared:
+  - Two slices of one session in one bucket are copies when their first record has the same time. Logs only grow, so the slice with more tokens counts, and the first machine in display order wins a tie.
+  - The unit left out is one provider, bucket, project, and agent, because rows below that do not name their session. It goes only when copies explain every token in it. Usage found on one machine alone always counts; a unit mixing copied and own sessions counts its copies twice.
+  - Session counts are recomputed from what remains, so a session continued on two machines is one session.
+  - The current and earlier windows are decided separately.
+  - A server too old to report `tokens` and `firstAtMs` is compared by `storeId`, and the whole provider is left out when it matches. That id hashes the 32 oldest session names, so it can match stores that have since diverged.
 
 ## Package subpath exports
 
