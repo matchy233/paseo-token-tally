@@ -490,6 +490,22 @@ function useOutsidePress(open: boolean, containerRef: RefObject<View | null>, cl
   }, [open, containerRef, close]);
 }
 
+/** A popup under its trigger; Esc, a press outside it and another popup opening all close it. */
+export function usePopup() {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<View>(null);
+  const triggerRef = useRef<View>(null);
+  const close = useCallback(() => setOpen(false), []);
+  const closeAndRestoreFocus = useCallback(() => {
+    setOpen(false);
+    webElement(triggerRef.current)?.focus();
+  }, []);
+  useExclusiveMenu(open, close);
+  useEscape(open, closeAndRestoreFocus);
+  useOutsidePress(open, containerRef, close);
+  return { open, setOpen, close, containerRef, triggerRef };
+}
+
 /**
  * Clears Android EditText's default vertical padding and font padding so text is not clipped inside
  * compact single-line inputs; avoids setting `lineHeight` on native single-line inputs where it
@@ -575,21 +591,11 @@ export function SelectMenu<Value extends string>({
   readonly outline?: boolean;
   readonly menuMinWidth?: number;
 }) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, close, containerRef, triggerRef } = usePopup();
   const [hovered, setHovered] = useState(false);
-  const containerRef = useRef<View>(null);
-  const triggerRef = useRef<View>(null);
   const menuRef = useRef<View>(null);
   const pendingFocusRef = useRef<"first" | "last" | null>(null);
   const role = roles(theme);
-  const close = useCallback(() => setOpen(false), []);
-  const closeAndRestoreFocus = useCallback(() => {
-    setOpen(false);
-    webElement(triggerRef.current)?.focus();
-  }, []);
-  useExclusiveMenu(open, close);
-  useEscape(open, closeAndRestoreFocus);
-  useOutsidePress(open, containerRef, close);
 
   useEffect(() => {
     const trigger = webElement(triggerRef.current);
@@ -687,59 +693,56 @@ export function SelectMenu<Value extends string>({
         </View>
       </Pressable>
       {open ? (
-        <SelectMenuSurface
+        <PopupSurface
           theme={theme}
           label={label}
-          options={options}
-          value={value}
+          role="menu"
           align={align}
-          menuMinWidth={menuMinWidth}
-          menuRef={menuRef}
+          minWidth={menuMinWidth}
+          surfaceRef={menuRef}
           onClose={close}
-          onSelect={(next) => {
-            setOpen(false);
-            onChange(next);
-            webElement(triggerRef.current)?.focus();
-          }}
-        />
+        >
+          {options.map((option) => (
+            <SelectOptionItem
+              key={option.value}
+              theme={theme}
+              label={option.label}
+              leading={option.leading}
+              selected={option.value === value}
+              onSelect={() => {
+                setOpen(false);
+                onChange(option.value);
+                webElement(triggerRef.current)?.focus();
+              }}
+            />
+          ))}
+        </PopupSurface>
       ) : null}
     </View>
   );
 }
 
-function SelectMenuSurface<Value extends string>({
+/** What opens under a one-row trigger: a panel kept inside the window on web, a sheet on native. */
+export function PopupSurface({
   theme,
   label,
-  options,
-  value,
+  role,
   align,
-  menuMinWidth,
-  menuRef,
+  minWidth,
+  surfaceRef,
   onClose,
-  onSelect,
+  children,
 }: {
   readonly theme: PluginTheme;
   readonly label: string;
-  readonly options: readonly SegmentOption<Value>[];
-  readonly value: Value;
+  readonly role: "menu" | "dialog";
   readonly align: "start" | "end";
-  readonly menuMinWidth: number;
-  readonly menuRef: RefObject<View | null>;
+  readonly minWidth: number;
+  readonly surfaceRef: RefObject<View | null>;
   readonly onClose: () => void;
-  readonly onSelect: (value: Value) => void;
+  readonly children: ReactNode;
 }) {
-  const role = roles(theme);
-  const clamped = useViewportClamp(menuRef, align);
-  const items = options.map((option) => (
-    <SelectOptionItem
-      key={option.value}
-      theme={theme}
-      label={option.label}
-      leading={option.leading}
-      selected={option.value === value}
-      onSelect={() => onSelect(option.value)}
-    />
-  ));
+  const clamped = useViewportClamp(surfaceRef, align);
   if (Platform.OS !== "web") {
     return (
       <Modal
@@ -750,8 +753,8 @@ function SelectMenuSurface<Value extends string>({
         }}
       >
         <Modal.Content scrollable contentContainerStyle={{ padding: space(3), gap: space(0.5) }}>
-          <View role="menu" aria-label={label}>
-            {items}
+          <View role={role} aria-label={label}>
+            {children}
           </View>
         </Modal.Content>
       </Modal>
@@ -759,16 +762,16 @@ function SelectMenuSurface<Value extends string>({
   }
   return (
     <View
-      ref={menuRef}
-      role="menu"
+      ref={surfaceRef}
+      role={role}
       aria-label={label}
       style={[
-        popupSurfaceStyle(role),
+        popupSurfaceStyle(roles(theme)),
         {
           ...(clamped.flipAbove
             ? { bottom: space(7) + space(1) }
             : { top: space(7) + space(1) }),
-          minWidth: menuMinWidth,
+          minWidth,
           maxWidth: clamped.maxWidth,
           maxHeight: clamped.maxHeight,
           overflow: "hidden",
@@ -776,7 +779,7 @@ function SelectMenuSurface<Value extends string>({
         },
       ]}
     >
-      <ScrollView style={{ flexShrink: 1, minHeight: 0 }}>{items}</ScrollView>
+      <ScrollView style={{ flexShrink: 1, minHeight: 0 }}>{children}</ScrollView>
     </View>
   );
 }
@@ -808,20 +811,9 @@ export function FilterMenu({
   readonly outline?: boolean;
   readonly disabled?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, close, containerRef, triggerRef } = usePopup();
   const [query, setQuery] = useState("");
-  const containerRef = useRef<View>(null);
-  const triggerRef = useRef<View>(null);
-  const role = roles(theme);
   const shown = searchOptions(options, query);
-  const close = useCallback(() => setOpen(false), []);
-  const closeAndRestoreFocus = useCallback(() => {
-    setOpen(false);
-    webElement(triggerRef.current)?.focus();
-  }, []);
-  useExclusiveMenu(open, close);
-  useEscape(open, closeAndRestoreFocus);
-  useOutsidePress(open, containerRef, close);
   const hasDetail = options.some((option) => Boolean(option.detail));
   return (
     <View ref={containerRef} style={{ zIndex: open ? 60 : undefined, minWidth: 0, flexShrink: 1 }}>
