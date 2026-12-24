@@ -73,7 +73,7 @@ Worktree-aware project attribution inspects workspace `.git/config` and `~/.ssh/
 **Plan limits** across Antigravity, Claude, Codex, and optional Pi API balances, featuring pooled multi-account capacity bars and a switchable **Progress / Line / Bar** Cycle Pace burndown chart for weekly and longer windows with ideal-pace and reset projections:
 
 <p>
-  <img src="assets/limits-dark.png" alt="Plan limits view showing pooled Antigravity capacity, Claude 5-hour Cycle Pace burndown chart with ideal pace and reset projection, and pooled weekly limits">
+  <img src="assets/limits-dark.png" alt="Plan limits view showing 5-hour windows as pooled progress bars and the Claude weekly limit as a Cycle Pace burndown chart with ideal pace and reset projection">
 </p>
 
 **Activity breakdown** categorizing **Tools**, **Skills**, **MCP** servers, and **Subagents** with category totals and a ranked invocation table:
