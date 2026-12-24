@@ -129,11 +129,17 @@ function readMachines({ merged }: CurrentUsage): ReadonlySet<string> {
   return new Set([...merged.counted, ...merged.skipped.map(({ serverId }) => serverId)]);
 }
 
+interface EarlierUsage {
+  readonly summary: MergedUsageSummary;
+  /** False while a machine still has to be read again: its share may be older than the others'. */
+  readonly settled: boolean;
+}
+
 function combineEarlier(
   machines: readonly PluginHostSummary[],
   current: CurrentUsage,
   results: readonly UseQueryResult<{ readonly summary: UsageSummary }>[],
-): MergedUsageSummary | undefined {
+): EarlierUsage | undefined {
   const read = readMachines(current);
   const hosts = current.hosts.map((host) => ({
     ...host,
@@ -143,7 +149,11 @@ function combineEarlier(
   const complete = hosts.every(({ serverId, summary }) => !read.has(serverId) || summary);
   if (current.stale || !complete) return undefined;
   const { summary, contributions } = mergeHostUsage(hosts, read);
-  return summary === null ? undefined : mergeMachineSummaries(summary, contributions);
+  if (summary === null) return undefined;
+  return {
+    summary: mergeMachineSummaries(summary, contributions),
+    settled: !current.fresh.some(({ serverId, fetching }) => fetching && read.has(serverId)),
+  };
 }
 
 export function useMachineUsage(
@@ -233,12 +243,15 @@ export function useMachineUsage(
   const comparedWith = JSON.stringify([range, timeZone, ...readMachines(current)]);
   const lastEarlier = useRef<{ comparedWith: string; summary: MergedUsageSummary } | null>(null);
   useEffect(() => {
-    if (answeredEarlier) lastEarlier.current = { comparedWith, summary: answeredEarlier };
+    if (answeredEarlier?.settled) {
+      lastEarlier.current = { comparedWith, summary: answeredEarlier.summary };
+    }
   }, [comparedWith, answeredEarlier]);
   return useMemo(() => {
     const { fresh: _fresh, ...usage } = current;
     const last = lastEarlier.current;
     const held = last?.comparedWith === comparedWith ? last.summary : undefined;
-    return { ...usage, earlier: answeredEarlier ?? held };
+    const answered = answeredEarlier?.summary;
+    return { ...usage, earlier: answeredEarlier?.settled ? answered : (held ?? answered) };
   }, [current, answeredEarlier, comparedWith]);
 }

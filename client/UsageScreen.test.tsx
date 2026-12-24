@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import type { PluginPaseoApi, PluginScreenProps } from "@getpaseo/plugin/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
@@ -355,15 +355,32 @@ it("reads the period before again on refresh, also within the same minute", asyn
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T10:05:05Z") });
   try {
     let earlierCost = 8;
+    let ready = Promise.resolve();
+    const earlierAnswers: string[] = [];
     renderUsage({}, false, [], {
-      summarize: async (_serverId, input) =>
-        oneRecord(input, input.since < "2026-11-27T11:00:00.000Z" ? earlierCost : 10),
+      machines: [
+        { serverId: "desk", label: "Desk", status: "online" },
+        { serverId: "mini", label: "Mini", status: "online" },
+      ],
+      summarize: async (serverId, input) => {
+        if (serverId === "mini") await ready;
+        const earlier = input.since < "2026-11-27T11:00:00.000Z";
+        if (earlier) earlierAnswers.push(serverId);
+        return oneRecord(input, earlier ? earlierCost : 10);
+      },
     });
     await screen.findByText("+25.0% vs the previous 24 hours");
 
     earlierCost = 5;
+    let answerMini = () => {};
+    ready = new Promise<void>((resolve) => (answerMini = resolve));
     vi.setSystemTime(new Date("2026-11-28T10:05:35Z"));
     fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+    await waitFor(() => expect(earlierAnswers).toEqual(["desk", "mini", "desk"]));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.getByText("+25.0% vs the previous 24 hours")).toBeTruthy();
+
+    answerMini();
     await screen.findByText("+100.0% vs the previous 24 hours");
   } finally {
     vi.useRealTimers();
