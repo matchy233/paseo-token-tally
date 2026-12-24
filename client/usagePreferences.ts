@@ -14,7 +14,7 @@ import {
 import { DEFAULT_PAGE_SIZE, type PageSize } from "./pagination.js";
 import type { LimitDisplayMode } from "./limits.js";
 import type { ScreenFilter } from "./screenFilter.js";
-import type { UsageRange } from "./window.js";
+import type { DayRange, UsageRange } from "./window.js";
 
 const Kept = z.array(z.string()).catch([]);
 const PageSizeSchema = z
@@ -31,6 +31,10 @@ const DaypartsSchema = z
   .refine(isValidDaypartBoundaries)
   .catch(() => DEFAULT_DAYPARTS);
 
+const DayRangeSchema = z
+  .object({ start: z.iso.date(), end: z.iso.date() })
+  .refine(({ start, end }) => start <= end);
+
 export type LimitsScope = "now" | 7 | 30;
 export type { LimitDisplayMode };
 
@@ -44,7 +48,8 @@ const noFilter = () => ({ providers: [], machines: [], models: [], projects: [] 
 export const UsagePreferencesSchema = z
   .object({
     metric: z.enum(["cost", "tokens", "limits"]).catch("cost"),
-    range: z.enum(["24h", "7d", "30d", "90d"]).catch("24h"),
+    range: z.union([z.enum(["24h", "7d", "30d", "90d"]), DayRangeSchema]).catch("24h"),
+    customDays: DayRangeSchema.nullable().catch(null),
     limitsScope: LimitsScopeSchema,
     limitDisplayMode: z.enum(["remaining", "used"]).catch("remaining"),
     maskEmails: z.boolean().catch(false),
@@ -65,6 +70,7 @@ export const UsagePreferencesSchema = z
   .catch(() => ({
     metric: "cost" as const,
     range: "24h" as const,
+    customDays: null,
     limitsScope: "now" as const,
     limitDisplayMode: "remaining" as const,
     maskEmails: false,
@@ -81,6 +87,8 @@ export type { BreakdownView, ChartStyle };
 export interface UsagePreferences {
   readonly metric: "cost" | "tokens" | "limits";
   readonly range: UsageRange;
+  /** The days chosen last, kept while a fixed range is shown. */
+  readonly customDays: DayRange | null;
   readonly limitsScope: LimitsScope;
   readonly limitDisplayMode: LimitDisplayMode;
   readonly maskEmails: boolean;

@@ -3,6 +3,7 @@
 export { ActivityBreakdownTable, ActivityKindSummary } from "./ActivityBreakdown.js";
 export { BreakdownDonut, type DonutNoun } from "./BreakdownDonut.js";
 export { ModelBreakdownTable, ProjectTable } from "./BreakdownTables.js";
+export { DateRangePicker } from "./DateRangePicker.js";
 export { DaypartEditor } from "./DaypartEditor.js";
 export { FilterBar } from "./FilterBar.js";
 export { MachineFilter } from "./MachineFilter.js";
@@ -14,6 +15,7 @@ export { ShareBar } from "./ShareBar.js";
 export { TimeBarChart, weekdayBarColor, type TimeBarRow } from "./TimeBarChart.js";
 export { SeriesChart, type SeriesChartEntry, UsageChart } from "./UsageChart.js";
 export { UsageOverview } from "./UsageOverview.js";
+export { UsageRangeControl } from "./UsageRangeControl.js";
 export { UsageScreen } from "./UsageScreen.js";
 export { type RpcCall, type UsageBackend, UsageBackendContext } from "./usageBackend.js";
 export type { LimitsReader, LimitsReading } from "./limitsReader.js";

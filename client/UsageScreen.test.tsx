@@ -430,6 +430,64 @@ it("compares every machine over the period just before the one on screen, also w
   }
 });
 
+it("shows the days picked in the calendar, both ends included, and opens on them again", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 28, 15, 30) });
+  try {
+    const localMidnight = (month: number, day: number) => new Date(2026, month, day).toISOString();
+    const asked: UsageSummaryInput[] = [];
+    renderUsage({}, false, [], {
+      machines: [{ serverId: "desk", label: "Desk", status: "online" }],
+      summarize: async (_serverId, input) => {
+        asked.push(input);
+        return oneRecord(input, input.until <= localMidnight(9, 20) ? 8 : 10);
+      },
+    });
+    const pressDay = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Custom" }));
+    const calendar = screen.getByRole("dialog", { name: "Custom period" });
+    expect(within(calendar).getByText("Nov 27 – Nov 28 · 2 days")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Nov 29, 2026" }).getAttribute("aria-disabled"),
+    ).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    pressDay("Oct 23, 2026");
+    pressDay("Oct 20, 2026");
+    expect(within(calendar).getByText("Oct 20 – Oct 23 · 4 days")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Oct 20 – Oct 23" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    await screen.findByText("+25.0% vs the previous 4 days");
+    expect(asked).toContainEqual(
+      expect.objectContaining({
+        since: localMidnight(9, 20),
+        until: localMidnight(9, 24),
+        resolution: "day",
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "7 days" }));
+    await screen.findByText("0.0% vs the previous 7 days");
+    fireEvent.click(screen.getByRole("tab", { name: "Custom" }));
+    expect(screen.getByText("Oct 20 – Oct 23 · 4 days")).toBeTruthy();
+    pressDay("Oct 23, 2026");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText("Hourly cost");
+    expect(asked).toContainEqual(
+      expect.objectContaining({
+        since: localMidnight(9, 23),
+        until: localMidnight(9, 24),
+        resolution: "hour",
+      }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("asks a single machine for no session detail", async () => {
   renderUsage();
   await waitFor(() => expect(summarizeHere).toHaveBeenCalled());

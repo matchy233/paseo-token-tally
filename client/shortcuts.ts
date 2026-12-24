@@ -1,13 +1,13 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/web/src/components/usage/usageShortcuts.ts and the usage.* default keybindings in
 // packages/shared/src/keybindings.ts (daafcc4a97).
-import type { UsageRange } from "./window.js";
+import type { PresetRange } from "./window.js";
 
 export type UsageTab = "cost" | "tokens" | "limits";
 
 export type UsageShortcut =
   | { readonly kind: "tab"; readonly tab: UsageTab }
-  | { readonly kind: "range"; readonly range: UsageRange };
+  | { readonly kind: "range"; readonly range: PresetRange };
 
 /** The fields of a DOM `KeyboardEvent` a shortcut depends on. */
 export interface KeyPress {
@@ -26,7 +26,7 @@ export interface KeyPress {
 export type KeyFocus = "screen" | "field" | "elsewhere";
 
 const TAB_KEYS: Readonly<Record<string, UsageTab>> = { c: "cost", t: "tokens", l: "limits" };
-const RANGE_DIGITS: Readonly<Record<string, UsageRange>> = {
+const RANGE_DIGITS: Readonly<Record<string, PresetRange>> = {
   "1": "24h",
   "2": "7d",
   "3": "30d",

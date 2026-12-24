@@ -73,12 +73,19 @@ import {
 import { FilterMenu, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { useUsageBackend } from "./usageBackend.js";
 import { UsageOverview } from "./UsageOverview.js";
+import { UsageRangeControl } from "./UsageRangeControl.js";
 import { KEEP_MS, useMachineUsage } from "./useMachineUsage.js";
 import type { BreakdownView, ChartStyle, LimitDisplayMode } from "./usagePreferences.js";
 import { useUsagePreferences } from "./useUsagePreferences.js";
 import { useRetentionShortfall } from "./useRetentionShortfall.js";
 import { useUsageShortcuts } from "./useUsageShortcuts.js";
-import { earlierWindow, localTimeZone, RANGE_OPTIONS, type UsageRange } from "./window.js";
+import {
+  type DayRange,
+  earlierWindow,
+  localTimeZone,
+  rangeKey,
+  type UsageRange,
+} from "./window.js";
 import type { QuotaHistoryDays } from "./windowHistory.js";
 
 type FilterChange = (next: ScreenFilter) => void;
@@ -89,7 +96,7 @@ const TAB_OPTIONS = [
   { value: "limits", label: "Limits" },
 ] as const;
 
-const RANGE_SLOT_MIN_WIDTH_WIDE = 296;
+const RANGE_SLOT_MIN_WIDTH_WIDE = 320;
 
 function useDelayedFlag(active: boolean, delayMs: number): boolean {
   const [shown, setShown] = useState(false);
@@ -930,7 +937,7 @@ function ScreenHeader({
               minWidth: 0,
               flexDirection: "row",
               alignItems: "center",
-              gap: compact ? space(2) : space(3),
+              gap: space(1.5),
             }}
           >
             <Text
@@ -961,6 +968,8 @@ function ScreenControls({
   mode,
   tab,
   range,
+  customDays,
+  timeZone,
   onTabChange,
   onRangeChange,
   refresh,
@@ -969,10 +978,23 @@ function ScreenControls({
   readonly mode: HeaderMode;
   readonly tab: UsageTab;
   readonly range: UsageRange;
+  readonly customDays: DayRange | null;
+  readonly timeZone: string;
   readonly onTabChange: (tab: UsageTab) => void;
   readonly onRangeChange: (range: UsageRange) => void;
   readonly refresh: ReactNode;
 }) {
+  const period =
+    tab === "limits" ? null : (
+      <UsageRangeControl
+        theme={theme}
+        compact={mode === "compact"}
+        value={range}
+        remembered={customDays}
+        timeZone={timeZone}
+        onChange={onRangeChange}
+      />
+    );
   if (mode === "compact") {
     return (
       <View
@@ -984,15 +1006,7 @@ function ScreenControls({
           flexShrink: 0,
         }}
       >
-        {tab === "limits" ? null : (
-          <SelectMenu
-            theme={theme}
-            label="Usage period"
-            options={RANGE_OPTIONS}
-            value={range}
-            onChange={onRangeChange}
-          />
-        )}
+        {period}
         <SelectMenu
           theme={theme}
           label="Usage metric"
@@ -1013,15 +1027,7 @@ function ScreenControls({
           flexShrink: 0,
         }}
       >
-        {tab === "limits" ? null : (
-          <Segmented
-            theme={theme}
-            label="Usage period"
-            options={RANGE_OPTIONS}
-            value={range}
-            onChange={onRangeChange}
-          />
-        )}
+        {period}
       </View>
       <Segmented
         theme={theme}
@@ -1194,7 +1200,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const { preferences, update } = useUsagePreferences();
   const {
     metric: tab,
-    range,
+    customDays,
     limitDisplayMode,
     pageSize,
     breakdown,
@@ -1202,6 +1208,8 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
     dayparts,
     filter,
   } = preferences;
+  const shownRange = rangeKey(preferences.range);
+  const range = useMemo(() => preferences.range, [shownRange]);
   const scrollRef = useRef<NativeScrollView>(null);
   const [breakdownPage, setBreakdownPage] = useState(1);
   const [breakdownMinHeights, setBreakdownMinHeights] = useState<Readonly<Record<string, number>>>(
@@ -1226,7 +1234,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const setRange = useCallback(
     (next: UsageRange) => {
       setBreakdownPage(1);
-      update({ range: next });
+      update(typeof next === "string" ? { range: next } : { range: next, customDays: next });
     },
     [update],
   );
@@ -1315,6 +1323,8 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
       mode={headerMode}
       tab={tab}
       range={range}
+      customDays={customDays}
+      timeZone={timeZone}
       onTabChange={setTab}
       onRangeChange={setRange}
       refresh={refresh}

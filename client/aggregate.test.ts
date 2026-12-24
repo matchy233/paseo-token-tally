@@ -19,6 +19,7 @@ import {
 import { DEFAULT_DAYPARTS, summarizeDayparts } from "./dayparts.js";
 import { donutSvg, projectDonutGeometry } from "./donut.js";
 import { bucket, summary } from "./fixture.js";
+import { formatDayRange } from "./format.js";
 import { type HostUsage, mergeHostUsage, orderHosts } from "./hosts.js";
 import { NO_FILTER } from "./screenFilter.js";
 import {
@@ -44,6 +45,17 @@ const emptySummary = (overrides: Partial<UsageSummary> = {}): UsageSummary => ({
 });
 
 describe("usage aggregation, splits, and multi-host merge", () => {
+  it.each([
+    ["2026-12-14", "2026-12-14", "Dec 14"],
+    ["2026-11-28", "2026-12-14", "Nov 28 – Dec 14"],
+    ["2025-12-20", "2026-01-05", "Dec 20 – Jan 5"],
+    ["2025-11-02", "2025-11-14", "Nov 2 – Nov 14, 2025"],
+    ["2024-12-20", "2025-01-05", "Dec 20, 2024 – Jan 5, 2025"],
+    ["2025-11-02", "2026-12-14", "Nov 2, 2025 – Dec 14, 2026"],
+  ])("names the years of %s to %s only where they are in doubt", (start, end, label) => {
+    expect(formatDayRange({ start, end }, "2026-12-20")).toBe(label);
+  });
+
   it("aggregates totals, shares, rankings, empty periods, unpriced models, and provider filters", () => {
     const data = summary(
       [
@@ -295,6 +307,33 @@ describe("usage aggregation, splits, and multi-host merge", () => {
     expect(kolkata24h.input.since).toBe("2026-11-25T18:30:00.000Z");
     expect(kolkata24h.periods.at(-1)).toBe("2026-11-26T23");
 
+    // 2026-11-01 has 25 hours in New York, of which 1 AM is one repeated wall-clock hour.
+    const twoDays = usageWindow({ start: "2026-10-31", end: "2026-11-01" }, now, "America/New_York");
+    expect(twoDays.input).toMatchObject({
+      since: "2026-10-31T04:00:00.000Z",
+      until: "2026-11-02T05:00:00.000Z",
+      resolution: "hour",
+    });
+    expect(twoDays.periods).toHaveLength(48);
+    expect(twoDays.periods.at(-1)).toBe("2026-11-01T23");
+
+    const longer = usageWindow({ start: "2026-10-30", end: "2026-11-01" }, now, "America/New_York");
+    expect(longer.input).toMatchObject({
+      since: "2026-10-30T04:00:00.000Z",
+      until: "2026-11-02T05:00:00.000Z",
+      resolution: "day",
+    });
+    expect(longer.periods).toEqual(["2026-10-30", "2026-10-31", "2026-11-01"]);
+
+    // Days picked in a time zone that is already a day ahead stop at today here.
+    const ahead = usageWindow({ start: "2026-11-26", end: "2026-11-27" }, now, "America/New_York");
+    expect(ahead.input).toMatchObject({
+      since: "2026-11-26T05:00:00.000Z",
+      until: "2026-11-26T17:41:12.000Z",
+    });
+    expect(ahead.periods.at(0)).toBe("2026-11-26T00");
+    expect(ahead.periods.at(-1)).toBe("2026-11-26T12");
+
     const weekdays = aggregateWeekdays(
       [
         { period: "2026-11-23", costUsd: 10, totalTokens: 100, byProvider: {} },
@@ -358,6 +397,17 @@ describe("usage aggregation, splits, and multi-host merge", () => {
     );
     expect(migrated.filter.providers).not.toContain("claude");
     expect(migrated.filter.providers).toContain("pi");
+
+    const days = { start: "2026-11-02", end: "2026-11-14" };
+    expect(readPreferences({ range: days, customDays: days })).toMatchObject({
+      range: days,
+      customDays: days,
+    });
+    const backwards = { start: "2026-11-14", end: "2026-11-02" };
+    expect(readPreferences({ range: backwards, customDays: { start: "soon" } })).toMatchObject({
+      range: "24h",
+      customDays: null,
+    });
 
     const base = readPreferences({});
     const changed = { ...base, pageSize: 5 as const };

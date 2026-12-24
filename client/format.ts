@@ -1,4 +1,5 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): packages/shared/src/usageFormat.ts
+import type { DayRange } from "./window.js";
 
 const CURRENCY = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -64,6 +65,21 @@ export function formatDayShort(day: string): string {
 /** `YYYY-MM-DD` → `Nov 20, 2026`. */
 export function formatDayLong(day: string): string {
   return `${formatDayShort(day)}, ${day.slice(0, 4)}`;
+}
+
+/** `YYYY-MM` → `Nov 2026`. */
+export function formatMonth(month: string): string {
+  return `${MONTHS[Number(month.slice(5, 7)) - 1] ?? ""} ${month.slice(0, 4)}`;
+}
+
+/** `Nov 28 – Dec 14`, or `Dec 14` for one day; years are named where a reader could take another. */
+export function formatDayRange({ start, end }: DayRange, today: string): string {
+  const years = Number(end.slice(0, 4)) - Number(start.slice(0, 4));
+  const underOneYear = years === 0 || (years === 1 && start.slice(5) > end.slice(5));
+  const clear = underOneYear && end.slice(0, 4) === today.slice(0, 4);
+  const last = clear ? formatDayShort(end) : formatDayLong(end);
+  if (start === end) return last;
+  return `${clear || years === 0 ? formatDayShort(start) : formatDayLong(start)} – ${last}`;
 }
 
 /** `YYYY-MM-DDTHH` → `3 PM`. */

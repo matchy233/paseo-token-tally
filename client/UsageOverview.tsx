@@ -87,7 +87,7 @@ import { ChangeNote, HoverRow, Section, Segmented, textStyles, useMeasuredWidth 
 import { aggregateWeekdays, type WeekdaySummary } from "./weekday.js";
 import { bucketIdForKey, bucketItemKeys } from "./timeBuckets.js";
 import { TimeBarChart, type TimeBarRow, weekdayBarColor } from "./TimeBarChart.js";
-import type { UsageRange } from "./window.js";
+import { rangeKey, type UsageRange } from "./window.js";
 
 interface OverviewProps {
   readonly theme: PluginTheme;
@@ -916,9 +916,10 @@ const Breakdown = memo(function Breakdown({
   const minBodyHeight = (props.breakdownMinHeights ?? localHeights)[heightKey] ?? 0;
   const filterKey = JSON.stringify(props.filter);
   const daypartKey = JSON.stringify(props.dayparts ?? DEFAULT_DAYPARTS);
+  const shownRange = rangeKey(props.range);
   useEffect(() => {
     setActiveId(null);
-  }, [view, compactDisplay, props.metric, props.pageSize, props.range, filterKey, daypartKey]);
+  }, [view, compactDisplay, props.metric, props.pageSize, shownRange, filterKey, daypartKey]);
   const { onBreakdownHeightChange, onPageSizeChange, onBreakdownChange } = props;
   const handleBodyLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -1308,7 +1309,7 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
             metric={metric}
             resolution={resolution}
             chartStyle={props.chartStyle}
-            resetKey={props.range}
+            resetKey={rangeKey(props.range)}
           />
         </View>
       </View>
