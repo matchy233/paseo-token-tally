@@ -118,6 +118,39 @@ function mockPlotLayout(width: number, height = 224) {
 
 afterEach(cleanup);
 
+it("dates the hours of a chart over two days", async () => {
+  const layout = mockPlotLayout(1000);
+  try {
+    const hours = makeDayPeriods(2).flatMap((day) =>
+      Array.from({ length: 24 }, (_, hour) => ({
+        ...day,
+        period: `${day.period}T${String(hour).padStart(2, "0")}`,
+      })),
+    );
+    render(
+      <UsageChart
+        theme={theme}
+        periods={hours}
+        providers={["claude"]}
+        metric="cost"
+        resolution="hour"
+        widthCacheKey="two-days"
+      />,
+    );
+    await layout.flush();
+    expect(screen.getByText("DEC 14, 12 AM")).toBeTruthy();
+    expect(screen.getByText("DEC 15, 11 PM")).toBeTruthy();
+    fireEvent.pointerMove(screen.getByRole("img", { name: /Usage chart/ }), {
+      clientX: 999,
+      clientY: 90,
+      pointerType: "mouse",
+    });
+    expect(screen.getByText("Dec 15, 11 PM")).toBeTruthy();
+  } finally {
+    layout.restore();
+  }
+});
+
 it("draws a two-year line chart in layers Paseo accepts, with every line over every area", async () => {
   const layout = mockPlotLayout(1287);
   try {

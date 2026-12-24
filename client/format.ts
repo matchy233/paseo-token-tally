@@ -61,6 +61,11 @@ export function formatDayShort(day: string): string {
   return `${MONTHS[month - 1] ?? ""} ${dayOfMonth}`;
 }
 
+/** `YYYY-MM-DD` → `Nov 20, 2026`. */
+export function formatDayLong(day: string): string {
+  return `${formatDayShort(day)}, ${day.slice(0, 4)}`;
+}
+
 /** `YYYY-MM-DDTHH` → `3 PM`. */
 export function formatHourShort(bucket: string): string {
   const hour = Number(bucket.slice(11, 13));
@@ -69,14 +74,17 @@ export function formatHourShort(bucket: string): string {
   return `${hour % 12 === 0 ? 12 : hour % 12} ${suffix}`;
 }
 
-// A 24-hour window across spring-forward opens and closes on the same wall hour; date those two rows.
+/**
+ * Dates the hours of a window over one day. A 24-hour window across spring-forward opens and closes
+ * on the same wall hour, so those two get dates too.
+ */
 export function breakdownHourLabel(bucket: string, hours: readonly string[]): string {
   const first = hours[0];
   const last = hours.at(-1);
   if (first === undefined || last === undefined) return formatHourShort(bucket);
   const endsCollide = first !== last && formatHourShort(first) === formatHourShort(last);
   const isEnd = bucket === first || bucket === last;
-  return endsCollide && isEnd
+  return hours.length > 24 || (endsCollide && isEnd)
     ? `${formatDayShort(bucket.slice(0, 10))}, ${formatHourShort(bucket)}`
     : formatHourShort(bucket);
 }
@@ -85,13 +93,12 @@ export function formatMetric(metric: "cost" | "tokens", value: number): string {
   return metric === "cost" ? formatUsd(value) : formatTokens(value);
 }
 
-/** `windowPeriods` is every bucket of the window, so the two ends of a repeated hour get dates. */
+/** `windowPeriods` is every bucket of the window: a label repeated in it gets a date or a year. */
 export function formatPeriod(
   resolution: "hour" | "day",
   period: string,
   windowPeriods: readonly string[] = [],
 ): string {
-  return resolution === "hour"
-    ? breakdownHourLabel(period, windowPeriods)
-    : formatDayShort(period);
+  if (resolution === "hour") return breakdownHourLabel(period, windowPeriods);
+  return windowPeriods.length > 365 ? formatDayLong(period) : formatDayShort(period);
 }

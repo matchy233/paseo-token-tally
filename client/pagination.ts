@@ -1,5 +1,3 @@
-import type { UsageRange } from "./window.js";
-
 export const PAGE_SIZES = [5, 10, 20, 50, "all"] as const;
 export type PageSize = (typeof PAGE_SIZES)[number];
 
@@ -12,9 +10,10 @@ export function shouldShowPager(total: number): boolean {
   return total > MIN_PAGE_SIZE;
 }
 
-export function periodPageSizes(range: UsageRange): readonly PageSize[] | null {
-  if (range === "24h" || range === "7d") return null;
-  if (range === "30d") return PERIOD_30D_PAGE_SIZES;
+/** The page sizes for a table of periods; null when all of them are always shown. */
+export function periodPageSizes(periodCount: number): readonly PageSize[] | null {
+  if (periodCount <= 24) return null;
+  if (periodCount <= 31) return PERIOD_30D_PAGE_SIZES;
   return PAGE_SIZES;
 }
 

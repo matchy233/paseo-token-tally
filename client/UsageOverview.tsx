@@ -484,11 +484,10 @@ const PeriodTable = memo(function PeriodTable({
   theme,
   overview,
   resolution,
-  range,
   paging,
   highlightedKeys,
   onHoverKeyChange,
-}: Pick<OverviewProps, "theme" | "overview" | "resolution" | "range"> & {
+}: Pick<OverviewProps, "theme" | "overview" | "resolution"> & {
   readonly paging: BreakdownPaging;
   readonly highlightedKeys: ReadonlySet<string>;
   readonly onHoverKeyChange: (key: string, hovered: boolean) => void;
@@ -500,7 +499,7 @@ const PeriodTable = memo(function PeriodTable({
       : PERIOD_COLUMNS_WIDE;
   const text = textStyles(theme);
   const rows = useMemo(() => breakdownPeriods(overview.periods), [overview.periods]);
-  const pageOptions = useMemo(() => periodPageSizes(range), [range]);
+  const pageOptions = periodPageSizes(overview.periods.length);
   const effectivePageSize = resolvePageSize(paging.pageSize, pageOptions);
   const slice = useMemo(
     () => paginate(rows, paging.page, effectivePageSize),
@@ -949,10 +948,8 @@ const Breakdown = memo(function Breakdown({
       setActiveId((current) => (hovered ? key : current === key ? null : current)),
     [],
   );
-  const pageOptions = useMemo(
-    () => (view === "time" ? periodPageSizes(props.range) : PAGE_SIZES),
-    [view, props.range],
-  );
+  const pageOptions =
+    view === "time" ? periodPageSizes(props.overview.periods.length) : PAGE_SIZES;
   const handlePageSizeChange = useCallback(
     (next: PageSize) => {
       setPage(1);

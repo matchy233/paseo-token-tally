@@ -102,18 +102,16 @@ export interface Pointer {
 /** T3's chart tooltip: frosted, beside the pointer, each series' mark, name and value. */
 const Tooltip = memo(function Tooltip({
   theme,
-  period,
+  label,
   series,
   metric,
-  resolution,
   pointer,
   plot,
 }: {
   readonly theme: PluginTheme;
-  readonly period: string;
+  readonly label: string;
   readonly series: readonly SeriesChartEntry[];
   readonly metric: UsageMetric;
-  readonly resolution: UsageResolution;
   readonly pointer: Pointer;
   readonly plot: { readonly width: number; readonly height: number };
 }) {
@@ -159,7 +157,7 @@ const Tooltip = memo(function Tooltip({
         shadowOffset: { width: 0, height: 10 },
       }}
     >
-      <Text style={[muted, { marginBottom: 4 }]}>{formatPeriod(resolution, period)}</Text>
+      <Text style={[muted, { marginBottom: 4 }]}>{label}</Text>
       {series.map((entry) => (
         <View key={entry.key} style={row}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -385,7 +383,7 @@ const XAxis = memo(function XAxis({
   const axis = textStyles(theme).axis;
   const activeAxis = { color: theme.colors.foreground, fontWeight: "600" as const };
   const label = (period: string | undefined) =>
-    period === undefined ? "" : formatPeriod(resolution, period).toUpperCase();
+    period === undefined ? "" : formatPeriod(resolution, period, periods).toUpperCase();
 
   if (canShowAllTicks(periods.length, width, mode)) {
     if (mode === "bar") {
@@ -510,7 +508,11 @@ function Selection(
           )}
         </>
       ) : null}
-      <Tooltip {...props} plot={{ width: props.width, height: PLOT_HEIGHT }} />
+      <Tooltip
+        {...props}
+        label={formatPeriod(props.resolution, props.period, props.periods)}
+        plot={{ width: props.width, height: PLOT_HEIGHT }}
+      />
     </>
   );
 }
