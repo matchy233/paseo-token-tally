@@ -16,7 +16,7 @@ import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js
 import {
   chartCanvasSide,
   chartGeometry,
-  chartSvg,
+  chartSvgs,
   isSparsePointCount,
   periodIndexAt,
   PLOT_TOP,
@@ -194,28 +194,31 @@ const Tooltip = memo(function Tooltip({
 const SvgPlotLayer = memo(function SvgPlotLayer({
   width,
   side,
-  svg,
+  svgs,
   color,
 }: {
   readonly width: number;
   readonly side: number;
-  readonly svg: string;
+  readonly svgs: readonly string[];
   readonly color: string;
 }) {
   return (
     <View pointerEvents="none" style={{ width, height: PLOT_HEIGHT, overflow: "hidden" }}>
       {/* Absolute and fixed-size so the square canvas is cropped, not shrunk to the plot height. */}
-      <View
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          width: side,
-          height: side,
-        }}
-      >
-        <SvgIconLeaf svg={svg} size={side} color={color} />
-      </View>
+      {svgs.map((svg, index) => (
+        <View
+          key={index}
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: side,
+            height: side,
+          }}
+        >
+          <SvgIconLeaf svg={svg} size={side} color={color} />
+        </View>
+      ))}
     </View>
   );
 });
@@ -804,14 +807,14 @@ export const SeriesChart = memo(function SeriesChart(props: ChartProps) {
     if (mode !== "line" || width <= 0) return null;
     const geometry = chartGeometry(periods, series, metric, width, PLOT_HEIGHT);
     const side = chartCanvasSide(geometry);
-    const svg = chartSvg(geometry, theme.colors.border);
+    const svgs = chartSvgs(geometry, theme.colors.border);
     const seriesPoints: SeriesPoints[] = geometry.series.map(({ key, color, total, ys }) => ({
       key,
       color,
       total,
       ys,
     }));
-    return { ticks: geometry.ticks, xs: geometry.xs, side, svg, seriesPoints };
+    return { ticks: geometry.ticks, xs: geometry.xs, side, svgs, seriesPoints };
   }, [mode, width, periods, series, metric, theme.colors.border]);
 
   const barData = useMemo(() => {
@@ -843,7 +846,7 @@ export const SeriesChart = memo(function SeriesChart(props: ChartProps) {
       <SvgPlotLayer
         width={width}
         side={lineData.side}
-        svg={lineData.svg}
+        svgs={lineData.svgs}
         color={theme.colors.foreground}
       />
     );

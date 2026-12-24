@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import type { PluginTheme } from "@getpaseo/plugin";
+import { findSvgIconProblem, type PluginTheme } from "@getpaseo/plugin";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PeriodTotals } from "./aggregate.js";
@@ -14,7 +14,8 @@ import {
 import { UsageChart } from "./UsageChart.js";
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({
-  Icon: () => null,
+  Icon: ({ icon }: { icon?: { svg: string } }) =>
+    icon ? <span data-testid="plot-svg">{icon.svg}</span> : null,
 }));
 
 const theme: PluginTheme = {
@@ -116,6 +117,29 @@ function mockPlotLayout(width: number, height = 224) {
 }
 
 afterEach(cleanup);
+
+it("draws a two-year line chart in layers Paseo accepts, with every line over every area", async () => {
+  const layout = mockPlotLayout(1287);
+  try {
+    render(
+      <UsageChart
+        theme={theme}
+        periods={makeDayPeriods(730)}
+        providers={["claude", "codex"]}
+        metric="cost"
+        resolution="day"
+        widthCacheKey="two-years"
+      />,
+    );
+    await layout.flush();
+    const layers = screen.getAllByTestId("plot-svg").map((layer) => layer.textContent ?? "");
+    expect(layers.map(findSvgIconProblem)).toEqual(layers.map(() => null));
+    const shapes = layers.join("").match(/fill-opacity|stroke-linecap/g);
+    expect(shapes).toEqual(["fill-opacity", "fill-opacity", "stroke-linecap", "stroke-linecap"]);
+  } finally {
+    layout.restore();
+  }
+});
 
 describe("chart sparse-point geometry", () => {
   it("exposes per-point y coordinates on each ChartSeries matching niceScale bounds", () => {

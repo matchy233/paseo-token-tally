@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QuotaWindowSeries } from "../shared/quotaHistory.js";
 import { ALL_PROVIDERS } from "./aggregate.js";
-import { chartGeometry, chartSvg } from "./chart.js";
+import { chartGeometry, chartSvgs } from "./chart.js";
 import { PlanUsageHistoryChart } from "./PlanUsageHistoryChart.js";
 import { providerUsageToQuotaSnapshots } from "./quotaSnapshots.js";
 
@@ -322,9 +322,10 @@ describe("PlanUsageHistoryChart & snapshot conversion", () => {
       800,
       180,
     );
-    const svg = chartSvg(geom, "#d0d0d0");
-    expect(new TextEncoder().encode(svg).length).toBeLessThan(55_000);
-    expect(findSvgIconProblem(svg)).toBeNull();
+    const svgs = chartSvgs(geom, "#d0d0d0");
+    expect(svgs).toHaveLength(1);
+    expect(new TextEncoder().encode(svgs[0]).length).toBeLessThan(55_000);
+    expect(findSvgIconProblem(svgs[0] ?? "")).toBeNull();
   });
 
   it("color-codes scheduled, provider/early, and credit reset lines, labels, and legend", () => {

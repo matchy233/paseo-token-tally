@@ -2,6 +2,7 @@
 // apps/web/src/components/usage/UsageProviderChart.tsx (scale and monotone curve math).
 // The plugin cannot use react-native-svg, so the chart becomes an SVG string the web build shows
 // as an image; native builds draw stackedColumns() with Views instead.
+import { PLUGIN_SVG_ICON_MAX_BYTES } from "@getpaseo/plugin";
 import type { UsageMetric } from "./aggregate.js";
 
 export const TICK_COUNT = 4;
@@ -194,7 +195,11 @@ export function chartGeometry(
   };
 }
 
-export function chartSvg(geometry: ChartGeometry, gridColor: string): string {
+/**
+ * The plot as images to stack in order, the first at the back. A long range with many lines does
+ * not fit in one image, because Paseo rejects an SVG over 64 KiB.
+ */
+export function chartSvgs(geometry: ChartGeometry, gridColor: string): readonly string[] {
   const { width } = geometry;
   const w = compactCoord(width);
   const grid = geometry.ticks.map(({ y }) => {
@@ -210,7 +215,20 @@ export function chartSvg(geometry: ChartGeometry, gridColor: string): string {
   );
   // Paseo's Icon renders SVG at size x size, so draw on a square canvas and crop it in the view.
   const side = chartCanvasSide(geometry);
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${[...grid, ...areas, ...lines].join("")}</svg>`;
+  const open = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">`;
+  const close = "</svg>";
+  const room = PLUGIN_SVG_ICON_MAX_BYTES - open.length - close.length;
+  const layers: string[] = [];
+  let body = "";
+  for (const shape of [...grid, ...areas, ...lines]) {
+    if (body !== "" && body.length + shape.length > room) {
+      layers.push(body);
+      body = "";
+    }
+    body += shape;
+  }
+  layers.push(body);
+  return layers.map((shapes) => `${open}${shapes}${close}`);
 }
 
 /** Side of the square canvas that holds a `width` x `height` plot at its top-left corner. */
