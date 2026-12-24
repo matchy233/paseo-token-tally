@@ -1,44 +1,27 @@
-import { useQueries } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { HistorySettings } from "../shared/historySettings.js";
-import { type RetentionSetting, retentionShortfall } from "./comparison.js";
+import { retentionShortfall } from "./comparison.js";
 import { historySettingsKey } from "./historyEditor.js";
-import type { SettingsReadResult } from "./settingsApi.js";
-import { useSettingsApis } from "./useSettingsApis.js";
-
-function setting(read: SettingsReadResult<HistorySettings> | undefined): RetentionSetting {
-  return read?.status === "ready" ? read.values.retentionDays : "unreadable";
-}
+import { settingsApi } from "./settingsApi.js";
+import { useUsageBackend } from "./usageBackend.js";
 
 /**
- * The days of history needed when a counted machine keeps less, null when every one keeps enough,
- * undefined until each machine's setting has been read.
+ * The days of history needed when the screen's backend keeps less, null when it keeps enough,
+ * undefined until its setting has been read. A backend has one setting for all its machines, whose
+ * ids need not include the host's (a self-hosted hub).
  */
 export function useRetentionShortfall(
-  counted: readonly string[],
   localServerId: string,
   needed: number | undefined,
 ): number | null | undefined {
-  const apis = useSettingsApis("history", HistorySettings, counted, localServerId);
-  return useQueries({
-    queries: counted.map((serverId) => {
-      const api = apis.get(serverId);
-      return {
-        queryKey: historySettingsKey(serverId),
-        queryFn: () => api!.read(),
-        enabled: api !== undefined,
-        staleTime: 60_000,
-      };
-    }),
-    combine: (results) => {
-      if (needed === undefined) return undefined;
-      const settled = results.every(
-        (result, index) => !apis.has(counted[index]!) || !result.isPending,
-      );
-      if (!settled) return undefined;
-      return retentionShortfall(
-        results.map((result) => setting(result.data)),
-        needed,
-      );
-    },
+  const transport = useUsageBackend().settings.history;
+  const { data: read } = useQuery({
+    queryKey: historySettingsKey(localServerId),
+    queryFn: () => settingsApi(transport, HistorySettings).read(),
+    enabled: needed !== undefined,
+    staleTime: 60_000,
   });
+  if (needed === undefined || read === undefined) return undefined;
+  const kept = read.status === "ready" ? read.values.retentionDays : "unreadable";
+  return retentionShortfall([kept], needed);
 }

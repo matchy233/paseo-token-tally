@@ -10,6 +10,7 @@ import { getQuotaHistory, recordQuotaSnapshots } from "../shared/quotaHistory.js
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, UsageSummary, type UsageSummaryInput } from "../shared/usage.js";
 import { withPluginUsageBackend } from "./PluginUsageBackend.js";
+import type { SettingsTransport } from "./settingsApi.js";
 import { type UsageBackend, UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageScreen } from "./UsageScreen.js";
 import { headerIsStacked, modelFilterInBreadcrumb } from "./responsive.js";
@@ -513,6 +514,31 @@ it("says that usage may be missing when the days picked are older than the histo
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
     await screen.findByText("Older usage may be missing: this period needs 101 days of history");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("goes by the days of history the embedding page keeps for its machines", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 28, 9, 0) });
+  const unexpected = () => Promise.reject(new Error("Unexpected settings change"));
+  const keeps180Days: SettingsTransport = {
+    read: async () => ({ status: "ready", revision: "hub", values: { retentionDays: 180 } }),
+    write: unexpected,
+    reset: unexpected,
+  };
+  try {
+    renderUsage({}, false, [], {
+      machines: [
+        { serverId: "alpha", label: "Alpha", status: "online" },
+        { serverId: "beta", label: "Beta", status: "online" },
+      ],
+      summarize: async (_serverId, input) => oneRecord(input, 10),
+      settings: { history: keeps180Days, limits: keeps180Days, prices: keeps180Days },
+    });
+    fireEvent.click(await screen.findByRole("tab", { name: "90 days" }));
+    await screen.findByText("0.0% vs the previous 90 days");
+    expect(screen.queryByText(/days of history/)).toBeNull();
   } finally {
     vi.useRealTimers();
   }

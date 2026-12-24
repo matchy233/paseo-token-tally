@@ -1284,8 +1284,8 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   );
   const onLimits = tab === "limits";
   const needed = data.usage?.request.historyDays;
-  const historyShortfall = useRetentionShortfall(merged.counted, host.id, needed?.compared);
-  const shownShortfall = useRetentionShortfall(merged.counted, host.id, needed?.shown);
+  const historyShortfall = useRetentionShortfall(host.id, needed?.compared);
+  const shownShortfall = useRetentionShortfall(host.id, needed?.shown);
   const root = useRef<View>(null);
   useUsageShortcuts(root, onLimits, (shortcut) =>
     shortcut.kind === "tab" ? setTab(shortcut.tab) : setRange(shortcut.range),
