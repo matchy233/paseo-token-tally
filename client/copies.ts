@@ -98,10 +98,15 @@ function copiedUnits(
   fullest: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, string> {
   const copied = new Map<string, { tokens: number; duplicateOf: string }>();
+  // A session of its own counts even without tokens: it can still have reported a cost.
+  const own = new Set<string>();
   for (const slice of slices ?? []) {
     const owner = fullest.get(sliceKey(slice));
-    if (owner === undefined || owner === serverId) continue;
     const key = unitKey(slice.provider, slice.bucket, slice.attribution);
+    if (owner === undefined || owner === serverId) {
+      own.add(key);
+      continue;
+    }
     const held = copied.get(key);
     if (held === undefined) copied.set(key, { tokens: slice.tokens, duplicateOf: owner });
     else held.tokens += slice.tokens;
@@ -114,7 +119,7 @@ function copiedUnits(
   // Tokens the copies do not explain belong to another session, or to records that name none.
   return new Map(
     [...copied].flatMap(([key, { tokens, duplicateOf }]) =>
-      tokens === used.get(key) ? [[key, duplicateOf] as const] : [],
+      tokens === used.get(key) && !own.has(key) ? [[key, duplicateOf] as const] : [],
     ),
   );
 }
@@ -167,13 +172,13 @@ function recountSessions(
   };
 }
 
-/** Providers of `holder` that used something, all of it inside `units`. */
+/** Providers of `holder` that did something, all of it inside `units`. */
 function copiedProviders(
   { serverId, summary }: Holder,
   units: ReadonlyMap<string, string>,
 ): SkippedProvider[] {
   const owners = new Map<UsageProvider, string | undefined>();
-  for (const entry of summary.buckets) {
+  for (const entry of [...summary.buckets, ...(summary.activityBuckets ?? [])]) {
     const owner = units.get(unitKey(entry.provider, entry.bucket, entry));
     const held = owners.has(entry.provider) ? owners.get(entry.provider) : owner;
     owners.set(entry.provider, owner === undefined ? undefined : held);
