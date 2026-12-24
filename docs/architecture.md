@@ -107,7 +107,7 @@ All custom RPCs are declared with Zod schemas in `shared/` and handled in `index
 
 ### Client-side multi-host aggregation (`client/useMachineUsage.ts`)
 
-Paseo can connect to multiple daemon hosts simultaneously. `useMachineUsage` fans out `usage.summary` to every online host using TanStack Query's `useQueries`:
+`UsageBackend.machines` says which machines to read. The Paseo plugin passes `null`, so its screen reads only the host it is open on. A page that embeds `./ui` elsewhere, such as a self-hosted hub, passes its own list, and `useMachineUsage` fans out `usage.summary` to every online machine in it using TanStack Query's `useQueries`:
 
 - **Stale-while-revalidating across ranges**: Each host query tracks the last answered query key in a ref (`answeredKeys`) and passes it as both `placeholderData` and an error fallback, so switching ranges or hitting a transient host failure keeps the last numbers visible alongside an inline error instead of blanking the screen.
 - **Deferred comparison window**: The preceding period (`earlierWindow`) is queried only after a host's current range resolves, and again each time that range is read again, so comparison deltas never delay primary metrics. Every machine is asked for the window just before the one on screen, and that window is part of the query key, because it starts at a time of day and a session running then would otherwise look different on each machine. After a refresh the last comparison stays until all machines have answered for the new window.
