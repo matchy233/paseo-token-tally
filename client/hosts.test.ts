@@ -331,14 +331,35 @@ describe("usage of sessions held by several machines", () => {
     }
   });
 
-  it("keeps one copy when three machines each hold a part of another", () => {
+  describe("when one of three machines has all that the others hold in parts", () => {
     const s = { id: "s", day: MON, tokens: 100 };
     const t = { id: "t", day: MON, tokens: 50 };
-    const parts = [machine("a", [s]), machine("b", [s, t]), machine("c", [t])] as const;
-    const [a, b, c] = parts;
-    for (const order of [[a, b, c], [c, b, a], [b, a, c], [a, c, b]]) {
-      expect(shown(...order)).toMatchObject({ tokens: { [MON]: 150 }, calls: 2, sessions: 2 });
-    }
+    const u = { id: "u", day: MON, tokens: 25 };
+    const free = { id: "free", day: MON, tokens: 0 };
+    const failed = { errors: 1 };
+    it.each([
+      ["apart", [s], [t], [s, t], { tokens: { [MON]: 150 }, calls: 2, sessions: 2 }],
+      ["overlapping", [s, t], [t, u], [s, t, u], { tokens: { [MON]: 175 }, calls: 3, sessions: 3 }],
+      [
+        "equal but for results",
+        [{ ...s, ...failed }, t],
+        [s, { ...t, ...failed }],
+        [{ ...s, ...failed }, { ...t, ...failed }],
+        { tokens: { [MON]: 150 }, calls: 2, errors: 2, sessions: 2 },
+      ],
+      [
+        "equal but for sessions without tokens",
+        [s, { ...free, id: "f1" }],
+        [s, { ...free, id: "f2" }],
+        [s, { ...free, id: "f1" }, { ...free, id: "f2" }],
+        { tokens: { [MON]: 100 }, calls: 3, sessions: 3 },
+      ],
+    ])("counts it once in any order: %s", (_, first, second, all, once) => {
+      const [a, b, c] = [machine("a", first), machine("b", second), machine("c", all)];
+      for (const order of [[a, b, c], [a, c, b], [c, a, b], [b, a, c]]) {
+        expect(shown(...order)).toMatchObject(once);
+      }
+    });
   });
 
   it.each([100, 0])(

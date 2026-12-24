@@ -115,6 +115,15 @@ interface Unit {
   readonly explained: boolean;
 }
 
+const total = (slices: readonly SessionSlice[], part: "amount" | "results") =>
+  slices.reduce((sum, slice) => sum + slice[part], 0);
+
+/** A unit sorts after every unit it contains. */
+const bySize = ({ slices: left }: Unit, { slices: right }: Unit) =>
+  total(left, "amount") - total(right, "amount") ||
+  total(left, "results") - total(right, "results") ||
+  left.length - right.length;
+
 function unitsOf({ serverId, slices, summary }: Holder, ledger: keyof Ledgers<unknown>): Unit[] {
   const units = new Map<string, SessionSlice[]>();
   for (const slice of slices?.[ledger] ?? []) {
@@ -138,14 +147,14 @@ function unitsOf({ serverId, slices, summary }: Holder, ledger: keyof Ledgers<un
     serverId,
     key,
     slices: held,
-    explained: held.reduce((sum, { amount }) => sum + amount, 0) === counted.get(key),
+    explained: total(held, "amount") === counted.get(key),
   }));
 }
 
 /**
- * Per machine, the units other machines hold in full, each with a machine that has it. Taking them
- * from the last machine to the first, and only while what covers them stays, never drops the last
- * copy of a slice and lets the first machine win a tie.
+ * Per machine, the units other machines hold in full, each with a machine that has it. A unit goes
+ * only while what covers it stays, so the last copy of a slice never does. The smallest go first, so
+ * of a unit and its parts the whole one stays, and of equal ones the first machine's.
  */
 function copiedUnits(
   holders: readonly Holder[],
@@ -169,7 +178,7 @@ function copiedUnits(
         (copy) =>
           copy.unit.serverId !== serverId && !dropped.has(copy.unit) && contains(copy.slice, slice),
       )?.unit.serverId;
-  for (const unit of [...units].reverse()) {
+  for (const unit of [...units].reverse().sort(bySize)) {
     if (unit.explained && unit.slices.every((slice) => keeperOf(unit, slice) !== undefined)) {
       dropped.add(unit);
     }
