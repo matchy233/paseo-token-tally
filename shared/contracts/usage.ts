@@ -137,6 +137,10 @@ export const SessionPresence = z.object({
   sessionId: z.string(),
   /** Buckets holding at least one counted record of this session, ascending. */
   buckets: z.array(z.string()),
+  /** Tokens counted in each of `buckets`, in the same order. Absent from older servers. */
+  tokens: z.array(Count).optional(),
+  /** Epoch ms of the earliest record in each of `buckets`, in the same order. Absent from older servers. */
+  firstAtMs: z.array(Count).optional(),
   /** Null when the session counts toward its provider only, not toward projects or agents. */
   attribution: z
     .object({

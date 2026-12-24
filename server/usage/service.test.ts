@@ -387,7 +387,7 @@ describe("usage service end-to-end", () => {
     expect(afterDelete.resolve(appDir)).toMatchObject({ key: "dir:my-app", name: "my-app", root: appDir });
   });
 
-  it("lists each counted session with the buckets it has records in when asked", async () => {
+  it("lists each counted session with the buckets, tokens and first record it has when asked", async () => {
     await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
       claudeTurn("m1", "2026-11-20T01:00:00Z"),
       claudeTurn("m2", "2026-11-20T03:30:00Z"),
@@ -421,6 +421,28 @@ describe("usage service end-to-end", () => {
     expect(summary.sessionPresence?.[0]?.attribution).toEqual(
       expect.objectContaining({ agent: null, inherited: false }),
     );
+
+    // The copied m2 turn counts for s1 alone, so the sessions' tokens add up to the buckets'.
+    const s1 = summary.sessionPresence?.find((s) => s.sessionId === "s1");
+    expect(s1?.firstAtMs).toEqual([
+      Date.parse("2026-11-20T01:00:00Z"),
+      Date.parse("2026-11-20T03:30:00Z"),
+    ]);
+    const [first = 0, second = 0] = s1?.tokens ?? [];
+    expect(second).toBe(2 * first);
+    const counted = summary.buckets.reduce(
+      (sum, { totals }) =>
+        sum +
+        totals.uncachedInputTokens +
+        totals.cachedInputTokens +
+        totals.cacheCreationTokens +
+        totals.outputTokens,
+      0,
+    );
+    expect(first).toBeGreaterThan(0);
+    expect(
+      summary.sessionPresence?.flatMap((s) => s.tokens ?? []).reduce((sum, n) => sum + n, 0),
+    ).toBe(counted);
   });
 
   it("reads Grok, Pi, OpenCode, Cursor (and signed-out error), and Muse", async () => {
