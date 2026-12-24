@@ -20,8 +20,8 @@ interface MachineOptions {
   readonly storeId?: string;
   /** Tokens per day of records that name no session. */
   readonly unnamed?: Readonly<Record<string, number>>;
-  /** Tool calls on days without usage. */
-  readonly toolsOnly?: readonly Pick<Held, "day" | "project">[];
+  /** Tool calls of sessions without usage on that day. */
+  readonly toolsOnly?: readonly Pick<Held, "id" | "day" | "project">[];
   readonly server?: "current" | "without-presence" | "without-tokens";
 }
 
@@ -116,6 +116,14 @@ function machine(
                   : null,
             };
           }),
+          toolPresence: toolsOnly.map(({ id, day, project }) => ({
+            provider: "claude" as const,
+            sessionId: id,
+            buckets: [day],
+            tokens: [0],
+            firstAtMs: [1],
+            attribution: project ? { project, agent: null, inherited: false } : null,
+          })),
         }),
   };
   return { serverId, label: serverId, state: "ok", summary: usage };
@@ -248,8 +256,29 @@ describe("usage of sessions held by several machines", () => {
 
   it("keeps tool calls of its own on a day without usage beside a copy", () => {
     const old = { id: "old", day: MON, tokens: 100 };
-    const result = shown(machine("a", [old]), machine("b", [old], { toolsOnly: [{ day: TUE }] }));
-    expect(result).toMatchObject({ tokens: { [MON]: 100 }, calls: 2, sessions: 1, skipped: [] });
+    const own = machine("b", [old], { toolsOnly: [{ id: "own", day: TUE }] });
+    expect(shown(machine("a", [old]), own)).toMatchObject({
+      tokens: { [MON]: 100 },
+      calls: 2,
+      sessions: 1,
+      skipped: [],
+    });
+  });
+
+  it("keeps tool calls of a session of its own on the day of a copy, and drops copied ones", () => {
+    const old = { id: "old", day: MON, tokens: 100 };
+    const called = { id: "called", day: TUE };
+    const result = shown(
+      machine("a", [old], { toolsOnly: [called] }),
+      machine("b", [old], { toolsOnly: [called] }),
+      machine("c", [old], { toolsOnly: [{ id: "own", day: MON }] }),
+    );
+    // One call for each of `old`, `called` and `own`, and one more for the copy beside `own`.
+    expect(result).toMatchObject({
+      calls: 4,
+      sessions: 1,
+      skipped: [{ serverId: "b", provider: "claude", duplicateOf: "a" }],
+    });
   });
 
   it.each(["without-presence", "without-tokens"] as const)(

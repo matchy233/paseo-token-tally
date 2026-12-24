@@ -51,6 +51,7 @@ import {
   type ProjectResolver,
 } from "./projectResolver.js";
 import { PresenceRecorder } from "./presence.js";
+import { totalTokens } from "./records.js";
 import { createProjectFinder } from "./projectRoots.js";
 import { retainSinceMs, type HistorySettingsRead } from "./retention.js";
 import {
@@ -479,7 +480,10 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     for (const cwd of seen) projects.remember(cwd);
     const presence =
       input.sessionPresence === true
-        ? new PresenceRecorder(input.timeZone, input.resolution)
+        ? {
+            usage: new PresenceRecorder(input.timeZone, input.resolution),
+            tools: new PresenceRecorder(input.timeZone, input.resolution),
+          }
         : undefined;
     const aggregator = new UsageAggregator(
       {
@@ -494,7 +498,7 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       },
       (record) =>
         attributed.sessions.get(record.sessionId) ?? { project: null, agent: null },
-      presence && ((record) => presence.add(record)),
+      presence && ((record) => presence.usage.add(record, totalTokens(record.totals))),
     );
     const activityAggregator = new ActivityAggregator(
       {
@@ -505,26 +509,35 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
       },
       (record) =>
         attributed.sessions.get(record.sessionId) ?? { project: null, agent: null },
+      presence &&
+        ((record) => {
+          if (!presence.usage.has(record)) presence.tools.add(record, 0);
+        }),
     );
     const tallies = countUsage(windowed, aggregator, SHARED_SESSION_PROVIDERS);
+    // Usage first: a tool call is listed apart only when its session has no usage beside it.
+    const buckets = aggregator.finish();
     countActivity([...windowed, ...windowedExtraActivity], activityAggregator);
+    const activityBuckets = activityAggregator.finish();
     const counted = countSessions(
       attributed,
       [...tallies.values()].flatMap((tally) => [...tally.sessions]),
     );
-    const buckets = aggregator.finish();
     const summary: UsageSummary = {
       readAt: new Date(options.now()).toISOString(),
       resolution: input.resolution,
       timeZone: input.timeZone,
       buckets,
-      activityBuckets: activityAggregator.finish(),
+      activityBuckets,
       projects: counted.projects,
       agents: counted.agents,
       outsideSessions: counted.outsideSessions,
       ...(presence === undefined
         ? {}
-        : { sessionPresence: presence.finish(attributed.sessions) }),
+        : {
+            sessionPresence: presence.usage.finish(attributed.sessions),
+            toolPresence: presence.tools.finish(attributed.sessions),
+          }),
       sources: PROVIDERS.map((provider) =>
         providerSource(
           provider,

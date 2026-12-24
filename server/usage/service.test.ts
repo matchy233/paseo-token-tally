@@ -536,6 +536,38 @@ describe("usage service end-to-end", () => {
     expect(summary.sessionPresence).toMatchObject([{ sessionId: "s1", tokens: [1_000] }]);
   });
 
+  it("lists a session's tool calls apart in an hour before it reports tokens", async () => {
+    const [meta, turn, tokens] = codexRollout("c1", "2026-11-20T01:58:00Z");
+    await write(NodePath.join(home, ".codex", "sessions", "2026", "11", "20", "rollout.jsonl"), [
+      meta,
+      turn,
+      {
+        type: "response_item",
+        timestamp: "2026-11-20T01:59:00Z",
+        payload: { type: "function_call", name: "shell", call_id: "call-1", arguments: "{}" },
+      },
+      { ...tokens, timestamp: "2026-11-20T02:01:00Z" },
+    ]);
+    const summary = await service().readSummary({
+      ...input,
+      resolution: "hour",
+      timeZone: "UTC",
+      sessionPresence: true,
+    });
+
+    expect(summary.activityBuckets).toMatchObject([{ bucket: "2026-11-20T01", calls: 1 }]);
+    expect(summary.sessionPresence).toMatchObject([{ sessionId: "c1", buckets: ["2026-11-20T02"] }]);
+    expect(summary.toolPresence).toMatchObject([
+      {
+        provider: "codex",
+        sessionId: "c1",
+        buckets: ["2026-11-20T01"],
+        tokens: [0],
+        firstAtMs: [Date.parse("2026-11-20T01:59:00Z")],
+      },
+    ]);
+  });
+
   it("reads Grok, Pi, OpenCode, Cursor (and signed-out error), and Muse", async () => {
     await write(NodePath.join(home, ".grok", "sessions", "proj", "g1", "updates.jsonl"), [
       {

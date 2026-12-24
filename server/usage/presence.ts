@@ -5,7 +5,6 @@ import type {
 } from "../../shared/contracts/usage.js";
 import { makeBucketLabeler } from "./aggregate.js";
 import type { SessionAttribution } from "./attribution.js";
-import { totalTokens, type UsageRecord } from "./records.js";
 
 interface HeldBucket {
   tokens: number;
@@ -18,6 +17,14 @@ interface HeldSession {
   readonly buckets: Map<string, HeldBucket>;
 }
 
+interface PresentRecord {
+  readonly provider: UsageProvider;
+  readonly sessionId: string;
+  readonly timestampMs: number;
+}
+
+const sessionKey = ({ provider, sessionId }: PresentRecord) => `${provider}\u0000${sessionId}`;
+
 export class PresenceRecorder {
   readonly #label: (timestampMs: number) => string;
   readonly #sessions = new Map<string, HeldSession>();
@@ -26,9 +33,15 @@ export class PresenceRecorder {
     this.#label = makeBucketLabeler(timeZone, resolution);
   }
 
-  add(record: UsageRecord): void {
+  has(record: PresentRecord): boolean {
+    return (
+      this.#sessions.get(sessionKey(record))?.buckets.has(this.#label(record.timestampMs)) ?? false
+    );
+  }
+
+  add(record: PresentRecord, tokens: number): void {
     if (record.sessionId.length === 0) return;
-    const key = `${record.provider}\u0000${record.sessionId}`;
+    const key = sessionKey(record);
     let held = this.#sessions.get(key);
     if (held === undefined) {
       held = { provider: record.provider, sessionId: record.sessionId, buckets: new Map() };
@@ -36,7 +49,6 @@ export class PresenceRecorder {
     }
     const label = this.#label(record.timestampMs);
     const bucket = held.buckets.get(label);
-    const tokens = totalTokens(record.totals);
     if (bucket === undefined) {
       held.buckets.set(label, { tokens, firstAtMs: record.timestampMs });
       return;

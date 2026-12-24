@@ -165,6 +165,11 @@ export const UsageSummary = z.object({
   outsideSessions: Count.optional(),
   /** Present only when the input asked for `sessionPresence`. */
   sessionPresence: z.array(SessionPresence).optional(),
+  /**
+   * Sessions with tool calls in buckets where they have no counted record, listed with zero tokens.
+   * They add to no session count. Present only when the input asked for `sessionPresence`.
+   */
+  toolPresence: z.array(SessionPresence).optional(),
   sources: z.array(ProviderSource),
   pricing: PricingInfo,
   scanDurationMs: Count,

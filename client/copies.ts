@@ -13,7 +13,7 @@ export interface SkippedProvider {
   readonly duplicateOf: string;
 }
 
-/** What one session used inside one time bucket on one machine. */
+/** What one session did inside one time bucket on one machine. */
 interface SessionSlice {
   readonly provider: UsageProvider;
   readonly sessionId: string;
@@ -21,6 +21,8 @@ interface SessionSlice {
   readonly tokens: number;
   readonly firstAtMs: number;
   readonly attribution: NonNullable<UsageSummary["sessionPresence"]>[number]["attribution"];
+  /** It only called tools there, so it is not one of the bucket's counted sessions. */
+  readonly toolsOnly: boolean;
 }
 
 interface Holder extends HostContribution {
@@ -37,15 +39,23 @@ function unitKey(
   return JSON.stringify([provider, bucket, owner?.project ?? null, owner?.agent ?? null]);
 }
 
-function sessionSlices({ sessionPresence }: UsageSummary): SessionSlice[] | null {
+function sessionSlices({
+  sessionPresence,
+  toolPresence = [],
+}: UsageSummary): SessionSlice[] | null {
   if (sessionPresence === undefined) return null;
   const slices: SessionSlice[] = [];
-  for (const { provider, sessionId, buckets, tokens, firstAtMs, attribution } of sessionPresence) {
-    for (const [index, bucket] of buckets.entries()) {
-      const used = tokens?.[index];
-      const first = firstAtMs?.[index];
-      if (used === undefined || first === undefined) return null;
-      slices.push({ provider, sessionId, bucket, tokens: used, firstAtMs: first, attribution });
+  const sessions = [
+    ...sessionPresence.map((session) => ({ ...session, toolsOnly: false })),
+    ...toolPresence.map((session) => ({ ...session, toolsOnly: true })),
+  ];
+  for (const session of sessions) {
+    const { provider, sessionId, attribution, toolsOnly } = session;
+    for (const [index, bucket] of session.buckets.entries()) {
+      const tokens = session.tokens?.[index];
+      const firstAtMs = session.firstAtMs?.[index];
+      if (tokens === undefined || firstAtMs === undefined) return null;
+      slices.push({ provider, sessionId, bucket, tokens, firstAtMs, attribution, toolsOnly });
     }
   }
   return slices;
@@ -119,7 +129,7 @@ function copiedUnits(
   // Tokens the copies do not explain belong to another session, or to records that name none.
   return new Map(
     [...copied].flatMap(([key, { tokens, duplicateOf }]) =>
-      tokens === used.get(key) && !own.has(key) ? [[key, duplicateOf] as const] : [],
+      tokens === (used.get(key) ?? 0) && !own.has(key) ? [[key, duplicateOf] as const] : [],
     ),
   );
 }
@@ -141,6 +151,7 @@ function recountSessions(
     counts.set(key, (counts.get(key) ?? 0) + 1);
   };
   for (const slice of slices) {
+    if (slice.toolsOnly) continue;
     add(seen, slice, "source", slice.provider);
     if (slice.attribution === null) continue;
     const { project, agent, inherited } = slice.attribution;

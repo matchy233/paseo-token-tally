@@ -337,13 +337,16 @@ export class ActivityAggregator {
   readonly #label: (timestampMs: number) => string;
   readonly #options: ActivityAggregateOptions;
   readonly #attribution: ActivityAttributionLookup;
+  readonly #onCounted: ((record: ActivityRecord) => void) | undefined;
 
   constructor(
     options: ActivityAggregateOptions,
     attribution: ActivityAttributionLookup = () => ({ project: null, agent: null }),
+    onCounted?: (record: ActivityRecord) => void,
   ) {
     this.#options = options;
     this.#attribution = attribution;
+    this.#onCounted = onCounted;
     this.#label = makeBucketLabeler(options.timeZone, options.resolution);
   }
 
@@ -362,7 +365,7 @@ export class ActivityAggregator {
       return inWindow;
     }
     if (!inWindow) return false;
-    this.#accumulate(this.#bucketFor(record), record);
+    this.#accumulate(record);
     return true;
   }
 
@@ -392,7 +395,9 @@ export class ActivityAggregator {
     return bucket;
   }
 
-  #accumulate(bucket: MutableActivityBucket, record: ActivityRecord): void {
+  #accumulate(record: ActivityRecord): void {
+    this.#onCounted?.(record);
+    const bucket = this.#bucketFor(record);
     bucket.calls += record.calls;
     bucket.errors += record.errors;
     if (record.durationMs !== undefined) {
@@ -405,7 +410,7 @@ export class ActivityAggregator {
 
   finish(): ActivityBucket[] {
     for (const { record, inWindow } of this.#seen.values()) {
-      if (inWindow) this.#accumulate(this.#bucketFor(record), record);
+      if (inWindow) this.#accumulate(record);
     }
     this.#seen.clear();
     return [...this.#buckets]
