@@ -29,7 +29,11 @@ interface MergedHostAnswer extends HostAnswer {
 interface CurrentUsage extends Omit<MachineView<HostAnswer>, "usage"> {
   readonly usage: MergedHostAnswer | undefined;
   /** Machines whose answer is for the screen's own range, not another range kept on screen. */
-  readonly fresh: readonly string[];
+  readonly fresh: readonly {
+    readonly serverId: string;
+    readonly answeredAt: number;
+    readonly fetching: boolean;
+  }[];
   readonly refresh: () => void;
 }
 
@@ -111,8 +115,10 @@ function combineResults(
     ...view,
     usage: mergedHostAnswer(view),
     fresh: machines.flatMap((machine, index) => {
-      const result = results[index]!;
-      return result.data && !result.isPlaceholderData ? [machine.serverId] : [];
+      const { data, isPlaceholderData, dataUpdatedAt, isFetching } = results[index]!;
+      return data && !isPlaceholderData
+        ? [{ serverId: machine.serverId, answeredAt: dataUpdatedAt, fetching: isFetching }]
+        : [];
     }),
     refresh: () => refreshMachines(machines, results, view.live),
   };
@@ -186,7 +192,9 @@ export function useMachineUsage(
     combine,
   });
   useEffect(() => {
-    for (const serverId of current.fresh) answeredKeys.current.set(serverId, answerKey(serverId));
+    for (const { serverId } of current.fresh) {
+      answeredKeys.current.set(serverId, answerKey(serverId));
+    }
   }, [current.fresh, range, timeZone, comparesSessions]);
   const combineEarlierResults = useCallback(
     (results: UseQueryResult<{ readonly summary: UsageSummary }>[]) =>
@@ -196,26 +204,32 @@ export function useMachineUsage(
   const earlierInput =
     current.usage && !current.stale ? earlierWindow(current.usage.request.input) : undefined;
   const answeredEarlier = useQueries({
-    queries: machines.map((machine) => ({
-      // The window is in the key so that all machines answer for the same one. It starts at a time of
-      // day, not on a bucket edge: cut elsewhere, copies of a session running then would differ and
-      // count twice.
-      queryKey: [
-        ...usageSummaryKey(machine.serverId),
-        "earlier",
-        earlierInput,
-        comparesSessions,
-      ] as const,
-      queryFn: earlierInput
-        ? async () => ({ summary: await ask(machine.serverId, earlierInput) })
-        : skipToken,
-      // Asked only once the machine's current figures are in, so it never delays them.
-      enabled: enabled && machine.status === "online" && current.fresh.includes(machine.serverId),
-      ...SUMMARY_QUERY,
-    })),
+    queries: machines.map((machine) => {
+      const answer = current.fresh.find(({ serverId }) => serverId === machine.serverId);
+      return {
+        // The window is in the key so that all machines answer for the same one. It starts at a time
+        // of day, not on a bucket edge: cut elsewhere, copies of a session running then would differ
+        // and count twice. A refresh can leave the window as it was, so the time of the machine's
+        // current answer is there to have its earlier figures read again too.
+        queryKey: [
+          ...usageSummaryKey(machine.serverId),
+          "earlier",
+          earlierInput,
+          comparesSessions,
+          answer?.answeredAt,
+        ] as const,
+        queryFn: earlierInput
+          ? async () => ({ summary: await ask(machine.serverId, earlierInput) })
+          : skipToken,
+        // Asked only once the machine's current figures are in, so it never delays them.
+        enabled:
+          enabled && machine.status === "online" && answer !== undefined && !answer.fetching,
+        ...SUMMARY_QUERY,
+      };
+    }),
     combine: combineEarlierResults,
   });
-  // A refresh moves the window, so its comparison stays until the new one is in.
+  // A refresh reads the comparison again, so the last one stays until the new one is in.
   const comparedWith = JSON.stringify([range, timeZone, ...readMachines(current)]);
   const lastEarlier = useRef<{ comparedWith: string; summary: MergedUsageSummary } | null>(null);
   useEffect(() => {

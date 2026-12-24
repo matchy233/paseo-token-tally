@@ -319,6 +319,56 @@ it("counts sessions two machines share once, in this period and the one before",
   expect(screen.queryByText(/skipped, same files/)).toBeNull();
 });
 
+/** A summary of one Claude record that cost `costUsd`, in the first bucket of `input`. */
+function oneRecord(input: UsageSummaryInput, costUsd: number): UsageSummary {
+  return UsageSummary.parse({
+    readAt: new Date().toISOString(),
+    resolution: input.resolution,
+    timeZone: input.timeZone,
+    buckets: [
+      {
+        bucket: input.since.slice(0, input.resolution === "hour" ? 13 : 10),
+        provider: "claude",
+        model: "claude-sonnet-4-5",
+        totals: {
+          uncachedInputTokens: 1_000,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+        },
+        costUsd,
+        categoryCostUsd: { input: costUsd, cacheRead: 0, cacheWrite: 0, output: 0 },
+        cacheSavingsUsd: 0,
+        records: 1,
+        unpricedRecords: 0,
+      },
+    ],
+    sources: [{ provider: "claude", status: "ok", sessions: 0, scannedFiles: 0, message: null }],
+    pricing: { status: "fresh", fetchedAt: null, knownModels: 1 },
+    scanDurationMs: 0,
+  });
+}
+
+it("reads the period before again on refresh, also within the same minute", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T10:05:05Z") });
+  try {
+    let earlierCost = 8;
+    renderUsage({}, false, [], {
+      summarize: async (_serverId, input) =>
+        oneRecord(input, input.since < "2026-11-27T11:00:00.000Z" ? earlierCost : 10),
+    });
+    await screen.findByText("+25.0% vs the previous 24 hours");
+
+    earlierCost = 5;
+    vi.setSystemTime(new Date("2026-11-28T10:05:35Z"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+    await screen.findByText("+100.0% vs the previous 24 hours");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("compares every machine over the period just before the one on screen, also while it refreshes", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T12:59:50Z") });
   try {
@@ -328,35 +378,8 @@ it("compares every machine over the period just before the one on screen, also w
     const shownSince = "2026-11-27T13:00:00.000Z";
     const summarize = vi.fn<UsageBackend["summarize"]>(async (serverId, input) => {
       asked.push({ serverId, input });
-      const costUsd = input.since < shownSince ? 8 : 10;
       if (serverId === "mini") await ready;
-      return UsageSummary.parse({
-        readAt: new Date().toISOString(),
-        resolution: input.resolution,
-        timeZone: input.timeZone,
-        buckets: [
-          {
-            bucket: input.since.slice(0, 13),
-            provider: "claude",
-            model: "claude-sonnet-4-5",
-            totals: {
-              uncachedInputTokens: 1_000,
-              cachedInputTokens: 0,
-              cacheCreationTokens: 0,
-              outputTokens: 0,
-              reasoningTokens: 0,
-            },
-            costUsd,
-            categoryCostUsd: { input: costUsd, cacheRead: 0, cacheWrite: 0, output: 0 },
-            cacheSavingsUsd: 0,
-            records: 1,
-            unpricedRecords: 0,
-          },
-        ],
-        sources: [{ provider: "claude", status: "ok", sessions: 0, scannedFiles: 0, message: null }],
-        pricing: { status: "fresh", fetchedAt: null, knownModels: 1 },
-        scanDurationMs: 0,
-      });
+      return oneRecord(input, input.since < shownSince ? 8 : 10);
     });
     renderUsage({}, false, [], {
       machines: [
