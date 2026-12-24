@@ -14,6 +14,7 @@ interface Held {
   readonly agent?: string;
   /** The session reached its agent through a parent session. */
   readonly inherited?: boolean;
+  readonly errors?: number;
 }
 
 interface MachineOptions {
@@ -25,9 +26,9 @@ interface MachineOptions {
   readonly server?: "current" | "without-presence" | "without-tokens";
 }
 
-interface ToolCalls extends Pick<Held, "id" | "day" | "project" | "agent" | "firstAtMs"> {
+interface ToolCalls
+  extends Pick<Held, "id" | "day" | "project" | "agent" | "firstAtMs" | "errors"> {
   readonly calls?: number;
-  readonly errors?: number;
 }
 
 const toolCall = ({ day, project, agent, calls = 1, errors = 0 }: ToolCalls) =>
@@ -251,14 +252,28 @@ describe("usage of sessions held by several machines", () => {
   it("keeps a day that also holds usage no session explains", () => {
     const old = { id: "old", day: MON, tokens: 100 };
     const result = shown(machine("a", [old]), machine("b", [old], { unnamed: { [MON]: 30 } }));
-    expect(result.tokens).toEqual({ [MON]: 230 });
+    expect(result.tokens).toEqual({ [MON]: 130 });
   });
 
   it("keeps a session of its own that reported a cost and no tokens beside a copy", () => {
     const old = { id: "old", day: MON, tokens: 100 };
     const own = { id: "own", day: MON, tokens: 0 };
     const result = shown(machine("a", [old]), machine("b", [old, own]));
-    expect(result).toMatchObject({ sessions: 2, skipped: [] });
+    expect(result).toMatchObject({
+      tokens: { [MON]: 100 },
+      sessions: 2,
+      skipped: [{ serverId: "a", provider: "claude", duplicateOf: "b" }],
+    });
+  });
+
+  it("keeps the day of both machines when each has a session of its own beside a copy", () => {
+    const old = { id: "old", day: MON, tokens: 100 };
+    const result = shown(
+      machine("a", [old, { id: "own-a", day: MON, tokens: 7 }]),
+      machine("b", [old, { id: "own-b", day: MON, tokens: 9 }]),
+    );
+    // Rows do not name their session, so the copy cannot be taken out of either day.
+    expect(result).toMatchObject({ tokens: { [MON]: 216 }, calls: 4, sessions: 3, skipped: [] });
   });
 
   it("keeps tool calls of its own on a day without usage beside a copy", () => {
@@ -280,9 +295,8 @@ describe("usage of sessions held by several machines", () => {
       machine("b", [old], { tools: [called] }),
       machine("c", [old], { tools: [{ id: "own", day: MON }] }),
     );
-    // One call for each of `old`, `called` and `own`, and one more for the copy beside `own`.
     expect(result).toMatchObject({
-      calls: 4,
+      calls: 3,
       sessions: 1,
       skipped: [{ serverId: "b", provider: "claude", duplicateOf: "a" }],
     });
@@ -302,6 +316,29 @@ describe("usage of sessions held by several machines", () => {
     const whole = machine("b", [], { tools: [{ ...called, errors: 1 }] });
     expect(shown(cut, whole)).toMatchObject({ calls: 1, errors: 1 });
     expect(shown(whole, cut)).toMatchObject({ calls: 1, errors: 1 });
+  });
+
+  it("counts a day once when one machine has all of it and another a part", () => {
+    const old = { id: "old", day: MON, tokens: 100 };
+    const whole = machine("whole", [old, { id: "grown", day: MON, tokens: 50, errors: 1 }]);
+    const cut = machine("cut", [old, { id: "grown", day: MON, tokens: 20 }]);
+    const missing = machine("missing", [old]);
+    const once = { tokens: { [MON]: 150 }, calls: 2, errors: 1, sessions: 2 };
+    for (const part of [cut, missing]) {
+      const skipped = [{ serverId: part.serverId, provider: "claude", duplicateOf: "whole" }];
+      expect(shown(part, whole)).toMatchObject({ ...once, skipped });
+      expect(shown(whole, part)).toMatchObject({ ...once, skipped });
+    }
+  });
+
+  it("keeps one copy when three machines each hold a part of another", () => {
+    const s = { id: "s", day: MON, tokens: 100 };
+    const t = { id: "t", day: MON, tokens: 50 };
+    const parts = [machine("a", [s]), machine("b", [s, t]), machine("c", [t])] as const;
+    const [a, b, c] = parts;
+    for (const order of [[a, b, c], [c, b, a], [b, a, c], [a, c, b]]) {
+      expect(shown(...order)).toMatchObject({ tokens: { [MON]: 150 }, calls: 2, sessions: 2 });
+    }
   });
 
   it.each([100, 0])(

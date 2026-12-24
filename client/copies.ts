@@ -103,68 +103,83 @@ function copiedStores(holders: readonly Holder[]): SkippedProvider[] {
 const sliceKey = ({ provider, sessionId, bucket, firstAtMs }: SessionSlice) =>
   JSON.stringify([provider, sessionId, bucket, firstAtMs]);
 
-const isLonger = (slice: SessionSlice, held: SessionSlice) =>
-  slice.amount === held.amount ? slice.results > held.results : slice.amount > held.amount;
+/** Session logs only grow, so of two copies the fuller one has everything the other has. */
+const contains = (copy: SessionSlice, slice: SessionSlice) =>
+  copy.amount === slice.amount ? copy.results >= slice.results : copy.amount > slice.amount;
 
-/**
- * The machine whose copy of each slice counts. Session logs only grow, so of two that start at the
- * same time the one with more in it contains the other. The first machine wins a tie.
- */
-function fullestCopies(
-  holders: readonly Holder[],
-  ledger: keyof Ledgers<unknown>,
-): ReadonlyMap<string, string> {
-  const fullest = new Map<string, { serverId: string; slice: SessionSlice }>();
-  for (const { serverId, slices } of holders) {
-    for (const slice of slices?.[ledger] ?? []) {
-      const key = sliceKey(slice);
-      const held = fullest.get(key);
-      if (held === undefined || isLonger(slice, held.slice)) fullest.set(key, { serverId, slice });
-    }
-  }
-  return new Map([...fullest].map(([key, { serverId }]) => [key, serverId]));
+interface Unit {
+  readonly serverId: string;
+  readonly key: string;
+  readonly slices: readonly SessionSlice[];
+  /** False when its rows also count records that name no session. */
+  readonly explained: boolean;
 }
 
-interface UnitRow {
-  readonly provider: UsageProvider;
-  readonly bucket: string;
-  readonly project?: string | null;
-  readonly agent?: string | null;
-  readonly amount: number;
-}
-
-/** Units of a machine made up of nothing but copies, each with the machine that has the original. */
-function copiedUnits(
-  serverId: string,
-  slices: readonly SessionSlice[],
-  rows: readonly UnitRow[],
-  fullest: ReadonlyMap<string, string>,
-): ReadonlyMap<string, string> {
-  const copied = new Map<string, { amount: number; duplicateOf: string }>();
-  // A session of its own counts even without tokens: it can still have reported a cost.
-  const own = new Set<string>();
-  for (const slice of slices) {
-    const owner = fullest.get(sliceKey(slice));
+function unitsOf({ serverId, slices, summary }: Holder, ledger: keyof Ledgers<unknown>): Unit[] {
+  const units = new Map<string, SessionSlice[]>();
+  for (const slice of slices?.[ledger] ?? []) {
     const key = unitKey(slice.provider, slice.bucket, slice.attribution);
-    if (owner === undefined || owner === serverId) {
-      own.add(key);
-      continue;
-    }
-    const held = copied.get(key);
-    if (held === undefined) copied.set(key, { amount: slice.amount, duplicateOf: owner });
-    else held.amount += slice.amount;
+    const held = units.get(key);
+    if (held === undefined) units.set(key, [slice]);
+    else held.push(slice);
   }
   const counted = new Map<string, number>();
-  for (const row of rows) {
-    const key = unitKey(row.provider, row.bucket, row);
-    counted.set(key, (counted.get(key) ?? 0) + row.amount);
+  const count = (key: string, amount: number) => counted.set(key, (counted.get(key) ?? 0) + amount);
+  if (ledger === "usage") {
+    for (const row of summary.buckets) {
+      count(unitKey(row.provider, row.bucket, row), tokenCount(row.totals));
+    }
+  } else {
+    for (const row of summary.activityBuckets ?? []) {
+      count(unitKey(row.provider, row.bucket, row), row.calls);
+    }
   }
-  // What the copies do not explain belongs to another session, or to records that name none.
-  return new Map(
-    [...copied].flatMap(([key, { amount, duplicateOf }]) =>
-      amount === counted.get(key) && !own.has(key) ? [[key, duplicateOf] as const] : [],
-    ),
-  );
+  return [...units].map(([key, held]) => ({
+    serverId,
+    key,
+    slices: held,
+    explained: held.reduce((sum, { amount }) => sum + amount, 0) === counted.get(key),
+  }));
+}
+
+/**
+ * Per machine, the units other machines hold in full, each with a machine that has it. Taking them
+ * from the last machine to the first, and only while what covers them stays, never drops the last
+ * copy of a slice and lets the first machine win a tie.
+ */
+function copiedUnits(
+  holders: readonly Holder[],
+  ledger: keyof Ledgers<unknown>,
+): ReadonlyMap<string, ReadonlyMap<string, string>> {
+  const units = holders.flatMap((holder) => unitsOf(holder, ledger));
+  const copies = new Map<string, { readonly unit: Unit; readonly slice: SessionSlice }[]>();
+  for (const unit of units) {
+    for (const slice of unit.slices) {
+      const key = sliceKey(slice);
+      const held = copies.get(key);
+      if (held === undefined) copies.set(key, [{ unit, slice }]);
+      else held.push({ unit, slice });
+    }
+  }
+  const dropped = new Set<Unit>();
+  const keeperOf = ({ serverId }: Unit, slice: SessionSlice) =>
+    copies
+      .get(sliceKey(slice))
+      ?.find(
+        (copy) =>
+          copy.unit.serverId !== serverId && !dropped.has(copy.unit) && contains(copy.slice, slice),
+      )?.unit.serverId;
+  for (const unit of [...units].reverse()) {
+    if (unit.explained && unit.slices.every((slice) => keeperOf(unit, slice) !== undefined)) {
+      dropped.add(unit);
+    }
+  }
+  const copied = new Map(holders.map(({ serverId }) => [serverId, new Map<string, string>()]));
+  for (const unit of dropped) {
+    const [duplicateOf] = unit.slices.flatMap((slice) => keeperOf(unit, slice) ?? []);
+    if (duplicateOf !== undefined) copied.get(unit.serverId)?.set(unit.key, duplicateOf);
+  }
+  return copied;
 }
 
 /** Counts sessions again from `slices`; one that `seen` already has adds nothing to a shared total. */
@@ -276,8 +291,8 @@ const providersOf = (skipped: readonly SkippedProvider[], host: string) =>
 
 /**
  * Leaves out usage that another machine also holds, as when session files were moved or synced.
- * A unit goes only when everything in it is a copy, so what one machine alone has always counts; a
- * unit mixing both counts its copies twice. Machine order settles ties.
+ * A unit goes only when everything in it is a copy, so what one machine alone has always counts; two
+ * units that each hold something of their own count what they share twice. Machine order settles ties.
  */
 export function withoutCopies(contributions: readonly HostContribution[]): {
   readonly contributions: readonly HostContribution[];
@@ -289,26 +304,12 @@ export function withoutCopies(contributions: readonly HostContribution[]): {
   }));
   const skipped = copiedStores(holders);
   const compared = holders.map((holder) => leaveOut(holder, providersOf(skipped, holder.serverId)));
-  const fullest = {
-    usage: fullestCopies(compared, "usage"),
-    tools: fullestCopies(compared, "tools"),
-  };
+  const copied = { usage: copiedUnits(compared, "usage"), tools: copiedUnits(compared, "tools") };
   const seen = new Set<string>();
   const kept = compared.map((holder) => {
-    const { buckets, activityBuckets = [] } = holder.summary;
     const units = {
-      usage: copiedUnits(
-        holder.serverId,
-        holder.slices?.usage ?? [],
-        buckets.map((entry) => ({ ...entry, amount: tokenCount(entry.totals) })),
-        fullest.usage,
-      ),
-      tools: copiedUnits(
-        holder.serverId,
-        holder.slices?.tools ?? [],
-        activityBuckets.map((entry) => ({ ...entry, amount: entry.calls })),
-        fullest.tools,
-      ),
+      usage: copied.usage.get(holder.serverId) ?? NO_UNITS.usage,
+      tools: copied.tools.get(holder.serverId) ?? NO_UNITS.tools,
     };
     const providers = copiedProviders(holder, units);
     skipped.push(...providers);
