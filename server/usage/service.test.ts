@@ -313,6 +313,48 @@ describe("usage service end-to-end", () => {
     });
   });
 
+  it("keeps a child session in its parent's project when a saved entry names the child", async () => {
+    const parentDir = NodePath.join(home, "parent-proj");
+    const childDir = NodePath.join(home, "elsewhere");
+    await NodeFS.mkdir(parentDir, { recursive: true });
+    await NodeFS.mkdir(childDir, { recursive: true });
+    const day = NodePath.join(home, ".codex", "sessions", "2026", "11", "20");
+    await write(NodePath.join(day, "parent.jsonl"), codexRollout("parent", "2026-11-20T01:00:00Z"));
+    const [, ...turns] = codexRollout("child", "2026-11-20T02:01:00Z");
+    await write(NodePath.join(day, "child.jsonl"), [
+      {
+        type: "session_meta",
+        timestamp: "2026-11-20T02:00:00Z",
+        payload: { id: "child", forked_from_id: "parent", cwd: childDir },
+      },
+      ...turns,
+    ]);
+    const agentDirectoryFile = NodePath.join(dataDir, "agent-directory.json");
+    await NodeFS.mkdir(dataDir, { recursive: true });
+    const saved = { title: null, provider: "codex", cwd: parentDir };
+    await NodeFS.writeFile(
+      agentDirectoryFile,
+      JSON.stringify({
+        version: 1,
+        entries: [
+          ["parent", { ...saved, id: "agent", projectRoot: parentDir }],
+          ["child", { ...saved, id: "cli", projectRoot: null }],
+        ],
+      }),
+    );
+    const summary = await createUsageService({
+      home,
+      environment: {},
+      dataDir,
+      fetchJson: async () => rates,
+      now: () => Date.parse("2026-11-26T12:00:00Z"),
+      agentDirectoryFile,
+    }).readSummary(input);
+
+    expect(summary.agents?.["cli"]).toMatchObject({ project: "dir:parent-proj", childSessions: 0 });
+    expect(summary.projects).toMatchObject({ "dir:parent-proj": { sessions: 2 } });
+  });
+
   it("never treats home as a project even when home has .git or different path casing", async () => {
     const projectDir = NodePath.join(home, "my-app");
     const homeGitDir = NodePath.join(home, ".git");

@@ -67,9 +67,9 @@ export function agentProjectRoots(directory: ReadonlyMap<string, AgentInfo>): Re
 interface FoundAgent {
   readonly agent: AgentInfo | null;
   readonly inherited: boolean;
+  /** From the nearest entry that owns a project, which an entry without one leaves in force. */
+  readonly projectRoot: string | null;
 }
-
-const NO_AGENT: FoundAgent = { agent: null, inherited: false };
 
 function findAgent(
   session: AttributionSession,
@@ -77,27 +77,31 @@ function findAgent(
   directory: ReadonlyMap<string, AgentInfo>,
 ): FoundAgent {
   const visited = new Set<string>();
+  let found: FoundAgent = { agent: null, inherited: false, projectRoot: null };
   let sessionId = session.sessionId;
   let parentId = session.parentSessionId;
   for (let hops = 0; hops < 32; hops += 1) {
-    if (visited.has(sessionId)) return NO_AGENT;
+    if (visited.has(sessionId)) return found;
     visited.add(sessionId);
     const agent = directory.get(sessionId);
-    if (agent !== undefined) return { agent, inherited: hops > 0 };
-    if (parentId === undefined) return NO_AGENT;
+    if (agent !== undefined) {
+      if (found.agent === null) found = { ...found, agent, inherited: hops > 0 };
+      if (agent.projectRoot !== null) return { ...found, projectRoot: agent.projectRoot };
+    }
+    if (parentId === undefined) return found;
     sessionId = parentId;
     parentId = sessions.get(sessionId)?.parentSessionId;
   }
-  return NO_AGENT;
+  return found;
 }
 
 function findProject(
   session: AttributionSession,
-  agent: AgentInfo | null,
+  projectRoot: string | null,
   roots: readonly string[],
   projectOf: (cwd: string) => ProjectInfo | null,
 ): ProjectInfo | null {
-  if (agent !== null && agent.projectRoot !== null) return projectOf(agent.projectRoot);
+  if (projectRoot !== null) return projectOf(projectRoot);
   if (!session.cwd) return null;
   return projectOf(longestProjectRoot(session.cwd, roots) ?? session.cwd);
 }
@@ -112,8 +116,8 @@ function recordAttribution(
   projects: Map<string, AttributedProject>,
   agents: Map<string, AgentAttribution>,
 ): void {
-  const { agent, inherited } = findAgent(session, inputSessions, directory);
-  const project = findProject(session, agent, roots, projectOf);
+  const { agent, inherited, projectRoot } = findAgent(session, inputSessions, directory);
+  const project = findProject(session, projectRoot, roots, projectOf);
   const projectKey = project === null ? null : sanitizeProjectKey(project.key);
   sessions.set(session.sessionId, {
     agent: agent?.id ?? null,

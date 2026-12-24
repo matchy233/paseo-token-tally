@@ -11,8 +11,8 @@ export interface AgentInfo {
   readonly parentId: string | null;
   readonly archived: boolean;
   /**
-   * Null when the entry only names the session: its project then comes from the session's own
-   * folder, and other sessions are not grouped under it.
+   * Null when the entry only names the session, which then keeps the project it would have
+   * without this entry; other sessions are not grouped under it.
    */
   readonly projectRoot: string | null;
   readonly workspace: string | null;
