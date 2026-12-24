@@ -138,9 +138,18 @@ async function statTranscripts(
   return { found: found.filter((file) => file !== undefined), failedPaths };
 }
 
+/** Orders paths below one root the same way on every platform and file system. */
+function inPortableOrder(root: string, paths: readonly string[]): string[] {
+  return paths
+    .map((path) => ({ path, key: NodePath.relative(root, path).replaceAll(NodePath.sep, "/") }))
+    .sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0))
+    .map(({ path }) => path);
+}
+
 /**
- * Lists transcripts below `root` modified at or after `sinceMs`. Keeps readdir order, since the
- * first copy of a duplicate decides its bucket. `walked` is every transcript path, whatever its mtime.
+ * Lists transcripts below `root` modified at or after `sinceMs`. The first copy of a duplicate
+ * decides its session, so the order must match on machines holding the same files: readdir order
+ * differs between file systems. `walked` is every transcript path, whatever its mtime.
  */
 export async function listTranscriptFiles(
   root: string,
@@ -152,10 +161,11 @@ export async function listTranscriptFiles(
   readonly failedPaths: number;
 }> {
   const walked = await walkTranscriptPaths(root, fileName);
-  const stated = await statTranscripts(walked.found, sinceMs);
+  const paths = inPortableOrder(root, walked.found);
+  const stated = await statTranscripts(paths, sinceMs);
   return {
     files: stated.found,
-    walked: walked.found,
+    walked: paths,
     failedPaths: walked.failedPaths + stated.failedPaths,
   };
 }
