@@ -61,6 +61,7 @@ describe("usage aggregation, splits, and multi-host merge", () => {
     ["2025-11-02", "2025-11-14", "Nov 2 – Nov 14, 2025"],
     ["2024-12-20", "2025-01-05", "Dec 20, 2024 – Jan 5, 2025"],
     ["2025-11-02", "2026-12-14", "Nov 2, 2025 – Dec 14, 2026"],
+    ["2025-12-20", "2026-12-20", "Dec 20, 2025 – Dec 20, 2026"],
   ])("names the years of %s to %s only where they are in doubt", (start, end, label) => {
     expect(formatDayRange({ start, end }, "2026-12-20")).toBe(label);
   });

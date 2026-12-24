@@ -564,11 +564,11 @@ test("opens again on the days picked in the calendar with mouse and keyboard", a
   const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
   await page.getByRole("tab", { name: "Custom" }).click();
   await page.getByRole("button", { name: "Previous month" }).click();
-  const days = page
-    .getByRole("dialog", { name: "Custom period" })
-    .getByRole("group")
-    .getByRole("button");
+  const calendar = page.getByRole("dialog", { name: "Custom period" });
+  const days = calendar.getByRole("group").getByRole("button");
   await days.nth(2).click();
+  await days.nth(5).hover();
+  await expect(calendar.getByText(/ · 4 days$/)).toBeVisible();
   // The focus follows the arrow keys into the month before and back.
   await page.keyboard.press("ArrowUp");
   await expect(page.locator(":focus")).toHaveAccessibleName(/ 2[4-7], /);

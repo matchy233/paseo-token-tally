@@ -447,10 +447,16 @@ it("shows the days picked in the calendar, both ends included, and opens on them
     fireEvent.click(await screen.findByRole("tab", { name: "Custom" }));
     const calendar = screen.getByRole("dialog", { name: "Custom period" });
     expect(within(calendar).getByText("Nov 27 – Nov 28 · 2 days")).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Nov 29, 2026" }).getAttribute("aria-disabled"),
-    ).toBe("true");
+    const unavailable = (name: string) =>
+      screen.getByRole("button", { name }).getAttribute("aria-disabled") === "true";
+    expect(["Nov 28, 2026", "Nov 29, 2026", "Next month"].map(unavailable)).toEqual([
+      false,
+      true,
+      true,
+    ]);
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    expect(within(calendar).getByRole("group", { name: "Oct 2026" })).toBeTruthy();
+    expect(unavailable("Next month")).toBe(false);
     pressDay("Oct 23, 2026");
     pressDay("Oct 20, 2026");
     expect(within(calendar).getByText("Oct 20 – Oct 23 · 4 days")).toBeTruthy();
