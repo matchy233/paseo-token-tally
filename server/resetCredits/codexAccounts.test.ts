@@ -21,7 +21,7 @@ afterAll(() => NodeFS.rmSync(root, { recursive: true, force: true }));
 let cases = 0;
 
 function setup(logins: Record<string, Login>) {
-  const dir = NodePath.join(root, String(++cases));
+  const dir = NodePath.join(root, `private-home-${++cases}`);
   const homes = Object.keys(logins).map((name) => NodePath.join(dir, name));
   for (const home of homes) NodeFS.mkdirSync(home, { recursive: true });
   const connections: { home: string; methods: string[] }[] = [];
@@ -86,8 +86,17 @@ function setup(logins: Record<string, Login>) {
   };
 }
 
-const redeem = (accounts: ReturnType<typeof setup>["accounts"], email: string | null) =>
-  accounts.use(email, null, "req-1");
+async function listCredits(accounts: ReturnType<typeof setup>["accounts"]) {
+  const result = await accounts.read();
+  const listed = Array.isArray(result) ? result : result.accounts;
+  return {
+    result,
+    redeem: (email: string | null) => {
+      const chosen = listed.find((entry) => entry.email?.toLowerCase() === email?.toLowerCase());
+      return accounts.use(email, chosen?.options[0]?.creditId ?? null, "req-1");
+    },
+  };
+}
 
 describe("Codex reset credits across logins", () => {
   it("lists each ChatGPT login and spends only on the home signed in to the chosen email", async () => {
@@ -98,7 +107,8 @@ describe("Codex reset credits across logins", () => {
       empty: {},
     });
 
-    expect(await accounts.read()).toMatchObject({
+    const { result, redeem } = await listCredits(accounts);
+    expect(result).toMatchObject({
       accounts: [
         { email: "a@example.com", availableCount: 1 },
         { email: "b@example.com", availableCount: 2 },
@@ -108,7 +118,7 @@ describe("Codex reset credits across logins", () => {
     });
     expect(snapshotted).toEqual(["a@example.com:1", "b@example.com:2"]);
 
-    expect(await redeem(accounts, "B@example.com")).toBe("reset");
+    expect(await redeem("B@example.com")).toBe("reset");
     expect(consumed()).toEqual([
       {
         home: "work",
@@ -194,14 +204,15 @@ describe("Codex reset credits across logins", () => {
     ],
     [
       "a consume the server rejects",
-      { default: { email: "a@example.com", fails: "account/rateLimitResetCredit/consume" } },
+      { default: { email: "a@example.com", credits: 1, fails: "account/rateLimitResetCredit/consume" } },
       "a@example.com",
       "could not redeem",
     ],
   ])("refuses to redeem for %s", async (_name, logins, email, reason) => {
     const { accounts, consumed, dir } = setup(logins);
 
-    const failure = await redeem(accounts, email).catch((error: Error) => error.message);
+    const { redeem } = await listCredits(accounts);
+    const failure = await redeem(email).catch((error: Error) => error.message);
 
     expect(failure).toContain(reason);
     expect(failure).not.toContain(NodePath.basename(dir));
@@ -215,14 +226,25 @@ describe("Codex reset credits across logins", () => {
   ])("does not spend when the listed login changed its %s", async (_name, next) => {
     const login: Login = { email: "a@example.com", accountId: "acct-a", credits: 1 };
     const { accounts, consumed, connections, onOpen } = setup({ default: login });
-    await accounts.read();
+    const { redeem } = await listCredits(accounts);
     const listed = connections.length;
     // The switch lands after the matching scan and before the consuming connection starts.
     onOpen(() => {
       if (connections.length > listed) Object.assign(login, { accountId: undefined }, next);
     });
 
-    await expect(redeem(accounts, "a@example.com")).rejects.toThrow("login changed");
+    await expect(redeem("a@example.com")).rejects.toThrow("login changed");
+    expect(consumed()).toEqual([]);
+  });
+
+  it("refuses an old card after another client lists a new workspace under the same email", async () => {
+    const login = { email: "a@example.com", accountId: "personal", credits: 1 };
+    const { accounts, consumed } = setup({ default: login });
+    const oldCard = await listCredits(accounts);
+    login.accountId = "team";
+    await accounts.read();
+
+    await expect(oldCard.redeem(login.email)).rejects.toThrow("login changed");
     expect(consumed()).toEqual([]);
   });
 

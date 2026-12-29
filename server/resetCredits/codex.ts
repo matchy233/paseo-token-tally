@@ -324,16 +324,14 @@ export class CodexRefusal extends Error {}
 export function redeemCodexResetCredit(
   open: OpenCodexRpc,
   requestId: string,
-  expected: { readonly email: string; readonly accountId?: string | undefined },
+  expected: { readonly email: string; matchesWorkspace(accountId: string | null): boolean },
 ): Promise<ResetCreditOutcome> {
   return withCodex(open, async (rpc) => {
     const changed = new CodexRefusal("The Codex login changed. Refresh and try again.");
     const login = await readLogin(rpc);
     if (login?.email?.toLowerCase() !== expected.email.toLowerCase()) throw changed;
     // One email can belong to several workspaces, each with its own credits.
-    if (expected.accountId && (await readRateLimits(rpc)).accountId !== expected.accountId) {
-      throw changed;
-    }
+    if (!expected.matchesWorkspace((await readRateLimits(rpc)).accountId ?? null)) throw changed;
     const response = ConsumeResponse.safeParse(
       await rpc.request("account/rateLimitResetCredit/consume", { idempotencyKey: requestId }),
     );

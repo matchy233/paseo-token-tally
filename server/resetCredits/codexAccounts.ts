@@ -1,4 +1,5 @@
 // The Codex logins' reset credits: one app-server per CODEX_HOME, matched to accounts by email.
+import { createHash, randomUUID } from "node:crypto";
 import * as NodeFS from "node:fs/promises";
 
 import type { AccountResetCredits } from "../../shared/contracts/resetCredits.js";
@@ -27,10 +28,11 @@ export interface CodexAccountsDeps {
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-type Group = [CodexReading, ...CodexReading[]];
+type Reading = CodexReading & { readonly home: string };
+type Group = [Reading, ...Reading[]];
 
 /** Homes signed in under one email, in home order; a missing email is its own group. */
-function byEmail(readings: readonly CodexReading[]): Map<string | null, Group> {
+function byEmail(readings: readonly Reading[]): Map<string | null, Group> {
   const groups = new Map<string | null, Group>();
   for (const reading of readings) {
     const email = reading.login.email?.toLowerCase() ?? null;
@@ -84,8 +86,12 @@ async function perHome<Value>(
 }
 
 export function createCodexAccounts(deps: CodexAccountsDeps): ResetCreditReader {
-  /** The ChatGPT account behind each listed email, so a redemption cannot move to another. */
-  const listed = new Map<string, string>();
+  // Two clients may have listed different workspaces under one email. Bind each choice to
+  // its original login without sending local paths or workspace IDs to clients.
+  const session = randomUUID();
+  function choiceId(home: string, email: string, accountId: string | null): string {
+    return createHash("sha256").update(JSON.stringify([session, home, email, accountId])).digest("hex");
+  }
 
   /** The one home signed in as `email`; refuses whenever that cannot be proven. */
   async function homeSignedInAs(
@@ -117,10 +123,10 @@ export function createCodexAccounts(deps: CodexAccountsDeps): ResetCreditReader 
       if (homes.length > 0 && failed === homes.length) throw new Error(UNREADABLE);
 
       const errors = failed > 0 ? [UNREADABLE] : [];
-      const readings: CodexReading[] = [];
+      const readings: Reading[] = [];
       for (const { home, value } of values) {
         if (!value) continue;
-        readings.push(value);
+        readings.push({ ...value, home });
         if (value.failure === undefined) continue;
         deps.log(`Reading the limits in ${home} failed: ${errorText(value.failure)}`);
         const owner = value.login.email ?? "a Codex login";
@@ -131,29 +137,28 @@ export function createCodexAccounts(deps: CodexAccountsDeps): ResetCreditReader 
       const notices: string[] = [];
       const snapshots: QuotaSnapshotInput[] = [];
       for (const [email, group] of byEmail(readings)) {
-        const [{ credits, accountId, snapshots: first }] = group;
+        const [{ home, credits, accountId, snapshots: first }] = group;
         // History is keyed by email, so only the first home with one may write to it.
         snapshots.push(...first);
         if (email === null || group.length > 1) {
           notices.push(...withheldNotice(group));
         } else if (credits) {
-          accounts.push(credits);
-          if (accountId) listed.set(email, accountId);
-          else listed.delete(email);
+          const creditId = choiceId(home, email, accountId);
+          accounts.push({ ...credits, options: credits.options.map((item) => ({ ...item, creditId })) });
         }
       }
       if (snapshots.length > 0) deps.onQuotaSnapshots?.(snapshots);
       return { accounts, errors, notices };
     },
 
-    async use(email, _creditId, requestId, paseo) {
+    async use(email, creditId, requestId, paseo) {
       const wanted = email?.trim().toLowerCase();
       if (!wanted) throw new CodexRefusal("This Codex login has no email, so it cannot be matched.");
       try {
         const home = await homeSignedInAs(wanted, paseo);
         return await redeemCodexResetCredit(() => deps.open(home), requestId, {
           email: wanted,
-          accountId: listed.get(wanted),
+          matchesWorkspace: (accountId) => creditId === choiceId(home, wanted, accountId),
         });
       } catch (error) {
         if (error instanceof CodexRefusal) throw error;

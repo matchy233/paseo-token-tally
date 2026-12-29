@@ -92,7 +92,7 @@ All custom RPCs are declared with Zod schemas in `shared/` and handled in `index
 | `limits.claude-logins` | `{}` (`claudeLimits.ts`) | `{ accounts }` | Queries Anthropic OAuth usage API for extra Claude homes when `limits.claudeExtraLogins` is enabled; also records snapshots to SQLite. |
 | `limits.antigravity-logins` | `{}` (`antigravityLimits.ts`) | `{ accounts }` | Runs `agy --gemini_dir=<dir> usage --json` sequentially across personal OAuth profiles when `limits.antigravityExtraLogins` is enabled; records snapshots. |
 | `reset-credits.list` | `{}` (`resetCredits.ts`) | `{ accounts, errors }` | Lists available Claude and Codex reset credits (respects `limits.codexResetCredits`); feeds Codex live quota snapshots into SQLite. |
-| `reset-credits.use` | `UseResetCreditInput` (`resetCredits.ts`) | `{ outcome }` | Redeems a single Claude or Codex reset credit, serialized per provider with an idempotency `requestId`, and records a redemption marker in SQLite. |
+| `reset-credits.use` | `UseResetCreditInput` (`resetCredits.ts`) | `{ outcome }` | Redeems the listed `creditId`, serialized per provider with an idempotency `requestId`, and records a redemption marker in SQLite. Codex checks the setting and the selected login again before spending. |
 | `quota.record-snapshots` | `{ snapshots, creditRedeemed? }` (`quotaHistory.ts`) | `{ recorded, resetsDetected }` | Persists client-observed Paseo usage reports into SQLite when `limits.quotaHistoryEnabled` is enabled. |
 | `quota.history` | `QuotaHistoryInput` (`quotaHistory.ts`) | `QuotaHistoryOutput` | Reads bucketed quota series, detected reset events, and cycle data for a time window (7d / 30d / etc.) after running non-blocking passive Codex backfill if enabled. |
 

@@ -120,7 +120,12 @@ export default function contribute(server: PluginServerContext) {
     return result;
   });
   server.handle(redeemResetCredit, async (input, ctx) => {
-    const cfg = await readLimitsConfig();
+    if (input.provider === "codex") {
+      const state = await limitsConfig.read();
+      if (state.status !== "ready" || !state.values.codexResetCredits) {
+        throw new Error("Codex reset credits are disabled or the settings are unavailable.");
+      }
+    }
     const result = await resetCredits.use(input, ctx.paseo);
     if (result.outcome === "reset") {
       quotaHistory.recordCreditRedemption({
