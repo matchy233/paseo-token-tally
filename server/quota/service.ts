@@ -9,6 +9,7 @@ import type {
   QuotaSnapshotInput,
 } from "../../shared/contracts/quota.js";
 import type { AccountResetCredits } from "../../shared/contracts/resetCredits.js";
+import { discoverCodexHomes } from "../codexHomes.js";
 import type { ProviderConfigClient } from "../instanceHomes.js";
 import { paseoHome } from "../paseoHome.js";
 import {
@@ -57,6 +58,7 @@ export interface QuotaHistoryService {
   recordAntigravityLimits(accounts: readonly AntigravityLoginLimits[]): void;
   recordCreditRedemption(marker: CreditRedemptionMarker): void;
   observeResetCredits(accounts: readonly AccountResetCredits[]): number;
+  recheckCodexOwner(): Promise<void>;
   warmPassiveScan(days?: number): Promise<void>;
   getHistory(input?: QuotaHistoryInput): Promise<QuotaHistoryOutput>;
   close(): void;
@@ -134,6 +136,22 @@ export function createQuotaHistoryService(
   }
 
   ensureStore();
+
+  // A newly configured login can invalidate the owner before the next rollout scan.
+  async function recheckCodexOwner(): Promise<void> {
+    const active = store;
+    if (!options.paseo || !active?.hasSingleCodexHome) return;
+    if (!isEnabled() || !isPassiveCodexScanEnabled()) {
+      active.observeCodexHomes(null);
+      return;
+    }
+    try {
+      const { homes, complete } = await discoverCodexHomes({ environment, home, paseo: options.paseo });
+      if (!complete || homes.length !== 1) active.observeCodexHomes(complete ? homes.length : null);
+    } catch {
+      active.observeCodexHomes(null);
+    }
+  }
 
   let lastPassiveScanCompletedAt = 0;
   let lastPassiveScanDays = 0;
@@ -261,6 +279,8 @@ export function createQuotaHistoryService(
         if (store !== activeStore || !isEnabled() || !isPassiveCodexScanEnabled()) return;
 
         activeStore.observeCodexHomes(scanResult.homeCount);
+        if (scanResult.snapshots.length > 0) await recheckCodexOwner();
+        if (store !== activeStore || !isEnabled() || !isPassiveCodexScanEnabled()) return;
         const commitNowMs = now();
         const currentRetention = getRetentionDays?.();
         const retentionCutoffMs =
@@ -357,6 +377,7 @@ export function createQuotaHistoryService(
   }
 
   return {
+    recheckCodexOwner,
     get available() {
       return ensureStore() !== null;
     },
@@ -434,7 +455,8 @@ export function createQuotaHistoryService(
       } else {
         void passivePromise;
       }
-      if (store === null) return emptyHistory(now(), input);
+      if (!input.provider || input.provider === "codex") await recheckCodexOwner();
+      if (store === null || !isEnabled()) return emptyHistory(now(), input);
       try {
         const currentMs = now();
         maybePrune(currentMs);

@@ -34,6 +34,43 @@ function snap(overrides: Partial<QuotaSnapshotInput> = {}): QuotaSnapshotInput {
 }
 
 describe("QuotaHistoryStore & service", () => {
+  it("stops linking default history when a Managed login is added between rollout scans", async () => {
+    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "quota-new-home-"));
+    const nowMs = Date.parse("2026-12-02T13:00:00Z");
+    const atMs = nowMs - 60_000;
+    const providers: Record<string, unknown> = {};
+    const service = createQuotaHistoryService({
+      dbPath: ":memory:",
+      home,
+      environment: {},
+      now: () => nowMs,
+      paseo: {
+        config: { get: async () => ({ config: { providers } }) },
+        providers: {
+          snapshot: async () => ({
+            entries: [{ provider: "work", instanceSettings: { managedDirPath: NodePath.join(home, "work") } }],
+          }),
+        },
+      },
+    });
+    try {
+      const local = { accountKey: "codex-passive", source: "passive" as const };
+      service.recordSnapshots([
+        snap({ ...local, capturedAtMs: atMs - 90_000 }),
+        snap({ ...local, capturedAtMs: atMs, usedPct: 0, remainingPct: 100 }),
+      ]);
+      await service.warmPassiveScan(30);
+      expect((await service.getHistory()).codexAccountCount).toBe(1);
+      providers.work = { extends: "codex", instanceSettings: { codexHome: { mode: "managed" } } };
+      expect((await service.getHistory()).codexAccountCount).toBe(2);
+      service.recordCreditRedemption({ provider: "codex", accountKey: "work@example.com", atMs });
+      expect((await service.getHistory()).series[0]?.resets[0]?.reason).toBe("rebound");
+    } finally {
+      service.close();
+      await NodeFS.rm(home, { recursive: true, force: true });
+    }
+  });
+
   it.each(["disabled", "unreadable", "single"])(
     "only associates an anonymous rollover with a redemption after confirming one home (%s)",
     async (discovery) => {

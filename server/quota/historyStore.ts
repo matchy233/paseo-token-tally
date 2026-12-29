@@ -670,6 +670,10 @@ export class QuotaHistoryStore {
     this.codexHomes = count;
   }
 
+  get hasSingleCodexHome(): boolean {
+    return this.codexHomes === 1;
+  }
+
   // Rollouts carry no email. Even one visible card can belong to a different home.
   private codexAccountCount(): number | null {
     if (this.codexHomes === null) return null;

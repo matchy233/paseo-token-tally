@@ -113,7 +113,12 @@ export default function contribute(server: PluginServerContext) {
     const enabled = new Set<ResetCreditProvider>(["claude"]);
     if (cfg?.codexResetCredits) enabled.add("codex");
     const result = await resetCredits.list(ctx.paseo, { enabledProviders: enabled });
-    if (cfg?.quotaHistoryEnabled) quotaHistory.observeResetCredits(result.accounts);
+    if (cfg?.quotaHistoryEnabled) {
+      if (result.accounts.some((account) => account.provider === "codex")) {
+        await quotaHistory.recheckCodexOwner();
+      }
+      quotaHistory.observeResetCredits(result.accounts);
+    }
     return result;
   });
   server.handle(redeemResetCredit, async (input, ctx) => {
@@ -125,6 +130,7 @@ export default function contribute(server: PluginServerContext) {
     }
     const result = await resetCredits.use(input, ctx.paseo);
     if (result.outcome === "reset") {
+      if (input.provider === "codex") await quotaHistory.recheckCodexOwner();
       quotaHistory.recordCreditRedemption({
         provider: input.provider,
         accountKey: input.email ?? `${input.provider}-local`,
@@ -150,6 +156,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(recordQuotaSnapshots, async (input) => {
     const cfg = await readLimitsConfig();
     if (!cfg?.quotaHistoryEnabled) return { recorded: 0, resetsDetected: 0 };
+    if (input.creditRedeemed?.provider === "codex") await quotaHistory.recheckCodexOwner();
     return quotaHistory.recordSnapshots(input.snapshots, input.creditRedeemed);
   });
   server.handle(getQuotaHistory, async (input) => {
