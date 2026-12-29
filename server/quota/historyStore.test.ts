@@ -12,7 +12,7 @@ import {
   scanCodexRolloutRateLimitsWithFingerprints,
 } from "./codexRolloutQuota.js";
 import { QuotaHistoryStore } from "./historyStore.js";
-import { claudeLimitsToSnapshots, parseCodexRateLimitsPayload } from "./normalize.js";
+import { antigravityLimitsToSnapshots, claudeLimitsToSnapshots, parseCodexRateLimitsPayload } from "./normalize.js";
 import { createQuotaHistoryService } from "./service.js";
 
 function snap(overrides: Partial<QuotaSnapshotInput> = {}): QuotaSnapshotInput {
@@ -234,6 +234,29 @@ describe("QuotaHistoryStore & service", () => {
     }
   });
 
+  it("keeps only readable balances for a signed-in account without an email", () => {
+    const weekly = { id: "weekly", label: "Weekly", usedPct: 40, resetsAt: null, durationSeconds: 604800 };
+    const account = {
+      email: "",
+      planLabel: null,
+      fetchedAt: null,
+      error: null,
+      windows: [
+        weekly,
+        { ...weekly, id: "session", label: "Session", usedPct: null },
+        { ...weekly, id: "extra", label: "Extra", usedPct: Number.NaN },
+      ],
+    };
+    const now = Date.parse("2026-12-10T14:00:00Z");
+    const balance = { remainingPct: 60, capturedAtMs: now, windowLabel: "Weekly" };
+    expect(claudeLimitsToSnapshots([account], now)).toMatchObject([
+      { ...balance, accountKey: "claude", accountLabel: "Claude", source: "oauth" },
+    ]);
+    expect(antigravityLimitsToSnapshots([account], now)).toMatchObject([
+      { ...balance, accountKey: "antigravity", accountLabel: "Antigravity", source: "cli" },
+    ]);
+  });
+
   it("sanitizes invalid epoch resets and uses elapsed resetsAtMs directly for estimated reset time", () => {
     const store = new QuotaHistoryStore(":memory:");
     try {
@@ -262,6 +285,7 @@ describe("QuotaHistoryStore & service", () => {
         ],
         nowMs,
       );
+      expect(claudeEpoch).toMatchObject([{ accountLabel: "me@example.com", resetsAtMs: null }]);
       const elapsedResetMs = Date.parse("2026-12-10T12:00:00Z");
       store.recordSnapshots([
         ...codexEpoch,
