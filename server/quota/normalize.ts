@@ -118,70 +118,47 @@ export function parseCodexRateLimitsPayload(
   return snapshots;
 }
 
-/** Pure converter turning Antigravity CLI login limit readings into normalized quota snapshots. */
-export function antigravityLimitsToSnapshots(
-  accounts: readonly AntigravityLoginLimits[],
-  nowMs = Date.now(),
+function loginSnapshots(
+  accounts: readonly (ClaudeLoginLimits | AntigravityLoginLimits)[],
+  provider: "antigravity" | "claude",
+  nowMs: number,
 ): QuotaSnapshotInput[] {
   const snapshots: QuotaSnapshotInput[] = [];
   for (const account of accounts) {
-    const capturedAtMs = account.fetchedAt ? Date.parse(account.fetchedAt) : nowMs;
-    const safeCapturedAt =
-      Number.isFinite(capturedAtMs) && capturedAtMs > 0 ? capturedAtMs : nowMs;
+    const email = account.email.trim();
+    const capturedAtMs = parseEpochMs(account.fetchedAt) ?? nowMs;
     for (const win of account.windows) {
       if (win.usedPct === null || !Number.isFinite(win.usedPct)) continue;
       const usedPct = Math.max(0, Math.min(100, win.usedPct));
-      const resetsAtMs = win.resetsAt ? Date.parse(win.resetsAt) : null;
       snapshots.push({
-        provider: "antigravity",
-        accountKey: account.email.trim().toLowerCase() || "antigravity",
-        accountLabel: account.email.trim() || "Antigravity",
+        provider,
+        accountKey: email.toLowerCase() || provider,
+        accountLabel: email || (provider === "claude" ? "Claude" : "Antigravity"),
         planLabel: account.planLabel,
-        windowId: win.id,
+        windowId: normalizeQuotaWindowId(provider, win.id),
         windowLabel: win.label,
         durationSeconds: win.durationSeconds,
-        capturedAtMs: safeCapturedAt,
+        capturedAtMs,
         usedPct,
-        remainingPct: Math.max(0, Math.min(100, 100 - usedPct)),
-        resetsAtMs:
-          resetsAtMs !== null && Number.isFinite(resetsAtMs) && resetsAtMs > 0 ? resetsAtMs : null,
-        source: "cli",
+        remainingPct: 100 - usedPct,
+        resetsAtMs: parseEpochMs(win.resetsAt),
+        source: provider === "claude" ? "oauth" : "cli",
       });
     }
   }
   return snapshots;
 }
 
-/** Pure converter turning Claude OAuth login limit readings into normalized quota snapshots. */
+export function antigravityLimitsToSnapshots(
+  accounts: readonly AntigravityLoginLimits[],
+  nowMs = Date.now(),
+): QuotaSnapshotInput[] {
+  return loginSnapshots(accounts, "antigravity", nowMs);
+}
+
 export function claudeLimitsToSnapshots(
   accounts: readonly ClaudeLoginLimits[],
   nowMs = Date.now(),
 ): QuotaSnapshotInput[] {
-  const snapshots: QuotaSnapshotInput[] = [];
-  for (const account of accounts) {
-    const capturedAtMs = account.fetchedAt ? Date.parse(account.fetchedAt) : nowMs;
-    const safeCapturedAt =
-      Number.isFinite(capturedAtMs) && capturedAtMs > 0 ? capturedAtMs : nowMs;
-    for (const win of account.windows) {
-      if (win.usedPct === null || !Number.isFinite(win.usedPct)) continue;
-      const usedPct = Math.max(0, Math.min(100, win.usedPct));
-      const resetsAtMs = win.resetsAt ? Date.parse(win.resetsAt) : null;
-      snapshots.push({
-        provider: "claude",
-        accountKey: account.email.trim().toLowerCase() || "claude",
-        accountLabel: account.email.trim() || "Claude",
-        planLabel: account.planLabel,
-        windowId: normalizeQuotaWindowId("claude", win.id),
-        windowLabel: win.label,
-        durationSeconds: win.durationSeconds,
-        capturedAtMs: safeCapturedAt,
-        usedPct,
-        remainingPct: Math.max(0, Math.min(100, 100 - usedPct)),
-        resetsAtMs:
-          resetsAtMs !== null && Number.isFinite(resetsAtMs) && resetsAtMs > 0 ? resetsAtMs : null,
-        source: "oauth",
-      });
-    }
-  }
-  return snapshots;
+  return loginSnapshots(accounts, "claude", nowMs);
 }
