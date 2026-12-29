@@ -21,7 +21,7 @@ Opened from the sidebar footer (**Token Tally**) or Command Center (**Open usage
   - Pools multi-account capacity bars per provider and toggles between **Remaining** and **Used** display modes (`limitDisplayMode`).
   - Short windows (12 hours or less, such as Claude Session or Codex 5-hour) show only their progress bar. Longer windows switch between **Progress**, **Line**, and **Bar**, with **This week / 7d / 30d** history ranges. Snapshots are recorded for every window either way.
   - Renders `PlanUsageHistoryChart` from `quota.history` in **Line**, **Bar**, or **Cycle Pace** burndown modes (showing ideal pace, projected exhaustion/reset, and annotated reset markers).
-  - Surfaces available Claude and Codex reset credits (`reset-credits.list`) with an explicit **Redeem** confirmation flow (`reset-credits.use`).
+  - Shows Claude and Codex reset credits (`reset-credits.list`) with an explicit **Redeem** confirmation (`reset-credits.use`). When several reports for one provider share an email, none offers that email's credits, even if only one has quota windows.
 
 ### 2. Sidebar footer item (`client/UsageSidebarItem.tsx`)
 

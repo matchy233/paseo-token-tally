@@ -164,7 +164,7 @@ export function limitsModel(
     return provider === null || visible.has(provider);
   });
   const read = limitAccounts(shown);
-  const pools = collectLimitPools(withResetCredits(read.accounts, credits.accounts), now);
+  const pools = collectLimitPools(withResetCredits(read.accounts, credits.accounts, shown), now);
   const { balances, problems } = read;
   // Windows kept from an earlier read hide the failure unless it is said here.
   const notices = [...credits.errors, ...shown.flatMap((usage) => staleNotice(usage, now) ?? [])];

@@ -9,6 +9,7 @@ import type {
 import { knownProvider } from "./aggregate.js";
 import type { LimitAccount } from "./limits.js";
 import { formatDuration } from "./limitsCopy.js";
+import type { ProviderUsage } from "./usageReports.js";
 
 /**
  * The email in an account name, "me@example.com" or "Claude (me@example.com)"; it is how credits
@@ -24,21 +25,29 @@ export function accountEmail(name: string): string | undefined {
 function ownerOf(
   entry: AccountResetCredits,
   accounts: readonly LimitAccount[],
+  reports: readonly ProviderUsage[],
 ): LimitAccount | undefined {
-  const candidates = accounts.filter((account) => knownProvider(account.driver) === entry.provider);
-  if (entry.email === null) return candidates.length === 1 ? candidates[0] : undefined;
-  const email = entry.email.toLowerCase();
-  return candidates.find((account) => account.email === email);
+  const email = entry.email?.toLowerCase();
+  const matches = (driver: string, owner?: string) =>
+    knownProvider(driver) === entry.provider && (email === undefined || email === owner);
+  // A second organization may have no windows yet and still own the listed credit.
+  const possible = reports.filter((report) =>
+    matches(report.providerId, accountEmail(report.accountName ?? report.displayName)),
+  );
+  if (possible.length > 1) return undefined;
+  const candidates = accounts.filter((account) => matches(account.driver, account.email));
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 /** Each daemon login's credits on the Paseo account it belongs to. */
 export function withResetCredits(
   accounts: readonly LimitAccount[],
   credits: readonly AccountResetCredits[],
+  reports: readonly ProviderUsage[] = [],
 ): LimitAccount[] {
   const owned = new Map<string, AccountResetCredits>();
   for (const entry of credits) {
-    const owner = ownerOf(entry, accounts);
+    const owner = ownerOf(entry, accounts, reports);
     if (owner) owned.set(owner.key, entry);
   }
   return accounts.map((account) => {

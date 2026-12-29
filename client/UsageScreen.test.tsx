@@ -700,6 +700,30 @@ it("refreshes one unchecked account, keeps the others shown, and records only wh
   );
 });
 
+it("offers resets only on the uniquely identified Claude account", async () => {
+  const reports = ["A", "B", "C"].map((name) =>
+    entry("claude", available("Max", weekly(90)), {
+      id: `claude:${name}`,
+      providerInstances: [{ id: name, label: `Team ${name}` }],
+      account: { label: name === "C" ? "other@example.com" : "shared@example.com" },
+    }),
+  );
+  renderUsage(usageHost(vi.fn<ListUsage>().mockResolvedValue({ reports })), false);
+  listCredits.mockResolvedValue({
+    accounts: ["shared@example.com", "other@example.com"].map((email) => ({
+      provider: "claude",
+      email,
+      availableCount: 1,
+      options: [{ creditId: "choice", label: "Full reset", description: "Reset usage", availableCount: 1 }],
+    })),
+    errors: [],
+  });
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  await screen.findByRole("button", { name: /Team C.*1 reset credit banked/ });
+  expect(screen.getAllByRole("button", { name: /Team [AB].*left/ })).toHaveLength(2);
+  expect(screen.queryAllByRole("button", { name: /Team [AB].*reset credit banked/ })).toHaveLength(0);
+});
+
 it("asks for just the named Antigravity login when refreshing its card", async () => {
   const report = entry("antigravity", { status: "not_fetched" }, {
     id: "antigravity:work", account: { label: "work@example.com" },
