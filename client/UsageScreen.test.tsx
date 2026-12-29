@@ -680,6 +680,7 @@ it("refreshes one unchecked account, keeps the others shown, and records only wh
   });
   expect(screen.getByText("Work Codex")).toBeTruthy();
   expect(listAntigravityLogins).toHaveBeenCalled();
+  expect(listAntigravityLogins).toHaveBeenCalledWith({ email: null });
   expect(recordSnapshots).toHaveBeenCalledTimes(1);
 
   // Leaving Limits before the refresh answers still records it.
@@ -697,6 +698,18 @@ it("refreshes one unchecked account, keeps the others shown, and records only wh
   expect(recordSnapshots.mock.calls[1]![0].snapshots).not.toContainEqual(
     expect.objectContaining({ provider: "claude" }),
   );
+});
+
+it("asks for just the named Antigravity login when refreshing its card", async () => {
+  const report = entry("antigravity", { status: "not_fetched" }, {
+    id: "antigravity:work", account: { label: "work@example.com" },
+  });
+  const list = vi.fn<ListUsage>().mockResolvedValue({ reports: [report] });
+  renderUsage(usageHost(list), false);
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Refresh Antigravity" }));
+  await waitFor(() => expect(listAntigravityLogins).toHaveBeenCalledWith({ email: "work@example.com" }));
+  expect(list.mock.calls[1]![0]?.reportIds).toEqual(["antigravity:work"]);
 });
 
 it("tells a source's unlabeled accounts apart in cards and history without showing their ids", async () => {

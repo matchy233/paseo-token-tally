@@ -30,7 +30,11 @@ import {
   type UsageMetric,
   usageNotices,
 } from "./aggregate.js";
-import { withAntigravityLogins } from "./antigravityLogins.js";
+import {
+  antigravityTarget,
+  updateAntigravityLogins,
+  withAntigravityLogins,
+} from "./antigravityLogins.js";
 import { DimensionMenu, FilterBar, offersModels } from "./FilterBar.js";
 import { HISTORY_INFO, HistorySettingsCard } from "./HistorySettings.js";
 import { comparison, earlierSpan, missingUsageNote, retentionNote } from "./comparison.js";
@@ -319,12 +323,20 @@ function useLimitsData(onLimits: boolean) {
   });
   // Reading these runs `agy`, which Google asks to do only when the user does, so only a refresh.
   const listAntigravityLogins = backend.listAntigravityLogins;
-  const antigravityLogins = useQuery({
+  type AntigravityLogins = Awaited<ReturnType<typeof listAntigravityLogins>>;
+  const antigravityLogins = useQuery<AntigravityLogins>({
     queryKey: ["antigravity-logins"],
-    queryFn: () => listAntigravityLogins({}),
+    queryFn: skipToken,
     gcTime: KEEP_MS,
-    enabled: false,
-    retry: false,
+  });
+  const refreshAntigravity = useMutation({
+    mutationFn: (email: string | null | undefined) =>
+      listAntigravityLogins(email === undefined ? {} : { email }),
+    onSuccess: (fresh, email) => {
+      queryClient.setQueryData<AntigravityLogins>(["antigravity-logins"], (previous) => ({
+        accounts: updateAntigravityLogins(previous?.accounts ?? [], fresh.accounts, email),
+      }));
+    },
   });
   const readHistory = backend.readQuotaHistory;
   const recordSnapshots = backend.recordQuotaSnapshots;
@@ -447,7 +459,7 @@ function useLimitsData(onLimits: boolean) {
   const lastRecordedSig = useRef<string>("");
   const inFlightSig = useRef<string>("");
   const limitsSettled =
-    !limits.isFetching && !refreshLimits.isPending && !antigravityLogins.isFetching;
+    !limits.isFetching && !refreshLimits.isPending && !refreshAntigravity.isPending;
   const snapshotProviders = useMemo(
     () =>
       withAntigravityLogins(limits.data?.providers ?? [], antigravityLogins.data?.accounts ?? []),
@@ -481,7 +493,7 @@ function useLimitsData(onLimits: boolean) {
   // Server-side Codex CLI, Claude OAuth & Antigravity CLI reads also persist snapshots into SQLite;
   // consolidate invalidations until in-flight account fetches settle so refresh does not double-fetch history.
   const anyAccountFetching =
-    credits.isFetching || logins.isFetching || antigravityLogins.isFetching;
+    credits.isFetching || logins.isFetching || refreshAntigravity.isPending;
   const lastServerSyncRef = useRef<string>("");
   useEffect(() => {
     if (!onLimits || anyAccountFetching) return;
@@ -520,25 +532,20 @@ function useLimitsData(onLimits: boolean) {
     ],
   );
 
-  const limitsRefreshing =
-    limits.isFetching ||
-    refreshLimits.isPending ||
-    credits.isFetching ||
-    logins.isFetching ||
-    antigravityLogins.isFetching;
+  const limitsRefreshing = limits.isFetching || refreshLimits.isPending || anyAccountFetching;
 
   const refresh = useCallback(() => {
     if (!readLimits) return;
     refreshLimits.mutate({ read: readLimits, request: { forceRefresh: true } });
     void credits.refetch();
     void logins.refetch();
-    void antigravityLogins.refetch();
+    refreshAntigravity.mutate(undefined);
   }, [
     readLimits,
     refreshLimits.mutate,
     credits.refetch,
     logins.refetch,
-    antigravityLogins.refetch,
+    refreshAntigravity.mutate,
   ]);
 
   const refreshAccount = useCallback(
@@ -546,36 +553,29 @@ function useLimitsData(onLimits: boolean) {
       if (!readLimits) return;
       const request = { forceRefresh: true, reportIds: [reportId] };
       refreshLimits.mutate({ read: readLimits, request });
-      const report = limits.data?.providers.find((usage) => usage.reportId === reportId);
-      // This plugin's own logins can hold the figures such a card shows.
-      const provider = report && knownProvider(report.providerId);
-      if (provider === "claude") void logins.refetch();
-      if (provider === "antigravity") void antigravityLogins.refetch();
+      const target = antigravityTarget(limits.data?.providers ?? [], reportId);
+      if (target !== undefined) refreshAntigravity.mutate(target);
     },
-    [
-      readLimits,
-      refreshLimits.mutate,
-      limits.data,
-      logins.refetch,
-      antigravityLogins.refetch,
-    ],
+    [readLimits, refreshLimits.mutate, limits.data, refreshAntigravity.mutate],
   );
 
-  const pendingReport = refreshLimits.isPending
-    ? (refreshLimits.variables.request.reportIds?.[0] ?? null)
+  const accountBusy = refreshLimits.isPending || refreshAntigravity.isPending;
+  const pendingReport = accountBusy
+    ? (refreshLimits.variables?.request.reportIds?.[0] ?? null)
     : null;
   const accountRefresh = useMemo(
-    () => ({ pending: pendingReport, busy: refreshLimits.isPending, run: refreshAccount }),
-    [pendingReport, refreshLimits.isPending, refreshAccount],
+    () => ({ pending: pendingReport, busy: accountBusy, run: refreshAccount }),
+    [pendingReport, accountBusy, refreshAccount],
   );
 
   const redeemed = useCallback(
     (reportId?: string) => {
       void credits.refetch();
-      if (reportId === undefined) void logins.refetch();
-      else refreshAccount(reportId);
+      const report = limits.data?.providers.find((usage) => usage.reportId === reportId);
+      if (!report || knownProvider(report.providerId) === "claude") void logins.refetch();
+      if (reportId !== undefined) refreshAccount(reportId);
     },
-    [credits.refetch, logins.refetch, refreshAccount],
+    [credits.refetch, logins.refetch, limits.data, refreshAccount],
   );
 
   return {

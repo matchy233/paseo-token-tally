@@ -403,6 +403,13 @@ describe("reset credits & extra login limits", () => {
     const recovered = await reader();
     expect(calls).toHaveLength(5);
     expect(recovered.accounts[1]?.error).toBeNull();
+
+    clock += 5 * 60_000;
+    calls.length = 0;
+    expect((await reader(undefined, "b@example.com")).accounts.map((a) => a.email)).toEqual(["b@example.com"]);
+    expect(calls).toEqual([dirs[1]]);
+    expect((await reader(undefined, null)).accounts.map((a) => a.email)).toEqual(["a@example.com"]);
+    expect(calls).toEqual([dirs[1], dirs[0]]);
   });
 
   it("formats Antigravity CLI errors clearly for timeouts, missing binary, and stderr", () => {

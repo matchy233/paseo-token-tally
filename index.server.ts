@@ -140,10 +140,10 @@ export default function contribute(server: PluginServerContext) {
     quotaHistory.recordClaudeLimits(result.accounts);
     return result;
   });
-  server.handle(listAntigravityLoginLimits, async (_input, ctx) => {
+  server.handle(listAntigravityLoginLimits, async (input, ctx) => {
     const cfg = await readLimitsConfig();
     if (!cfg?.antigravityExtraLogins) return { accounts: [] };
-    const result = await antigravityLimits(ctx.paseo);
+    const result = await antigravityLimits(ctx.paseo, input.email);
     quotaHistory.recordAntigravityLimits(result.accounts);
     return result;
   });

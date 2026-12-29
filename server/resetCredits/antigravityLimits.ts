@@ -306,9 +306,11 @@ export function createAntigravityLimitsReader(
   async function readOne(
     home: AntigravityHome,
     deadlineMs: number,
+    target: string | null | undefined,
   ): Promise<AntigravityLoginLimits | null> {
+    if (target === null && !home.isDefault) return null;
     const email = await readDirEmail(deps, home.geminiDir);
-    if (!email) return null;
+    if (!email || (typeof target === "string" && email !== target.toLowerCase())) return null;
 
     const existing = cache.get(home.geminiDir);
     const sameEmailExisting = existing && existing.email === email ? existing : undefined;
@@ -318,7 +320,10 @@ export function createAntigravityLimitsReader(
     }
 
     const active = inflight.get(home.geminiDir);
-    if (active) return active;
+    if (active) {
+      const result = await active;
+      return result?.email === email ? result : null;
+    }
 
     if (deps.now() >= deadlineMs) {
       if (sameEmailExisting) return cachedResult(home, email, sameEmailExisting);
@@ -370,16 +375,17 @@ export function createAntigravityLimitsReader(
     return task;
   }
 
-  return async (paseo?: ProviderConfigClient): Promise<{ accounts: AntigravityLoginLimits[] }> => {
+  return async (
+    paseo?: ProviderConfigClient,
+    target?: string | null,
+  ): Promise<{ accounts: AntigravityLoginLimits[] }> => {
     const deadlineMs = deps.now() + (deps.overallDeadlineMs ?? OVERALL_DEADLINE_MS);
     const discovered = await homes(paseo);
-    const read: (AntigravityLoginLimits | null)[] = [];
-    for (const entry of discovered) {
-      read.push(await readOne(entry, deadlineMs).catch(() => null));
-    }
     const byEmail = new Map<string, AntigravityLoginLimits>();
-    for (const entry of read) {
+    for (const home of discovered) {
+      const entry = await readOne(home, deadlineMs, target).catch(() => null);
       if (!entry) continue;
+      if (target !== undefined) return { accounts: [entry] };
       const key = entry.email.toLowerCase();
       const kept = byEmail.get(key);
       if (!kept) {

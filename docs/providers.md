@@ -123,7 +123,7 @@ Paseo's built-in `mistral-vibe` usage source (`mistral-vibe-provider`) reports u
 
 - Gated by host setting `limits.antigravityExtraLogins` (default `true`).
 - Discovers `--gemini_dir` homes (`server/antigravityHomes.ts`) and keeps only personal consumer OAuth profiles (verified via `antigravity-cli/settings.json` and `antigravity-cli/antigravity-oauth-token` with `auth_method: "consumer"`).
-- The client calls `limits.antigravity-logins` only on a manual refresh (header, or an Antigravity card's **Refresh account**). `agy` never runs on tab open or polling, so extra-profile cards appear and record history only after a refresh.
+- Only the header refresh asks for all profiles. **Refresh account** asks `limits.antigravity-logins` for the matching email, or the default profile for a single unnamed report. With several unnamed reports the card refreshes just the selected Paseo report. Other profiles keep their cached readings. Opening the tab and polling never run `agy`.
 - Probes profiles through a reader-wide single-worker queue via `agy --gemini_dir=<dir> usage --json` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and auth/gateway environment variables stripped.
 - Enforces a 30-second per-profile timeout, a 60-second overall deadline returning cached partial results, a 5-minute fresh cache, a 30-second error backoff, and email deduplication.
 - Records normalized snapshots (`antigravityLimitsToSnapshots`) into SQLite with `source: "cli"`.

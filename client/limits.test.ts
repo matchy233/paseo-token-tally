@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import type { QuotaBarPoint, QuotaResetEvent, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import type { AccountResetCredits } from "../shared/resetCredits.js";
-import { withAntigravityLogins } from "./antigravityLogins.js";
+import { antigravityTarget, updateAntigravityLogins, withAntigravityLogins } from "./antigravityLogins.js";
 import {
   cycleChartGeometry,
   cycleChartSvg,
@@ -213,6 +213,14 @@ describe("limits accounts, balances, logins, and credits", () => {
       ...overrides,
     });
 
+    const main = agyLogin({ email: "main@example.com", isDefault: true });
+    const other = agyLogin({ email: "alt@example.com", isDefault: false });
+    const old = { ...other, windows: [] };
+    expect(updateAntigravityLogins([main, old], [other], other.email)).toEqual([main, other]);
+    const unnamed = ["left", "right"].map((reportId) =>
+      usage({ providerId: "antigravity", displayName: "Antigravity", reportId }),
+    );
+    expect(antigravityTarget(unnamed, "left")).toBeUndefined();
     const merged = withAntigravityLogins(
       [
         usage({
@@ -223,10 +231,7 @@ describe("limits accounts, balances, logins, and credits", () => {
           windows: [{ ...agyWin, usedPct: 10 }],
         }),
       ],
-      [
-        agyLogin({ email: "main@example.com", isDefault: true }),
-        agyLogin({ email: "alt@example.com", isDefault: false }),
-      ],
+      [main, other],
     );
     expect(merged.map((m) => m.displayName)).toEqual([
       "Antigravity (main@example.com)",

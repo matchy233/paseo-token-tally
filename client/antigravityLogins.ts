@@ -3,6 +3,31 @@ import { knownProvider } from "./aggregate.js";
 import { accountEmail } from "./resetCredits.js";
 import type { ProviderUsage } from "./usageReports.js";
 
+export function antigravityTarget(
+  reports: readonly ProviderUsage[],
+  reportId: string,
+): string | null | undefined {
+  const entries = reports.filter((usage) => knownProvider(usage.providerId) === "antigravity");
+  const selected = entries.find((entry) => entry.reportId === reportId);
+  if (!selected) return undefined;
+  const emailOf = (entry: ProviderUsage) => accountEmail(entry.accountName ?? entry.displayName);
+  return emailOf(selected) ?? (entries.filter((entry) => !emailOf(entry)).length === 1 ? null : undefined);
+}
+
+export function updateAntigravityLogins(
+  previous: readonly AntigravityLoginLimits[],
+  fresh: AntigravityLoginLimits[],
+  email: string | null | undefined,
+): AntigravityLoginLimits[] {
+  if (email === undefined) return fresh;
+  const retained = previous.filter((login) =>
+    email === null ? !login.isDefault : login.email.toLowerCase() !== email,
+  );
+  const updated = new Map(retained.map((login) => [login.email.toLowerCase(), login]));
+  for (const login of fresh) updated.set(login.email.toLowerCase(), login);
+  return [...updated.values()];
+}
+
 function loginCard({ email, planLabel, fetchedAt, windows, error }: AntigravityLoginLimits) {
   return {
     providerId: "antigravity",
