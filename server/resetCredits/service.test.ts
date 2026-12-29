@@ -770,6 +770,8 @@ describe("Claude reset credits are bound to what was listed", () => {
     /** Grant ids each token may spend; the same id can exist in two organizations. */
     const grants: Record<string, string[]> = {};
     const posts: string[] = [];
+    let clock = 0;
+    let usageStatus = 200;
     const signIn = (dir: string, organization: string, token: string) => {
       files[NodePath.join(dir, ".credentials.json")] = JSON.stringify({
         claudeAiOauth: { accessToken: token },
@@ -781,7 +783,7 @@ describe("Claude reset credits are bound to what was listed", () => {
     const accounts = createClaudeAccounts(
       {
         platform: "linux",
-        now: () => 0,
+        now: () => clock,
         version: async () => "2.1.0",
         readText: async (path) => files[path] ?? null,
         readKeychain: async () => null,
@@ -791,6 +793,7 @@ describe("Claude reset credits are bound to what was listed", () => {
             posts.push(`${url.split("/").at(-2)} ${token}`);
             return Response.json({ result: "reset" });
           }
+          if (usageStatus !== 200) return new Response("", { status: usageStatus });
           const ids = grants[token] ?? [];
           return Response.json({
             cedar_ember: {
@@ -808,18 +811,24 @@ describe("Claude reset credits are bound to what was listed", () => {
       if (Array.isArray(result)) throw new Error("expected accounts with errors");
       return result;
     };
-    const use = () => accounts.use(EMAIL, "g1", "r1");
-    return { files, grants, posts, signIn, list, use };
+    /** The credit id a client's dialog holds after listing. */
+    const card = async () => (await list()).accounts[0]!.options[0]!.creditId!;
+    const use = (creditId: string) => accounts.use(EMAIL, creditId, "r1");
+    const nextRead = (status = 200) => {
+      clock += 5 * 60_000;
+      usageStatus = status;
+    };
+    return { files, grants, posts, signIn, list, card, use, nextRead };
   }
 
   it("spends from the organization that was listed, not the first login with that email", async () => {
-    const { grants, posts, signIn, list, use } = world();
+    const { grants, posts, signIn, list, card, use } = world();
     signIn(DEFAULT, "org-a", "tok-a");
     signIn(MANAGED, "org-b", "tok-b");
     grants["tok-b"] = ["g1"];
 
     expect((await list()).accounts).toMatchObject([{ email: EMAIL, availableCount: 1 }]);
-    expect(await use()).toBe("reset");
+    expect(await use(await card())).toBe("reset");
     expect(posts).toEqual(["org-b tok-b"]);
   });
 
@@ -834,40 +843,70 @@ describe("Claude reset credits are bound to what was listed", () => {
       accounts: [],
       notices: [expect.stringContaining("more than one Claude organization")],
     });
-    await expect(use()).rejects.toThrow("Nothing was spent");
+    await expect(use("g1")).rejects.toThrow("Nothing was spent");
     expect(posts).toEqual([]);
   });
 
   it("refuses after the listed login switches, and never serves the other organization's cache", async () => {
-    const { grants, posts, signIn, list, use } = world();
+    const { grants, posts, signIn, list, card, use } = world();
     signIn(DEFAULT, "org-a", "tok-a");
     grants["tok-a"] = ["g1"];
-    await expect(use()).rejects.toThrow("Nothing was spent");
-    await list();
+    await expect(use("g1")).rejects.toThrow("Nothing was spent");
+    const before = await card();
 
     signIn(DEFAULT, "org-c", "tok-c");
-    await expect(use()).rejects.toThrow("Nothing was spent");
+    await expect(use(before)).rejects.toThrow("Nothing was spent");
     expect(posts).toEqual([]);
 
     expect((await list()).accounts).toMatchObject([{ availableCount: 0 }]);
     signIn(DEFAULT, "org-a", "tok-a2");
     grants["tok-a2"] = ["g1"];
-    await list();
-    expect(await use()).toBe("reset");
+    expect(await use(await card())).toBe("reset");
     expect(posts).toEqual(["org-a tok-a2"]);
   });
 
   it("sends the client no path or file content when a login cannot be read", async () => {
-    const { files, grants, signIn, list, use } = world();
+    const { files, grants, signIn, list, card, use } = world();
     signIn(DEFAULT, "org-a", "tok-a");
     grants["tok-a"] = ["g1"];
-    await list();
+    const creditId = await card();
 
     files[NodePath.join(DEFAULT, ".credentials.json")] = '{"accessToken":sk-secret';
-    await expect(use()).rejects.toThrow(/^Claude could not redeem the reset\.$/);
+    await expect(use(creditId)).rejects.toThrow(/^Claude could not redeem the reset\.$/);
     expect(await list()).toMatchObject({
       accounts: [],
       errors: ["Could not read the resets of a Claude login. See the daemon log."],
     });
+  });
+
+  it("never moves another client's open dialog to the organization that signed in later", async () => {
+    const { grants, posts, signIn, card, use } = world();
+    signIn(DEFAULT, "org-a", "tok-a");
+    grants["tok-a"] = ["g1"];
+    grants["tok-b"] = ["g1"];
+    const dialog = await card();
+    expect(dialog).not.toBe("g1");
+
+    signIn(DEFAULT, "org-b", "tok-b");
+    const other = await card();
+    expect(other).not.toBe(dialog);
+    await expect(use(dialog)).rejects.toThrow("Nothing was spent");
+    expect(posts).toEqual([]);
+    expect(await use(other)).toBe("reset");
+    expect(posts).toEqual(["org-b tok-b"]);
+  });
+
+  it("keeps a dialog valid across later reads of the same login, failed ones included", async () => {
+    const { grants, posts, signIn, list, card, use, nextRead } = world();
+    signIn(DEFAULT, "org-a", "tok-a");
+    grants["tok-a"] = ["g1"];
+    const dialog = await card();
+    nextRead();
+    expect(await card()).toBe(dialog);
+    nextRead(503);
+    expect((await list()).accounts).toEqual([]);
+
+    expect(await use(dialog)).toBe("reset");
+    expect(posts).toEqual(["org-a tok-a"]);
   });
 });

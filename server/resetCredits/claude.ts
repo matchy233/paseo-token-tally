@@ -427,13 +427,12 @@ export function claudeUsageReader(deps: ClaudeDeps) {
 }
 export type ClaudeUsageReader = ReturnType<typeof claudeUsageReader>;
 
-/** The login, organization and grants behind one listed entry: all a redemption may use. */
+/** The login and organization behind one listed entry: all its redemption may use. */
 export interface ClaudeListing {
   readonly login: ClaudeLogin;
   readonly email: string | null;
   readonly organization: string;
   readonly token: string;
-  readonly grantIds: readonly string[];
 }
 
 /** A login's resets as last answered; `current` is false when this read failed. */
@@ -482,11 +481,9 @@ function byEmail(found: readonly LoginCredits[]): Map<string, LoginCredits[]> {
 }
 
 function listing(entry: LoginCredits): ClaudeListing | undefined {
-  const { login, email, source, credits } = entry;
+  const { login, email, source } = entry;
   const { organization, token } = source;
-  if (!organization) return undefined;
-  const grantIds = credits.options.flatMap((option) => option.creditId ?? []);
-  return { login, email, organization, token, grantIds };
+  return organization ? { login, email, organization, token } : undefined;
 }
 
 /**
@@ -613,18 +610,25 @@ export async function redeemClaudeResetCredit(
   return claimOutcome(body.data.result);
 }
 
-/** Redeems the grant listed for `email`, with the login it was listed from, or nothing. */
+/** What one listed credit id stands for. The grant id never leaves the daemon. */
+export interface ClaudeCard {
+  readonly listed: ClaudeListing;
+  readonly grantId: string;
+}
+
+/** Redeems a card's grant with the login it was listed from, or nothing. */
 export async function redeemListedClaudeResetCredit(
-  listings: ReadonlyMap<string | null, ClaudeListing>,
+  card: ClaudeCard | undefined,
   logins: readonly ClaudeLogin[],
   deps: ClaudeDeps,
-  input: { readonly email: string | null; readonly grantId: string; readonly requestId: string },
+  input: { readonly email: string | null; readonly requestId: string },
 ): Promise<ResetCreditOutcome> {
-  const listed = listings.get(input.email?.toLowerCase() ?? null);
-  if (!listed?.grantIds.includes(input.grantId)) throw new ClaudeError(FAILURES.notListed);
+  if (!card || !sameEmail(card.listed.email, input.email)) throw new ClaudeError(FAILURES.notListed);
+  const { listed, grantId } = card;
   if (!logins.some((login) => login.configDir === listed.login.configDir))
     throw new ClaudeError(FAILURES.loginChanged);
-  return redeemClaudeResetCredit(listed.login, deps, input, listed);
+  const claim = { grantId, requestId: input.requestId };
+  return redeemClaudeResetCredit(listed.login, deps, claim, listed);
 }
 
 /** The error to send a client for a failed redemption. */
