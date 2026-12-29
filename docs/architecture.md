@@ -34,7 +34,8 @@ In addition to running as a Paseo plugin, the package exports four standalone ES
 │  ├── UsageScreen (Cost / Tokens / Limits + breakdowns & dialogs)        │
 │  ├── UsageSidebarItem (60s host usage polling + compact limit meters)   │
 │  ├── HistorySettingsScreen (Display prefs, retention, limits toggles)   │
-│  └── Command Center item ("Open usage")                                 │
+│  ├── AgentUsagePanel (one agent's reported usage, opened on demand)     │
+│  └── Command Center items ("Open usage", "Open agent usage")            │
 └─────────────────────────────────────────────────────────────────────────┘
 
 External Host (Hub / Web Dashboard)
@@ -48,7 +49,7 @@ External Host (Hub / Web Dashboard)
 | --- | --- |
 | `paseo-plugin.json` | Plugin manifest: ID (`token-tally`), entrypoints (`index.server.ts`, `index.client.tsx`), Paseo floor (`>=0.23.0`). |
 | `index.server.ts` | Server plugin entry: registers settings, RPCs, the Pi usage source, background quota sampling and passive Codex warmup. |
-| `index.client.tsx` | Client plugin entry: registers Usage screen, sidebar footer item, settings screen, and Command Center action. |
+| `index.client.tsx` | Client plugin entry: registers Usage screen, sidebar footer item, settings screen, agent usage panel, and Command Center actions. |
 | `shared/` | Wire schemas, RPC definitions, and shared pure helpers (`shared/contracts/` has zero `@getpaseo/plugin` runtime dependency). |
 | `server/` | Daemon-side services: usage scanning (`server/usage/`), quota history (`server/quota/`), limits & reset credits (`server/resetCredits/`), Pi usage source, and home discovery. |
 | `client/` | UI components, aggregation, chart geometry, responsive layout, preferences, and `PluginUsageBackend`. |
@@ -79,6 +80,8 @@ External Host (Hub / Web Dashboard)
 | Sidebar footer item | `usage` | Compact **Token Tally** meter (`UsageSidebarItem`) with 60-second `providers.listUsage()` polling and hover breakdown. |
 | Settings screen | `history` | **Usage history** settings (`HistorySettingsScreen`) combining device display preferences, host retention, and host limits toggles. |
 | Command Center item | `open-usage` | Global **Open usage** shortcut navigating to the `usage` screen. |
+| Agent panel | `agent-usage` | One agent's context window, latest token report, and session figures (`AgentUsagePanel`). Reads the host's agent snapshot with `useAgent`; no plugin RPC or scan. |
+| Command Center item | `open-agent-usage` | **Open agent usage**, offered while an agent tab is focused; opens `agent-usage` for that agent. |
 
 Device-scoped UI preferences (`usage-page`, `version: 2`, defined in `client/usagePreferences.ts`) persist active tab, time range, limits scope/display mode, email masking, page size, breakdown tab, chart styles, daypart boundaries, and hidden filters locally per client device.
 

@@ -36,6 +36,24 @@ Mounted at **Settings → Plugins → Token Tally → Usage history** (`id: "his
 2. **Usage history** (host-scoped `history`): retention period in days or unlimited (`retentionDays`) per host.
 3. **Limits & quota sources** (host-scoped `limits`): toggles for `piBalances`, `claudeExtraLogins`, `antigravityExtraLogins`, `codexResetCredits`, `quotaHistoryEnabled`, and `passiveCodexScan`.
 
+### 4. Agent usage panel (`client/AgentUsagePanel.tsx`)
+
+Opened with Command Center **Open agent usage** while an agent tab is focused. Paseo does not list agent panels in the **+** tab menu, so the command is the entry point. The panel renders only while its tab is open and updates from the agent snapshot (`useAgent`): `lastUsage` and `sessionMetrics`. It reads no local session files, so its figures can differ from the Usage screen.
+
+| Section | Source | Meaning |
+| --- | --- | --- |
+| **Context window** | `contextWindowUsedTokens`, `contextWindowMaxTokens` | Progress bar when both are known (warning from 70%, danger above 90%); otherwise the one known figure. |
+| **Latest report** | `inputTokens`, `cachedInputTokens`, `outputTokens` | The newest snapshot, never added up. Its scope is the provider's: one turn, one request, or the whole session. |
+| **Session** | `totalCostUsd`, `sessionMetrics` | Reported cost and the provider's own rows, shown as sent. |
+
+Rules that keep the figures honest:
+
+- A missing field has no row. A section with no rows is hidden, and an agent with nothing reported says so.
+- Token counts that are all zero are hidden, and so is a zero cost, because some providers send `0` for figures they do not have.
+- A `sessionMetrics` row labeled `cost` (any case) replaces **Reported cost**, matching Paseo's context meter.
+- A new report replaces the old one. A provider that sends only context figures during a turn leaves the tokens and cost hidden until it reports them again.
+- Input and cached input stay separate: whether input already includes the cached part depends on the provider.
+
 ## Responsive layout (`client/responsive.ts`)
 
 Layout decisions measure the plugin pane's actual width via `onLayout` rather than window width, because Paseo's sidebar and split panes change the available width independently of the viewport.
@@ -71,7 +89,7 @@ Active on `UsageScreen` when no text input, popover, or dialog has focus:
 
 ### Email redaction (`client/RedactedText.tsx`)
 
-When **Mask emails** (`usage-page.maskEmails`) is enabled, account emails rendered on the **Limits** tab and quota history cards pass through `RedactedText` so screenshots and screen-shares can hide account identifiers without changing underlying account keys.
+When **Mask emails** (`usage-page.maskEmails`) is enabled, account emails rendered on the **Limits** tab and quota history cards pass through `RedactedText` so screenshots and screen-shares can hide account identifiers without changing underlying account keys. The agent usage panel applies the same setting to the agent title and session metrics, and masks while the setting is still loading.
 
 ## The `UsageBackendContext` boundary
 
