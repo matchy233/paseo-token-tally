@@ -14,7 +14,7 @@ import { GridLines } from "./HistoryChartGuides.js";
 import { limitDisplayPercent, type LimitDisplayMode } from "./limits.js";
 import { resetReasonVisual } from "./quotaChart.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
-import { TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HatchFill } from "./SvgIconLeaf.js";
 import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 
@@ -56,7 +56,7 @@ export const RightYAxis = memo(function RightYAxis({ theme }: { readonly theme: 
         <Text
           key={label}
           style={{
-            color: theme.colors.foregroundMuted,
+            color: roles(theme).muted,
             ...TEXT["2xs"],
             fontVariant: TABULAR,
           }}
@@ -162,7 +162,8 @@ const CycleBarColumn = memo(function CycleBarColumn({
   readonly dimmed: boolean;
   readonly hovered: boolean;
 }) {
-  const barColor = slot.aheadOfPace ? theme.colors.statusWarning : color;
+  const role = roles(theme);
+  const barColor = slot.aheadOfPace ? role.warning : color;
   const shownPct =
     !slot.isFuture && slot.remainingPct !== null
       ? limitDisplayPercent(slot.remainingPct, displayMode)
@@ -204,8 +205,8 @@ const CycleBarColumn = memo(function CycleBarColumn({
             borderTopLeftRadius: 2,
             borderTopRightRadius: 2,
             borderTopWidth: 1.5,
-            borderTopColor: withAlpha(theme.colors.foregroundMuted, slot.isFuture ? 0.48 : 0.62),
-            backgroundColor: withAlpha(theme.colors.foreground, slot.isFuture ? 0.12 : 0.14),
+            borderTopColor: withAlpha(role.muted, slot.isFuture ? 0.48 : 0.62),
+            backgroundColor: withAlpha(role.foreground, slot.isFuture ? 0.12 : 0.14),
           }}
         />
       ) : null}
@@ -245,7 +246,7 @@ const CycleBarColumn = memo(function CycleBarColumn({
             bottom: paceHeightPx - 1,
             height: 1.5,
             zIndex: 2,
-            backgroundColor: withAlpha(theme.colors.surface0, 0.88),
+            backgroundColor: withAlpha(role.background, 0.88),
           }}
         />
       ) : null}
@@ -264,6 +265,7 @@ const CycleStatusStrip = memo(function CycleStatusStrip({
   readonly geometry: CycleChartGeometry;
   readonly displayMode: LimitDisplayMode;
 }) {
+  const role = roles(theme);
   const shownPace = limitDisplayPercent(geometry.paceNowRemainingPct, displayMode);
   const signedDelta =
     displayMode === "used" ? geometry.aheadOfPacePct : -geometry.aheadOfPacePct;
@@ -300,7 +302,7 @@ const CycleStatusStrip = memo(function CycleStatusStrip({
         <Text
           numberOfLines={1}
           style={{
-            color: aheadWarn ? theme.colors.statusWarning : theme.colors.foregroundMuted,
+            color: aheadWarn ? role.warning : role.muted,
             ...TEXT["2xs"],
             fontWeight: aheadWarn ? WEIGHT.semibold : WEIGHT.medium,
             fontVariant: TABULAR,
@@ -313,7 +315,7 @@ const CycleStatusStrip = memo(function CycleStatusStrip({
           <Text
             numberOfLines={1}
             style={{
-              color: projectionWarn ? theme.colors.statusWarning : theme.colors.foregroundMuted,
+              color: projectionWarn ? role.warning : role.muted,
               ...TEXT["2xs"],
               fontWeight: projectionWarn ? WEIGHT.semibold : WEIGHT.medium,
               fontVariant: TABULAR,
@@ -346,7 +348,8 @@ const CycleTooltip = memo(function CycleTooltip({
   readonly pointer: Pointer;
   readonly plotWidth: number;
 }) {
-  const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
+  const role = roles(theme);
+  const muted = { color: role.muted, ...TEXT.xs } as const;
   const shownPace = limitDisplayPercent(Math.round(slot.paceRemainingPct), displayMode);
   const shownActual =
     !slot.isFuture && slot.remainingPct !== null
@@ -364,10 +367,10 @@ const CycleTooltip = memo(function CycleTooltip({
         : null;
   const dotColor = slot.isFuture
     ? geometry.projection?.kind === "runs_out"
-      ? theme.colors.statusWarning
+      ? role.warning
       : color
     : slot.aheadOfPace
-      ? theme.colors.statusWarning
+      ? role.warning
       : color;
 
   return (
@@ -395,7 +398,7 @@ const CycleTooltip = memo(function CycleTooltip({
                 width: 8,
                 height: 8,
                 borderRadius: 4,
-                backgroundColor: slot.isFuture || slot.estimated ? theme.colors.surface0 : dotColor,
+                backgroundColor: slot.isFuture || slot.estimated ? role.background : dotColor,
                 borderWidth: slot.isFuture || slot.estimated ? 1.5 : 0,
                 borderColor: dotColor,
               }}
@@ -412,7 +415,7 @@ const CycleTooltip = memo(function CycleTooltip({
           </View>
           <Text
             style={{
-              color: theme.colors.foreground,
+              color: role.foreground,
               ...TEXT.xs,
               fontWeight: WEIGHT.semibold,
               fontVariant: TABULAR,
@@ -440,7 +443,7 @@ const CycleTooltip = memo(function CycleTooltip({
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Text
             style={{
-              color: theme.colors.foreground,
+              color: role.foreground,
               ...TEXT.xs,
               fontWeight: WEIGHT.medium,
               fontVariant: TABULAR,
@@ -452,8 +455,8 @@ const CycleTooltip = memo(function CycleTooltip({
             <Text
               style={{
                 color: (slot.isFuture ? geometry.projection?.kind === "runs_out" : slot.aheadOfPace)
-                  ? theme.colors.statusWarning
-                  : theme.colors.foregroundMuted,
+                  ? role.warning
+                  : role.muted,
                 ...TEXT["2xs"],
                 fontWeight: WEIGHT.semibold,
                 fontVariant: TABULAR,
@@ -501,9 +504,10 @@ const CycleBarTrack = memo(function CycleBarTrack({
   readonly plotWidth: number;
   readonly activeIndex: number | null;
 }) {
+  const role = roles(theme);
   const slotCount = geometry.slots.length;
   const forecastColor =
-    geometry.projection?.kind === "runs_out" ? theme.colors.statusWarning : color;
+    geometry.projection?.kind === "runs_out" ? role.warning : color;
   const slotWidth = Math.max(4, Math.ceil((plotWidth || 240) / Math.max(1, slotCount)));
   return (
     <View style={{ flex: 1, position: "relative" }}>
@@ -539,7 +543,7 @@ const CycleBarTrack = memo(function CycleBarTrack({
             top: 0,
             bottom: 0,
             width: 1,
-            backgroundColor: withAlpha(theme.colors.foreground, 0.35),
+            backgroundColor: withAlpha(role.foreground, 0.35),
           }}
         />
       ) : null}
@@ -625,7 +629,7 @@ const CyclePlotInteractive = memo(function CyclePlotInteractive({
             bottom: 0,
             left: Math.round(activeSlot.x * 10) / 10 - 0.5,
             width: 1,
-            backgroundColor: withAlpha(theme.colors.foregroundMuted, 0.45),
+            backgroundColor: withAlpha(roles(theme).muted, 0.45),
           }}
         />
       ) : null}
@@ -676,6 +680,7 @@ const CycleXAxis = memo(function CycleXAxis({
   readonly nowX: number;
   readonly plotWidth: number;
 }) {
+  const role = roles(theme);
   const nowFrac = plotWidth > 0 ? nowX / plotWidth : 0;
   const showFloatingNowTick = plotWidth >= 140 && nowFrac > 0.22 && nowFrac < 0.78;
   return (
@@ -688,7 +693,7 @@ const CycleXAxis = memo(function CycleXAxis({
           justifyContent: "space-between",
         }}
       >
-        <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
+        <Text style={{ color: role.muted, ...TEXT["2xs"], fontVariant: TABULAR }}>
           {formatCycleTick(startMs, durationMs)}
         </Text>
         {showFloatingNowTick ? (
@@ -696,7 +701,7 @@ const CycleXAxis = memo(function CycleXAxis({
             style={{
               position: "absolute",
               left: Math.max(0, nowX - 12),
-              color: theme.colors.foreground,
+              color: role.foreground,
               ...TEXT["2xs"],
               fontWeight: WEIGHT.medium,
             }}
@@ -704,7 +709,7 @@ const CycleXAxis = memo(function CycleXAxis({
             Now
           </Text>
         ) : null}
-        <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
+        <Text style={{ color: role.muted, ...TEXT["2xs"], fontVariant: TABULAR }}>
           {`↻ ${formatCycleTick(endMs, durationMs)}`}
         </Text>
       </View>
@@ -738,26 +743,27 @@ export const CycleHistoryPlot = memo(function CycleHistoryPlot({
   plotWidth,
   onPlotLayout,
 }: CycleHistoryPlotProps) {
+  const role = roles(theme);
   const svgMarkup = useMemo(() => {
     if (mode !== "line" || plotWidth <= 0) return null;
     return cycleChartSvg(geometry, {
       series: color,
-      foreground: theme.colors.foreground,
-      warning: theme.colors.statusWarning,
-      surface: theme.colors.surface0,
-      bonus: theme.colors.statusSuccess,
-      credit: theme.colors.accent,
+      foreground: role.foreground,
+      warning: role.warning,
+      surface: role.background,
+      bonus: role.success,
+      credit: role.accent,
     });
   }, [
     mode,
     plotWidth,
     geometry,
     color,
-    theme.colors.foreground,
-    theme.colors.statusWarning,
-    theme.colors.surface0,
-    theme.colors.statusSuccess,
-    theme.colors.accent,
+    role.foreground,
+    role.warning,
+    role.background,
+    role.success,
+    role.accent,
   ]);
 
   const svgSide = Math.max(1, chartCanvasSide({ width: plotWidth, height: INLINE_PLOT_HEIGHT }));

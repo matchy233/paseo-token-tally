@@ -35,7 +35,7 @@ import {
   type RedeemAttempt,
   type SegmentDetailModel,
 } from "./segmentDetails.js";
-import { TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
 
 const POPOVER_WIDTH = 288;
 /** Allow the pointer to cross the gap between a segment and its popover. */
@@ -271,6 +271,7 @@ function Floating({
   readonly onLeave: () => void;
   readonly children: ReactNode;
 }) {
+  const role = roles(theme);
   const [height, setHeight] = useState(0);
   const width = Math.min(POPOVER_WIDTH, containerWidth);
   const place = popoverPlacement(anchor, { width, height }, containerWidth);
@@ -295,8 +296,8 @@ function Floating({
         padding: 12,
         borderRadius: 12,
         borderWidth: 1,
-        borderColor: withAlpha(theme.colors.border, 0.5),
-        ...glassStyle(theme.colors.surface0, true),
+        borderColor: withAlpha(role.border, 0.5),
+        ...glassStyle(role.background, true),
         shadowColor: "#000",
         shadowOpacity: 0.12,
         shadowRadius: 16,
@@ -362,10 +363,11 @@ function Row({
   readonly label: string;
   readonly children: ReactNode;
 }) {
+  const role = roles(theme);
   return (
     <View style={{ flexDirection: "row", columnGap: 12 }}>
       <Text
-        style={{ width: 72, color: theme.colors.foregroundMuted, ...TEXT.xs, lineHeight: 18 }}
+        style={{ width: 72, color: role.muted, ...TEXT.xs, lineHeight: 18 }}
       >
         {label}
       </Text>
@@ -373,7 +375,7 @@ function Row({
         style={{
           flex: 1,
           minWidth: 0,
-          color: theme.colors.foreground,
+          color: role.foreground,
           ...TEXT.xs,
           lineHeight: 18,
           fontVariant: TABULAR,
@@ -400,7 +402,7 @@ function Section({
         gap: 4,
         ...(first
           ? {}
-          : { borderTopWidth: 1, borderTopColor: theme.colors.border, paddingTop: 12 }),
+          : { borderTopWidth: 1, borderTopColor: roles(theme).border, paddingTop: 12 }),
       }}
     >
       {children}
@@ -424,6 +426,7 @@ function SmallButton({
   /** Push to the end of its row. */
   readonly push?: boolean;
 }) {
+  const role = roles(theme);
   const [hovered, setHovered] = useState(false);
   return (
     <Pressable
@@ -438,18 +441,18 @@ function SmallButton({
         paddingVertical: 4,
         borderRadius: 6,
         borderWidth: 1,
-        borderColor: primary ? theme.colors.foreground : theme.colors.border,
+        borderColor: primary ? role.foreground : role.border,
         backgroundColor: primary
-          ? theme.colors.foreground
+          ? role.foreground
           : hovered || pressed
-            ? theme.colors.surface2
-            : theme.colors.surface1,
+            ? role.highlight
+            : role.container,
         opacity: disabled ? 0.5 : 1,
       })}
     >
       <Text
         style={{
-          color: primary ? theme.colors.surface0 : theme.colors.foreground,
+          color: primary ? role.background : role.foreground,
           ...TEXT.xs,
           fontWeight: WEIGHT.medium,
         }}
@@ -476,7 +479,8 @@ function SegmentDetails({
   readonly onRefresh: (() => void) | undefined;
   readonly onRedeem: (choice: ResetCreditChoice) => void;
 }) {
-  const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
+  const role = roles(theme);
+  const muted = { color: role.muted, ...TEXT.xs } as const;
   return (
     <View style={{ gap: 12 }}>
       <Section theme={theme} first>
@@ -486,7 +490,7 @@ function SegmentDetails({
             numberOfLines={1}
             style={{
               flexShrink: 1,
-              color: theme.colors.foreground,
+              color: role.foreground,
               ...TEXT.sm,
               fontWeight: WEIGHT.medium,
             }}
@@ -585,7 +589,7 @@ function ResetCreditConfirm({
       onOpenChange={(open) => !open && !mutation.isPending && onClose()}
     >
       <Modal.Content>
-        <Text style={{ color: theme.colors.foreground, ...TEXT.sm }}>
+        <Text style={{ color: roles(theme).foreground, ...TEXT.sm }}>
           {choice?.confirmDescription}
         </Text>
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>

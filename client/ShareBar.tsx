@@ -5,7 +5,7 @@ import { memo, type ReactNode, useMemo } from "react";
 import { Text, View } from "react-native";
 import type { ShareSegment } from "./aggregate.js";
 import { formatPercent } from "./format.js";
-import { TABULAR } from "./scale.js";
+import { roles, TABULAR } from "./scale.js";
 import { Section, textStyles } from "./ui.js";
 
 interface ShareValues {
@@ -43,7 +43,7 @@ export const ShareBar = memo(function ShareBar({
               flexGrow: (segment.value / total) * 100,
               flexBasis: 0,
               minWidth: 4,
-              backgroundColor: theme.colors.foreground,
+              backgroundColor: roles(theme).foreground,
               opacity: segment.ink,
               borderRadius: 2,
               borderTopLeftRadius: index === 0 ? 4 : 2,
@@ -74,6 +74,7 @@ function Legend({
   format,
   total,
 }: ShareValues & { readonly theme: PluginTheme; readonly total?: number }) {
+  const role = roles(theme);
   const text = textStyles(theme);
   const measuring = total === undefined;
   // Let the taller legend determine the row height at the current pane width and font size.
@@ -105,12 +106,12 @@ function Legend({
                 width: 8,
                 height: 8,
                 borderRadius: 2,
-                backgroundColor: theme.colors.foreground,
+                backgroundColor: role.foreground,
                 opacity: segment.ink,
               }}
             />
             <Text style={text.label}>{segment.label}</Text>
-            <Text style={[text.label, { color: theme.colors.foreground, fontVariant: TABULAR }]}>
+            <Text style={[text.label, { color: role.foreground, fontVariant: TABULAR }]}>
               {value}
             </Text>
           </View>

@@ -34,7 +34,7 @@ import { glassStyle, withAlpha } from "./glass.js";
 import { drawsSvgImages } from "./platform.js";
 import { boundingRectOf, pressOffset } from "./pointer.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
-import { TABULAR, TEXT } from "./scale.js";
+import { roles, TABULAR, TEXT } from "./scale.js";
 import { SvgIconLeaf } from "./SvgIconLeaf.js";
 import { textStyles, useMeasuredWidth } from "./ui.js";
 
@@ -115,6 +115,7 @@ export function ChartTooltip({
   readonly variant: keyof typeof TOOLTIP_WIDTH;
   readonly children: ReactNode;
 }) {
+  const role = roles(theme);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const place = tooltipPlacement(pointer, size ?? { width: 0, height: 0 }, plot);
   const inline = variant === "window" || variant === "cycle";
@@ -135,8 +136,8 @@ export function ChartTooltip({
         padding: 8,
         borderRadius: inline ? 8 : 12,
         borderWidth: 1,
-        borderColor: withAlpha(theme.colors.border, inline ? 0.55 : 0.5),
-        ...glassStyle(theme.colors.surface0, Platform.OS === "web"),
+        borderColor: withAlpha(role.border, inline ? 0.55 : 0.5),
+        ...glassStyle(role.background, Platform.OS === "web"),
         shadowColor: "#000",
         shadowOpacity: inline ? 0.12 : 0.1,
         shadowRadius: inline ? 12 : 15,
@@ -165,9 +166,10 @@ const Tooltip = memo(function Tooltip({
   readonly pointer: Pointer;
   readonly plot: { readonly width: number; readonly height: number };
 }) {
-  const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
+  const role = roles(theme);
+  const muted = { color: role.muted, ...TEXT.xs } as const;
   const figure = {
-    color: theme.colors.foreground,
+    color: role.foreground,
     ...TEXT.xs,
     fontVariant: TABULAR,
   } as const;
@@ -196,7 +198,7 @@ const Tooltip = memo(function Tooltip({
       <View
         style={[
           row,
-          { borderTopWidth: 1, borderTopColor: theme.colors.border, paddingTop: 4, marginTop: 4 },
+          { borderTopWidth: 1, borderTopColor: role.border, paddingTop: 4, marginTop: 4 },
         ]}
       >
         <Text style={muted}>Total</Text>
@@ -401,7 +403,7 @@ const XAxis = memo(function XAxis({
   readonly activeIndex: number | null;
 }) {
   const axis = textStyles(theme).axis;
-  const activeAxis = { color: theme.colors.foreground, fontWeight: "600" as const };
+  const activeAxis = { color: roles(theme).foreground, fontWeight: "600" as const };
   const label = (period: string | undefined) =>
     period === undefined ? "" : formatPeriod(resolution, period, periods).toUpperCase();
 
@@ -491,6 +493,7 @@ function Selection(
     readonly seriesPoints: readonly SeriesPoints[];
   },
 ) {
+  const role = roles(props.theme);
   return (
     <>
       {props.showGuide ? (
@@ -503,7 +506,7 @@ function Selection(
               top: PLOT_TOP,
               bottom: 0,
               width: 1,
-              backgroundColor: withAlpha(props.theme.colors.foregroundMuted, 0.48),
+              backgroundColor: withAlpha(role.muted, 0.48),
             }}
           />
           {props.seriesPoints.map((entry) =>
@@ -521,7 +524,7 @@ function Selection(
                   borderRadius: ACTIVE_DOT_RADIUS,
                   backgroundColor: entry.color,
                   borderWidth: 2,
-                  borderColor: props.theme.colors.surface0,
+                  borderColor: role.background,
                 }}
               />
             ) : null,
@@ -713,6 +716,7 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
   barData,
 }: UsagePlotInteractiveProps) {
   const { periods, theme, resolution } = chartProps;
+  const role = roles(theme);
   const pointer = useChartPointer(
     onPlotLayout,
     width,
@@ -766,7 +770,7 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
               top: PLOT_TOP,
               bottom: 0,
               borderRadius: 4,
-              backgroundColor: withAlpha(theme.colors.foreground, 0.045),
+              backgroundColor: withAlpha(role.foreground, 0.045),
             }}
           />
         ) : null}
@@ -781,7 +785,7 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
             ticks={barData.ticks}
             columns={barData.columns}
             slot={barData.slot}
-            borderColor={theme.colors.border}
+            borderColor={role.border}
             activeBackdrop={barData.activeBackdrop}
             activeIndex={activeIndex}
           />
@@ -816,6 +820,7 @@ const EMPTY_SERIES_POINTS: readonly SeriesPoints[] = [];
 /** Cost or tokens per period, one line or bar part per series. */
 export const SeriesChart = memo(function SeriesChart(props: ChartProps) {
   const { theme, periods, series, metric } = props;
+  const role = roles(theme);
   const [width, onPlotLayout] = useMeasuredWidth(props.widthCacheKey ?? "usage-chart");
   const mode: ChartStyle = !drawsSvgImages || props.chartStyle === "bar" ? "bar" : "line";
 
@@ -823,7 +828,7 @@ export const SeriesChart = memo(function SeriesChart(props: ChartProps) {
     if (mode !== "line" || width <= 0) return null;
     const geometry = chartGeometry(periods, series, metric, width, PLOT_HEIGHT);
     const side = chartCanvasSide(geometry);
-    const svgs = chartSvgs(geometry, theme.colors.border);
+    const svgs = chartSvgs(geometry, role.border);
     const seriesPoints: SeriesPoints[] = geometry.series.map(({ key, color, total, ys }) => ({
       key,
       color,
@@ -831,7 +836,7 @@ export const SeriesChart = memo(function SeriesChart(props: ChartProps) {
       ys,
     }));
     return { ticks: geometry.ticks, xs: geometry.xs, side, svgs, seriesPoints };
-  }, [mode, width, periods, series, metric, theme.colors.border]);
+  }, [mode, width, periods, series, metric, role.border]);
 
   const barData = useMemo(() => {
     if (mode !== "bar" || width <= 0) return null;
@@ -848,9 +853,9 @@ export const SeriesChart = memo(function SeriesChart(props: ChartProps) {
       xs,
       columns: stacked.columns,
       slot,
-      activeBackdrop: withAlpha(theme.colors.foreground, 0.06),
+      activeBackdrop: withAlpha(role.foreground, 0.06),
     };
-  }, [mode, width, periods, series, metric, theme.colors.foreground]);
+  }, [mode, width, periods, series, metric, role.foreground]);
 
   const ticks = mode === "line" ? (lineData?.ticks ?? []) : (barData?.ticks ?? []);
   const xs = mode === "line" ? (lineData?.xs ?? []) : (barData?.xs ?? []);
@@ -864,10 +869,10 @@ export const SeriesChart = memo(function SeriesChart(props: ChartProps) {
         side={lineData.side}
         height={PLOT_HEIGHT}
         svg={lineData.svgs}
-        color={theme.colors.foreground}
+        color={role.foreground}
       />
     );
-  }, [lineData, width, theme.colors.foreground]);
+  }, [lineData, width, role.foreground]);
 
   const staticDotsLayer = useMemo(() => {
     if (!lineData || !isSparsePointCount(periods.length)) return null;
@@ -875,10 +880,10 @@ export const SeriesChart = memo(function SeriesChart(props: ChartProps) {
       <StaticDotsLayer
         xs={lineData.xs}
         series={lineData.seriesPoints}
-        surfaceColor={theme.colors.surface0}
+        surfaceColor={role.background}
       />
     );
-  }, [lineData, periods.length, theme.colors.surface0]);
+  }, [lineData, periods.length, role.background]);
 
   return (
     <View style={{ flexDirection: "row", gap: AXIS_GAP }}>

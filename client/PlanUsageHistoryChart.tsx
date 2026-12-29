@@ -40,7 +40,7 @@ import {
   sortQuotaSeries,
 } from "./quotaSnapshots.js";
 import { redactText, sensitiveParts } from "./redaction.js";
-import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { RADIUS, roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HatchFill } from "./SvgIconLeaf.js";
 import { Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
@@ -101,6 +101,7 @@ const ResetMetaBadge = memo(function ResetMetaBadge({
   readonly primary: string;
   readonly secondary?: string;
 }) {
+  const role = roles(theme);
   const text = textStyles(theme);
   return (
     <View
@@ -109,8 +110,8 @@ const ResetMetaBadge = memo(function ResetMetaBadge({
         paddingVertical: 8,
         borderRadius: RADIUS.md,
         borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
+        borderColor: role.border,
+        backgroundColor: role.container,
         gap: 4,
       }}
     >
@@ -220,9 +221,10 @@ const QuotaTooltip = memo(function QuotaTooltip({
   readonly pointer: Pointer;
   readonly plotWidth: number;
 }) {
+  const role = roles(theme);
   const pct = slotRemainingPct(bar, slot);
   const isEstimated = slot?.kind === "estimated";
-  const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
+  const muted = { color: role.muted, ...TEXT.xs } as const;
   return (
     <ChartTooltip
       theme={theme}
@@ -240,14 +242,14 @@ const QuotaTooltip = memo(function QuotaTooltip({
               width: 8,
               height: 8,
               borderRadius: 4,
-              backgroundColor: isEstimated ? theme.colors.surface0 : color,
+              backgroundColor: isEstimated ? role.background : color,
               borderWidth: isEstimated ? 1.5 : 0,
               borderColor: color,
             }}
           />
           <Text style={muted}>Remaining</Text>
         </View>
-        <Text style={{ color: theme.colors.foreground, ...TEXT.xs, fontWeight: WEIGHT.semibold, fontVariant: TABULAR }}>
+        <Text style={{ color: role.foreground, ...TEXT.xs, fontWeight: WEIGHT.semibold, fontVariant: TABULAR }}>
           {pct === null ? "No data" : isEstimated ? `~${pct}%` : `${pct}%`}
         </Text>
       </View>
@@ -280,6 +282,7 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
   readonly selector?: React.ReactNode;
   readonly children: React.ReactNode;
 }) {
+  const role = roles(theme);
   const text = textStyles(theme);
   return (
     <View
@@ -288,8 +291,8 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
         minHeight: CARD_MIN_HEIGHT,
         borderRadius: 12,
         borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
+        borderColor: role.border,
+        backgroundColor: role.container,
         padding: 16,
         gap: 16,
       }}
@@ -306,7 +309,7 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
         }}
       >
         <View style={{ gap: 4, flexShrink: 1 }}>
-          <Text style={{ color: theme.colors.foreground, ...TEXT.base, fontWeight: WEIGHT.semibold }}>
+          <Text style={{ color: role.foreground, ...TEXT.base, fontWeight: WEIGHT.semibold }}>
             Recent plan usage
           </Text>
           <Text style={text.label}>How your activity draws down your allowance</Text>
@@ -329,8 +332,8 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
           minHeight: INNER_PANEL_MIN_HEIGHT,
           borderRadius: 8,
           borderWidth: 1,
-          borderColor: theme.colors.border,
-          backgroundColor: theme.colors.surface0,
+          borderColor: role.border,
+          backgroundColor: role.background,
           padding: INNER_PANEL_PADDING,
           gap: INNER_PANEL_GAP,
         }}
@@ -479,6 +482,7 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
   readonly plotWidth: number;
   readonly onPlotLayout: (event: LayoutChangeEvent) => void;
 }) {
+  const role = roles(theme);
   const pointer = useChartPointer(
     onPlotLayout,
     plotWidth,
@@ -573,7 +577,7 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
               top: 0,
               bottom: 0,
               width: 1,
-              backgroundColor: theme.colors.foregroundMuted,
+              backgroundColor: role.muted,
             }}
           />
           {mode === "line" && hoveredY !== null ? (
@@ -586,9 +590,9 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
                 width: 8,
                 height: 8,
                 borderRadius: 4,
-                backgroundColor: hoveredEstimated ? theme.colors.surface0 : seriesColor,
+                backgroundColor: hoveredEstimated ? role.background : seriesColor,
                 borderWidth: hoveredEstimated ? 2 : 1.5,
-                borderColor: hoveredEstimated ? seriesColor : theme.colors.surface0,
+                borderColor: hoveredEstimated ? seriesColor : role.background,
               }}
             />
           ) : null}
@@ -621,6 +625,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
   error,
   accountProfiles,
 }: PlanUsageHistoryChartProps) {
+  const role = roles(theme);
   const [localChartStyle, setLocalChartStyle] = useState<ChartStyle>("line");
   const requestedStyle = controlledChartStyle ?? localChartStyle;
   const setChartStyle = onChartStyleChange ?? setLocalChartStyle;
@@ -695,11 +700,11 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
   );
 
   const seriesColor = useMemo(() => {
-    if (!active) return theme.colors.foreground;
+    if (!active) return role.foreground;
     return ensureChartContrast(
       providerColors(theme)[active.provider],
-      theme.colors.surface0,
-      theme.colors.foreground,
+      role.background,
+      role.foreground,
       3,
     );
   }, [active, theme]);
@@ -779,7 +784,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
           ) : errorMessage ? (
             <Text
               accessibilityRole="alert"
-              style={[text.label, { color: theme.colors.statusDanger, textAlign: "center" }]}
+              style={[text.label, { color: role.destructive, textAlign: "center" }]}
             >
               Unable to load plan usage history: {errorMessage}
             </Text>
@@ -838,7 +843,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
           <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
             <Text
               style={{
-                color: theme.colors.foreground,
+                color: role.foreground,
                 ...TEXT["4xl"],
                 fontWeight: WEIGHT.semibold,
                 fontVariant: TABULAR,

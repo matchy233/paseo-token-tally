@@ -46,7 +46,7 @@ import {
 } from "./quotaChart.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
 import { useMaskEmails } from "./RedactedText.js";
-import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { RADIUS, roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 import {
@@ -95,6 +95,7 @@ const ProfileChips = memo(function ProfileChips({
   readonly selected: number;
   readonly onSelect: (next: number) => void;
 }) {
+  const role = roles(theme);
   const maskEmails = useMaskEmails();
   const allAccounts = useMemo(() => accounts.map((entry) => entry.account), [accounts]);
   return (
@@ -107,7 +108,7 @@ const ProfileChips = memo(function ProfileChips({
         alignItems: "center",
         padding: 4,
         borderRadius: RADIUS.md,
-        backgroundColor: theme.colors.surface2,
+        backgroundColor: role.track,
         gap: 4,
         flexShrink: 1,
         minWidth: 0,
@@ -136,8 +137,8 @@ const ProfileChips = memo(function ProfileChips({
                 maxWidth: 160,
                 borderRadius: RADIUS.sm,
                 borderWidth: 1,
-                borderColor: active ? theme.colors.border : "transparent",
-                backgroundColor: active ? theme.colors.surface0 : "transparent",
+                borderColor: active ? role.border : "transparent",
+                backgroundColor: active ? role.background : "transparent",
               },
               Platform.OS === "web" ? { cursor: "pointer" } : null,
               !hasData && !active ? { opacity: 0.5 } : null,
@@ -157,7 +158,7 @@ const ProfileChips = memo(function ProfileChips({
               numberOfLines={1}
               ellipsizeMode="tail"
               style={{
-                color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
+                color: active ? role.foreground : role.muted,
                 ...TEXT["2xs"],
                 fontWeight: active ? WEIGHT.semibold : WEIGHT.medium,
                 fontVariant: TABULAR,
@@ -205,7 +206,7 @@ const ResetLegend = memo(function ResetLegend({
                 borderColor: visual.color,
               }}
             />
-            <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>
+            <Text style={{ color: roles(theme).muted, ...TEXT["2xs"] }}>
               {visual.legendLabel}
             </Text>
           </View>
@@ -236,7 +237,8 @@ const InlineTooltip = memo(function InlineTooltip({
   readonly pointer: Pointer;
   readonly plotWidth: number;
 }) {
-  const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
+  const role = roles(theme);
+  const muted = { color: role.muted, ...TEXT.xs } as const;
   const slot = layer.geometry.slots[index];
   const rawRemaining = slotRemainingPct(bar, slot);
   const pct = rawRemaining === null ? null : limitDisplayPercent(rawRemaining, displayMode);
@@ -268,7 +270,7 @@ const InlineTooltip = memo(function InlineTooltip({
               width: 8,
               height: 8,
               borderRadius: 4,
-              backgroundColor: estimated ? theme.colors.surface0 : layer.color,
+              backgroundColor: estimated ? role.background : layer.color,
               borderWidth: estimated ? 1.5 : 0,
               borderColor: layer.color,
             }}
@@ -283,7 +285,7 @@ const InlineTooltip = memo(function InlineTooltip({
           ) : null}
           <Text
             style={{
-              color: theme.colors.foreground,
+              color: role.foreground,
               ...TEXT.xs,
               fontWeight: WEIGHT.semibold,
               fontVariant: TABULAR,
@@ -420,6 +422,7 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
   readonly plotWidth: number;
   readonly onPlotLayout: (event: LayoutChangeEvent) => void;
 }) {
+  const role = roles(theme);
   const referenceBars = activeLayer.series.bars;
   const barCount = referenceBars.length;
   const {
@@ -491,7 +494,7 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
               bottom: 0,
               left: (activeLayer.geometry.xs[activeIndex] ?? 0) - 0.5,
               width: 1,
-              backgroundColor: withAlpha(theme.colors.foregroundMuted, 0.45),
+              backgroundColor: withAlpha(role.muted, 0.45),
             }}
           />
           {(() => {
@@ -508,9 +511,9 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
                   width: 8,
                   height: 8,
                   borderRadius: 4,
-                  backgroundColor: estimated ? theme.colors.surface0 : activeLayer.color,
+                  backgroundColor: estimated ? role.background : activeLayer.color,
                   borderWidth: 2,
-                  borderColor: estimated ? activeLayer.color : theme.colors.surface0,
+                  borderColor: estimated ? activeLayer.color : role.background,
                 }}
               />
             );
@@ -578,6 +581,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
   passiveScanPending = false,
   error,
 }: WindowHistoryChartProps) {
+  const role = roles(theme);
   const provider = knownProvider(pool.driver);
   const rangeOptions = useMemo(
     () => windowHistoryRangeOptions(hasActiveCycle),
@@ -588,8 +592,8 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
     [pool, limitWindow, series, codexAccountCount],
   );
   const seriesColor = useMemo(() => {
-    const raw = provider ? providerColors(theme)[provider] : theme.colors.foreground;
-    return ensureChartContrast(raw, theme.colors.surface0, theme.colors.foreground);
+    const raw = provider ? providerColors(theme)[provider] : role.foreground;
+    return ensureChartContrast(raw, role.background, role.foreground);
   }, [provider, theme]);
   const isMultiAccount = matched.length > 1;
   const effectiveMode: "line" | "bar" = !drawsSvgImages || mode === "bar" ? "bar" : "line";
@@ -795,7 +799,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
             onLayout={onPlotLayout}
             style={{ position: "absolute", top: 0, left: 0, right: Y_AXIS_WIDTH, height: INLINE_PLOT_HEIGHT }}
           />
-          <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
+          <ActivityIndicator size="small" color={role.muted} />
           <Text style={text.label}>Loading history…</Text>
         </View>
       ) : historyFailed ? (
@@ -895,13 +899,13 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
           {/* X-axis */}
           <View style={{ flexDirection: "row", height: X_AXIS_HEIGHT }}>
             <View style={{ flex: 1, flexDirection: "row", justifyContent: "space-between" }}>
-              <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
+              <Text style={{ color: role.muted, ...TEXT["2xs"], fontVariant: TABULAR }}>
                 {firstBar ? formatShortDate(firstBar.bucketStartMs) : ""}
               </Text>
-              <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
+              <Text style={{ color: role.muted, ...TEXT["2xs"], fontVariant: TABULAR }}>
                 {midBar ? formatShortDate(midBar.bucketStartMs) : ""}
               </Text>
-              <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}>
+              <Text style={{ color: role.muted, ...TEXT["2xs"], fontVariant: TABULAR }}>
                 Now
               </Text>
             </View>

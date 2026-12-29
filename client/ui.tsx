@@ -53,7 +53,7 @@ export function useMeasuredWidth(key: string) {
 }
 
 export function textStyles(theme: PluginTheme) {
-  const { foreground, foregroundMuted } = theme.colors;
+  const { foreground, muted: foregroundMuted } = roles(theme);
   return {
     sectionTitle: { color: foreground, ...TEXT.sm, fontWeight: WEIGHT.medium },
     label: { color: foregroundMuted, ...TEXT.xs },
@@ -87,6 +87,7 @@ function SegmentedInner<Value extends string>({
   readonly onChange: (value: Value) => void;
   readonly onHoverOption?: (value: Value) => void;
 }) {
+  const role = roles(theme);
   return (
     <View
       accessibilityRole="tablist"
@@ -95,7 +96,7 @@ function SegmentedInner<Value extends string>({
         flexDirection: "row",
         padding: 4,
         borderRadius: 8,
-        backgroundColor: theme.colors.surface2,
+        backgroundColor: role.track,
       }}
     >
       {options.map((option) => {
@@ -116,14 +117,14 @@ function SegmentedInner<Value extends string>({
               paddingVertical: 0,
               borderRadius: 6,
               borderWidth: 1,
-              borderColor: selected ? theme.colors.border : "transparent",
-              backgroundColor: selected ? theme.colors.surface0 : "transparent",
+              borderColor: selected ? role.border : "transparent",
+              backgroundColor: selected ? role.background : "transparent",
             }}
           >
             <Text
               style={{
                 ...TEXT.xs,
-                color: selected ? theme.colors.foreground : theme.colors.foregroundMuted,
+                color: selected ? role.foreground : role.muted,
                 fontWeight: WEIGHT.medium,
               }}
             >
@@ -202,7 +203,7 @@ export const HoverRow = memo(function HoverRow({
     onHoverChange?.(next);
   };
   const content = typeof children === "function" ? children(active) : children;
-  const shaded = [style, active ? { backgroundColor: theme.colors.surface1 } : null];
+  const shaded = [style, active ? { backgroundColor: roles(theme).hover } : null];
   if (onPress) {
     return (
       <Pressable
@@ -1188,7 +1189,7 @@ export function ChangeNote({
         <Icon
           name={direction > 0 ? "TrendingUp" : "TrendingDown"}
           size={12}
-          color={theme.colors.foregroundMuted}
+          color={roles(theme).muted}
         />
       )}
       <Text style={[textStyles(theme).label, { fontVariant: TABULAR }]}>
@@ -1215,7 +1216,6 @@ export function Button({
   readonly accessibilityLabel?: string;
 }) {
   const [hovered, setHovered] = useState(false);
-  const { colors } = theme;
   const role = roles(theme);
   const primary = variant === "default";
   const active = hovered && !disabled;
@@ -1237,11 +1237,11 @@ export function Button({
         paddingHorizontal: space(3),
         borderRadius: RADIUS.lg,
         borderWidth: 1,
-        borderColor: primary ? colors.accent : "transparent",
+        borderColor: primary ? role.accent : "transparent",
         backgroundColor: primary
           ? active
-            ? withAlpha(colors.accent, 0.9)
-            : colors.accent
+            ? withAlpha(role.accent, 0.9)
+            : role.accent
           : active
             ? role.highlight
             : "transparent",
@@ -1252,7 +1252,7 @@ export function Button({
         style={{
           ...TEXT.sm,
           fontWeight: WEIGHT.medium,
-          color: primary ? colors.accentForeground : role.foreground,
+          color: primary ? role.onAccent : role.foreground,
         }}
       >
         {label}

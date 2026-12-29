@@ -5,6 +5,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo } from "react";
 import { View } from "react-native";
 import type { QuotaProvider } from "../shared/contracts/quota.js";
+import { roles } from "./scale.js";
 import { PROVIDER_GLYPHS } from "./glyphs.js";
 
 export { knownProvider, PROVIDER_LABELS } from "./aggregate.js";
@@ -54,6 +55,7 @@ export function ProviderMark({
   readonly size: number;
   readonly theme: PluginTheme;
 }) {
-  const color = provider === null ? theme.colors.foregroundMuted : theme.colors.foreground;
+  const role = roles(theme);
+  const color = provider === null ? role.muted : role.foreground;
   return <ProviderMarkInner provider={provider} size={size} color={color} />;
 }

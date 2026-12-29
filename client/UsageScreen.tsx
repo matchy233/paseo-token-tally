@@ -162,7 +162,7 @@ function ProviderFilter({
 function LoadingBlock({ theme }: { readonly theme: PluginTheme }) {
   return (
     <View style={{ minHeight: 320, alignItems: "center", justifyContent: "center", gap: 8 }}>
-      <ActivityIndicator color={theme.colors.foregroundMuted} />
+      <ActivityIndicator color={roles(theme).muted} />
       <Text accessibilityLiveRegion="polite" style={textStyles(theme).muted}>
         Loading usage…
       </Text>
@@ -179,6 +179,7 @@ function EmptyStateBlock({ theme, message }: { readonly theme: PluginTheme; read
 }
 
 function InlineErrorBanner({ theme, message }: { readonly theme: PluginTheme; readonly message: string }) {
+  const role = roles(theme);
   return (
     <View
       accessibilityRole="alert"
@@ -190,12 +191,12 @@ function InlineErrorBanner({ theme, message }: { readonly theme: PluginTheme; re
         paddingVertical: 8,
         borderRadius: 8,
         borderWidth: 1,
-        borderColor: theme.colors.statusDanger,
-        backgroundColor: theme.colors.surface1,
+        borderColor: role.destructive,
+        backgroundColor: role.container,
       }}
     >
-      <Icon name="TriangleAlert" size={14} color={theme.colors.statusDanger} />
-      <Text style={[textStyles(theme).label, { color: theme.colors.statusDanger, flexShrink: 1 }]}>
+      <Icon name="TriangleAlert" size={14} color={role.destructive} />
+      <Text style={[textStyles(theme).label, { color: role.destructive, flexShrink: 1 }]}>
         {message}
       </Text>
     </View>
@@ -227,6 +228,7 @@ function RefreshButton({
   readonly busy: boolean;
   readonly onPress: () => void;
 }) {
+  const role = roles(theme);
   return (
     <Pressable
       accessibilityRole="button"
@@ -242,10 +244,10 @@ function RefreshButton({
           <ActivityIndicator
             size={16}
             accessibilityLabel="Refreshing usage"
-            color={theme.colors.foregroundMuted}
+            color={role.muted}
           />
         ) : (
-          <Icon name="RefreshCw" size={16} color={theme.colors.foregroundMuted} />
+          <Icon name="RefreshCw" size={16} color={role.muted} />
         )}
       </View>
     </Pressable>
@@ -268,7 +270,7 @@ function PricesButton({
       style={HEADER_ICON_BUTTON_STYLE}
     >
       <View style={HEADER_ICON_SLOT_STYLE}>
-        <Icon name="Tag" size={16} color={theme.colors.foregroundMuted} />
+        <Icon name="Tag" size={16} color={roles(theme).muted} />
       </View>
     </Pressable>
   );
@@ -920,7 +922,7 @@ function ScreenHeader({
         paddingVertical: 8,
         gap: 8,
         borderBottomWidth: 1,
-        borderBottomColor: theme.colors.border,
+        borderBottomColor: role.border,
       }}
     >
       {stacked ? (
@@ -1387,7 +1389,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
         <View
           ref={root}
           onLayout={onScreenLayout}
-          style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+          style={{ flex: 1, backgroundColor: roles(theme).background }}
         >
         <ScreenHeader
           theme={theme}

@@ -20,7 +20,7 @@ import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.
 import { ProviderMark } from "./providers.js";
 import { BreakdownHeader, figureStyle, ShareLine } from "./BreakdownCells.js";
 import { useTableColumns } from "./breakdownLayout.js";
-import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { RADIUS, roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HoverRow, Segmented, textStyles } from "./ui.js";
 
 const POINTER = Platform.OS === "web" ? ({ cursor: "pointer" } as const) : null;
@@ -30,6 +30,7 @@ export function activityKindColor(theme: PluginTheme, kind: ActivityKind): strin
 }
 
 function KindBadge({ theme, kind }: { readonly theme: PluginTheme; readonly kind: ActivityKind }) {
+  const role = roles(theme);
   const accent = activityKindColor(theme, kind);
   return (
     <View
@@ -38,8 +39,8 @@ function KindBadge({ theme, kind }: { readonly theme: PluginTheme; readonly kind
         paddingVertical: 0,
         borderRadius: RADIUS.full,
         borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
+        borderColor: role.border,
+        backgroundColor: role.container,
         flexDirection: "row",
         alignItems: "center",
         gap: 4,
@@ -74,6 +75,7 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
   onSelectKind,
   sortBy = "calls",
 }: ActivityKindSummaryProps) {
+  const role = roles(theme);
   const text = textStyles(theme);
   const byTokens = sortBy === "tokens" && summary.totalEstTokens > 0;
   const peak = ACTIVITY_KIND_ORDER.reduce(
@@ -131,7 +133,7 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
                   borderRadius: RADIUS.md,
                   borderWidth: 1,
                   borderColor: selected ? color : "transparent",
-                  backgroundColor: selected ? theme.colors.surface1 : "transparent",
+                  backgroundColor: selected ? role.hover : "transparent",
                 },
               ]}
             >
@@ -155,7 +157,7 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
                   width: "100%",
                   height: 6,
                   borderRadius: RADIUS.full,
-                  backgroundColor: theme.colors.surface1,
+                  backgroundColor: role.container,
                   overflow: "hidden",
                 }}
               >
@@ -246,6 +248,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
   paging,
   modelFiltered = false,
 }: ActivityBreakdownTableProps) {
+  const role = roles(theme);
   const [columns, tableProps] = useTableColumns(compact);
   const [uncontrolledSortBy, setUncontrolledSortBy] = useState<ActivitySortBy>("calls");
   const sortBy = controlledSortBy ?? uncontrolledSortBy;
@@ -348,7 +351,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
                   paddingHorizontal: 8,
                   paddingVertical: 8,
                   borderBottomWidth: 1,
-                  borderBottomColor: theme.colors.border,
+                  borderBottomColor: role.border,
                 }}
               >
                 <Text
@@ -397,7 +400,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
                   <View style={{ width: columns.figure, flexShrink: 0, alignItems: "flex-end", gap: 4 }}>
                     <Text
                       numberOfLines={1}
-                      style={[text.body, { color: theme.colors.foreground, fontVariant: TABULAR }]}
+                      style={[text.body, { color: role.foreground, fontVariant: TABULAR }]}
                     >
                       {effectiveSortBy === "tokens"
                         ? formatEstTokens(row.estTokens)
@@ -447,7 +450,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
                       numberOfLines={1}
                       style={[
                         figureStyle(theme, WIDE_ERRORS_WIDTH),
-                        hasErrors ? { color: theme.colors.statusDanger } : null,
+                        hasErrors ? { color: role.destructive } : null,
                       ]}
                     >
                       {hasErrors ? formatCount(row.errors) : "—"}

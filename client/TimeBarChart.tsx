@@ -5,7 +5,7 @@ import { Platform, Pressable, Text, View } from "react-native";
 import type { UsageMetric } from "./aggregate.js";
 import { formatMetric, formatPercent } from "./format.js";
 import { chartPalette } from "./palette.js";
-import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import type { RowExtremum } from "./timeBuckets.js";
 import { textStyles } from "./ui.js";
 
@@ -39,7 +39,7 @@ export interface TimeBarChartProps<Id extends string = string> {
 }
 
 export function weekdayBarColor(theme: PluginTheme, extremum: RowExtremum): string {
-  if (extremum === null) return theme.colors.accent;
+  if (extremum === null) return roles(theme).accent;
   return chartPalette(theme)[extremum].bar;
 }
 
@@ -99,7 +99,7 @@ function BarTrack({
         ...(flex ? { flex: 1, minWidth: 0 } : { width: "100%" }),
         height: 8,
         borderRadius: 4,
-        backgroundColor: theme.colors.surface2,
+        backgroundColor: roles(theme).track,
         overflow: "hidden",
       }}
     >
@@ -147,7 +147,7 @@ function rowContainerStyle(
       minHeight: compact ? 36 : 28,
       paddingHorizontal: space(1),
       borderRadius: RADIUS.sm,
-      backgroundColor: highlighted ? theme.colors.surface1 : "transparent",
+      backgroundColor: highlighted ? roles(theme).hover : "transparent",
       opacity: dimmed || !interactive ? 0.45 : 1,
     },
     interactive ? POINTER : null,
@@ -167,6 +167,7 @@ function ValueReadout({
   readonly share: number;
   readonly interactive: boolean;
 }) {
+  const role = roles(theme);
   const text = textStyles(theme);
   return (
     <>
@@ -174,7 +175,7 @@ function ValueReadout({
         style={[
           text.label,
           {
-            color: interactive ? theme.colors.foreground : theme.colors.foregroundMuted,
+            color: interactive ? role.foreground : role.muted,
             fontWeight: interactive ? WEIGHT.medium : WEIGHT.normal,
             fontVariant: TABULAR,
             minWidth: 52,
@@ -189,7 +190,7 @@ function ValueReadout({
         style={[
           text.label,
           {
-            color: theme.colors.foregroundMuted,
+            color: role.muted,
             fontVariant: TABULAR,
             minWidth: 36,
             textAlign: "right",
@@ -217,6 +218,7 @@ function InlineBarContent<Id extends string>({
   readonly interactive: boolean;
   readonly emphasized: boolean;
 }) {
+  const role = roles(theme);
   const text = textStyles(theme);
   return (
     <>
@@ -235,7 +237,7 @@ function InlineBarContent<Id extends string>({
           style={[
             text.label,
             {
-              color: emphasized ? theme.colors.foreground : theme.colors.foregroundMuted,
+              color: emphasized ? role.foreground : role.muted,
               fontWeight: emphasized ? WEIGHT.medium : WEIGHT.normal,
             },
           ]}
@@ -269,6 +271,7 @@ function StackedBarContent<Id extends string>({
   readonly interactive: boolean;
   readonly emphasized: boolean;
 }) {
+  const role = roles(theme);
   const text = textStyles(theme);
   return (
     <>
@@ -294,7 +297,7 @@ function StackedBarContent<Id extends string>({
             style={[
               text.label,
               {
-                color: interactive ? theme.colors.foreground : theme.colors.foregroundMuted,
+                color: interactive ? role.foreground : role.muted,
                 fontWeight: emphasized ? WEIGHT.medium : WEIGHT.normal,
                 flexShrink: 1,
               },
@@ -304,7 +307,7 @@ function StackedBarContent<Id extends string>({
             {row.sublabel ? (
               <Text
                 style={{
-                  color: theme.colors.foregroundMuted,
+                  color: role.muted,
                   ...TEXT["2xs"],
                   fontWeight: WEIGHT.normal,
                   fontVariant: TABULAR,
@@ -439,7 +442,7 @@ function TimeBarChartInner<Id extends string>({
         <Text
           style={[
             text.label,
-            { color: theme.colors.foreground, fontWeight: WEIGHT.medium, fontVariant: TABULAR },
+            { color: roles(theme).foreground, fontWeight: WEIGHT.medium, fontVariant: TABULAR },
           ]}
         >
           {formatMetric(metric, total)}

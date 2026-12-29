@@ -47,7 +47,7 @@ import {
 import { glassStyle, withAlpha } from "./glass.js";
 import { formatBalanceSummary, formatDuration, formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
-import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { RADIUS, roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { formatShortTime } from "./format.js";
 import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 import { WindowHistoryChart } from "./WindowHistoryChart.js";
@@ -115,6 +115,7 @@ const PaceIcon = memo(function PaceIcon({
   readonly runsOutLabel: string | null;
   readonly onOpenChange?: (open: boolean) => void;
 }) {
+  const role = roles(theme);
   const [hovered, setHovered] = useState(false);
   const [pinned, setPinned] = useState(false);
   if (!pace) return <View aria-hidden style={{ width: 20, height: 20 }} />;
@@ -146,14 +147,14 @@ const PaceIcon = memo(function PaceIcon({
           borderRadius: RADIUS.sm,
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: open ? withAlpha(theme.colors.foreground, 0.08) : "transparent",
+          backgroundColor: open ? withAlpha(role.foreground, 0.08) : "transparent",
           cursor: "pointer",
         }}
       >
         <Icon
           name={meta.icon}
           size={14}
-          color={open ? theme.colors.foreground : theme.colors.foregroundMuted}
+          color={open ? role.foreground : role.muted}
         />
       </Pressable>
       {open ? (
@@ -171,8 +172,8 @@ const PaceIcon = memo(function PaceIcon({
             paddingVertical: 8,
             borderRadius: RADIUS.md,
             borderWidth: 1,
-            borderColor: withAlpha(theme.colors.border, 0.7),
-            ...glassStyle(theme.colors.surface0, Platform.OS === "web"),
+            borderColor: withAlpha(role.border, 0.7),
+            ...glassStyle(role.background, Platform.OS === "web"),
             shadowColor: "#000",
             shadowOpacity: 0.12,
             shadowRadius: 12,
@@ -182,14 +183,14 @@ const PaceIcon = memo(function PaceIcon({
         >
           <Text
             style={{
-              color: theme.colors.foreground,
+              color: role.foreground,
               ...TEXT.xs,
               fontWeight: WEIGHT.semibold,
             }}
           >
             {meta.title}
           </Text>
-          <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>{detail}</Text>
+          <Text style={{ color: role.muted, ...TEXT["2xs"] }}>{detail}</Text>
         </View>
       ) : null}
     </View>
@@ -246,7 +247,7 @@ const SegmentLayers = memo(function SegmentLayers(props: {
         top: 0,
         width,
         height,
-        backgroundColor: theme.colors.surface2,
+        backgroundColor: roles(theme).track,
       }}
     >
       <View
@@ -338,7 +339,7 @@ function RefillAndTickets(props: {
         </Text>
       ) : null}
       {refillIn && credits ? <Text style={[text, { color: dotColor }]}>·</Text> : null}
-      {credits ? <Tickets theme={theme} count={credits} color={theme.colors.foreground} /> : null}
+      {credits ? <Tickets theme={theme} count={credits} color={roles(theme).foreground} /> : null}
     </>
   );
 }
@@ -352,6 +353,7 @@ function ResetChip({
   readonly refillIn: string | null;
   readonly credits: number;
 }) {
+  const role = roles(theme);
   return (
     <View
       testID="limit-reset-chip"
@@ -362,7 +364,7 @@ function ResetChip({
         alignItems: "center",
         gap: 4,
         borderRadius: 4,
-        backgroundColor: theme.colors.surface0,
+        backgroundColor: role.background,
         paddingHorizontal: 8,
         paddingVertical: 4,
       }}
@@ -371,8 +373,8 @@ function ResetChip({
         theme={theme}
         refillIn={refillIn}
         credits={credits}
-        color={theme.colors.foreground}
-        dotColor={theme.colors.foregroundMuted}
+        color={role.foreground}
+        dotColor={role.muted}
       />
     </View>
   );
@@ -388,7 +390,7 @@ function AccountShare({
   readonly member: LimitPoolMember;
   readonly displayMode: LimitDisplayMode;
 }) {
-  const strong = { color: theme.colors.foreground, ...TEXT.xs } as const;
+  const strong = { color: roles(theme).foreground, ...TEXT.xs } as const;
   return (
     <>
       <Text
@@ -410,7 +412,7 @@ function SegmentNumber({ theme, index }: { readonly theme: PluginTheme; readonly
   return (
     <Text
       style={{
-        color: theme.colors.foreground,
+        color: roles(theme).foreground,
         opacity: 0.8,
         ...TEXT["3xs"],
         fontWeight: WEIGHT.semibold,
@@ -439,7 +441,7 @@ function PaceTick({
         left: mark.at - 1,
         width: 2,
         borderRadius: 1,
-        backgroundColor: theme.colors.foreground,
+        backgroundColor: roles(theme).foreground,
       }}
     />
   );
@@ -489,6 +491,7 @@ const PoolSegment = memo(function PoolSegment(props: {
   readonly displayMode: LimitDisplayMode;
 }) {
   const { theme, payload, color, now, roomy, height, columnCount, displayMode } = props;
+  const role = roles(theme);
   const { member } = payload;
   const [width, onLayout] = useMeasuredWidth(`limit-pool-segment:${columnCount}`);
   const remaining = remainingPercent(member.window);
@@ -513,7 +516,7 @@ const PoolSegment = memo(function PoolSegment(props: {
       openStyle={{
         outlineWidth: 1,
         outlineStyle: "solid",
-        outlineColor: theme.colors.border,
+        outlineColor: role.border,
         outlineOffset: -1,
       }}
     >
@@ -522,7 +525,7 @@ const PoolSegment = memo(function PoolSegment(props: {
         style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
       />
       {width > 0 ? (
-        <Gapped mark={mark} width={width} gapColor={theme.colors.surface0}>
+        <Gapped mark={mark} width={width} gapColor={role.background}>
           <SegmentLayers
             theme={theme}
             color={color}
@@ -561,6 +564,7 @@ const LegendRow = memo(function LegendRow(props: {
   readonly displayMode: LimitDisplayMode;
 }) {
   const { theme, member, color, now, index, displayMode } = props;
+  const role = roles(theme);
   const refillIn = formatResetsIn(member.window, now, "refill");
   return (
     <View
@@ -610,8 +614,8 @@ const LegendRow = memo(function LegendRow(props: {
           theme={theme}
           refillIn={refillIn}
           credits={creditCount(member)}
-          color={theme.colors.foregroundMuted}
-          dotColor={theme.colors.foregroundMuted}
+          color={role.muted}
+          dotColor={role.muted}
         />
       </View>
     </View>
@@ -699,6 +703,7 @@ function RefillLine({
   pool: LimitPoolWindow;
   now: number;
 }) {
+  const role = roles(theme);
   const next = nextRefill(pool, now);
   return (
     <View style={{ minHeight: TEXT.xs.lineHeight, justifyContent: "center" }}>
@@ -706,12 +711,12 @@ function RefillLine({
         <Text
           numberOfLines={1}
           style={{
-            color: theme.colors.foregroundMuted,
+            color: role.muted,
             ...TEXT.xs,
             fontVariant: TABULAR,
           }}
         >
-          <Text style={{ color: theme.colors.foreground, fontWeight: "500" }}>
+          <Text style={{ color: role.foreground, fontWeight: "500" }}>
             ↻ +{next.restoresPercent}%
           </Text>{" "}
           in {formatDuration(next.at - now)}
@@ -745,6 +750,7 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
     onRequestHistoryDays,
     onPrefetchHistoryDays,
   } = props;
+  const role = roles(theme);
   const [paceOpen, setPaceOpen] = useState(false);
   const [viewMode, setViewMode] = useState<WindowViewMode>("now");
   const hasActiveCycle = useMemo(
@@ -806,7 +812,7 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
         <Text
           numberOfLines={1}
           style={{
-            color: theme.colors.foreground,
+            color: role.foreground,
             ...TEXT.sm,
             fontWeight: WEIGHT.medium,
             flexShrink: 1,
@@ -837,7 +843,7 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
           <View style={{ flexDirection: "row", alignItems: "baseline", gap: 4 }}>
             <Text
               style={{
-                color: theme.colors.foreground,
+                color: role.foreground,
                 ...TEXT["3xl"],
                 fontWeight: WEIGHT.semibold,
                 fontVariant: TABULAR,
@@ -846,7 +852,7 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
               {displayMode === "used" ? pool.usedPercent : pool.remainingPercent}%
             </Text>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>
+              <Text style={{ color: role.muted, ...TEXT.sm }}>
                 {displayMode === "used" ? "used" : "left"}
               </Text>
               <PaceIcon
@@ -862,7 +868,7 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
             <Text
               numberOfLines={1}
               style={{
-                color: theme.colors.statusWarning,
+                color: role.warning,
                 ...TEXT.xs,
                 fontVariant: TABULAR,
               }}
@@ -906,7 +912,7 @@ function box(theme: PluginTheme, background: string, radius: number) {
   return {
     borderRadius: radius,
     borderWidth: 1,
-    borderColor: theme.colors.border,
+    borderColor: roles(theme).border,
     backgroundColor: background,
   } as const;
 }
@@ -920,7 +926,7 @@ function CardFrame({
   readonly children: ReactNode;
 }) {
   return (
-    <View style={[box(theme, theme.colors.surface1, 12), { padding: CARD_PADDING, gap: 12 }]}>
+    <View style={[box(theme, roles(theme).container, 12), { padding: CARD_PADDING, gap: 12 }]}>
       {children}
     </View>
   );
@@ -928,7 +934,7 @@ function CardFrame({
 
 /** A T3 card inside the frame: one limit window, a login's balances, or a read problem. */
 function innerCard(theme: PluginTheme) {
-  return { ...box(theme, theme.colors.surface0, 8), padding: 16 } as const;
+  return { ...box(theme, roles(theme).background, 8), padding: 16 } as const;
 }
 
 const STATUS_LABEL: Partial<Record<LimitProblem["status"], string>> = {
@@ -943,13 +949,14 @@ function ReadStatus(props: {
   readonly status: LimitProblem["status"];
 }) {
   const { theme, status } = props;
+  const role = roles(theme);
   const label = STATUS_LABEL[status];
   if (!label) return null;
-  const dot = status === "error" ? theme.colors.statusDanger : theme.colors.foregroundMuted;
+  const dot = status === "error" ? role.destructive : role.muted;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />
-      <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.xs }}>
+      <Text style={{ color: role.muted, ...TEXT.xs }}>
         {label}
       </Text>
     </View>
@@ -968,6 +975,7 @@ function RefreshAccountButton({
   readonly reportId: string | undefined;
   readonly refresh: AccountRefresh | undefined;
 }) {
+  const role = roles(theme);
   if (!refresh || reportId === undefined) return null;
   const pending = refresh.pending === reportId;
   return (
@@ -987,9 +995,9 @@ function RefreshAccountButton({
       }}
     >
       {pending ? (
-        <ActivityIndicator size={14} color={theme.colors.foregroundMuted} />
+        <ActivityIndicator size={14} color={role.muted} />
       ) : (
-        <Icon name="RefreshCw" size={14} color={theme.colors.foregroundMuted} />
+        <Icon name="RefreshCw" size={14} color={role.muted} />
       )}
     </Pressable>
   );
@@ -1019,7 +1027,7 @@ function CardHeader(props: {
       <Text
         style={{
           flexShrink: 1,
-          color: theme.colors.foreground,
+          color: roles(theme).foreground,
           ...TEXT.sm,
           fontWeight: WEIGHT.medium,
         }}
@@ -1042,7 +1050,7 @@ function WarningBox({
   readonly theme: PluginTheme;
   readonly messages: readonly string[];
 }) {
-  const amber = theme.colors.statusWarning;
+  const amber = roles(theme).warning;
   return (
     <View
       accessibilityRole="alert"
@@ -1068,8 +1076,9 @@ function WarningBox({
 }
 
 function balanceToneColor(theme: PluginTheme, tone: LimitBalanceEntry["tone"], fallback: string) {
-  if (tone === "danger") return theme.colors.statusDanger;
-  if (tone === "warning") return theme.colors.statusWarning;
+  const role = roles(theme);
+  if (tone === "danger") return role.destructive;
+  if (tone === "warning") return role.warning;
   return fallback;
 }
 
@@ -1086,10 +1095,11 @@ function BalanceEntryRow({
   readonly accentColor: string;
   readonly now: number;
 }) {
+  const role = roles(theme);
   const summary = formatBalanceSummary(balance);
   const resets = formatResetsIn({ resetsAt: balance.resetsAt ?? undefined }, now);
   const meta = [summary.secondary, resets].filter(Boolean).join(" · ");
-  const valueColor = balanceToneColor(theme, balance.tone, theme.colors.foreground);
+  const valueColor = balanceToneColor(theme, balance.tone, role.foreground);
   const barColor = balanceToneColor(theme, balance.tone, accentColor);
   return (
     <View style={{ gap: 4, minWidth: 0 }}>
@@ -1104,13 +1114,13 @@ function BalanceEntryRow({
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, ...TEXT.sm, flexShrink: 1 }}>
+          <Text numberOfLines={1} style={{ color: role.muted, ...TEXT.sm, flexShrink: 1 }}>
             {balance.label}
           </Text>
           {accountLabel ? (
             <Text
               numberOfLines={1}
-              style={{ color: theme.colors.foregroundMuted, ...TEXT.xs, flexShrink: 1 }}
+              style={{ color: role.muted, ...TEXT.xs, flexShrink: 1 }}
             >
               · <SensitiveText text={accountLabel} />
             </Text>
@@ -1136,7 +1146,7 @@ function BalanceEntryRow({
           style={{
             height: 4,
             borderRadius: 2,
-            backgroundColor: theme.colors.surface2,
+            backgroundColor: role.track,
             overflow: "hidden",
           }}
         >
@@ -1152,7 +1162,7 @@ function BalanceEntryRow({
         </View>
       ) : null}
       {meta ? (
-        <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.xs, fontVariant: TABULAR }}>
+        <Text style={{ color: role.muted, ...TEXT.xs, fontVariant: TABULAR }}>
           {meta}
         </Text>
       ) : null}
@@ -1178,7 +1188,7 @@ function PoolBalancesCard({
   const showAccount = accountsWithBalances.length > 1;
   return (
     <View style={[innerCard(theme), { gap: 12 }]}>
-      <Text style={{ color: theme.colors.foreground, ...TEXT.sm, fontWeight: WEIGHT.medium }}>
+      <Text style={{ color: roles(theme).foreground, ...TEXT.sm, fontWeight: WEIGHT.medium }}>
         Balances
       </Text>
       <View style={{ gap: 12 }}>
@@ -1226,7 +1236,7 @@ const PoolSection = memo(function PoolSection({
     (account) => account.reportId !== undefined && account.reportId === refresh?.pending,
   );
   const provider = knownProvider(pool.driver);
-  const color = provider ? providerColors(theme)[provider] : theme.colors.foreground;
+  const color = provider ? providerColors(theme)[provider] : roles(theme).foreground;
   const windows = useMemo(() => displayLimitWindows(pool), [pool]);
   return (
     <CardFrame theme={theme}>
@@ -1275,8 +1285,9 @@ const BalanceCard = memo(function BalanceCard({
   readonly now: number;
   readonly refresh?: AccountRefresh;
 }) {
+  const role = roles(theme);
   const provider = knownProvider(balance.driver);
-  const color = provider ? providerColors(theme)[provider] : theme.colors.foreground;
+  const color = provider ? providerColors(theme)[provider] : role.foreground;
   const entries = balance.balances ?? [];
   return (
     <CardFrame theme={theme}>
@@ -1316,13 +1327,13 @@ const BalanceCard = memo(function BalanceCard({
         >
           {balance.details.map((detail) => (
             <View key={detail.id} style={{ gap: 4 }}>
-              <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.sm }}>
+              <Text style={{ color: role.muted, ...TEXT.sm }}>
                 {detail.label}
               </Text>
               <Text
                 style={{
                   color:
-                    detail.tone === "danger" ? theme.colors.statusDanger : theme.colors.foreground,
+                    detail.tone === "danger" ? role.destructive : role.foreground,
                   ...TEXT["3xl"],
                   fontWeight: WEIGHT.semibold,
                   fontVariant: TABULAR,

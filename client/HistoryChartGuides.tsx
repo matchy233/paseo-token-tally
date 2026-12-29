@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { memo } from "react";
 import { View } from "react-native";
 import type { QuotaResetReason } from "../shared/contracts/quota.js";
+import { roles } from "./scale.js";
 import type { ChartStyle } from "./chart.js";
 import { resetReasonVisual } from "./quotaChart.js";
 
@@ -26,7 +27,7 @@ export const GridLines = memo(function GridLines({
             right: 0,
             top: pos === 1 ? height - 1 : Math.round(pos * height),
             height: 1,
-            backgroundColor: theme.colors.border,
+            backgroundColor: roles(theme).border,
             opacity: pos === 1 ? 0.8 : opacity,
           }}
         />

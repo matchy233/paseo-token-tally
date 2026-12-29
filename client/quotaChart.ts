@@ -7,6 +7,7 @@ import type {
   QuotaResetEvent,
   QuotaResetReason,
 } from "../shared/contracts/quota.js";
+import { roles } from "./scale.js";
 import { chartCanvasSide, compactCoord } from "./chart.js";
 import { parseRgb, type Rgb } from "./glass.js";
 import type { LimitDisplayMode } from "./limits.js";
@@ -108,22 +109,23 @@ export function resetReasonVisual(
   reason: QuotaResetReason,
   theme: PluginTheme,
 ): ResetReasonVisual {
+  const role = roles(theme);
   switch (reason) {
     case "scheduled":
       return {
-        color: theme.colors.foregroundMuted,
+        color: role.muted,
         shortLabel: "Reset",
         legendLabel: "Scheduled reset",
       };
     case "rebound":
       return {
-        color: theme.colors.statusSuccess,
+        color: role.success,
         shortLabel: "Bonus",
         legendLabel: "Provider / early reset",
       };
     case "credit_redeemed":
       return {
-        color: theme.colors.accent,
+        color: role.accent,
         shortLabel: "Credit",
         legendLabel: "Reset credit",
       };

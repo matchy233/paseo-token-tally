@@ -74,11 +74,25 @@ Remeasure the table and donut when the parent switches columns. Keep the same sp
 
 Use multiples of 4px for gaps, margins and padding. Keep labels and icons close (4px), separate related controls by 8px and use 12–24px between groups and sections. Font metrics, borders and data coordinates have independent scales.
 
-## Design tokens and surfaces
+## Design tokens
 
-- **Scale (`client/scale.ts`)**: Centralizes `TEXT` (`3xs` to `4xl` with paired line heights), `WEIGHT`, `MONO` (system monospace stack), `TABULAR` (`["tabular-nums"]` for aligned figures), `space(steps)` (`4px` grid), `RADIUS`, `ICON`, and `roles(theme)` mapping Paseo's `PluginTheme.colors` to semantic roles (`foreground`, `muted`, `border`, `hover`, `highlight`, `track`, `popover`, `background`, `destructive`, `warning`).
-- **Glass surface (`client/glass.ts`)**: Provides consistent translucent card surfaces and subtle borders across light and dark themes.
-- **Provider palette (`client/providers.tsx`, `client/glyphs.ts`)**: Assigns each of the 11 providers a fixed brand accent color and inline SVG glyph so charts, donuts, and badges match across views.
+Use the [Material 3 token model](https://m3.material.io/foundations/design-tokens/overview) with Paseo's theme. Choose a role by what the element does. Two roles may resolve to the same color in today's theme.
+
+### Color
+
+Read `roles(theme)` from [scale.ts](../client/scale.ts) during render. The host supplies the theme on web and native. Keep the mapping from host color names here so a theme change reaches every consumer.
+
+| Role | Use |
+| --- | --- |
+| `background`, `container`, `popover` | Page or dialog, grouped content, floating menus |
+| `foreground`, `muted`, `border` | Primary text, supporting text and icons, separators |
+| `hover`, `highlight`, `track` | Hovered row, active menu item, segmented or progress control |
+| `accent`, `onAccent` | Primary action and its foreground |
+| `success`, `warning`, `destructive` | Positive status, caution, errors or destructive actions |
+
+[palette.ts](../client/palette.ts) owns categorical colors. `providerColors(theme)` preserves theme ink for Codex and Grok. `chartPalette(theme)` chooses activity and peak/low colors by background luminance. Keep project and account swatches in order. The donut separates projects from the accent, and quota plots check contrast against the current surface. Provider glyphs keep their original SVG artwork in `glyphs.ts`.
+
+The `./ui` entry point exposes `roles`, `providerColors`, `DAYPART_COLORS` and the scale without a host runtime dependency. Use `TEXT` for paired type sizes and line heights, `WEIGHT` for emphasis, `TABULAR` for aligned figures, `MONO` for code, `ICON` for glyph sizes and `RADIUS` for corners.
 
 ## Keyboard shortcuts and privacy
 

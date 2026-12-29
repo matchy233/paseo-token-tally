@@ -1,16 +1,17 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Text, type TextStyle, View } from "react-native";
 import type { TableColumns } from "./responsive.js";
-import { TABULAR } from "./scale.js";
+import { roles, TABULAR } from "./scale.js";
 import { textStyles } from "./ui.js";
 
 export function figureStyle(theme: PluginTheme, width: number, strong = false): TextStyle {
+  const role = roles(theme);
   return {
     ...textStyles(theme).body,
     width,
     flexShrink: 0,
     textAlign: "right",
-    color: strong ? theme.colors.foreground : theme.colors.foregroundMuted,
+    color: strong ? role.foreground : role.muted,
     fontVariant: TABULAR,
   };
 }
@@ -61,7 +62,7 @@ export function BreakdownHeader({
         flexDirection: "row",
         alignItems: "center",
         borderBottomWidth: 1,
-        borderBottomColor: theme.colors.border,
+        borderBottomColor: roles(theme).border,
         paddingHorizontal: 8,
       }}
     >

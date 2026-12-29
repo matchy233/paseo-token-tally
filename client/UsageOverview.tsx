@@ -77,7 +77,7 @@ import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { overviewLayout, pageIsCompact } from "./responsive.js";
 import { UsageChart } from "./UsageChart.js";
 import type { ChartStyle } from "./chart.js";
-import { ICON, RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import type { ScreenFilter } from "./screenFilter.js";
 import { glassStyle } from "./glass.js";
 import { drawsSvgImages } from "./platform.js";
@@ -194,7 +194,7 @@ const Headline = memo(function Headline({
     <View style={{ gap: 4 }}>
       <Text
         style={{
-          color: theme.colors.foreground,
+          color: roles(theme).foreground,
           ...TEXT["4xl"],
           fontWeight: WEIGHT.semibold,
           fontVariant: TABULAR,
@@ -228,6 +228,7 @@ const Headline = memo(function Headline({
 
 /** T3's tooltip-style popover on the API estimate: it opens on hover or press, above the icon. */
 function UnpricedInfo({ theme, share }: { readonly theme: PluginTheme; readonly share: number }) {
+  const role = roles(theme);
   const [hovered, setHovered] = useState(false);
   const [pressed, setPressed] = useState(false);
   return (
@@ -240,7 +241,7 @@ function UnpricedInfo({ theme, share }: { readonly theme: PluginTheme; readonly 
         onHoverIn={() => setHovered(true)}
         onHoverOut={() => setHovered(false)}
       >
-        <Icon name="Info" size={ICON["3"]} color={theme.colors.foregroundMuted} />
+        <Icon name="Info" size={ICON["3"]} color={role.muted} />
       </Pressable>
       {hovered || pressed ? (
         <View
@@ -256,15 +257,15 @@ function UnpricedInfo({ theme, share }: { readonly theme: PluginTheme; readonly 
         >
           <View
             style={{
-              ...glassStyle(theme.colors.surface0, Platform.OS === "web"),
+              ...glassStyle(role.background, Platform.OS === "web"),
               borderRadius: RADIUS.md,
               borderWidth: 1,
-              borderColor: theme.colors.border,
+              borderColor: role.border,
               paddingHorizontal: space(2),
               paddingVertical: space(1),
             }}
           >
-            <Text style={{ color: theme.colors.foreground, ...TEXT.xs }}>
+            <Text style={{ color: role.foreground, ...TEXT.xs }}>
               {`API estimate excludes ${formatPercent(share)} unpriced records.`}
             </Text>
           </View>
@@ -312,7 +313,7 @@ const ProviderRows = memo(function ProviderRows({
                 {PROVIDER_LABELS[entry.provider]}
                 <Text
                   style={{
-                    color: theme.colors.foregroundMuted,
+                    color: roles(theme).muted,
                     ...TEXT["2xs"],
                     fontVariant: TABULAR,
                   }}
@@ -441,12 +442,13 @@ const PeriodRow = memo(function PeriodRow({
   readonly highlighted: boolean;
   readonly onHoverKeyChange: (key: string, hovered: boolean) => void;
 }) {
+  const role = roles(theme);
   const text = textStyles(theme);
   const handleHoverChange = useCallback(
     (hovered: boolean) => onHoverKeyChange(row.period, hovered),
     [onHoverKeyChange, row.period],
   );
-  const cell = (width: number, color = theme.colors.foregroundMuted): TextStyle => ({
+  const cell = (width: number, color = role.muted): TextStyle => ({
     ...text.body,
     width,
     textAlign: "right",
@@ -464,7 +466,7 @@ const PeriodRow = memo(function PeriodRow({
         paddingHorizontal: 8,
         paddingVertical: 8,
         borderBottomWidth: 1,
-        borderBottomColor: theme.colors.border,
+        borderBottomColor: role.border,
       }}
     >
       <Text style={[text.body, firstColumn]}>
@@ -475,7 +477,7 @@ const PeriodRow = memo(function PeriodRow({
           {formatUsd(row.byProvider[provider]?.costUsd ?? 0)}
         </Text>
       ))}
-      <Text style={cell(cols.cost, theme.colors.foreground)}>{formatUsd(row.costUsd)}</Text>
+      <Text style={cell(cols.cost, role.foreground)}>{formatUsd(row.costUsd)}</Text>
       <Text style={cell(cols.tokens)}>{formatTokens(row.totalTokens)}</Text>
     </HoverRow>
   );
@@ -523,7 +525,7 @@ const PeriodTable = memo(function PeriodTable({
             style={{
               flexDirection: "row",
               borderBottomWidth: 1,
-              borderBottomColor: theme.colors.border,
+              borderBottomColor: roles(theme).border,
               paddingHorizontal: 8,
             }}
           >
@@ -675,8 +677,7 @@ function breakdownVisual(view: BreakdownView, props: OverviewProps): BreakdownVi
       ),
     };
   }
-  const { surface0: surfaceColor, foregroundMuted: mutedColor, accent: accentColor } =
-    props.theme.colors;
+  const { background: surfaceColor, muted: mutedColor, accent: accentColor } = roles(props.theme);
   if (view === "model") {
     return {
       kind: "donut",
@@ -1288,7 +1289,7 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
                   accessibilityLiveRegion="polite"
                   style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}
                 >
-                  <ActivityIndicator size={12} color={theme.colors.foregroundMuted} />
+                  <ActivityIndicator size={12} color={roles(theme).muted} />
                   <Text style={text.label}>Updating…</Text>
                 </View>
               ) : null}

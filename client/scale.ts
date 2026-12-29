@@ -62,6 +62,10 @@ export function roles(theme: PluginTheme) {
     popover: colors.surface1,
     /** The page and dialog background. */
     background: colors.surface0,
+    container: colors.surface1,
+    accent: colors.accent,
+    onAccent: colors.accentForeground,
+    success: colors.statusSuccess,
     destructive: colors.statusDanger,
     warning: colors.statusWarning,
   };

@@ -125,7 +125,7 @@ function DayCell({
         justifyContent: "center",
         borderRadius: isEnd || !inside ? RADIUS.md : 0,
         backgroundColor: isEnd
-          ? theme.colors.accent
+          ? role.accent
           : inside || (hovered && !disabled)
             ? role.highlight
             : "transparent",
@@ -137,7 +137,7 @@ function DayCell({
           ...TEXT.xs,
           fontVariant: TABULAR,
           fontWeight: isEnd ? WEIGHT.medium : WEIGHT.normal,
-          color: isEnd ? theme.colors.accentForeground : role.foreground,
+          color: isEnd ? role.onAccent : role.foreground,
         }}
       >
         {Number(day.slice(8))}

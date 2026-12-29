@@ -6,6 +6,7 @@ import type {
 } from "../shared/contracts/quota.js";
 import type { QuotaProvider } from "../shared/contracts/quota.js";
 import { knownProvider, normalizeQuotaWindowId } from "../shared/contracts/quotaSnapshots.js";
+import { roles } from "./scale.js";
 import type { LimitAccount, LimitPool, LimitPoolWindow } from "./limits.js";
 import { EXTRA_ACCOUNT_HUES, providerColors } from "./palette.js";
 import { ensureChartContrast } from "./quotaChart.js";
@@ -60,9 +61,10 @@ export function accountLineColors(
   count: number,
   theme: PluginTheme,
 ): readonly string[] {
+  const role = roles(theme);
   if (count <= 0) return [];
-  const primaryRaw = provider ? providerColors(theme)[provider] : theme.colors.foreground;
-  const primary = ensureChartContrast(primaryRaw, theme.colors.surface0, theme.colors.foreground);
+  const primaryRaw = provider ? providerColors(theme)[provider] : role.foreground;
+  const primary = ensureChartContrast(primaryRaw, role.background, role.foreground);
   if (count === 1) return [primary];
 
   const extras = EXTRA_ACCOUNT_HUES.filter(
@@ -71,7 +73,7 @@ export function accountLineColors(
   const colors: string[] = [primary];
   for (let i = 1; i < count; i += 1) {
     const raw = extras[(i - 1) % extras.length]!;
-    colors.push(ensureChartContrast(raw, theme.colors.surface0, theme.colors.foreground));
+    colors.push(ensureChartContrast(raw, role.background, role.foreground));
   }
   return colors;
 }

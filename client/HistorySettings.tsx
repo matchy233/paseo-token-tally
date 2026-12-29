@@ -16,7 +16,7 @@ import {
   retentionText,
   saveHistory,
 } from "./historyEditor.js";
-import { RADIUS, space, TEXT } from "./scale.js";
+import { RADIUS, roles, space, TEXT } from "./scale.js";
 import {
   type MachineWrite,
   machineWrite,
@@ -56,7 +56,7 @@ function DaysForm({
   readonly onChange: (form: HistoryForm) => void;
   readonly onSave: () => void;
 }) {
-  const { colors } = theme;
+  const role = roles(theme);
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), flexWrap: "wrap" }}>
       <Segmented
@@ -76,14 +76,14 @@ function DaysForm({
           onSubmitEditing={onSave}
           style={{
             ...singleLineInputStyle(TEXT.sm.fontSize, TEXT.sm.lineHeight),
-            color: colors.foreground,
+            color: role.foreground,
             width: 80,
             height: space(8),
             paddingHorizontal: space(2),
             borderRadius: RADIUS.lg,
             borderWidth: 1,
-            borderColor: invalid ? colors.statusDanger : colors.border,
-            backgroundColor: colors.surface0,
+            borderColor: invalid ? role.destructive : role.border,
+            backgroundColor: role.background,
           }}
         />
       )}
@@ -199,7 +199,7 @@ function MachineSettings<Values>({
   if (!answer) {
     return (
       <SettingsRow label={loadingLabel}>
-        <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
+        <ActivityIndicator size="small" color={roles(theme).muted} />
       </SettingsRow>
     );
   }

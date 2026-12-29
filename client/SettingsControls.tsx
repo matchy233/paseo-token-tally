@@ -58,7 +58,7 @@ export function ResetInvalid({
           />
         </View>
         {failure ? (
-          <Text style={[text.label, { color: theme.colors.statusDanger }]}>
+          <Text style={[text.label, { color: roles(theme).destructive }]}>
             {resetResultText(failure)}
           </Text>
         ) : null}

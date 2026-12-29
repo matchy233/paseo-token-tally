@@ -10,7 +10,7 @@ import {
 } from "./aggregate.js";
 import { formatTokens, formatUsd } from "./format.js";
 import type { ModelStat } from "./modelDetails.js";
-import { space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { ShareBar } from "./ShareBar.js";
 import { textStyles } from "./ui.js";
 
@@ -25,7 +25,7 @@ export function UsageStats({
 }) {
   const text = textStyles(theme);
   const figure = {
-    color: theme.colors.foreground,
+    color: roles(theme).foreground,
     ...TEXT["2xl"],
     fontWeight: WEIGHT.semibold,
     fontVariant: TABULAR,
@@ -103,7 +103,7 @@ export function SpeedCostBar({
       aside={
         <Text style={text.label}>
           {"Premium "}
-          <Text style={{ color: theme.colors.foreground, fontVariant: TABULAR }}>
+          <Text style={{ color: roles(theme).foreground, fontVariant: TABULAR }}>
             {formatUsd(cost.premium)}
           </Text>
         </Text>

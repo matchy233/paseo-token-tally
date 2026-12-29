@@ -71,12 +71,13 @@ function NarrowFigures({
   readonly tokensText: string;
   readonly unpriced: boolean;
 }) {
+  const role = roles(theme);
   const text = textStyles(theme);
   const tokensPrimary = metric === "tokens";
   const primary = tokensPrimary ? tokensText : costText;
   const secondary = tokensPrimary ? costText : tokensText;
   const primaryColor =
-    tokensPrimary || !unpriced ? theme.colors.foreground : theme.colors.foregroundMuted;
+    tokensPrimary || !unpriced ? role.foreground : role.muted;
   return (
     <View style={{ width, flexShrink: 0, alignItems: "flex-end", gap: 4 }}>
       <Text numberOfLines={1} style={[text.body, { color: primaryColor, fontVariant: TABULAR }]}>
@@ -175,6 +176,7 @@ const TableHeader = memo(function TableHeader({
 });
 
 function MachineChip({ theme, label }: { readonly theme: PluginTheme; readonly label: string }) {
+  const role = roles(theme);
   return (
     <View
       style={{
@@ -184,8 +186,8 @@ function MachineChip({ theme, label }: { readonly theme: PluginTheme; readonly l
         paddingVertical: 0,
         borderRadius: 999,
         borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
+        borderColor: role.border,
+        backgroundColor: role.container,
       }}
     >
       <Text
@@ -337,7 +339,7 @@ const BreakdownRow = memo(function BreakdownRow({
         paddingHorizontal: 8,
         paddingVertical: 8,
         borderBottomWidth: 1,
-        borderBottomColor: theme.colors.border,
+        borderBottomColor: roles(theme).border,
       }}
     >
       {(hovered) => (
@@ -383,6 +385,7 @@ const MachineRows = memo(function MachineRows({
   readonly machines: readonly MachineAmount[];
   readonly interactive: boolean;
 }) {
+  const role = roles(theme);
   const text = textStyles(theme);
   return (
     <>
@@ -396,8 +399,8 @@ const MachineRows = memo(function MachineRows({
             paddingRight: 8,
             paddingVertical: 8,
             borderBottomWidth: 1,
-            borderBottomColor: theme.colors.border,
-            backgroundColor: theme.colors.surface1,
+            borderBottomColor: role.border,
+            backgroundColor: role.container,
           }}
         >
           <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: 8 }}>
@@ -459,7 +462,7 @@ function Machines({
           <Icon
             name={open ? "ChevronUp" : "ChevronDown"}
             size={14}
-            color={theme.colors.foregroundMuted}
+            color={roles(theme).muted}
           />
         </Pressable>
       )}
@@ -682,7 +685,7 @@ const ProjectItem = memo(function ProjectItem({
       detail: projectDetail(project),
       change: rowChange(comparison, "projects", project.key, project, metric),
       amount: project,
-      barColor: theme.colors.accent,
+      barColor: roles(theme).accent,
       peak,
       highlighted,
       onHoverChange: onHoverKeyChange ? handleHoverChange : undefined,

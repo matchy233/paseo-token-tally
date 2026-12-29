@@ -12,7 +12,7 @@ import {
   sameDaypartBoundaries,
   stepDaypartBoundary,
 } from "./dayparts.js";
-import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { textStyles } from "./ui.js";
 
 export interface DaypartEditorProps {
@@ -36,6 +36,7 @@ function StepButton({
   readonly disabled: boolean;
   readonly onPress: () => void;
 }) {
+  const role = roles(theme);
   return (
     <Pressable
       accessibilityRole="button"
@@ -49,8 +50,8 @@ function StepButton({
           height: 24,
           borderRadius: RADIUS.sm,
           borderWidth: 1,
-          borderColor: theme.colors.border,
-          backgroundColor: theme.colors.surface0,
+          borderColor: role.border,
+          backgroundColor: role.background,
           alignItems: "center",
           justifyContent: "center",
           opacity: disabled ? 0.35 : 1,
@@ -60,7 +61,7 @@ function StepButton({
     >
       <Text
         style={{
-          color: theme.colors.foreground,
+          color: role.foreground,
           ...TEXT.xs,
           fontWeight: WEIGHT.medium,
           lineHeight: 14,
@@ -83,6 +84,7 @@ function DaypartRow({
   readonly boundaries: DaypartBoundaries;
   readonly onChange: (next: DaypartBoundaries) => void;
 }) {
+  const role = roles(theme);
   const canEarlier = canStepDaypartBoundary(boundaries, range.id, -1);
   const canLater = canStepDaypartBoundary(boundaries, range.id, 1);
   return (
@@ -108,13 +110,13 @@ function DaypartRow({
         <View style={{ minWidth: 0 }}>
           <Text
             numberOfLines={1}
-            style={{ color: theme.colors.foreground, ...TEXT.xs, fontWeight: WEIGHT.medium }}
+            style={{ color: role.foreground, ...TEXT.xs, fontWeight: WEIGHT.medium }}
           >
             {range.label}
           </Text>
           <Text
             numberOfLines={1}
-            style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], fontVariant: TABULAR }}
+            style={{ color: role.muted, ...TEXT["2xs"], fontVariant: TABULAR }}
           >
             {range.rangeLabel}
           </Text>
@@ -130,7 +132,7 @@ function DaypartRow({
         />
         <Text
           style={{
-            color: theme.colors.foreground,
+            color: role.foreground,
             ...TEXT.xs,
             fontVariant: TABULAR,
             width: 38,
@@ -152,6 +154,7 @@ function DaypartRow({
 }
 
 export function DaypartEditor({ theme, boundaries, onChange }: DaypartEditorProps) {
+  const role = roles(theme);
   const [open, setOpen] = useState(false);
   const text = textStyles(theme);
   const ranges = daypartRanges(boundaries);
@@ -177,8 +180,8 @@ export function DaypartEditor({ theme, boundaries, onChange }: DaypartEditorProp
             POINTER,
           ]}
         >
-          <Icon name="SlidersHorizontal" size={12} color={theme.colors.foregroundMuted} />
-          <Text style={[text.label, { color: open ? theme.colors.foreground : theme.colors.foregroundMuted }]}>
+          <Icon name="SlidersHorizontal" size={12} color={role.muted} />
+          <Text style={[text.label, { color: open ? role.foreground : role.muted }]}>
             {open ? "Done" : "Edit time ranges"}
           </Text>
         </Pressable>
@@ -190,22 +193,22 @@ export function DaypartEditor({ theme, boundaries, onChange }: DaypartEditorProp
             hitSlop={4}
             style={[{ paddingHorizontal: space(1), paddingVertical: space(1) }, POINTER]}
           >
-            <Text style={[text.label, { color: theme.colors.accent }]}>Reset</Text>
+            <Text style={[text.label, { color: role.accent }]}>Reset</Text>
           </Pressable>
         ) : null}
       </View>
       {open ? (
         <View
           style={{
-            backgroundColor: theme.colors.surface1,
+            backgroundColor: role.container,
             borderWidth: 1,
-            borderColor: theme.colors.border,
+            borderColor: role.border,
             borderRadius: RADIUS.md,
             padding: space(3),
             gap: space(2),
           }}
         >
-          <Text style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>
+          <Text style={{ color: role.muted, ...TEXT["2xs"] }}>
             Start hour (24h, local)
           </Text>
           {ranges.map((range) => (

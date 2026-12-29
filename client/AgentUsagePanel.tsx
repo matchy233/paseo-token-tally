@@ -94,11 +94,12 @@ function Section({
 }
 
 function Rows({ theme, rows }: { readonly theme: PluginTheme; readonly rows: readonly Row[] }) {
+  const role = roles(theme);
   const tones = {
-    default: theme.colors.foreground,
-    ok: theme.colors.statusSuccess,
-    warning: theme.colors.statusWarning,
-    danger: theme.colors.statusDanger,
+    default: role.foreground,
+    ok: role.success,
+    warning: role.warning,
+    danger: role.destructive,
   };
   const styles = textStyles(theme);
   return rows.map((row, index) => (
@@ -135,19 +136,20 @@ function ContextWindow({
   readonly theme: PluginTheme;
   readonly context: Context;
 }) {
+  const role = roles(theme);
   if ("row" in context) return <Rows theme={theme} rows={[context.row]} />;
   const { used, max, share } = context;
   const filled = Math.min(100, Math.max(0, share * 100));
   const styles = textStyles(theme);
   const color =
     filled > 90
-      ? theme.colors.statusDanger
+      ? role.destructive
       : filled >= 70
-        ? theme.colors.statusWarning
-        : theme.colors.foreground;
+        ? role.warning
+        : role.foreground;
   return (
     <>
-      <Text style={{ ...TEXT["2xl"], fontWeight: WEIGHT.semibold, color: theme.colors.foreground }}>
+      <Text style={{ ...TEXT["2xl"], fontWeight: WEIGHT.semibold, color: role.foreground }}>
         {formatPercent(share, 0)}
       </Text>
       <View
@@ -159,7 +161,7 @@ function ContextWindow({
         style={{
           height: space(1.5),
           borderRadius: RADIUS.full,
-          backgroundColor: roles(theme).track,
+          backgroundColor: role.track,
           overflow: "hidden",
         }}
       >
@@ -234,7 +236,7 @@ export function AgentUsagePanel({ theme, layout, params }: PluginAgentPanelProps
   return (
     <RedactionProvider masked={masked}>
       <ScrollView
-        style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+        style={{ flex: 1, backgroundColor: roles(theme).background }}
         contentContainerStyle={{ padding: space(layout.compact ? 4 : 6) }}
       >
         <View style={{ width: "100%", maxWidth: 560, alignSelf: "center", gap: space(3) }}>

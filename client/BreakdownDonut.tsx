@@ -23,7 +23,7 @@ import { webElement } from "./dom.js";
 import { drawsSvgImages } from "./platform.js";
 import { boundingRectOf, pressOffset } from "./pointer.js";
 import { donutLegendBeside } from "./responsive.js";
-import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { SvgIconLeaf } from "./SvgIconLeaf.js";
 import { useBreakdownWidth } from "./breakdownLayout.js";
 import { textStyles } from "./ui.js";
@@ -67,6 +67,7 @@ function centerReadout({
   readonly total: number;
   readonly activeSlice: DonutSlice | null;
 }) {
+  const role = roles(theme);
   const innerWidth = Math.floor(DONUT_SIZE * INNER_RATIO) - 10;
   const totalText = formatMetric(metric, total);
   return (
@@ -85,7 +86,7 @@ function centerReadout({
             <Text
               numberOfLines={1}
               style={{
-                color: theme.colors.foreground,
+                color: role.foreground,
                 ...TEXT.lg,
                 fontWeight: WEIGHT.semibold,
                 fontVariant: TABULAR,
@@ -96,7 +97,7 @@ function centerReadout({
             <Text
               numberOfLines={1}
               style={{
-                color: theme.colors.foreground,
+                color: role.foreground,
                 ...TEXT.xs,
                 fontWeight: WEIGHT.medium,
                 fontVariant: TABULAR,
@@ -106,7 +107,7 @@ function centerReadout({
             </Text>
             <Text
               numberOfLines={1}
-              style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"], maxWidth: innerWidth }}
+              style={{ color: role.muted, ...TEXT["2xs"], maxWidth: innerWidth }}
             >
               {activeSlice.label}
             </Text>
@@ -116,7 +117,7 @@ function centerReadout({
             <Text
               numberOfLines={1}
               style={{
-                color: theme.colors.foreground,
+                color: role.foreground,
                 ...totalFontStyle(totalText),
                 fontWeight: WEIGHT.semibold,
                 fontVariant: TABULAR,
@@ -124,7 +125,7 @@ function centerReadout({
             >
               {totalText}
             </Text>
-            <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, ...TEXT["2xs"] }}>
+            <Text numberOfLines={1} style={{ color: role.muted, ...TEXT["2xs"] }}>
               {metric === "cost" ? "Total cost" : "Total tokens"}
             </Text>
           </>
@@ -319,6 +320,7 @@ const DonutRing = memo(function DonutRing({
   onActiveChange,
   onSelectItem,
 }: BreakdownDonutProps & { readonly activeSlice: DonutSlice | null }) {
+  const role = roles(theme);
   const pointer = useDonutPointer({
     slices: geometry.slices,
     activeId,
@@ -331,10 +333,10 @@ const DonutRing = memo(function DonutRing({
         slices: geometry.slices,
         size: DONUT_SIZE,
         innerRatio: INNER_RATIO,
-        separatorColor: theme.colors.surface0,
+        separatorColor: role.background,
         activeId: null,
       }),
-    [geometry.slices, theme.colors.surface0],
+    [geometry.slices, role.background],
   );
   const activeOverlaySvg = useMemo(
     () =>
@@ -343,10 +345,10 @@ const DonutRing = memo(function DonutRing({
             slice: activeSlice,
             size: DONUT_SIZE,
             innerRatio: INNER_RATIO,
-            separatorColor: theme.colors.surface0,
+            separatorColor: role.background,
           })
         : null,
-    [activeSlice, theme.colors.surface0],
+    [activeSlice, role.background],
   );
   const canClickActive = activeSlice?.kind === "item" && Boolean(onSelectItem);
   return (
@@ -365,13 +367,13 @@ const DonutRing = memo(function DonutRing({
     >
       <View pointerEvents="none" style={{ width: DONUT_SIZE, height: DONUT_SIZE }}>
         <View style={{ opacity: activeSlice ? 0.35 : 1 }}>
-          <SvgIconLeaf svg={baseSvg} size={DONUT_SIZE} color={theme.colors.foreground} />
+          <SvgIconLeaf svg={baseSvg} size={DONUT_SIZE} color={role.foreground} />
         </View>
         {activeOverlaySvg ? (
           <View
             style={{ position: "absolute", left: 0, top: 0, width: DONUT_SIZE, height: DONUT_SIZE }}
           >
-            <SvgIconLeaf svg={activeOverlaySvg} size={DONUT_SIZE} color={theme.colors.foreground} />
+            <SvgIconLeaf svg={activeOverlaySvg} size={DONUT_SIZE} color={role.foreground} />
           </View>
         ) : null}
       </View>
@@ -416,7 +418,7 @@ function legendRowStyle(
     paddingHorizontal: space(1),
     paddingVertical: space(1),
     borderRadius: RADIUS.md,
-    backgroundColor: highlighted ? theme.colors.surface1 : "transparent",
+    backgroundColor: highlighted ? roles(theme).hover : "transparent",
     opacity: dimmed ? 0.52 : 1,
   };
 }
@@ -442,6 +444,7 @@ const LegendRow = memo(function LegendRow({
   readonly onClearActive: (id: string) => void;
   readonly onSelectItem?: (key: string) => void;
 }) {
+  const role = roles(theme);
   const text = textStyles(theme);
   const rowRef = useRef<View>(null);
   // On touch, focus fires before click; snapshot highlighted on pressIn so tap #1 selects instead of toggling off.
@@ -504,7 +507,7 @@ const LegendRow = memo(function LegendRow({
           {
             flex: 1,
             minWidth: 0,
-            color: highlighted ? theme.colors.foreground : theme.colors.foregroundMuted,
+            color: highlighted ? role.foreground : role.muted,
             fontWeight: highlighted ? WEIGHT.medium : WEIGHT.normal,
           },
         ]}
@@ -518,7 +521,7 @@ const LegendRow = memo(function LegendRow({
         style={[
           text.label,
           {
-            color: theme.colors.foreground,
+            color: role.foreground,
             fontWeight: WEIGHT.medium,
             fontVariant: TABULAR,
             minWidth: 52,

@@ -10,7 +10,7 @@ import type { ProjectAgentRow } from "./figures.js";
 import { formatCount, formatMetric, formatPercent, formatTokens, formatUsd } from "./format.js";
 import { isAllUnpriced, projectStats } from "./modelDetails.js";
 import { ProviderMark } from "./providers.js";
-import { ICON, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { ICON, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HoverRow, Section, textStyles } from "./ui.js";
 import type { ChartStyle } from "./chart.js";
 import { UsageChart } from "./UsageChart.js";
@@ -63,6 +63,7 @@ function ProjectAgentsList({
   readonly metric: UsageMetric;
   readonly onOpenAgent?: (agentId: string) => void;
 }) {
+  const role = roles(theme);
   const text = textStyles(theme);
   const shown = agents.slice(0, MAX_PROJECT_AGENTS);
   const hiddenCount = agents.length - shown.length;
@@ -81,7 +82,7 @@ function ProjectAgentsList({
           paddingHorizontal: 8,
           paddingVertical: 8,
           borderBottomWidth: index < shown.length - 1 ? 1 : 0,
-          borderBottomColor: theme.colors.border,
+          borderBottomColor: role.border,
         };
         const content = (
           <>
@@ -102,7 +103,7 @@ function ProjectAgentsList({
                 <Text
                   style={[
                     text.body,
-                    { fontWeight: WEIGHT.medium, fontVariant: TABULAR, color: theme.colors.foreground },
+                    { fontWeight: WEIGHT.medium, fontVariant: TABULAR, color: role.foreground },
                   ]}
                 >
                   {primary}
@@ -112,7 +113,7 @@ function ProjectAgentsList({
                 </Text>
               </View>
               {onOpenAgent ? (
-                <Icon name="ChevronRight" size={ICON["3"]} color={theme.colors.foregroundMuted} />
+                <Icon name="ChevronRight" size={ICON["3"]} color={role.muted} />
               ) : null}
             </View>
           </>

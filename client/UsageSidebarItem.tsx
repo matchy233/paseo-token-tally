@@ -7,6 +7,7 @@ import { type LayoutChangeEvent, Pressable, Text, useWindowDimensions, View, typ
 import type { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import type { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { RpcOutput } from "@getpaseo/plugin";
+import { roles } from "./scale.js";
 import { ALL_QUOTA_PROVIDERS } from "./aggregate.js";
 import { parseRgb, withAlpha } from "./glass.js";
 import { limitsModel } from "./limitCards.js";
@@ -92,12 +93,13 @@ function SummaryText({
   readonly muted?: boolean;
   readonly children: ReactNode;
 }) {
+  const role = roles(theme);
   const fontSize = theme.fontSize?.sm ?? 12;
   return (
     <Text
       numberOfLines={1}
       style={{
-        color: muted ? theme.colors.foregroundMuted : theme.colors.foreground,
+        color: muted ? role.muted : role.foreground,
         fontSize,
         lineHeight: Math.ceil(fontSize * 4 / 3),
         fontVariant: ["tabular-nums"],
@@ -123,7 +125,7 @@ const SummaryLine = memo(function SummaryLine({
   readonly spacing?: LineSpacing;
 }) {
   const gaps = LINE_GAPS[spacing];
-  const { foreground, foregroundMuted, border } = theme.colors;
+  const { foreground, muted: foregroundMuted, border } = roles(theme);
   const meterColors = parseRgb(foreground)
     ? { track: withAlpha(foreground, 0.12), fill: withAlpha(foreground, 0.45) }
     : { track: border, fill: foregroundMuted };
@@ -140,7 +142,7 @@ const SummaryLine = memo(function SummaryLine({
                   marginLeft: gaps.betweenSources,
                   paddingLeft: gaps.betweenSources,
                   borderLeftWidth: 1,
-                  borderLeftColor: theme.colors.border,
+                  borderLeftColor: roles(theme).border,
                 }
               : null,
           ]}
@@ -314,6 +316,7 @@ const MEASURE_BOX: ViewStyle = { position: "absolute", top: 0, left: 0, width: 1
 const TOOLTIP_DELAY_MS = 500;
 
 function NameTooltip({ theme }: { readonly theme: PluginTheme }) {
+  const role = roles(theme);
   return (
     <View
       pointerEvents="none"
@@ -327,11 +330,11 @@ function NameTooltip({ theme }: { readonly theme: PluginTheme }) {
         paddingVertical: 4,
         borderRadius: 6,
         borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface2,
+        borderColor: role.border,
+        backgroundColor: role.highlight,
       }}
     >
-      <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 12 }}>
+      <Text numberOfLines={1} style={{ color: role.foreground, fontSize: theme.fontSize?.sm ?? 12 }}>
         {TITLE}
       </Text>
     </View>
@@ -371,12 +374,13 @@ function SidebarSummary({
   readonly active: boolean;
   readonly onPress: () => void;
 }) {
+  const role = roles(theme);
   const { fontScale } = useWindowDimensions();
   const fontKey = `${theme.fontSize?.sm ?? ""}:${fontScale}`;
   const measure = useSummaryLayout(sources, fontKey, caption);
   const touch = hostLayout.platform !== "web";
-  const hover = withAlpha(theme.colors.foreground, 0.06);
-  const selected = withAlpha(theme.colors.foreground, 0.1);
+  const hover = withAlpha(role.foreground, 0.06);
+  const selected = withAlpha(role.foreground, 0.1);
   const [hovered, setHovered] = useState(false);
   const hoverIn = useCallback(() => setHovered(true), []);
   const hoverOut = useCallback(() => setHovered(false), []);
