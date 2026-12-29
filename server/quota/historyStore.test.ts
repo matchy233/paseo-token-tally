@@ -38,6 +38,22 @@ function readingFor(account: Partial<QuotaSnapshotInput>) {
     snap({ ...account, capturedAtMs, usedPct, remainingPct: 100 - usedPct, resetsAtMs });
 }
 
+function passiveRollover(atMs: number) {
+  const local = { accountKey: "codex-passive", source: "passive" as const };
+  return [
+    snap({ ...local, capturedAtMs: atMs - 90_000 }),
+    snap({ ...local, capturedAtMs: atMs, usedPct: 0, remainingPct: 100 }),
+  ];
+}
+
+async function writeRollout(home: string, day: string, name: string, ...lines: string[]) {
+  const dir = NodePath.join(home, ".codex", "sessions", ...day.split("-"));
+  await NodeFS.mkdir(dir, { recursive: true });
+  const path = NodePath.join(dir, `rollout-${name}.jsonl`);
+  await NodeFS.writeFile(path, `${lines.join("\n")}\n`);
+  return path;
+}
+
 function codexQuotaLine(ts: number, used: number) {
   return JSON.stringify({
     timestamp: new Date(ts).toISOString(),
@@ -77,11 +93,7 @@ describe("QuotaHistoryStore & service", () => {
       },
     });
     try {
-      const local = { accountKey: "codex-passive", source: "passive" as const };
-      service.recordSnapshots([
-        snap({ ...local, capturedAtMs: atMs - 90_000 }),
-        snap({ ...local, capturedAtMs: atMs, usedPct: 0, remainingPct: 100 }),
-      ]);
+      service.recordSnapshots(passiveRollover(atMs));
       await service.warmPassiveScan(30);
       expect((await service.getHistory()).codexAccountCount).toBe(1);
       providers.work = { extends: "codex", instanceSettings: { codexHome: { mode: "managed" } } };
@@ -112,11 +124,7 @@ describe("QuotaHistoryStore & service", () => {
         } } },
       });
       try {
-        const local = { accountKey: "codex-passive", source: "passive" as const };
-        service.recordSnapshots([
-          snap({ ...local, capturedAtMs: atMs - 90_000 }),
-          snap({ ...local, capturedAtMs: atMs, usedPct: 0, remainingPct: 100 }),
-        ]);
+        service.recordSnapshots(passiveRollover(atMs));
         await service.warmPassiveScan(30);
         service.recordCreditRedemption({ provider: "codex", accountKey: "me@example.com", atMs });
         const answer = QuotaHistoryOutput.parse(await service.getHistory());
@@ -138,10 +146,8 @@ describe("QuotaHistoryStore & service", () => {
       try {
         const nowMs = Date.parse("2026-12-02T13:00:00Z");
         const atMs = nowMs - 60_000;
-        const defaultHome = { accountKey: "codex-passive", source: "passive" as const };
         store.recordSnapshots([
-          snap({ ...defaultHome, capturedAtMs: atMs - 90_000 }),
-          snap({ ...defaultHome, capturedAtMs: atMs, usedPct: 0, remainingPct: 100 }),
+          ...passiveRollover(atMs),
           snap({ accountKey: secondAccount, capturedAtMs: atMs }),
         ]);
         store.recordCreditRedemption({ provider: "codex", accountKey: "me@example.com", atMs });
@@ -190,20 +196,8 @@ describe("QuotaHistoryStore & service", () => {
     try {
       const t1 = Date.parse("2026-12-10T10:00:00Z");
       const t2 = Date.parse("2026-12-10T10:05:00Z");
-      const passiveLine = JSON.stringify({
-        timestamp: new Date(t1).toISOString(),
-        type: "event_msg",
-        payload: {
-          type: "token_count",
-          rate_limits: {
-            plan_type: "pro",
-            secondary: { used_percent: 90, window_minutes: 10080, resets_at: Math.floor(t1 / 1000) + 3600 },
-          },
-        },
-      });
-      const sessionsDir = NodePath.join(home, ".codex", "sessions", "2026", "12", "10");
-      await NodeFS.mkdir(sessionsDir, { recursive: true });
-      await NodeFS.writeFile(NodePath.join(sessionsDir, "rollout-1.jsonl"), `${passiveLine}\n`);
+      const passiveLine = codexQuotaLine(t1, 90);
+      await writeRollout(home, "2026-12-10", "1", passiveLine);
       const scanned = await scanCodexRolloutRateLimits({
         environment: { HOME: home },
         home,
@@ -443,26 +437,7 @@ describe("QuotaHistoryStore & service", () => {
 
       // Add a passive Codex rollout file after seeding SQLite.
       const passiveTs = Date.parse("2026-12-20T14:20:00Z");
-      const sessionsDir = NodePath.join(home, ".codex", "sessions", "2026", "12", "20");
-      await NodeFS.mkdir(sessionsDir, { recursive: true });
-      await NodeFS.writeFile(
-        NodePath.join(sessionsDir, "rollout-bg.jsonl"),
-        `${JSON.stringify({
-          timestamp: new Date(passiveTs).toISOString(),
-          type: "event_msg",
-          payload: {
-            type: "token_count",
-            rate_limits: {
-              plan_type: "pro",
-              secondary: {
-                used_percent: 44,
-                window_minutes: 10080,
-                resets_at: Math.floor(passiveTs / 1000) + 3600,
-              },
-            },
-          },
-        })}\n`,
-      );
+      await writeRollout(home, "2026-12-20", "bg", codexQuotaLine(passiveTs, 44));
 
       // First read returns the already-persisted SQLite series immediately while signaling
       // `passiveScanPending: true` as the background scan runs.
@@ -490,12 +465,12 @@ describe("QuotaHistoryStore & service", () => {
     const recentSampleMs = Date.parse("2026-12-20T14:00:00Z");
 
     // Put a resumed session file in an old YYYY/MM/DD folder with recent mtime.
-    const oldDir = NodePath.join(home, ".codex", "sessions", "2025", "01", "05");
-    await NodeFS.mkdir(oldDir, { recursive: true });
-    const rolloutPath = NodePath.join(oldDir, "rollout-resumed.jsonl");
-    await NodeFS.writeFile(
-      rolloutPath,
-      `${codexQuotaLine(oldSampleMs, 70)}\n${codexQuotaLine(recentSampleMs, 30)}\n`,
+    await writeRollout(
+      home,
+      "2025-01-05",
+      "resumed",
+      codexQuotaLine(oldSampleMs, 70),
+      codexQuotaLine(recentSampleMs, 30),
     );
 
     const { DatabaseSync } = await import("node:sqlite");
@@ -551,11 +526,13 @@ describe("QuotaHistoryStore & service", () => {
     const sixHoursAgo = clockMs - 6 * 3600 * 1000;
     const recentTs = clockMs - 30 * 60 * 1000;
 
-    const sessionsDir = NodePath.join(home, ".codex", "sessions", "2026", "12", "20");
-    await NodeFS.mkdir(sessionsDir, { recursive: true });
-    await NodeFS.writeFile(
-      NodePath.join(sessionsDir, "rollout-edge.jsonl"),
-      `${codexQuotaLine(threeDaysAgo, 80)}\n${codexQuotaLine(sixHoursAgo, 50)}\n${codexQuotaLine(recentTs, 25)}\n`,
+    await writeRollout(
+      home,
+      "2026-12-20",
+      "edge",
+      codexQuotaLine(threeDaysAgo, 80),
+      codexQuotaLine(sixHoursAgo, 50),
+      codexQuotaLine(recentTs, 25),
     );
 
     const { DatabaseSync } = await import("node:sqlite");
@@ -648,11 +625,12 @@ describe("QuotaHistoryStore & service", () => {
     const threeDaysAgo = nowMs - 3 * 24 * 3600 * 1000;
     const recentTs = nowMs - 30 * 60 * 1000;
 
-    const sessionsDir = NodePath.join(home, ".codex", "sessions", "2026", "12", "20");
-    await NodeFS.mkdir(sessionsDir, { recursive: true });
-    await NodeFS.writeFile(
-      NodePath.join(sessionsDir, "rollout-ret.jsonl"),
-      `${codexQuotaLine(threeDaysAgo, 80)}\n${codexQuotaLine(recentTs, 25)}\n`,
+    await writeRollout(
+      home,
+      "2026-12-20",
+      "ret",
+      codexQuotaLine(threeDaysAgo, 80),
+      codexQuotaLine(recentTs, 25),
     );
 
     let passiveEnabled = true;
@@ -1034,14 +1012,14 @@ describe("QuotaHistoryStore & service", () => {
 
   it("streams grown rollout files incrementally and propagates directory read errors", async () => {
     const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-rollout-"));
-    const sessionsDir = NodePath.join(home, ".codex", "sessions", "2026", "12", "20");
-    await NodeFS.mkdir(sessionsDir, { recursive: true });
-    const filePath = NodePath.join(sessionsDir, "rollout-grow.jsonl");
     const t0 = Date.parse("2026-12-20T10:00:00Z");
     try {
-      await NodeFS.writeFile(
-        filePath,
-        `${codexQuotaLine(t0, 20)}\n${codexQuotaLine(t0 + 20 * 60_000, 40)}\n`,
+      const filePath = await writeRollout(
+        home,
+        "2026-12-20",
+        "grow",
+        codexQuotaLine(t0, 20),
+        codexQuotaLine(t0 + 20 * 60_000, 40),
       );
       const env = { HOME: home, CODEX_HOME: NodePath.join(home, ".codex") };
       const first = await scanCodexRolloutRateLimitsWithFingerprints({
