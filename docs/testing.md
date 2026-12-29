@@ -61,7 +61,7 @@ npx playwright test e2e/dialogs-and-settings.spec.ts
 
 ## Layer 2: Playwright E2E (`e2e/`)
 
-`playwright.config.ts` runs Chromium with `workers: 1` and a 60-second test timeout (`testDir: "./e2e"`). Each spec file starts an isolated Paseo daemon in `beforeAll` and tears it down in `afterAll`.
+`playwright.config.ts` runs Chromium with `workers: 1` and a 60-second test timeout (`testDir: "./e2e"`). Each spec calls `usageSuite()` from `e2e/support/usage.ts` to start an isolated Paseo daemon in `beforeAll` and stop it in `afterAll`. Reloads share the daemon within that spec. Use `selectRange` for desktop period changes so the test waits for usage to load.
 
 ### Isolation harness (`e2e/support/`)
 

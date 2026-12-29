@@ -1,24 +1,14 @@
 import { expect, test } from "@playwright/test";
 
-import { openUsageScreen, waitForUsageLoaded } from "./support/app.js";
-import { startIsolatedDaemon, type IsolatedDaemon } from "./support/daemon.js";
 import { E2E_MODELS, E2E_PROJECTS } from "./support/fixtures.js";
+import { selectRange, usageSuite } from "./support/usage.js";
 
-let daemon: IsolatedDaemon;
-
-test.beforeAll(async () => {
-  test.setTimeout(90_000);
-  daemon = await startIsolatedDaemon();
-});
-
-test.afterAll(async () => {
-  if (daemon) await daemon.stop();
-});
+const openUsage = usageSuite();
 
 test("model dialog opens price editor, aligns footer buttons, and persists custom model prices across reload", async ({
   page,
 }) => {
-  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  const { pageErrors } = await openUsage(page);
 
   const unpricedRow = page.getByRole("button", { name: E2E_MODELS.claudeUnpriced });
   await expect(unpricedRow.getByText("Unpriced", { exact: true })).toBeVisible();
@@ -55,7 +45,7 @@ test("model dialog opens price editor, aligns footer buttons, and persists custo
   await expect(pricesDialog).toHaveCount(0);
 
   // Reload and verify the unpriced model is now priced in $.
-  const reloadSession = await openUsageScreen(page, daemon.baseUrl);
+  const reloadSession = await openUsage(page);
   const pricedRow = page.getByRole("button", { name: E2E_MODELS.claudeUnpriced });
   await expect(pricedRow).toBeVisible();
   await expect(pricedRow.getByText("Unpriced", { exact: true })).toHaveCount(0);
@@ -67,7 +57,7 @@ test("model dialog opens price editor, aligns footer buttons, and persists custo
 test("enforces Escape ordering and Tab focus trapping inside Custom model prices dialog", async ({
   page,
 }) => {
-  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  const { pageErrors } = await openUsage(page);
 
   await page.getByRole("button", { name: "Custom model prices" }).click();
   const pricesDialog = page.getByRole("dialog", { name: "Custom model prices" });
@@ -109,7 +99,7 @@ test("enforces Escape ordering and Tab focus trapping inside Custom model prices
 test("persists Usage history retention days across reload in Plugin settings", async ({
   page,
 }) => {
-  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  const { pageErrors } = await openUsage(page);
 
   const openTokenTallySettings = async () => {
     await page.getByRole("button", { name: "Settings" }).click();
@@ -128,7 +118,7 @@ test("persists Usage history retention days across reload in Plugin settings", a
   await page.getByRole("button", { name: /Save history on/ }).click();
   await expect(page.getByText(/Keeps 120 days/i)).toBeVisible();
 
-  const reloadSession = await openUsageScreen(page, daemon.baseUrl);
+  const reloadSession = await openUsage(page);
   await openTokenTallySettings();
   await expect(page.getByLabel(/Days of history on/)).toHaveValue("120");
 
@@ -136,9 +126,8 @@ test("persists Usage history retention days across reload in Plugin settings", a
 });
 
 test("opens Usage history from the note on the change, also on a narrow screen", async ({ page }) => {
-  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
-  await page.getByRole("tab", { name: "90 days" }).click();
-  await waitForUsageLoaded(page);
+  const { pageErrors } = await openUsage(page);
+  await selectRange(page, "90 days");
   const note = page.getByRole("link", { name: /^Keep at least 180 days of history/ });
   const daysInput = page.getByLabel(/Days of history on/);
 
@@ -164,7 +153,7 @@ test("opens Usage history from the note on the change, also on a narrow screen",
 test("project dialog shows headline stats and Models breakdown and closes on Escape", async ({
   page,
 }) => {
-  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  const { pageErrors } = await openUsage(page);
 
   await page.getByRole("tab", { name: "Project" }).click();
   await page.getByRole("button", { name: E2E_PROJECTS.alpha, exact: true }).last().click();

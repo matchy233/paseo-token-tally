@@ -1,24 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { openUsageScreen, waitForUsageLoaded } from "./support/app.js";
-import { startIsolatedDaemon, type IsolatedDaemon } from "./support/daemon.js";
+import { waitForUsageLoaded } from "./support/app.js";
 import { E2E_MODELS, E2E_PROJECTS } from "./support/fixtures.js";
+import { selectRange, usageSuite } from "./support/usage.js";
 
-let daemon: IsolatedDaemon;
-
-test.beforeAll(async () => {
-  test.setTimeout(90_000);
-  daemon = await startIsolatedDaemon();
-});
-
-test.afterAll(async () => {
-  if (daemon) await daemon.stop();
-});
+const openUsage = usageSuite();
 
 test("opens Usage via sidebar and Command Center and renders providers, breakdowns, tabs, and ranges", async ({
   page,
 }) => {
-  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  const { pageErrors } = await openUsage(page);
 
   await expect(page.getByRole("heading", { name: "Usage" })).toBeVisible();
   await expect(page.getByText(/^Claude Code\b/).first()).toBeVisible();
@@ -47,8 +38,7 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
   await expect(page.getByRole("tablist", { name: "Rows per page" })).toHaveCount(0);
 
   // 30 days Day breakdown restricts pager options to 5/10/All (no 20 or 50).
-  await page.getByRole("tab", { name: "30 days" }).click();
-  await waitForUsageLoaded(page);
+  await selectRange(page, "30 days");
   await expect(page.getByText(/^Showing 1\u201310 of 1[345]$/)).toBeVisible();
   const rowsPerPage30 = page.getByRole("tablist", { name: "Rows per page" });
   await expect(rowsPerPage30.getByRole("tab", { name: "20" })).toHaveCount(0);
@@ -59,8 +49,7 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
   await expect(page.getByText(/^Showing 6\u201310 of 1[345]$/)).toBeVisible();
 
   // 90 days Day breakdown offers full 5/10/20/50/All options and persists pageSize=20 across reload.
-  await page.getByRole("tab", { name: "90 days" }).click();
-  await waitForUsageLoaded(page);
+  await selectRange(page, "90 days");
   const rowsPerPage90 = page.getByRole("tablist", { name: "Rows per page" });
   await rowsPerPage90.getByRole("tab", { name: "20" }).click();
   await expect(page.getByText(/^Showing 1\u20131[345] of 1[345]$/)).toBeVisible();
@@ -72,7 +61,7 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
 
   // Give device preference write a moment to settle, then verify Day + pageSize=20 persist across reload.
   await page.waitForTimeout(400);
-  const reloadSession = await openUsageScreen(page, daemon.baseUrl);
+  const reloadSession = await openUsage(page);
   await expect(page.getByRole("tab", { name: "Day", exact: true })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -85,8 +74,7 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
   // Restore default page size 10 and Past 24h so later checks stay clean.
   await page.getByRole("tablist", { name: "Rows per page" }).getByRole("tab", { name: "10" }).click();
   await expect(page.getByText(/^Showing 1\u201310 of 1[345]$/)).toBeVisible();
-  await page.getByRole("tab", { name: "Past 24h" }).click();
-  await waitForUsageLoaded(page);
+  await selectRange(page, "Past 24h");
 
   await page.getByRole("tab", { name: "Model" }).click();
   await expect(pricedClaudeRow).toBeVisible();
@@ -102,16 +90,13 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
   await expect(page.getByText("Cost by type", { exact: true })).toBeVisible();
 
   // Time range switches: 7 days -> 30 days -> Past 24h.
-  await page.getByRole("tab", { name: "7 days" }).click();
-  await waitForUsageLoaded(page);
+  await selectRange(page, "7 days");
   await expect(page.getByRole("tab", { name: "Day", exact: true })).toBeVisible();
 
-  await page.getByRole("tab", { name: "30 days" }).click();
-  await waitForUsageLoaded(page);
+  await selectRange(page, "30 days");
   await expect(pricedClaudeRow).toBeVisible();
 
-  await page.getByRole("tab", { name: "Past 24h" }).click();
-  await waitForUsageLoaded(page);
+  await selectRange(page, "Past 24h");
   await expect(page.getByRole("tab", { name: "Hour" })).toBeVisible();
 
   // Navigate to the alpha-app workspace, then reopen Usage via Command Center.
@@ -131,7 +116,7 @@ test("opens Usage via sidebar and Command Center and renders providers, breakdow
 test("filters by provider, project, and model via breadcrumb and filter bar menus", async ({
   page,
 }) => {
-  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  const { pageErrors } = await openUsage(page);
 
   // Provider menu: toggle All providers <-> none ("No providers"), then isolate Codex.
   await page.getByRole("button", { name: "Filter providers" }).click();
@@ -196,7 +181,7 @@ test("filters by provider, project, and model via breadcrumb and filter bar menu
 test("renders Breakdown charts side-by-side on wide screens, supports Line/Bar toggle, Hour daypart editor, and Day weekday bars", async ({
   page,
 }) => {
-  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  const { pageErrors } = await openUsage(page);
   await page.getByRole("tab", { name: "Model", exact: true }).click();
   await page.getByRole("tab", { name: "Cost", exact: true }).click();
 
@@ -287,8 +272,7 @@ test("renders Breakdown charts side-by-side on wide screens, supports Line/Bar t
   await page.getByRole("button", { name: "Close time ranges" }).click();
 
   // 7 days Day tab shows the weekday horizontal bar chart with peak/lowest icons and no pager; restore Past 24h + Model tab.
-  await page.getByRole("tab", { name: "7 days" }).click();
-  await waitForUsageLoaded(page);
+  await selectRange(page, "7 days");
   const weekdayList = page.getByRole("list", { name: "Day of week share breakdown" });
   await expect(weekdayList).toBeVisible();
   const peakBadge = weekdayList.getByRole("listitem", { name: /, highest$/ }).locator("svg");
@@ -301,8 +285,7 @@ test("renders Breakdown charts side-by-side on wide screens, supports Line/Bar t
   expect(lowestBadgeBox).not.toBeNull();
   expect(Math.abs(peakBadgeBox!.x - lowestBadgeBox!.x)).toBeLessThanOrEqual(1);
   await expect(page.getByRole("tablist", { name: "Rows per page" })).toHaveCount(0);
-  await page.getByRole("tab", { name: "Past 24h" }).click();
-  await waitForUsageLoaded(page);
+  await selectRange(page, "Past 24h");
   await page.getByRole("tab", { name: "Model", exact: true }).click();
 
   // Model legend opens details with Space as well as Enter.
@@ -320,7 +303,7 @@ test("renders Breakdown charts side-by-side on wide screens, supports Line/Bar t
 });
 
 test("closes a dialog on Escape pressed the moment it opens", async ({ page }) => {
-  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  const { pageErrors } = await openUsage(page);
   await page.getByRole("tab", { name: "Model", exact: true }).click();
   // Escape lands as soon as the dialog is in the page, before the browser paints it.
   await page.evaluate(() => {
@@ -350,6 +333,14 @@ test("closes a dialog on Escape pressed the moment it opens", async ({ page }) =
   expect(pageErrors).toEqual([]);
 });
 
+async function expectCompactHeader(page: Page, width: number) {
+  for (const name of ["Usage period", "Usage metric", "Refresh usage"]) {
+    const box = await page.getByRole("button", { name }).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
+  }
+}
+
 test("toggles Table and Chart on compact mobile viewports and opens details on two-tap touch", async ({
   browser,
 }) => {
@@ -361,7 +352,7 @@ test("toggles Table and Chart on compact mobile viewports and opens details on t
   });
   const page = await context.newPage();
   try {
-    const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+    const { pageErrors } = await openUsage(page);
     await page.mouse.move(0, 0);
 
     await page.getByRole("tab", { name: "Model", exact: true }).tap();
@@ -419,11 +410,7 @@ test("toggles Table and Chart on compact mobile viewports and opens details on t
     await page.keyboard.press("Escape");
 
     // Compact header uses T3-style dropdown menus without overflowing the 375px viewport.
-    for (const label of ["Usage period", "Usage metric", "Refresh usage"]) {
-      const box = await page.getByRole("button", { name: label }).boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.x + box!.width).toBeLessThanOrEqual(376);
-    }
+    await expectCompactHeader(page, 375);
     await page.getByRole("button", { name: "Usage metric" }).tap();
     await page.getByRole("menuitem", { name: "Tokens" }).tap();
     await expect(page.getByText("Tokens by type", { exact: true })).toBeVisible();
@@ -495,7 +482,7 @@ for (const width of [1080, 1100]) {
   test(`keeps the breakdown still while opening a ${width}px window with the sidebar`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     await watchUsageLayout(page);
-    const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+    const { pageErrors } = await openUsage(page);
     const row = page.getByRole("button", { name: E2E_MODELS.codexPriced });
     await expect(row).toBeVisible();
     await expect(page.getByRole("list", { name: "Model share breakdown" })).toBeVisible();
@@ -516,15 +503,11 @@ test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes wi
   const page = await context.newPage();
   try {
     await watchUsageLayout(page);
-    const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+    const { pageErrors } = await openUsage(page);
 
     // Narrow desktop pane (< 896px) uses T3-style Select dropdowns in a single non-overflowing row.
     await expect(page.getByRole("tablist", { name: "Usage period" })).toHaveCount(0);
-    for (const label of ["Usage period", "Usage metric", "Refresh usage"]) {
-      const box = await page.getByRole("button", { name: label }).boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.x + box!.width).toBeLessThanOrEqual(801);
-    }
+    await expectCompactHeader(page, 800);
 
     // Hero stacks vertically so the chart stays fully visible inside the pane.
     const chartPlot = page.getByRole("img", { name: /Usage chart\. Point at or tap/ });
@@ -574,9 +557,8 @@ test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes wi
 test("shows 7 days sparse line node dots, day band on hover, active dots across ranges, and 7 day ticks", async ({
   page,
 }) => {
-  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
-  await page.getByRole("tab", { name: "7 days", exact: true }).click();
-  await waitForUsageLoaded(page);
+  const { pageErrors } = await openUsage(page);
+  await selectRange(page, "7 days", { exact: true });
 
   const usagePlot = page.getByRole("img", { name: /Usage chart\. Point at or tap/ });
   await expect(usagePlot).toBeVisible();
@@ -597,8 +579,7 @@ test("shows 7 days sparse line node dots, day band on hover, active dots across 
   await expect(usagePlot.getByText("Total", { exact: true })).toBeVisible();
 
   // Switching to 30 days removes static dots and the day band while keeping hover active dots.
-  await page.getByRole("tab", { name: "30 days", exact: true }).click();
-  await waitForUsageLoaded(page);
+  await selectRange(page, "30 days", { exact: true });
   await expect(usagePlot.getByTestId("usage-chart-static-dot")).toHaveCount(0);
   await page.mouse.move(plotBox!.x + plotBox!.width * 0.45, plotBox!.y + plotBox!.height * 0.45);
   await expect(usagePlot.getByTestId("usage-chart-active-band")).toHaveCount(0);
@@ -608,7 +589,7 @@ test("shows 7 days sparse line node dots, day band on hover, active dots across 
 });
 
 test("opens again on the days picked in the calendar with mouse and keyboard", async ({ page }) => {
-  const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+  const { pageErrors } = await openUsage(page);
   await page.getByRole("tab", { name: "Custom" }).click();
   await page.getByRole("button", { name: "Previous month" }).click();
   const calendar = page.getByRole("dialog", { name: "Custom period" });
@@ -632,7 +613,7 @@ test("opens again on the days picked in the calendar with mouse and keyboard", a
   await expect(page.getByText("Daily cost", { exact: true })).toBeVisible();
 
   await page.waitForTimeout(400);
-  const reloadSession = await openUsageScreen(page, daemon.baseUrl);
+  const reloadSession = await openUsage(page);
   await expect(picked).toHaveAttribute("aria-selected", "true");
   expect([...pageErrors, ...reloadSession.pageErrors]).toEqual([]);
 });
