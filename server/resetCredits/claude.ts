@@ -70,7 +70,17 @@ const FAILURES = {
   unconfirmed:
     "Claude could not confirm the reset. If you are still limited in a moment, try again.",
   requestFailed: "Claude could not redeem the reset.",
+  notListed: "Nothing was spent: refresh the reset credits and try again.",
+  loginChanged:
+    "Nothing was spent: the Claude login changed since its resets were listed. Refresh and try again.",
 } as const;
+const UNREADABLE = "Could not read the resets of a Claude login. See the daemon log.";
+
+/** Safe to show a client. Any other error may quote a path or a credentials file. */
+export class ClaudeError extends Error {}
+
+const errorCode = (error: unknown) =>
+  error instanceof Error ? ((error as NodeJS.ErrnoException).code ?? error.name) : "unknown";
 
 // Claude Code's own grouping: a grant that gives back weekly usage is a Fable reset, else its
 // declared type, else what it clears.
@@ -282,7 +292,7 @@ async function requestUsage(deps: ClaudeDeps, token: string): Promise<UsageAnswe
     headers: await claudeHeaders(deps, token),
     signal: timeoutSignal(READ_TIMEOUT_MS),
   });
-  if (!response.ok) throw new Error(`Claude usage API returned ${response.status}`);
+  if (!response.ok) throw new ClaudeError(`Claude usage API returned ${response.status}`);
   const body = UsageResponse.parse(await response.json());
   return { body, fetchedAt: new Date(deps.now()).toISOString() };
 }
@@ -298,11 +308,18 @@ async function accountProfile(deps: ClaudeDeps, login: ClaudeLogin) {
   const account = (await readJson(deps, AccountConfig, login.accountConfigPath))?.oauthAccount;
   return {
     email: account?.emailAddress?.trim() || null,
+    organization: account?.organizationUuid?.trim() || null,
     organizationType: normalizeOrgSubscriptionType(account?.organizationType),
     rateLimitTier:
       account?.userRateLimitTier?.trim() || account?.organizationRateLimitTier?.trim() || null,
   };
 }
+
+/** The token and organization each usage answer was fetched with. */
+const answerSources = new WeakMap<
+  UsageAnswer,
+  { readonly token: string; readonly organization: string | null }
+>();
 
 async function answerOf(usage: Promise<ClaudeUsage> | undefined) {
   return (await usage)?.answer ?? null;
@@ -310,12 +327,14 @@ async function answerOf(usage: Promise<ClaudeUsage> | undefined) {
 
 async function requestKeepingLast(
   deps: ClaudeDeps,
-  token: string,
+  source: { readonly token: string; readonly organization: string | null },
   account: Pick<ClaudeUsage, "email" | "subscription">,
   last: Promise<ClaudeUsage> | undefined,
 ): Promise<ClaudeUsage> {
   try {
-    return { ...account, failure: null, answer: await requestUsage(deps, token) };
+    const answer = await requestUsage(deps, source.token);
+    answerSources.set(answer, source);
+    return { ...account, failure: null, answer };
   } catch (error) {
     const failure = error instanceof Error ? error : new Error(String(error));
     return { ...account, failure, answer: await answerOf(last) };
@@ -344,6 +363,8 @@ interface CachedClaudeUsage {
   at: number;
   retryAfterMs: number;
   readonly email: string | null;
+  readonly organization: string | null;
+  readonly token: string;
   readonly usage: Promise<ClaudeUsage>;
 }
 
@@ -360,10 +381,11 @@ export function claudeUsageReader(deps: ClaudeDeps) {
     const signedIn = await oauthLogin(deps, login);
     if (!signedIn) return undefined;
     const profile = await accountProfile(deps, login);
-    const email = profile.email;
+    const { email, organization } = profile;
     // No await between this lookup and the `set`, so concurrent reads share one request.
     const cached = requests.get(login.configDir);
-    const last = cached?.email === email ? cached : undefined;
+    const last =
+      cached?.email === email && cached.organization === organization ? cached : undefined;
     // `.credentials.json` can retain stale sign-in subscription metadata after a plan upgrade,
     // whereas `.claude.json`'s `oauthAccount` is refreshed by Claude Code's profile fetch.
     const subscription = {
@@ -375,12 +397,15 @@ export function claudeUsageReader(deps: ClaudeDeps) {
     if (expiredAt !== null) {
       return { ...account, failure: "expired", expiredAt, answer: await answerOf(last?.usage) };
     }
-    if (last && deps.now() - last.at < last.retryAfterMs) return last.usage;
-    const usage = requestKeepingLast(deps, signedIn.token, account, last?.usage);
+    const { token } = signedIn;
+    if (last?.token === token && deps.now() - last.at < last.retryAfterMs) return last.usage;
+    const usage = requestKeepingLast(deps, { token, organization }, account, last?.usage);
     const entry: CachedClaudeUsage = {
       at: deps.now(),
       retryAfterMs: FRESH_MS,
       email,
+      organization,
+      token,
       usage,
     };
     void usage.then((settled) => {
@@ -402,46 +427,102 @@ export function claudeUsageReader(deps: ClaudeDeps) {
 }
 export type ClaudeUsageReader = ReturnType<typeof claudeUsageReader>;
 
-/** The signed-in account's banked resets; undefined when this daemon has no readable login. */
-export async function readClaudeResetCredits(
-  login: ClaudeLogin,
-  usage: ClaudeUsageReader,
-): Promise<AccountResetCredits | undefined> {
-  const read = await usage.read(login);
-  if (!read || read.failure === "expired") return undefined;
-  if (read.failure) throw read.failure;
-  const credits = claudeResetCredits(read.answer.body.cedar_ember, usage.now());
-  return credits && { provider: "claude", email: read.email, ...credits };
+/** The login, organization and grants behind one listed entry: all a redemption may use. */
+export interface ClaudeListing {
+  readonly login: ClaudeLogin;
+  readonly email: string | null;
+  readonly organization: string;
+  readonly token: string;
+  readonly grantIds: readonly string[];
 }
 
-/** Each login's banked resets alongside per-login errors so one failing account never hides others. */
+/** A login's resets as last answered; `current` is false when this read failed. */
+interface LoginCredits {
+  readonly login: ClaudeLogin;
+  readonly email: string | null;
+  readonly source: { readonly token: string; readonly organization: string | null };
+  readonly current: boolean;
+  readonly credits: Pick<AccountResetCredits, "availableCount" | "options">;
+}
+
+async function loginCredits(
+  login: ClaudeLogin,
+  usage: ClaudeUsageReader,
+  log: (message: string) => void,
+): Promise<{ readonly found?: LoginCredits; readonly error?: string }> {
+  const failed = (cause: unknown) => {
+    if (cause instanceof ClaudeError) return cause.message;
+    log(`Reading the Claude login in ${login.configDir} failed: ${errorCode(cause)}`);
+    return UNREADABLE;
+  };
+  try {
+    const read = await usage.read(login);
+    if (!read) return {};
+    const error =
+      read.failure instanceof Error ? { error: failed(read.failure) } : ({} as const);
+    const source = read.answer && answerSources.get(read.answer);
+    const credits =
+      read.answer && claudeResetCredits(read.answer.body.cedar_ember, usage.now());
+    if (!source || !credits) return error;
+    const current = read.failure === null;
+    return { ...error, found: { login, email: read.email, source, current, credits } };
+  } catch (cause) {
+    return { error: failed(cause) };
+  }
+}
+
+/** Entries by email, in login order; a login without an email stays on its own. */
+function byEmail(found: readonly LoginCredits[]): Map<string, LoginCredits[]> {
+  const groups = new Map<string, LoginCredits[]>();
+  for (const entry of found) {
+    const key = entry.email?.toLowerCase() ?? `\0${entry.login.configDir}`;
+    groups.set(key, [...(groups.get(key) ?? []), entry]);
+  }
+  return groups;
+}
+
+function listing(entry: LoginCredits): ClaudeListing | undefined {
+  const { login, email, source, credits } = entry;
+  const { organization, token } = source;
+  if (!organization) return undefined;
+  const grantIds = credits.options.flatMap((option) => option.creditId ?? []);
+  return { login, email, organization, token, grantIds };
+}
+
+/**
+ * Each login's banked resets alongside per-login errors so one failing account never hides others.
+ * One entry per email; none when its resets sit in several organizations, since the email is all a
+ * client can name. `listings` is keyed by lowercase email, null for the only login without one.
+ */
 export async function readClaudeAccountsWithErrors(
   logins: readonly ClaudeLogin[],
   usage: ClaudeUsageReader,
-): Promise<{ readonly accounts: AccountResetCredits[]; readonly errors: string[] }> {
-  const results = await mapWithConcurrency(logins, CLAUDE_LOGIN_CONCURRENCY, async (login) => {
-    try {
-      return { ok: true as const, entry: await readClaudeResetCredits(login, usage) };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return { ok: false as const, error: message };
-    }
-  });
-  const seen = new Set<string>();
+  log: (message: string) => void = console.warn,
+) {
+  const results = await mapWithConcurrency(logins, CLAUDE_LOGIN_CONCURRENCY, (login) =>
+    loginCredits(login, usage, log),
+  );
   const accounts: AccountResetCredits[] = [];
-  const errors: string[] = [];
-  for (const result of results) {
-    if (!result.ok) {
-      if (!errors.includes(result.error)) errors.push(result.error);
+  const notices: string[] = [];
+  const listings = new Map<string | null, ClaudeListing>();
+  const errors = [...new Set(results.flatMap((result) => result.error ?? []))];
+  for (const group of byEmail(results.flatMap((result) => result.found ?? [])).values()) {
+    const readable = group.filter((entry) => entry.current);
+    const chosen = readable.find((entry) => entry.credits.availableCount > 0) ?? readable[0];
+    if (!chosen) continue;
+    const spendable = group.filter((entry) => entry.credits.availableCount > 0);
+    if (new Set(spendable.map((entry) => entry.source.organization)).size > 1) {
+      notices.push(
+        `Resets for ${chosen.email ?? "a Claude login"} are unavailable: more than one Claude organization with that email has them.`,
+      );
       continue;
     }
-    if (!result.entry) continue;
-    const key = result.entry.email?.toLowerCase() ?? `login-${seen.size}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    accounts.push(result.entry);
+    accounts.push({ provider: "claude", email: chosen.email, ...chosen.credits });
+    const listed = listing(chosen);
+    const key = chosen.email?.toLowerCase() ?? (logins.length === 1 ? null : undefined);
+    if (listed && key !== undefined) listings.set(key, listed);
   }
-  return { accounts, errors };
+  return { accounts, errors, notices, listings };
 }
 
 /** Each login's banked resets, one entry per account: two directories signed in as one account count once. */
@@ -468,11 +549,11 @@ function claimFailure(response: Response): keyof typeof FAILURES | null {
 }
 
 function claimOutcome(result: string): ResetCreditOutcome {
-  if (result === "cooldown") throw new Error(FAILURES.coolingDown);
+  if (result === "cooldown") throw new ClaudeError(FAILURES.coolingDown);
   // An unconfirmed claim keeps its request ID, so a retry addresses the same claim.
-  if (result === "unavailable") throw new Error(FAILURES.unconfirmed);
+  if (result === "unavailable") throw new ClaudeError(FAILURES.unconfirmed);
   const outcome = CLAIM_OUTCOMES[result];
-  if (!outcome) throw new Error(FAILURES.requestFailed);
+  if (!outcome) throw new ClaudeError(FAILURES.requestFailed);
   return outcome;
 }
 
@@ -481,19 +562,34 @@ async function claimLogin(login: ClaudeLogin, deps: ClaudeDeps) {
   const account = (await readJson(deps, AccountConfig, login.accountConfigPath))?.oauthAccount;
   const organization = account?.organizationUuid?.trim();
   if (!signedIn || signedIn.expiredAt !== null || !organization)
-    throw new Error(FAILURES.signedOut);
-  return { token: signedIn.token, organization };
+    throw new ClaudeError(FAILURES.signedOut);
+  const email = account?.emailAddress?.trim() || null;
+  return { token: signedIn.token, organization, email };
 }
 
-/** Redeems one grant. `requestId` is the claim's idempotency key. */
+const sameEmail = (left: string | null, right: string | null) =>
+  left?.toLowerCase() === right?.toLowerCase();
+
+/**
+ * Redeems one grant. `requestId` is the claim's idempotency key. With `listed`, the login must
+ * still hold the token, organization and email the grant was listed with.
+ */
 export async function redeemClaudeResetCredit(
   login: ClaudeLogin,
   deps: ClaudeDeps,
   input: { readonly grantId: string; readonly requestId: string },
+  listed?: ClaudeListing,
 ): Promise<ResetCreditOutcome> {
   if (!GRANT_ID.test(input.grantId) || !REQUEST_ID.test(input.requestId))
-    throw new Error(FAILURES.malformedCredit);
-  const { token, organization } = await claimLogin(login, deps);
+    throw new ClaudeError(FAILURES.malformedCredit);
+  const { token, organization, email } = await claimLogin(login, deps);
+  if (
+    listed &&
+    (token !== listed.token ||
+      organization !== listed.organization ||
+      !sameEmail(email, listed.email))
+  )
+    throw new ClaudeError(FAILURES.loginChanged);
   const response = await deps.fetch(
     `${API_BASE}/api/organizations/${encodeURIComponent(organization)}/reset_rate_limits`,
     {
@@ -506,40 +602,34 @@ export async function redeemClaudeResetCredit(
       }),
       signal: timeoutSignal(CLAIM_TIMEOUT_MS),
     },
-  );
+  ).catch(() => {
+    // The claim may have reached Claude.
+    throw new ClaudeError(FAILURES.unconfirmed);
+  });
   const failure = claimFailure(response);
-  if (failure) throw new Error(FAILURES[failure]);
+  if (failure) throw new ClaudeError(FAILURES[failure]);
   const body = ClaimResponse.safeParse(await response.json().catch(() => null));
-  if (!body.success) throw new Error(FAILURES.requestFailed);
+  if (!body.success) throw new ClaudeError(FAILURES.requestFailed);
   return claimOutcome(body.data.result);
 }
 
-const sameEmail = (left: string | null, right: string) =>
-  left?.toLowerCase() === right.toLowerCase();
-
-async function loginOwning(
-  logins: readonly ClaudeLogin[],
-  deps: ClaudeDeps,
-  email: string | null,
-): Promise<ClaudeLogin | undefined> {
-  if (email === null) return logins.length === 1 ? logins[0] : undefined;
-  for (const login of logins) {
-    const account = (await readJson(deps, AccountConfig, login.accountConfigPath))?.oauthAccount;
-    if (sameEmail(account?.emailAddress?.trim() || null, email)) return login;
-  }
-  return undefined;
-}
-
-/**
- * Redeems with the login of the account named by `email`, so a credit is only ever spent from the
- * account the user chose. A login without an email can only be chosen when it is the only login.
- */
-export async function redeemClaudeResetCreditFor(
+/** Redeems the grant listed for `email`, with the login it was listed from, or nothing. */
+export async function redeemListedClaudeResetCredit(
+  listings: ReadonlyMap<string | null, ClaudeListing>,
   logins: readonly ClaudeLogin[],
   deps: ClaudeDeps,
   input: { readonly email: string | null; readonly grantId: string; readonly requestId: string },
 ): Promise<ResetCreditOutcome> {
-  const owner = await loginOwning(logins, deps, input.email);
-  if (!owner) throw new Error(FAILURES.signedOut);
-  return redeemClaudeResetCredit(owner, deps, input);
+  const listed = listings.get(input.email?.toLowerCase() ?? null);
+  if (!listed?.grantIds.includes(input.grantId)) throw new ClaudeError(FAILURES.notListed);
+  if (!logins.some((login) => login.configDir === listed.login.configDir))
+    throw new ClaudeError(FAILURES.loginChanged);
+  return redeemClaudeResetCredit(listed.login, deps, input, listed);
+}
+
+/** The error to send a client for a failed redemption. */
+export function claudeRedemptionError(cause: unknown, log: (message: string) => void): Error {
+  if (cause instanceof ClaudeError) return cause;
+  log(`Redeeming a Claude reset failed: ${errorCode(cause)}`);
+  return new ClaudeError(FAILURES.requestFailed);
 }

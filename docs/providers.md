@@ -133,6 +133,10 @@ Paseo's built-in `mistral-vibe` usage source (`mistral-vibe-provider`) reports u
 
 - Exposed via `reset-credits.list` and `reset-credits.use`.
 - **Claude** (`claude.ts`): reuses `claudeUsageReader` for discovered logins; redeems via `POST https://api.anthropic.com/api/organizations/{org}/reset_rate_limits` with `program: "cedar_ember"`.
+  - One entry per email. Two directories on the same email and organization count once. When resets sit in several organizations under one email, none is listed and a notice says why, because the client can only name the email.
+  - `list` records the directory, organization, access token and grant ids behind each entry, in daemon memory only. `use` spends nothing unless the grant is in that record and the directory still holds the same token, organization and email. After a login switch, token refresh or plugin reload, the next `list` records them again.
+  - The usage cache reuses an answer only for the same directory, email, organization and token. A failed read can fall back to the last answer of the same email and organization.
+  - Errors sent to the client carry no paths or file contents; the daemon log names the directory.
 - **Codex** (`codexAccounts.ts`, `codex.ts`): gated by `limits.codexResetCredits` (default `true`). Runs one windowless `codex app-server` per existing `codexHomes` directory over stdio JSON-RPC (`account/read`, `account/rateLimits/read`, `account/rateLimitResetCredit/consume`). The plugin never reads Codex OAuth tokens directly. Live rate limits returned during `list` are normalized with `parseCodexRateLimitsPayload` and written to SQLite (`source: "rpc"`), one home per email.
   - Each app-server gets its home as `CODEX_HOME` and none of `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CODEX_API_KEY` or `CODEX_ACCESS_TOKEN`, so an inherited variable cannot replace the home's login.
   - Accounts are matched by email. An email used by several homes, or a login without one, is not listed; a notice says why. Two directories signed in to the same account count as several.

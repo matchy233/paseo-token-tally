@@ -19,6 +19,7 @@ import {
   redeemClaudeResetCredit,
   type ClaudeDeps,
 } from "./claude.js";
+import { createClaudeAccounts } from "./claudeAccounts.js";
 import { readClaudeLimits } from "./claudeLimits.js";
 import { codexResetCredits, connectCodexRpc } from "./codex.js";
 import { createResetCreditService, type ResetCreditReaders } from "./service.js";
@@ -744,5 +745,122 @@ describe("reset credits & extra login limits", () => {
     expect(probesAfterDeadline).toBe(1);
     expect(partial.accounts[0]?.error).toBeNull();
     expect(partial.accounts[1]?.error).toContain("timed out");
+  });
+});
+
+describe("Claude reset credits are bound to what was listed", () => {
+  const HOME = NodePath.resolve("/home/user");
+  const DEFAULT = NodePath.join(HOME, ".claude");
+  const MANAGED = NodePath.join(HOME, "managed");
+  const EMAIL = "me@example.com";
+  const accountPath = {
+    [DEFAULT]: NodePath.join(HOME, ".claude.json"),
+    [MANAGED]: NodePath.join(MANAGED, ".claude.json"),
+  };
+
+  function world() {
+    const files: Record<string, string> = {};
+    /** Grant ids each token may spend; the same id can exist in two organizations. */
+    const grants: Record<string, string[]> = {};
+    const posts: string[] = [];
+    const signIn = (dir: string, organization: string, token: string) => {
+      files[NodePath.join(dir, ".credentials.json")] = JSON.stringify({
+        claudeAiOauth: { accessToken: token },
+      });
+      files[accountPath[dir]!] = JSON.stringify({
+        oauthAccount: { emailAddress: EMAIL, organizationUuid: organization },
+      });
+    };
+    const accounts = createClaudeAccounts(
+      {
+        platform: "linux",
+        now: () => 0,
+        version: async () => "2.1.0",
+        readText: async (path) => files[path] ?? null,
+        readKeychain: async () => null,
+        fetch: async (url, init) => {
+          const token = new Headers(init?.headers).get("authorization")!.slice("Bearer ".length);
+          if (init?.method === "POST") {
+            posts.push(`${url.split("/").at(-2)} ${token}`);
+            return Response.json({ result: "reset" });
+          }
+          const ids = grants[token] ?? [];
+          return Response.json({
+            cedar_ember: {
+              eligible: true,
+              grants: ids.map((id) => ({ id, resets_left: 1, usable_now: true })),
+              next_grant_id: ids[0] ?? null,
+            },
+          });
+        },
+      },
+      async () => claudeLogins(HOME, [DEFAULT, MANAGED]),
+    ).resetCredits;
+    const list = async () => {
+      const result = await accounts.read();
+      if (Array.isArray(result)) throw new Error("expected accounts with errors");
+      return result;
+    };
+    const use = () => accounts.use(EMAIL, "g1", "r1");
+    return { files, grants, posts, signIn, list, use };
+  }
+
+  it("spends from the organization that was listed, not the first login with that email", async () => {
+    const { grants, posts, signIn, list, use } = world();
+    signIn(DEFAULT, "org-a", "tok-a");
+    signIn(MANAGED, "org-b", "tok-b");
+    grants["tok-b"] = ["g1"];
+
+    expect((await list()).accounts).toMatchObject([{ email: EMAIL, availableCount: 1 }]);
+    expect(await use()).toBe("reset");
+    expect(posts).toEqual(["org-b tok-b"]);
+  });
+
+  it("lists nothing to spend when two organizations under one email both have resets", async () => {
+    const { grants, posts, signIn, list, use } = world();
+    signIn(DEFAULT, "org-a", "tok-a");
+    signIn(MANAGED, "org-b", "tok-b");
+    grants["tok-a"] = ["g1"];
+    grants["tok-b"] = ["g1"];
+
+    expect(await list()).toMatchObject({
+      accounts: [],
+      notices: [expect.stringContaining("more than one Claude organization")],
+    });
+    await expect(use()).rejects.toThrow("Nothing was spent");
+    expect(posts).toEqual([]);
+  });
+
+  it("refuses after the listed login switches, and never serves the other organization's cache", async () => {
+    const { grants, posts, signIn, list, use } = world();
+    signIn(DEFAULT, "org-a", "tok-a");
+    grants["tok-a"] = ["g1"];
+    await expect(use()).rejects.toThrow("Nothing was spent");
+    await list();
+
+    signIn(DEFAULT, "org-c", "tok-c");
+    await expect(use()).rejects.toThrow("Nothing was spent");
+    expect(posts).toEqual([]);
+
+    expect((await list()).accounts).toMatchObject([{ availableCount: 0 }]);
+    signIn(DEFAULT, "org-a", "tok-a2");
+    grants["tok-a2"] = ["g1"];
+    await list();
+    expect(await use()).toBe("reset");
+    expect(posts).toEqual(["org-a tok-a2"]);
+  });
+
+  it("sends the client no path or file content when a login cannot be read", async () => {
+    const { files, grants, signIn, list, use } = world();
+    signIn(DEFAULT, "org-a", "tok-a");
+    grants["tok-a"] = ["g1"];
+    await list();
+
+    files[NodePath.join(DEFAULT, ".credentials.json")] = '{"accessToken":sk-secret';
+    await expect(use()).rejects.toThrow(/^Claude could not redeem the reset\.$/);
+    expect(await list()).toMatchObject({
+      accounts: [],
+      errors: ["Could not read the resets of a Claude login. See the daemon log."],
+    });
   });
 });

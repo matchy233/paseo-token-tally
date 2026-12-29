@@ -1,9 +1,11 @@
 import type { ProviderConfigClient } from "../claudeHomes.js";
 import {
+  claudeRedemptionError,
   claudeUsageReader,
   readClaudeAccountsWithErrors,
-  redeemClaudeResetCreditFor,
+  redeemListedClaudeResetCredit,
   type ClaudeDeps,
+  type ClaudeListing,
   type ClaudeLogin,
 } from "./claude.js";
 import { readClaudeLimits } from "./claudeLimits.js";
@@ -15,15 +17,23 @@ export function createClaudeAccounts(
   logins: (paseo?: ProviderConfigClient) => Promise<ClaudeLogin[]>,
 ) {
   const usage = claudeUsageReader(deps);
+  let listed: ReadonlyMap<string | null, ClaudeListing> = new Map();
   const resetCredits: ResetCreditReader = {
-    read: async (paseo) => readClaudeAccountsWithErrors(await logins(paseo), usage),
+    read: async (paseo) => {
+      const { listings, ...result } = await readClaudeAccountsWithErrors(await logins(paseo), usage);
+      listed = listings;
+      return result;
+    },
     use: async (email, creditId, requestId, paseo) => {
       if (!creditId) throw new Error("Claude needs a reset credit to redeem.");
-      return redeemClaudeResetCreditFor(await logins(paseo), deps, {
-        email,
-        grantId: creditId,
-        requestId,
-      }).finally(usage.expire);
+      try {
+        const input = { email, grantId: creditId, requestId };
+        return await redeemListedClaudeResetCredit(listed, await logins(paseo), deps, input);
+      } catch (error) {
+        throw claudeRedemptionError(error, console.warn);
+      } finally {
+        usage.expire();
+      }
     },
   };
   return {
