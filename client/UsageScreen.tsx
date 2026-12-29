@@ -801,38 +801,30 @@ function ScreenContent(props: ContentProps) {
       />
     );
   }
-  if (tab === "limits") {
-    if (!data.limits) {
-      return data.error ? (
-        <EmptyStateBlock theme={theme} message={data.error.message} />
-      ) : (
-        <LoadingBlock theme={theme} />
-      );
-    }
-    return (
-      <View style={{ gap: 16 }}>
-        {data.error ? <InlineErrorBanner theme={theme} message={data.error.message} /> : null}
-        <LimitsView
-          theme={theme}
-          compact={props.compactPage}
-          providers={data.limits.providers}
-          credits={data.credits}
-          logins={data.logins}
-          machine={data.limitsMachine}
-          antigravityLogins={data.antigravityLogins}
-          quotaHistoryByDays={data.quotaHistoryByDays}
-          onRequestHistoryDays={data.requestHistoryDays}
-          onPrefetchHistoryDays={data.prefetchHistoryDays}
-          visible={limitsVisible}
-          now={data.limits.now}
-          displayMode={props.limitDisplayMode}
-          refresh={data.accountRefresh}
-          onRedeemed={data.redeemed}
-        />
-      </View>
+  let content: ReactNode;
+  if (tab === "limits" && data.limits) {
+    content = (
+      <LimitsView
+        theme={theme}
+        compact={props.compactPage}
+        providers={data.limits.providers}
+        credits={data.credits}
+        logins={data.logins}
+        machine={data.limitsMachine}
+        antigravityLogins={data.antigravityLogins}
+        quotaHistoryByDays={data.quotaHistoryByDays}
+        onRequestHistoryDays={data.requestHistoryDays}
+        onPrefetchHistoryDays={data.prefetchHistoryDays}
+        visible={limitsVisible}
+        now={data.limits.now}
+        displayMode={props.limitDisplayMode}
+        refresh={data.accountRefresh}
+        onRedeemed={data.redeemed}
+      />
     );
-  }
-  if (!data.usage) {
+  } else if (tab !== "limits" && data.usage) {
+    content = <UsageFigures {...props} usage={data.usage} metric={tab} />;
+  } else {
     return data.error ? (
       <EmptyStateBlock theme={theme} message={data.error.message} />
     ) : (
@@ -842,7 +834,7 @@ function ScreenContent(props: ContentProps) {
   return (
     <View style={{ gap: 16 }}>
       {data.error ? <InlineErrorBanner theme={theme} message={data.error.message} /> : null}
-      <UsageFigures {...props} usage={data.usage} metric={tab} />
+      {content}
     </View>
   );
 }
