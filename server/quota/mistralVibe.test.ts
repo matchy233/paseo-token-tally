@@ -24,10 +24,7 @@ describe("Mistral Vibe quota history", () => {
         parseUsageReportChangedEvent(vibeReportChangedEvent("2026-12-19T12:00:00Z")),
       );
       writer.recordSnapshots(
-        providerUsageToQuotaSnapshots(
-          [{ ...vibeListedUsage, fetchedAt: "2026-12-20T12:00:00Z" }],
-          nowMs,
-        ),
+        providerUsageToQuotaSnapshots([{ ...vibeListedUsage, fetchedAt: "2026-12-20T12:00:00Z" }]),
       );
       writer.close();
 

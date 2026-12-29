@@ -9,7 +9,7 @@ import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import { getQuotaHistory, recordQuotaSnapshots } from "../shared/quotaHistory.js";
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, UsageSummary, type UsageSummaryInput } from "../shared/usage.js";
-import { vibeListedUsage } from "../shared/mistralVibe.fixtures.js";
+import { vibeReportChangedEvent } from "../shared/mistralVibe.fixtures.js";
 import { withPluginUsageBackend } from "./PluginUsageBackend.js";
 import type { SettingsTransport } from "./settingsApi.js";
 import { type UsageBackend, UsageBackendContext, useUsageBackend } from "./usageBackend.js";
@@ -933,12 +933,8 @@ it("polls only one active history range during passive backfill and refreshes si
 });
 
 function vibePaseo(): Paseo {
-  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>().mockResolvedValue({
-    requestId: "vibe",
-    fetchedAt: "2026-11-28T12:00:00Z",
-    providers: [vibeListedUsage],
-  });
-  return { providers: { listUsage } as unknown as PluginPaseoApi["providers"] };
+  const { report } = vibeReportChangedEvent("2026-11-28T12:00:00Z").payload;
+  return usageHost(vi.fn<ListUsage>().mockResolvedValue({ reports: [report] }));
 }
 
 it("offers Mistral Vibe on Limits only, records its readings, and hides it from that menu", async () => {

@@ -51,7 +51,7 @@ export function vibeReportChangedEvent(fetchedAt: string) {
   };
 }
 
-/** The same report as one `providers.listUsage()` account. */
+/** The same account after normalizing a `usage.list()` report for a limit card. */
 export const vibeListedUsage = {
   providerId: "mistral-vibe",
   displayName: `Mistral Vibe (${VIBE_ACCOUNT})`,
