@@ -1,6 +1,6 @@
 # Architecture
 
-Token Tally (`paseo-token-tally`) is a trusted [Paseo](https://paseo.sh) plugin (`id: "token-tally"`, requires Paseo `>=0.22.0`) that tracks token usage, API-equivalent cost, tool/skill/MCP/subagent activity, and plan quota limits across 11 coding agent providers.
+Token Tally (`paseo-token-tally`) is a trusted [Paseo](https://paseo.sh) plugin (`id: "token-tally"`, requires Paseo `>=0.23.0`) that tracks token usage, API-equivalent cost, tool/skill/MCP/subagent activity, and plan quota limits across 11 coding agent providers.
 
 In addition to running as a Paseo plugin, the package exports four standalone ESM subpaths (`./contracts`, `./core`, `./quota`, `./ui`) so external Node services and web dashboards can reuse the schemas, transcript scanners, SQLite quota store, and presentational components without a Paseo runtime.
 
@@ -46,7 +46,7 @@ External Host (Hub / Web Dashboard)
 
 | Directory / File | Role |
 | --- | --- |
-| `paseo-plugin.json` | Plugin manifest: ID (`token-tally`), entrypoints (`index.server.ts`, `index.client.tsx`), Paseo floor (`>=0.22.0`). |
+| `paseo-plugin.json` | Plugin manifest: ID (`token-tally`), entrypoints (`index.server.ts`, `index.client.tsx`), Paseo floor (`>=0.23.0`). |
 | `index.server.ts` | Server plugin entry: registers settings, RPCs, Pi usage source, `agent.turn.after` hook, and passive Codex warmup. |
 | `index.client.tsx` | Client plugin entry: registers Usage screen, sidebar footer item, settings screen, and Command Center action. |
 | `shared/` | Wire schemas, RPC definitions, and shared pure helpers (`shared/contracts/` has zero `@getpaseo/plugin` runtime dependency). |

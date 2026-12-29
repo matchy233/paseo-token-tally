@@ -4,7 +4,7 @@
 
 - **Node.js 24** (pinned in `.node-version`). Built-in `node:sqlite` is used lazily for quota history storage.
 - **npm** (lockfile is `package-lock.json`).
-- **Paseo `>=0.22.0`** (for local daemon plugin testing; the E2E suite uses the pinned `@getpaseo/cli` devDependency automatically).
+- **Paseo `>=0.23.0`** (for local daemon plugin testing; the E2E suite uses the pinned `@getpaseo/cli` devDependency automatically).
 
 ```bash
 npm ci
@@ -62,7 +62,7 @@ Daemon logs are written under `$PASEO_HOME/daemon.log` (default `~/.paseo/daemon
 - **Included (`files`)**: `paseo-plugin.json`, `OVERVIEW.md`, `OVERVIEW.*.md`, `index.client.tsx`, `index.server.ts`, `assets/`, `client/`, `server/`, `shared/`, `dist/`, `THIRD_PARTY_NOTICES.md`.
 - **Excluded**: all `*.test.ts`, `*.test.tsx`, `*.fixtures.ts`, and `client/fixture.ts`.
 - **Runtime dependencies**: only `zod` (`^4.0.0`). `@getpaseo/plugin`, `react`, and `react-native` are optional `peerDependencies`.
-- **Paseo SDK floor**: `paseo-plugin.json` (`requirements.paseo`) and `package.json` (`peerDependencies["@getpaseo/plugin"]`) must stay in sync (`>=0.22.0`). Avoid relying on undocumented or fork-only Paseo daemon APIs when an official `@getpaseo/plugin` API exists.
+- **Paseo SDK floor**: `paseo-plugin.json` (`requirements.paseo`) and `package.json` (`peerDependencies["@getpaseo/plugin"]`) must stay in sync (`>=0.23.0`). Avoid relying on undocumented or fork-only Paseo daemon APIs when an official `@getpaseo/plugin` API exists.
 
 ## Debugging caches and quota storage
 

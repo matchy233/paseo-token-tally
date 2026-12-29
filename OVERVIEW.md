@@ -20,7 +20,7 @@ The **Usage** screen has three views:
 
 ## Setup and requirements
 
-- **Paseo**: Requires Paseo `>= 0.22.0` with plugins enabled (`Settings > Plugins`). Works on desktop and web across Windows, macOS, and Linux.
+- **Paseo**: Requires Paseo `>= 0.23.0` with plugins enabled (`Settings > Plugins`). Works on desktop and web across Windows, macOS, and Linux.
 - **No external CLI required for transcript tracking**: Transcript parsers run natively inside the Paseo daemon with no extra runtime packages to install. Optional **Limits** extras invoke local `codex` (`codex app-server`) or `agy` (`agy usage --json`) CLIs when installed and enabled.
 - **Settings**:
   - **Model prices** (accessible from the Usage screen): Set custom USD per-1M-token rates (input, output, cache read, cache write) or alias one model ID to another.

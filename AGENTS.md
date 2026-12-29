@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Token Tally (`paseo-token-tally`) is a trusted Paseo plugin (`id: "token-tally"`, requires Paseo `>=0.22.0`) and reusable ESM library (`./contracts`, `./core`, `./quota`, `./ui`) that tracks token usage, API-equivalent cost, tool/skill/MCP/subagent activity, and plan limits across 11 coding agent providers.
+Token Tally (`paseo-token-tally`) is a trusted Paseo plugin (`id: "token-tally"`, requires Paseo `>=0.23.0`) and reusable ESM library (`./contracts`, `./core`, `./quota`, `./ui`) that tracks token usage, API-equivalent cost, tool/skill/MCP/subagent activity, and plan limits across 11 coding agent providers.
 
 ## Documentation
 
@@ -50,6 +50,6 @@ paseo plugin reload token-tally
 - **Preserve the `./ui` boundary**: Never import runtime Paseo hooks (`usePaseo`, `useRpc`, `useHosts`, `getPaseoClient`) anywhere reachable from `client/publicUi.ts`. Route host access through `UsageBackendContext`; verify with `npx vitest run server/publicUiBoundary.test.ts`.
 - **Keep `shared/contracts/` framework-free**: `paseo-token-tally/contracts` must have zero runtime dependency on `@getpaseo/plugin`.
 - **Protect cached history**: Do not bump `SCAN_CACHE_VERSION` (`scan-cache-v5.json`) without a lossless migration, never overwrite a cache after a transient read error, and never prune records when `history` settings are unreadable or invalid.
-- **Keep SDK floor aligned**: `paseo-plugin.json` (`requirements.paseo`) and `package.json` (`peerDependencies["@getpaseo/plugin"]`) must match (`>=0.22.0`). Prefer official `@getpaseo/plugin` APIs over fork-only daemon internals.
+- **Keep SDK floor aligned**: `paseo-plugin.json` (`requirements.paseo`) and `package.json` (`peerDependencies["@getpaseo/plugin"]`) must match (`>=0.23.0`). Prefer official `@getpaseo/plugin` APIs over fork-only daemon internals.
 - **Explicit `.js` extensions**: All TypeScript configs use `moduleResolution: "NodeNext"`; include `.js` on relative imports.
 - **Verify before finishing**: Run `npm run typecheck` and affected Vitest suites after code edits, and run `npm run build:lib` whenever changing `lib/`, `shared/`, or `client/publicUi.ts`.

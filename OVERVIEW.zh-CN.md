@@ -20,7 +20,7 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 
 ## 配置与环境要求
 
-- **Paseo 版本**：需要 Paseo `>= 0.22.0` 并开启插件功能（`Settings > Plugins`），支持 Windows、macOS、Linux 桌面端与 Web 端。
+- **Paseo 版本**：需要 Paseo `>= 0.23.0` 并开启插件功能（`Settings > Plugins`），支持 Windows、macOS、Linux 桌面端与 Web 端。
 - **会话统计无额外外部依赖**：所有会话解析器均在 Paseo daemon 内原生运行，不需要额外安装第三方运行时依赖；**Limits** 页的可选增强功能会在本机已安装并启用时调用 `codex`（`codex app-server`）或 `agy`（`agy usage --json`）CLI。
 - **内置设置**：
   - **Model prices**（在 Usage 页面内打开）：按每百万 token（USD）配置自定义 input / output / cache read / cache write 单价，或设置模型别名。
