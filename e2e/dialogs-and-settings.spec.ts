@@ -114,11 +114,7 @@ test("persists Usage history retention days across reload in Plugin settings", a
   const openTokenTallySettings = async () => {
     await page.getByRole("button", { name: "Settings" }).click();
     await page.getByText("Plugins", { exact: true }).first().click();
-    await page
-      .getByText("Token Tally", { exact: true })
-      .and(page.locator(":visible"))
-      .last()
-      .click();
+    await page.getByTestId("plugin-row-token-tally").click();
   };
 
   await openTokenTallySettings();
