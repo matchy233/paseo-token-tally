@@ -69,6 +69,7 @@ export interface WindowHistoryChartProps {
   readonly hasActiveCycle?: boolean;
   readonly onRangeChange: (range: WindowHistoryRange) => void;
   readonly series: readonly QuotaWindowSeries[];
+  readonly codexAccountCount?: number | undefined;
   readonly loading: boolean;
   readonly passiveScanPending?: boolean;
   readonly error?: unknown;
@@ -686,6 +687,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
   hasActiveCycle = false,
   onRangeChange,
   series,
+  codexAccountCount,
   loading,
   passiveScanPending = false,
   error,
@@ -696,8 +698,8 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
     [hasActiveCycle],
   );
   const matched = useMemo(
-    () => matchWindowHistory(pool, limitWindow, series),
-    [pool, limitWindow, series],
+    () => matchWindowHistory(pool, limitWindow, series, codexAccountCount),
+    [pool, limitWindow, series, codexAccountCount],
   );
   const seriesColor = useMemo(() => {
     const raw = provider ? providerColors(theme)[provider] : theme.colors.foreground;

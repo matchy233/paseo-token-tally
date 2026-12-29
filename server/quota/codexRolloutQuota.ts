@@ -35,6 +35,7 @@ export interface FileFingerprint {
 }
 
 export interface CodexRolloutScanResult {
+  readonly homeCount: number;
   readonly snapshots: readonly QuotaSnapshotInput[];
   /** Fingerprints of files successfully read & parsed during this scan (stage until persisted!). */
   readonly scannedFingerprints: ReadonlyMap<string, FileFingerprint>;
@@ -369,7 +370,7 @@ export async function scanCodexRolloutRateLimitsWithFingerprints(options: {
     if (await collectJsonlFiles(dir, options.sinceMs, inDirectory, seenPaths, fsLimit)) {
       hadReadErrors = true;
     }
-    files.push(...inDirectory.map((entry) => ({ ...entry, accountKey, accountLabel })));
+    for (const entry of inDirectory) files.push({ ...entry, accountKey, accountLabel });
   }
 
   const targetFiles = knownFiles
@@ -416,6 +417,7 @@ export async function scanCodexRolloutRateLimitsWithFingerprints(options: {
   });
 
   return {
+    homeCount: new Set(directories.map((directory) => directory.accountKey)).size,
     snapshots: [...byBucket.values()].sort((a, b) => a.capturedAtMs - b.capturedAtMs),
     scannedFingerprints,
     seenPaths,

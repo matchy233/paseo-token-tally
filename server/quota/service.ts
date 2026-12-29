@@ -255,6 +255,7 @@ export function createQuotaHistoryService(
         // mid-flight shutdown or disabling passive scan/history never persists snapshots.
         if (store !== activeStore || !isEnabled() || !isPassiveCodexScanEnabled()) return;
 
+        activeStore.observeCodexHomes(scanResult.homeCount);
         const commitNowMs = now();
         const currentRetention = getRetentionDays?.();
         const retentionCutoffMs =

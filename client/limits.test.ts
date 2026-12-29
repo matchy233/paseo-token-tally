@@ -610,6 +610,16 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     ]);
     expect(matched[0]?.series?.windowId).toBe("primary");
 
+    const local = makeSeries({
+      accountKey: "codex-passive", accountLabel: "Local history", windowId: "primary", durationSeconds: 18000,
+    });
+    expect(matchWindowHistory(pool, sessionWindow, [local])[0]?.series).toBe(local);
+    expect(matchWindowHistory(pool, sessionWindow, [local], 2)[0]?.series).toBeNull();
+    for (const key of ["codex-passive:work", "work@example.com"]) {
+      const other = makeSeries({ accountKey: key, accountLabel: key });
+      expect(matchWindowHistory(pool, sessionWindow, [local, other])[0]?.series).toBeNull();
+    }
+
     const resetAt = Date.parse("2026-12-18T00:00:00Z");
     const resetEvent: QuotaResetEvent = {
       provider: "codex",

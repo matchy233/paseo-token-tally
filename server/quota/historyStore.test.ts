@@ -34,6 +34,28 @@ function snap(overrides: Partial<QuotaSnapshotInput> = {}): QuotaSnapshotInput {
 }
 
 describe("QuotaHistoryStore & service", () => {
+  it.each(["codex-passive:abcd", "other@example.com"])(
+    "keeps an unrelated redemption out of default rollout history when %s is present",
+    (secondAccount) => {
+      const store = new QuotaHistoryStore(":memory:");
+      try {
+        const nowMs = Date.parse("2026-12-02T13:00:00Z");
+        const atMs = nowMs - 60_000;
+        const defaultHome = { accountKey: "codex-passive", source: "passive" as const };
+        store.recordSnapshots([
+          snap({ ...defaultHome, capturedAtMs: atMs - 90_000 }),
+          snap({ ...defaultHome, capturedAtMs: atMs, usedPct: 0, remainingPct: 100 }),
+          snap({ accountKey: secondAccount, capturedAtMs: atMs }),
+        ]);
+        store.recordCreditRedemption({ provider: "codex", accountKey: "me@example.com", atMs });
+        const local = store.queryHistory({ nowMs }).series.find((s) => s.accountKey === "codex-passive");
+        expect(local?.resets[0]?.reason).toBe("rebound");
+      } finally {
+        store.close();
+      }
+    },
+  );
+
   it("produces identical history and preserves same-minute credit resets regardless of out-of-order arrival", () => {
     const t05 = Date.parse("2026-12-10T15:10:05Z");
     const t15 = Date.parse("2026-12-10T15:10:15Z");

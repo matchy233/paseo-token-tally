@@ -238,12 +238,13 @@ export function mergePassiveCodexBackfill(
 
 /**
  * Matches quota history series to each account column of a `LimitPoolWindow`.
- * For single-account Codex cards, transparently backfills empty buckets from `codex-passive`.
+ * Only a single known Codex login can use the default home's anonymous rollout history.
  */
 export function matchWindowHistory(
   pool: LimitPool,
   window: LimitPoolWindow,
   allSeries: readonly QuotaWindowSeries[],
+  codexAccountCount = 1,
 ): readonly MatchedAccountHistory[] {
   const provider = knownProvider(pool.driver);
   if (!provider) {
@@ -255,20 +256,22 @@ export function matchWindowHistory(
   }
 
   const windowCandidates = allSeries.filter((s) => seriesMatchesWindow(provider, window, s));
+  const singleAccount = window.columns.length === 1;
   const passiveCodex =
-    provider === "codex"
+    provider === "codex" &&
+    singleAccount &&
+    pool.accounts.length === 1 &&
+    codexAccountCount === 1 &&
+    !hasOtherCodexHistory(pool.accounts[0]!, allSeries)
       ? (windowCandidates.find((s) => s.accountKey.trim().toLowerCase() === "codex-passive") ??
         null)
       : null;
-  const liveCandidates = windowCandidates.filter(
-    (s) => s.accountKey.trim().toLowerCase() !== "codex-passive",
-  );
-  const singleAccount = window.columns.length === 1;
+  const liveCandidates = windowCandidates.filter((s) => !isPassiveCodex(s));
 
   return window.columns.map((column, idx) => {
     const matched = matchSeriesForAccount(provider, column.account, singleAccount, liveCandidates);
     let series = matched;
-    if (singleAccount && passiveCodex) {
+    if (passiveCodex) {
       series = matched ? mergePassiveCodexBackfill(matched, passiveCodex) : passiveCodex;
     }
     return {
@@ -276,6 +279,21 @@ export function matchWindowHistory(
       profileNumber: idx + 1,
       series,
     };
+  });
+}
+
+function isPassiveCodex(series: QuotaWindowSeries): boolean {
+  const key = series.accountKey.trim().toLowerCase();
+  return series.provider === "codex" && (key === "codex-passive" || key.startsWith("codex-passive:"));
+}
+
+function hasOtherCodexHistory(account: LimitAccount, series: readonly QuotaWindowSeries[]): boolean {
+  const email = accountEffectiveEmail(account)?.toLowerCase();
+  return series.some((item) => {
+    if (item.provider !== "codex") return false;
+    if (isPassiveCodex(item)) return item.accountKey !== "codex-passive";
+    const owner = seriesEmail(item);
+    return owner !== undefined && owner !== email;
   });
 }
 

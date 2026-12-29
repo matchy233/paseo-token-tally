@@ -85,6 +85,8 @@ export const QuotaHistoryOutput = z.object({
   bucketHours: z.number().int().positive(),
   bucketMinutes: z.number().int().positive().optional(),
   passiveScanPending: z.boolean().optional(),
+  /** Lower bound from Codex directories and retained account identities, across all windows. */
+  codexAccountCount: z.number().int().positive().optional(),
   series: z.array(QuotaWindowSeries),
 });
 export type QuotaHistoryOutput = z.infer<typeof QuotaHistoryOutput>;

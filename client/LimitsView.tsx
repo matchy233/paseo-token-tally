@@ -881,6 +881,7 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
               hasActiveCycle={hasActiveCycle}
               onRangeChange={handleRangeChange}
               series={historySlice?.data?.series ?? EMPTY_SERIES}
+              codexAccountCount={historySlice?.data?.codexAccountCount}
               loading={historySlice?.loading ?? false}
               passiveScanPending={!historySlice?.error && Boolean(historySlice?.data?.passiveScanPending)}
               error={historySlice?.error}

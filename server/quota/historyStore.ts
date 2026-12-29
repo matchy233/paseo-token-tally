@@ -168,7 +168,6 @@ interface CachedStatements {
   readonly selectCreditBalance: NodeStatementSync;
   readonly upsertCreditBalance: NodeStatementSync;
   readonly selectRecentReboundForAccount: NodeStatementSync;
-  readonly selectRecentReboundForProvider: NodeStatementSync;
   readonly deleteResetsForKey: NodeStatementSync;
   readonly insertReset: NodeStatementSync;
   readonly pruneSnapshots: NodeStatementSync;
@@ -191,6 +190,8 @@ export class QuotaHistoryStore {
   private readonly retentionDays: number;
   private readonly stmts: CachedStatements;
   private cachedHasSnapshots: boolean | null = null;
+  private codexHomes = 1;
+  private codexOwners?: NodeStatementSync;
 
   constructor(
     dbOrPath:
@@ -322,13 +323,6 @@ export class QuotaHistoryStore {
       selectRecentReboundForAccount: this.db.prepare(`
         SELECT detected_at_ms FROM quota_resets
         WHERE provider = ? AND account_key = ? AND reason = 'rebound'
-          AND detected_at_ms >= ? AND detected_at_ms <= ?
-        ORDER BY detected_at_ms DESC
-        LIMIT 1
-      `),
-      selectRecentReboundForProvider: this.db.prepare(`
-        SELECT detected_at_ms FROM quota_resets
-        WHERE provider = ? AND reason = 'rebound'
           AND detected_at_ms >= ? AND detected_at_ms <= ?
         ORDER BY detected_at_ms DESC
         LIMIT 1
@@ -672,6 +666,30 @@ export class QuotaHistoryStore {
     if (this.ownsDb) this.db.close();
   }
 
+  observeCodexHomes(count: number): void {
+    this.codexHomes = count;
+  }
+
+  // Rollouts carry no email. Even one visible card can belong to a different home.
+  private codexAccountCount(): number {
+    this.codexOwners ??= this.db.prepare(`
+      WITH owners AS (
+        SELECT account_key FROM quota_snapshots WHERE provider = 'codex' GROUP BY account_key
+        UNION SELECT account_key FROM quota_credit_redemptions WHERE provider = 'codex'
+        UNION SELECT account_key FROM quota_credit_balances WHERE provider = 'codex'
+      )
+      SELECT COUNT(*) FILTER (WHERE instr(account_key, '@') > 0) AS emails,
+             COUNT(*) FILTER (WHERE account_key GLOB 'codex-passive:*') AS extra_homes
+      FROM owners
+    `);
+    const row = this.codexOwners.get()!;
+    return Math.max(this.codexHomes, Number(row["emails"]), 1 + Number(row["extra_homes"]));
+  }
+
+  private canUseCodexCredits(provider: QuotaProvider, key: string): boolean {
+    return provider === "codex" && key === CODEX_PASSIVE_ACCOUNT_KEY && this.codexAccountCount() === 1;
+  }
+
   recordCreditRedemption(marker: CreditRedemptionMarker): void {
     this.db.exec("BEGIN");
     try {
@@ -697,7 +715,11 @@ export class QuotaHistoryStore {
     );
     if (Number(result.changes) <= 0) return [];
     const collected = this.listWindowsForAccount(marker.provider, accountKey);
-    if (marker.provider === "codex" && accountKey !== CODEX_PASSIVE_ACCOUNT_KEY) {
+    if (
+      marker.provider === "codex" &&
+      accountKey !== CODEX_PASSIVE_ACCOUNT_KEY &&
+      this.codexAccountCount() === 1
+    ) {
       collected.push(...this.listWindowsForAccount("codex", CODEX_PASSIVE_ACCOUNT_KEY));
     }
     return collected;
@@ -770,9 +792,10 @@ export class QuotaHistoryStore {
                   windowStart,
                   windowEnd,
                 ) ??
-                (account.provider === "codex"
-                  ? this.stmts.selectRecentReboundForProvider.get(
+                (account.provider === "codex" && this.codexAccountCount() === 1
+                  ? this.stmts.selectRecentReboundForAccount.get(
                       "codex",
+                      CODEX_PASSIVE_ACCOUNT_KEY,
                       windowStart,
                       windowEnd,
                     )
@@ -977,7 +1000,7 @@ export class QuotaHistoryStore {
     const earliestPrevMs = priorLatest ? priorLatest.capturedAtMs : appended[0]!.capturedAtMs;
     const creditCutoffMs = earliestPrevMs - 5 * MINUTE_MS;
     const hasNearbyCredit =
-      provider === "codex" && accountKey === CODEX_PASSIVE_ACCOUNT_KEY
+      this.canUseCodexCredits(provider, accountKey)
         ? this.stmts.hasCreditAtOrAfterForProvider.get("codex", creditCutoffMs) !== undefined
         : this.stmts.hasCreditAtOrAfterForKey.get(provider, accountKey, creditCutoffMs) !==
           undefined;
@@ -1027,7 +1050,7 @@ export class QuotaHistoryStore {
       .all(provider, accountKey, windowId) as unknown as Array<Record<string, unknown>>;
 
     const creditRows = (
-      provider === "codex" && accountKey === CODEX_PASSIVE_ACCOUNT_KEY
+      this.canUseCodexCredits(provider, accountKey)
         ? this.db
             .prepare(
               `SELECT at_ms FROM quota_credit_redemptions
@@ -1074,7 +1097,7 @@ export class QuotaHistoryStore {
       windowId,
     ) as unknown as Array<Record<string, unknown>>;
     const creditRows = (
-      provider === "codex" && accountKey === CODEX_PASSIVE_ACCOUNT_KEY
+      this.canUseCodexCredits(provider, accountKey)
         ? this.stmts.selectCreditsForProvider.all("codex")
         : this.stmts.selectCreditsForKey.all(provider, accountKey)
     ) as unknown as Array<{ at_ms: number }>;
@@ -1323,6 +1346,9 @@ export class QuotaHistoryStore {
       days,
       bucketHours,
       bucketMinutes,
+      ...(series.some((s) => s.accountKey === CODEX_PASSIVE_ACCOUNT_KEY)
+        ? { codexAccountCount: this.codexAccountCount() }
+        : {}),
       series,
     };
   }
