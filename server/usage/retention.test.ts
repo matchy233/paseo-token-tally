@@ -61,12 +61,14 @@ interface FakeServerHarness {
 }
 
 function createFakeServer(options: {
+  readonly dataDir: string;
   readonly readHistory: () => Promise<HistorySettingsRead>;
 }): FakeServerHarness {
   let historyListener: ((state: HistorySettingsRead) => void) | null = null;
   const rpcHandlers = new Map<string, (input: unknown, ctx: unknown) => unknown>();
 
   const server = {
+    dataDir: options.dataDir,
     registerSettings(def: { readonly id: string }) {
       if (def.id === HISTORY_SETTINGS_ID) {
         return {
@@ -153,6 +155,7 @@ describe("index.server.ts retention fail-safe", () => {
   it("preserves >90d SQLite quota history when history settings are invalid, slow-unlimited, or turn invalid later", async () => {
     const tempHome = await makeTempDir();
     const paseoHomeDir = NodePath.join(tempHome, ".paseo");
+    const dataDir = NodePath.join(paseoHomeDir, "plugin-data", "token-tally");
     const codexHomeDir = NodePath.join(tempHome, ".codex");
     const prevPaseoHome = process.env.PASEO_HOME;
     const prevCodexHome = process.env.CODEX_HOME;
@@ -202,6 +205,7 @@ describe("index.server.ts retention fail-safe", () => {
       expect(hasOldSnapshot()).toBe(1);
 
       const invalidHarness = createFakeServer({
+        dataDir,
         readHistory: async () => ({ status: "invalid", error: "broken history.json" }),
       });
       const disposeInvalid = contribute(invalidHarness.server);
@@ -216,6 +220,7 @@ describe("index.server.ts retention fail-safe", () => {
       // 2. Slow unlimited read + later invalid subscription update must preserve history.
       let resolveSlowHistory!: (state: HistorySettingsRead) => void;
       const slowHarness = createFakeServer({
+        dataDir,
         readHistory: () =>
           new Promise<HistorySettingsRead>((resolve) => {
             resolveSlowHistory = resolve;
@@ -237,6 +242,7 @@ describe("index.server.ts retention fail-safe", () => {
 
       // 3. Valid finite retentionDays still prunes older rows as configured.
       const finiteHarness = createFakeServer({
+        dataDir,
         readHistory: async () => ({ status: "ready", values: { retentionDays: 30 } }),
       });
       const disposeFinite = contribute(finiteHarness.server);
