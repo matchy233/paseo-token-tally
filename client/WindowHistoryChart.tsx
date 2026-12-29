@@ -8,19 +8,9 @@ import type {
 } from "../shared/contracts/quota.js";
 import { barGap, chartCanvasSide } from "./chart.js";
 import { cycleChartGeometry, multiCycleResetSummaries } from "./cycleChart.js";
-import {
-  CHART_BODY_HEIGHT,
-  CHART_GAP,
-  CycleHistoryPlot,
-  EstimatedBarFill,
-  INLINE_PLOT_HEIGHT,
-  RESET_STRIP_HEIGHT,
-  RightYAxis,
-  X_AXIS_HEIGHT,
-  Y_AXIS_WIDTH,
-} from "./CycleHistoryPlot.js";
+import { CycleHistoryPlot, EstimatedBarFill } from "./CycleHistoryPlot.js";
 import { withAlpha } from "./glass.js";
-import { GridLines, ResetLines } from "./HistoryChartGuides.js";
+import { GridLines, HistoryPlotFrame, historyPlotHeight, ResetLines, WINDOW_PLOT } from "./HistoryChartGuides.js";
 import {
   limitDisplayPercent,
   memberCycleBounds,
@@ -32,7 +22,6 @@ import { drawsSvgImages } from "./platform.js";
 import { knownProvider, providerColors } from "./providers.js";
 import {
   ensureChartContrast,
-  presentResetReasons,
   QUOTA_PLOT_INSET_X,
   quotaChartGeometry,
   quotaChartSvg,
@@ -168,48 +157,6 @@ const ProfileChips = memo(function ProfileChips({
               {label}
             </Text>
           </Pressable>
-        );
-      })}
-    </View>
-  );
-});
-
-const ResetLegend = memo(function ResetLegend({
-  theme,
-  reasons,
-}: {
-  readonly theme: PluginTheme;
-  readonly reasons: readonly QuotaResetReason[];
-}) {
-  if (reasons.length === 0) return null;
-  return (
-    <View
-      testID="reset-reason-legend"
-      style={{
-        flexDirection: "row",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: GAP.group,
-        paddingTop: space(1),
-      }}
-    >
-      {reasons.map((reason) => {
-        const visual = resetReasonVisual(reason, theme);
-        return (
-          <View key={reason} style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
-            <View
-              style={{
-                width: 10,
-                height: 0,
-                borderTopWidth: 1.5,
-                borderStyle: "dashed",
-                borderColor: visual.color,
-              }}
-            />
-            <Text style={{ color: roles(theme).muted, ...TEXT["2xs"] }}>
-              {visual.legendLabel}
-            </Text>
-          </View>
         );
       })}
     </View>
@@ -556,6 +503,9 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
   );
 });
 
+const { height: INLINE_PLOT_HEIGHT, axis: Y_AXIS_WIDTH } = WINDOW_PLOT;
+const CHART_BODY_HEIGHT = historyPlotHeight(WINDOW_PLOT);
+
 const historyMessage = {
   height: CHART_BODY_HEIGHT,
   alignItems: "center",
@@ -694,7 +644,6 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
     return resetReasonByBucket(activeLayer.series.bars, activeLayer.series.resets);
   }, [activeLayer]);
 
-  const legendReasons = useMemo(() => presentResetReasons(resetReasons), [resetReasons]);
 
   const resetLabels = useMemo(
     () =>
@@ -833,86 +782,32 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
           </Text>
         </View>
       ) : (
-        <View style={{ gap: CHART_GAP }}>
-          {/* Reset label strip (single-account view only so multi-account stays uncluttered) */}
-          <View style={{ flexDirection: "row", height: RESET_STRIP_HEIGHT }}>
-            <View style={{ flex: 1, position: "relative" }}>
-              {resetLabels.map((item, i) => {
-                const summary = resetSummaries.get(item.index);
-                const reason = resetReasons.get(item.index) ?? "scheduled";
-                const visual = resetReasonVisual(reason, theme);
-                const nextItem = resetLabels[i + 1];
-                const roomPx =
-                  !compact && item.leftPx !== undefined
-                    ? nextItem?.leftPx !== undefined
-                      ? nextItem.leftPx - item.leftPx
-                      : plotWidth - item.leftPx
-                    : 0;
-                const labelText =
-                  summary && roomPx >= 115
-                    ? `${visual.shortLabel} · ${summary}`
-                    : visual.shortLabel;
-                return (
-                  <Text
-                    key={`reset-lbl-${item.index}`}
-                    numberOfLines={1}
-                    style={{
-                      position: "absolute",
-                      left: item.leftPx !== undefined ? item.leftPx : `${item.leftPct}%`,
-                      top: 0,
-                      color: visual.color,
-                      fontWeight: reason === "scheduled" ? WEIGHT.normal : WEIGHT.medium,
-                      ...TEXT["2xs"],
-                    }}
-                  >
-                    {labelText}
-                  </Text>
-                );
-              })}
-            </View>
-            <View style={{ width: Y_AXIS_WIDTH }} />
-          </View>
-
-          {/* Main plot + right Y-axis */}
-          <View style={{ flexDirection: "row", alignItems: "stretch", height: INLINE_PLOT_HEIGHT }}>
-            <MultiCyclePlotInteractive
-              theme={theme}
-              windowId={limitWindow.id}
-              windowLabel={limitWindow.label}
-              effectiveMode={effectiveMode}
-              displayMode={displayMode}
-              range={range}
-              resolvedSelection={resolvedSelection}
-              activeLayer={activeLayer}
-              resetIndices={resetIndices}
-              resetReasons={resetReasons}
-              resetSummaries={resetSummaries}
-              svgMarkup={svgMarkup}
-              svgSide={svgSide}
-              plotWidth={plotWidth}
-              onPlotLayout={onPlotLayout}
-            />
-
-            <RightYAxis theme={theme} />
-          </View>
-
-          {/* X-axis */}
-          <View style={{ flexDirection: "row", height: X_AXIS_HEIGHT }}>
-            <View style={{ flex: 1, flexDirection: "row", justifyContent: "space-between" }}>
-              <Text style={{ color: role.muted, ...TEXT["2xs"], fontVariant: TABULAR }}>
-                {firstBar ? formatShortDate(firstBar.bucketStartMs) : ""}
-              </Text>
-              <Text style={{ color: role.muted, ...TEXT["2xs"], fontVariant: TABULAR }}>
-                {midBar ? formatShortDate(midBar.bucketStartMs) : ""}
-              </Text>
-              <Text style={{ color: role.muted, ...TEXT["2xs"], fontVariant: TABULAR }}>
-                Now
-              </Text>
-            </View>
-            <View style={{ width: Y_AXIS_WIDTH }} />
-          </View>
-          <ResetLegend theme={theme} reasons={legendReasons} />
-        </View>
+        <HistoryPlotFrame
+          theme={theme}
+          labels={resetLabels}
+          reasons={resetReasons}
+          windowLabels={{ width: plotWidth, compact, summaries: resetSummaries }}
+          first={firstBar ? formatShortDate(firstBar.bucketStartMs) : ""}
+          middle={midBar ? formatShortDate(midBar.bucketStartMs) : ""}
+        >
+          <MultiCyclePlotInteractive
+            theme={theme}
+            windowId={limitWindow.id}
+            windowLabel={limitWindow.label}
+            effectiveMode={effectiveMode}
+            displayMode={displayMode}
+            range={range}
+            resolvedSelection={resolvedSelection}
+            activeLayer={activeLayer}
+            resetIndices={resetIndices}
+            resetReasons={resetReasons}
+            resetSummaries={resetSummaries}
+            svgMarkup={svgMarkup}
+            svgSide={svgSide}
+            plotWidth={plotWidth}
+            onPlotLayout={onPlotLayout}
+          />
+        </HistoryPlotFrame>
       )}
     </View>
   );

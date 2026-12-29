@@ -15,12 +15,11 @@ import {
   type ChartStyle,
 } from "./chart.js";
 import { withAlpha } from "./glass.js";
-import { GridLines, ResetLines } from "./HistoryChartGuides.js";
+import { GridLines, HistoryPlotFrame, historyPlotHeight, PLAN_PLOT, ResetLines } from "./HistoryChartGuides.js";
 import { drawsSvgImages } from "./platform.js";
 import { ProviderMark, providerColors } from "./providers.js";
 import {
   ensureChartContrast,
-  presentResetReasons,
   QUOTA_PLOT_HEIGHT,
   QUOTA_PLOT_INSET_X,
   quotaChartGeometry,
@@ -46,22 +45,11 @@ import { HatchFill } from "./SvgIconLeaf.js";
 import { Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 
-const Y_AXIS_WIDTH = 42;
 const SELECTOR_ROW_HEIGHT = 28;
 const HEADLINE_ROW_MIN_HEIGHT = 58;
-const RESET_STRIP_HEIGHT = 18;
-const X_AXIS_ROW_MIN_HEIGHT = 16;
 const INNER_PANEL_GAP = GAP.section;
-const CHART_GAP = GAP.related;
 const INNER_PANEL_MIN_HEIGHT =
-  CARD_PADDING * 2 +
-  HEADLINE_ROW_MIN_HEIGHT +
-  INNER_PANEL_GAP +
-  RESET_STRIP_HEIGHT +
-  CHART_GAP +
-  QUOTA_PLOT_HEIGHT +
-  CHART_GAP +
-  X_AXIS_ROW_MIN_HEIGHT;
+  CARD_PADDING * 2 + HEADLINE_ROW_MIN_HEIGHT + INNER_PANEL_GAP + historyPlotHeight(PLAN_PLOT);
 const CARD_MIN_HEIGHT = 438;
 
 export interface PlanUsageHistoryChartProps {
@@ -722,7 +710,6 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
     [active, bars],
   );
 
-  const legendReasons = useMemo(() => presentResetReasons(resetReasons), [resetReasons]);
 
   const resetLabels = useMemo(
     () =>
@@ -879,117 +866,30 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
         </View>
       </View>
 
-      {/* Chart Area */}
-      <View style={{ gap: CHART_GAP }}>
-        {/* Reset label strip above top gridline */}
-        <View style={{ flexDirection: "row", alignItems: "flex-end", height: 18 }}>
-          <View style={{ flex: 1, position: "relative", height: 18 }}>
-            {resetLabels.map((item) => {
-              const reason = resetReasons.get(item.index) ?? "scheduled";
-              const visual = resetReasonVisual(reason, theme);
-              return (
-                <Text
-                  key={`reset-label-${item.index}`}
-                  style={[
-                    text.label,
-                    {
-                      position: "absolute",
-                      left: item.leftPx !== undefined ? item.leftPx : `${item.leftPct}%`,
-                      bottom: 0,
-                      color: visual.color,
-                      fontWeight: reason === "scheduled" ? WEIGHT.normal : WEIGHT.medium,
-                      ...TEXT["2xs"],
-                    },
-                  ]}
-                >
-                  {visual.shortLabel}
-                </Text>
-              );
-            })}
-          </View>
-          <View style={{ width: Y_AXIS_WIDTH }} />
-        </View>
-
-        {/* Plot + Right Y-Axis */}
-        <View style={{ flexDirection: "row", alignItems: "stretch" }}>
-          <QuotaPlotInteractive
-            theme={theme}
-            activeLabel={activeLabel}
-            activeSeriesKey={activeSeriesKey}
-            days={days}
-            mode={mode}
-            bars={bars}
-            geometry={geometry}
-            resetIndices={resetIndices}
-            resetReasons={resetReasons}
-            seriesColor={seriesColor}
-            svgMarkup={svgMarkup}
-            svgSide={svgSide}
-            plotWidth={plotWidth}
-            onPlotLayout={onPlotLayout}
-          />
-
-          <View
-            style={{
-              width: Y_AXIS_WIDTH,
-              height: QUOTA_PLOT_HEIGHT,
-              justifyContent: "space-between",
-              alignItems: "flex-end",
-              paddingLeft: space(2),
-            }}
-          >
-            <Text style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>100%</Text>
-            <Text style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>50%</Text>
-            <Text style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>0%</Text>
-          </View>
-        </View>
-
-        <View style={{ flexDirection: "row", alignItems: "center", minHeight: X_AXIS_ROW_MIN_HEIGHT }}>
-          <View
-            style={{
-              flex: 1,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-            }}
-          >
-            <Text style={[text.label, { ...TEXT["2xs"] }]}>{formatShortDate(firstStartMs)}</Text>
-            <Text style={[text.label, { ...TEXT["2xs"] }]}>{formatShortDate(midStartMs)}</Text>
-            <Text style={[text.label, { ...TEXT["2xs"] }]}>Now</Text>
-          </View>
-          <View style={{ width: Y_AXIS_WIDTH }} />
-        </View>
-        {legendReasons.length > 0 ? (
-          <View
-            testID="plan-reset-reason-legend"
-            style={{
-              flexDirection: "row",
-              flexWrap: "wrap",
-              alignItems: "center",
-              gap: GAP.group,
-              paddingTop: space(1),
-            }}
-          >
-            {legendReasons.map((reason) => {
-              const visual = resetReasonVisual(reason, theme);
-              return (
-                <View key={reason} style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
-                  <View
-                    style={{
-                      width: 10,
-                      height: 0,
-                      borderTopWidth: 1.5,
-                      borderStyle: "dashed",
-                      borderColor: visual.color,
-                    }}
-                  />
-                  <Text style={[text.label, { ...TEXT["2xs"] }]}>{visual.legendLabel}</Text>
-                </View>
-              );
-            })}
-          </View>
-        ) : null}
-      </View>
+      <HistoryPlotFrame
+        theme={theme}
+        labels={resetLabels}
+        reasons={resetReasons}
+        first={formatShortDate(firstStartMs)}
+        middle={formatShortDate(midStartMs)}
+      >
+        <QuotaPlotInteractive
+          theme={theme}
+          activeLabel={activeLabel}
+          activeSeriesKey={activeSeriesKey}
+          days={days}
+          mode={mode}
+          bars={bars}
+          geometry={geometry}
+          resetIndices={resetIndices}
+          resetReasons={resetReasons}
+          seriesColor={seriesColor}
+          svgMarkup={svgMarkup}
+          svgSide={svgSide}
+          plotWidth={plotWidth}
+          onPlotLayout={onPlotLayout}
+        />
+      </HistoryPlotFrame>
     </HistoryCardFrame>
   );
 });

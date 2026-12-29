@@ -10,21 +10,15 @@ import {
 } from "./cycleChart.js";
 import { formatShortTime } from "./format.js";
 import { withAlpha } from "./glass.js";
-import { GridLines } from "./HistoryChartGuides.js";
+import { GridLines, RightYAxis, WINDOW_PLOT, X_AXIS_HEIGHT } from "./HistoryChartGuides.js";
 import { limitDisplayPercent, type LimitDisplayMode } from "./limits.js";
 import { resetReasonVisual } from "./quotaChart.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
-import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, RADIUS, roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HatchFill } from "./SvgIconLeaf.js";
 import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 
-export const INLINE_PLOT_HEIGHT = 136;
-export const Y_AXIS_WIDTH = 36;
-export const RESET_STRIP_HEIGHT = 16;
-export const X_AXIS_HEIGHT = 16;
-export const CHART_GAP = GAP.inline;
-export const CHART_BODY_HEIGHT =
-  RESET_STRIP_HEIGHT + CHART_GAP + INLINE_PLOT_HEIGHT + CHART_GAP + X_AXIS_HEIGHT;
+const { height: INLINE_PLOT_HEIGHT, axis: Y_AXIS_WIDTH, gap: CHART_GAP, strip: RESET_STRIP_HEIGHT } = WINDOW_PLOT;
 
 const SHORT_CYCLE_AXIS_MS = 24 * 60 * 60 * 1000;
 const PACE_WARNING_DELTA_PCT = 5;
@@ -41,32 +35,6 @@ function formatCycleRange(startMs: number, endMs: number, durationMs: number): s
   }
   return `${formatShortDateTime(startMs)} – ${formatShortDateTime(endMs)}`;
 }
-
-export const RightYAxis = memo(function RightYAxis({ theme }: { readonly theme: PluginTheme }) {
-  return (
-    <View
-      style={{
-        width: Y_AXIS_WIDTH,
-        paddingLeft: space(2),
-        justifyContent: "space-between",
-        alignItems: "flex-end",
-      }}
-    >
-      {["100%", "50%", "0%"].map((label) => (
-        <Text
-          key={label}
-          style={{
-            color: roles(theme).muted,
-            ...TEXT["2xs"],
-            fontVariant: TABULAR,
-          }}
-        >
-          {label}
-        </Text>
-      ))}
-    </View>
-  );
-});
 
 export const EstimatedBarFill = memo(function EstimatedBarFill({
   color,
@@ -791,7 +759,7 @@ export const CycleHistoryPlot = memo(function CycleHistoryPlot({
           svgMarkup={svgMarkup}
           svgSide={svgSide}
         />
-        <RightYAxis theme={theme} />
+        <RightYAxis theme={theme} width={Y_AXIS_WIDTH} />
       </View>
 
       <CycleXAxis
