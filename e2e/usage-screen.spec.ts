@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { openUsageScreen, waitForUsageLoaded } from "./support/app.js";
 import { startIsolatedDaemon, type IsolatedDaemon } from "./support/daemon.js";
@@ -460,6 +460,46 @@ test("toggles Table and Chart on compact mobile viewports and opens details on t
   }
 });
 
+async function watchUsageLayout(page: Page) {
+  await page.addInitScript((model) => {
+    const first = new Map<string, string>();
+    function check(label: string, element: Element | null) {
+      const box = element?.getBoundingClientRect();
+      if (!box?.width) return;
+      const bounds = [box.x, box.y, box.width, box.height].join(",");
+      if (!first.has(label)) first.set(label, bounds);
+      if (first.get(label) !== bounds) throw new Error(`${label} moved from ${first.get(label)} to ${bounds}`);
+    }
+    function sample() {
+      for (const label of ["Refresh usage", "Usage chart.", "Model share donut", "Model share breakdown"]) {
+        check(label, document.querySelector(`[aria-label^="${label}"]`));
+      }
+      const row = document.querySelector(`[role="button"][aria-label="${model}"]`);
+      const title = Array.from(row?.querySelectorAll("*") ?? []).find(
+        (el) => el.childElementCount === 0 && el.textContent === model,
+      );
+      check(model, title ?? null);
+      requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+  }, E2E_MODELS.codexPriced);
+}
+
+for (const width of [1080, 1100]) {
+  test(`keeps the breakdown still while opening a ${width}px window with the sidebar`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await watchUsageLayout(page);
+    const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
+    const row = page.getByRole("button", { name: E2E_MODELS.codexPriced });
+    await expect(row).toBeVisible();
+    await expect(page.getByRole("list", { name: "Model share breakdown" })).toBeVisible();
+    await page.getByRole("button", { name: "Refresh usage" }).click();
+    await expect(row).toBeVisible();
+    await expect(page.getByRole("button", { name: "Refresh usage" })).toBeEnabled();
+    expect(pageErrors).toEqual([]);
+  });
+}
+
 test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes with sidebar open", async ({
   browser,
 }) => {
@@ -469,20 +509,7 @@ test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes wi
   });
   const page = await context.newPage();
   try {
-    await page.addInitScript(() => {
-      const first = new Map<string, string>();
-      function sample() {
-        for (const label of ["Refresh usage", "Usage chart."]) {
-          const box = document.querySelector(`[aria-label^="${label}"]`)?.getBoundingClientRect();
-          if (!box?.width) continue;
-          const bounds = [box.x, box.y, box.width, box.height].join(",");
-          if (!first.has(label)) first.set(label, bounds);
-          if (first.get(label) !== bounds) throw new Error(`${label} moved from ${first.get(label)} to ${bounds}`);
-        }
-        requestAnimationFrame(sample);
-      }
-      requestAnimationFrame(sample);
-    });
+    await watchUsageLayout(page);
     const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
 
     // Narrow desktop pane (< 896px) uses T3-style Select dropdowns in a single non-overflowing row.

@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { memo, useMemo, useState } from "react";
-import { type LayoutChangeEvent, Platform, Pressable, Text, type TextStyle, View } from "react-native";
+import { Platform, Pressable, Text, type TextStyle, View } from "react-native";
 import type { ActivityKind } from "../shared/activity.js";
 import {
   ACTIVITY_KIND_LABELS,
@@ -18,9 +18,9 @@ import { isDarkColor } from "./glass.js";
 import { Pager } from "./Pager.js";
 import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.js";
 import { ProviderMark } from "./providers.js";
-import { type TableColumns, tableColumns, tableMode } from "./responsive.js";
+import { useTableColumns } from "./breakdownLayout.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { HoverRow, Segmented, textStyles, useMeasuredWidth } from "./ui.js";
+import { HoverRow, Segmented, textStyles } from "./ui.js";
 
 const POINTER = Platform.OS === "web" ? ({ cursor: "pointer" } as const) : null;
 
@@ -40,11 +40,6 @@ const DARK_KIND_COLORS: Record<ActivityKind, string> = {
 
 export function activityKindColor(theme: PluginTheme, kind: ActivityKind): string {
   return (isDarkColor(theme.colors.surface0) ? DARK_KIND_COLORS : LIGHT_KIND_COLORS)[kind];
-}
-
-function useTableColumns(compact: boolean): [TableColumns, (event: LayoutChangeEvent) => void] {
-  const [width, onLayout] = useMeasuredWidth("breakdown-table");
-  return [tableColumns(tableMode(width, compact)), onLayout];
 }
 
 function figureStyle(theme: PluginTheme, width: number, strong = false): TextStyle {
@@ -300,7 +295,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
   paging,
   modelFiltered = false,
 }: ActivityBreakdownTableProps) {
-  const [columns, onLayout] = useTableColumns(compact);
+  const [columns, tableProps] = useTableColumns(compact);
   const [uncontrolledSortBy, setUncontrolledSortBy] = useState<ActivitySortBy>("calls");
   const sortBy = controlledSortBy ?? uncontrolledSortBy;
   const setSortBy = onSortByChange ?? setUncontrolledSortBy;
@@ -332,7 +327,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
   });
 
   return (
-    <View onLayout={onLayout} style={{ gap: 12, flexGrow: 1 }}>
+    <View {...tableProps} style={{ gap: 12, flexGrow: 1 }}>
       <View
         style={{
           flexDirection: "row",

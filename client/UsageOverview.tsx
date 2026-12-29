@@ -35,6 +35,7 @@ import {
 import { ActivityBreakdownTable, ActivityKindSummary } from "./ActivityBreakdown.js";
 import type { BreakdownView, ProjectRow } from "./breakdown.js";
 import { BreakdownDonut, type DonutNoun } from "./BreakdownDonut.js";
+import { BreakdownLayout, useBreakdownWidth } from "./breakdownLayout.js";
 import { ModelBreakdownTable, ProjectTable } from "./BreakdownTables.js";
 import { DaypartEditor } from "./DaypartEditor.js";
 import {
@@ -492,7 +493,7 @@ const PeriodTable = memo(function PeriodTable({
   readonly highlightedKeys: ReadonlySet<string>;
   readonly onHoverKeyChange: (key: string, hovered: boolean) => void;
 }) {
-  const [tableWidth, onTableLayout] = useMeasuredWidth("period-table");
+  const [tableWidth, onTableLayout, tableRef] = useBreakdownWidth("period");
   const cols =
     tableWidth > 0 && tableWidth < PERIOD_TABLE_WIDE_MIN_WIDTH
       ? PERIOD_COLUMNS_TIGHT
@@ -515,7 +516,7 @@ const PeriodTable = memo(function PeriodTable({
   );
   const firstColumn = { minWidth: cols.firstMin, flexGrow: 1 } as const;
   return (
-    <View onLayout={onTableLayout} style={{ flexGrow: 1 }}>
+    <View ref={tableRef} onLayout={onTableLayout} style={{ flexGrow: 1 }}>
       <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }} style={{ flexGrow: 0 }}>
         <View style={{ flexGrow: 1 }}>
           <View
@@ -843,9 +844,10 @@ function BreakdownBody({
   readonly chart: ReactNode;
   readonly table: ReactNode;
 }) {
+  const rowLayout = !compact && chart !== null && sideBySide;
+  const layout = compact ? "compact" : !rowLayout ? "stack" : spacious ? "spacious" : "side";
   const content = (() => {
     if (compact) return chart && compactDisplay === "chart" ? chart : table;
-    const rowLayout = chart !== null && sideBySide;
     const chartStyle = rowLayout
       ? ({
           width: spacious ? SPACIOUS_DONUT_COLUMN_WIDTH : DONUT_COLUMN_WIDTH,
@@ -881,7 +883,7 @@ function BreakdownBody({
   return (
     <View style={minHeight > 0 ? { minHeight, flexGrow: 1 } : { flexGrow: 1 }}>
       <View onLayout={onContentLayout} style={{ flexGrow: 1 }}>
-        {content}
+        <BreakdownLayout.Provider value={layout}>{content}</BreakdownLayout.Provider>
       </View>
     </View>
   );

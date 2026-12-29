@@ -25,7 +25,8 @@ import { boundingRectOf, pressOffset } from "./pointer.js";
 import { donutLegendBeside } from "./responsive.js";
 import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { SvgIconLeaf } from "./SvgIconLeaf.js";
-import { textStyles, useMeasuredWidth } from "./ui.js";
+import { useBreakdownWidth } from "./breakdownLayout.js";
+import { textStyles } from "./ui.js";
 
 const DONUT_SIZE = 184;
 const INNER_RATIO = 0.66;
@@ -556,13 +557,15 @@ export const BreakdownDonut = memo(function BreakdownDonut(props: BreakdownDonut
   } = props;
   const fallbackClearActive = useCallback(() => onActiveChange(null), [onActiveChange]);
   const clearActive = onClearActive ?? fallbackClearActive;
-  const [width, onContainerLayout] = useMeasuredWidth("breakdown-donut");
-  if (geometry.slices.length === 0 || geometry.total <= 0) return null;
+  const empty = geometry.slices.length === 0 || geometry.total <= 0;
+  const [width, onContainerLayout, containerRef] = useBreakdownWidth(empty ? "empty" : "donut");
+  if (empty) return null;
   const activeSlice =
     activeId === null ? null : (geometry.slices.find((slice) => slice.id === activeId) ?? null);
   const layout = DONUT_LAYOUT[drawsSvgImages && donutLegendBeside(width) ? "beside" : "stacked"];
   return (
     <View
+      ref={containerRef}
       onLayout={onContainerLayout}
       style={layout.container}
     >

@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
-import { type LayoutChangeEvent, Pressable, Text, type TextStyle, View } from "react-native";
+import { Pressable, Text, type TextStyle, View } from "react-native";
 import { metricValue, modelKey, type ModelTotals, sortModels, type UsageMetric } from "./aggregate.js";
 import {
   type BreakdownAmount,
@@ -14,9 +14,10 @@ import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js
 import { Pager } from "./Pager.js";
 import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.js";
 import { ProviderMark, providerColors } from "./providers.js";
-import { type TableColumns, tableColumns, tableMode } from "./responsive.js";
+import { useTableColumns } from "./breakdownLayout.js";
+import type { TableColumns } from "./responsive.js";
 import { ICON, roles, TABULAR, TEXT } from "./scale.js";
-import { ChangeNote, HoverRow, textStyles, useMeasuredWidth } from "./ui.js";
+import { ChangeNote, HoverRow, textStyles } from "./ui.js";
 
 export interface ProjectTableProps {
   readonly theme: PluginTheme;
@@ -45,11 +46,6 @@ export interface ModelBreakdownTableProps {
   readonly highlightedKeys?: ReadonlySet<string>;
   readonly onHoverKeyChange?: (key: string, hovered: boolean) => void;
   readonly onOpenModel?: (key: string) => void;
-}
-
-function useTableColumns(compact: boolean): [TableColumns, (event: LayoutChangeEvent) => void] {
-  const [width, onLayout] = useMeasuredWidth("breakdown-table");
-  return [tableColumns(tableMode(width, compact)), onLayout];
 }
 
 const countLabel = (count: number, one: string, many: string) =>
@@ -629,7 +625,7 @@ export const ModelBreakdownTable = memo(function ModelBreakdownTable({
   onHoverKeyChange,
   onOpenModel,
 }: ModelBreakdownTableProps) {
-  const [columns, onLayout] = useTableColumns(compact);
+  const [columns, tableProps] = useTableColumns(compact);
   const colors = useMemo(() => providerColors(theme), [theme]);
   const sorted = useMemo(() => sortModels(models, metric), [models, metric]);
   const peak = useMemo(() => peakOf(sorted, metric), [sorted, metric]);
@@ -638,7 +634,7 @@ export const ModelBreakdownTable = memo(function ModelBreakdownTable({
   const slice = useMemo(() => paginate(sorted, page, pageSize), [sorted, page, pageSize]);
   const interactive = Boolean(onOpenModel);
   return (
-    <View onLayout={onLayout} style={{ flexGrow: 1 }}>
+    <View {...tableProps} style={{ flexGrow: 1 }}>
       <TableHeader
         theme={theme}
         columns={columns}
@@ -794,7 +790,7 @@ export const ProjectTable = memo(function ProjectTable(props: ProjectTableProps)
     onToggleProject,
     onOpenProject,
   } = props;
-  const [columns, onLayout] = useTableColumns(compact);
+  const [columns, tableProps] = useTableColumns(compact);
   const showMachines = machines.length > 1;
   const machineLabelMap = useMemo(
     () => new Map(machines.map((machine) => [machine.serverId, machine.label])),
@@ -813,7 +809,7 @@ export const ProjectTable = memo(function ProjectTable(props: ProjectTableProps)
   const pageSize = paging?.pageSize ?? DEFAULT_PAGE_SIZE;
   const slice = useMemo(() => paginate(rows, page, pageSize), [rows, page, pageSize]);
   return (
-    <View onLayout={onLayout} style={{ flexGrow: 1 }}>
+    <View {...tableProps} style={{ flexGrow: 1 }}>
       <TableHeader
         theme={theme}
         columns={columns}
