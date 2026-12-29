@@ -67,7 +67,7 @@ import {
 } from "./screenFilter.js";
 import type { UsageTab } from "./shortcuts.js";
 import { type HeaderMode, modelFilterInBreadcrumb, PAGE_MAX_WIDTH, pageLayout } from "./responsive.js";
-import { LoadingState, PAGE_STATE, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
+import { LoadingState, PAGE_STATE, Segmented, SelectMenu, textStyles, useDelayedFlag, useMeasuredWidth } from "./ui.js";
 import { UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { UsageRangeControl } from "./UsageRangeControl.js";
@@ -93,19 +93,6 @@ const TAB_OPTIONS = [
 ] as const;
 
 const RANGE_SLOT_MIN_WIDTH_WIDE = 320;
-
-function useDelayedFlag(active: boolean, delayMs: number): boolean {
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    if (!active) {
-      setShown(false);
-      return;
-    }
-    const timer = setTimeout(() => setShown(true), delayMs);
-    return () => clearTimeout(timer);
-  }, [active, delayMs]);
-  return shown;
-}
 
 function ProviderFilter({
   theme,

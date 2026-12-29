@@ -2,12 +2,13 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { type PluginSidebarItemProps, usePaseo, useSettings } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, memo, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, type ReactNode, useCallback, useMemo, useState } from "react";
 import { type LayoutChangeEvent, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
 import type { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import type { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { RpcOutput } from "@getpaseo/plugin";
 import { DELAY_MS, GAP, ICON, RADIUS, roles, space, TABULAR, TEXT } from "./scale.js";
+import { useDelayedFlag } from "./ui.js";
 import { ALL_QUOTA_PROVIDERS } from "./aggregate.js";
 import { parseRgb, withAlpha } from "./glass.js";
 import { limitsModel } from "./limitCards.js";
@@ -338,18 +339,6 @@ function NameTooltip({ theme }: { readonly theme: PluginTheme }) {
   );
 }
 
-function useDelayedTooltip(hovered: boolean): boolean {
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    if (!hovered) {
-      setShown(false);
-      return;
-    }
-    const timer = setTimeout(() => setShown(true), DELAY_MS.sidebarTooltip);
-    return () => clearTimeout(timer);
-  }, [hovered]);
-  return shown;
-}
 const MEASURED_LINE: ViewStyle = {
   alignSelf: "flex-start",
   flexDirection: "row",
@@ -381,7 +370,7 @@ function SidebarSummary({
   const [hovered, setHovered] = useState(false);
   const hoverIn = useCallback(() => setHovered(true), []);
   const hoverOut = useCallback(() => setHovered(false), []);
-  const tooltip = useDelayedTooltip(hovered);
+  const tooltip = useDelayedFlag(hovered, DELAY_MS.sidebarTooltip);
   const press = useCallback(() => {
     setHovered(false);
     onPress();
