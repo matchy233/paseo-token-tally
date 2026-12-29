@@ -109,7 +109,7 @@ When recording a new snapshot for `(provider, account_key, window_id)`, the stor
 
 Two background mechanisms populate `quota-history.sqlite` even when the user never opens the **Limits** tab:
 
-1. **Live Paseo notifications (`server/quota/passiveSampler.ts`)**: Attached on `agent.turn.after`, subscribes to `status.usage_report_changed`, converts incoming reports with `readingToQuotaSnapshots`, and records only timestamps emitted by the provider/host (never synthesizes `Date.now()` for stale readings). On synchronous throw, rejected `ready`, or stream error, it releases the handle and resets attachment state with a 15-second retry backoff.
+1. **Live Paseo notifications** use `server.paseo` to subscribe to `status.usage_report_changed` when quota history is enabled. The sampler records only reports with a provider or host timestamp. It retries a failed subscription after 15 seconds, even when Limits is closed. Disabling history or unloading the plugin releases the subscription and cancels pending retries.
 2. **Passive Codex rollout backfill (`server/quota/codexRolloutQuota.ts`)**: When `limits.passiveCodexScan` is enabled, scans `$CODEX_HOME/{sessions,archived_sessions}` under a scan-wide concurrency limit of 8, streams grown files incrementally from their previous byte offset, extracts `token_count.rate_limits` lines, downsamples to 15-minute buckets under account key `codex-passive`, and stages file fingerprints that are published only after the SQLite write commits. Runs with a 5-minute cooldown (suppressed on discovery or read errors), exponential failure backoff (15s base), and non-blocking execution whenever SQLite already holds snapshots.
 
 ## Settings schemas

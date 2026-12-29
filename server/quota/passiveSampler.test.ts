@@ -143,6 +143,35 @@ describe("createPassiveQuotaSampler", () => {
     }
   });
 
+  it("resumes background history after an outage without an open Limits page and honors opt-out", async () => {
+    vi.useFakeTimers();
+    const fake = createFakeEventHost();
+    const recorded: QuotaSnapshotInput[] = [];
+    const sampler = createPassiveQuotaSampler({
+      recordSnapshots: (snapshots) => recorded.push(...snapshots),
+      retryBackoffMs: 10_000,
+    });
+    try {
+      fake.observeEvents.mockImplementationOnce(() => {
+        throw new Error("offline");
+      });
+      sampler.attach(fake.host);
+      await vi.advanceTimersByTimeAsync(10_000);
+      fake.emit(makeEvent());
+      expect(recorded).toHaveLength(1);
+
+      sampler.detach();
+      fake.emit(makeEvent());
+      expect(recorded).toHaveLength(1);
+      sampler.attach(fake.host);
+      fake.emit(makeEvent());
+      expect(recorded).toHaveLength(2);
+    } finally {
+      sampler.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("fails open when observeEvents or persistence throws", () => {
     const brokenHost = {
       observeEvents: () => {

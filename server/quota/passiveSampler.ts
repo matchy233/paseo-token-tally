@@ -29,22 +29,18 @@ export interface PassiveQuotaSamplerOptions {
 
 export interface PassiveQuotaSampler {
   attach(paseo: PassiveQuotaHost | null | undefined): void;
+  detach(): void;
   dispose(): void;
 }
 
-/**
- * Passively subscribes once to Paseo's `status.usage_report_changed` daemon event stream
- * so quota history captures fresh turn/report updates without calling `providers.listUsage()`,
- * spawning vendor CLIs, or synthesizing local timestamps. Fully fail-open.
- */
 export function createPassiveQuotaSampler(
   options: PassiveQuotaSamplerOptions,
 ): PassiveQuotaSampler {
   const now = options.now ?? Date.now;
   const retryBackoffMs = options.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS;
-  let attached = false;
   let disposed = false;
   let nextRetryAt = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   let subscription: PassiveQuotaEventSubscription | null = null;
   let unsubscribe: (() => void) | null = null;
 
@@ -68,13 +64,14 @@ export function createPassiveQuotaSampler(
     }
   }
 
-  function detachOnFailure(handle: PassiveQuotaEventSubscription): void {
-    if (disposed || subscription !== handle) return;
+  function detach(): void {
+    clearTimeout(retry);
+    retry = undefined;
+    nextRetryAt = 0;
+    const handle = subscription;
     const stop = unsubscribe;
     subscription = null;
     unsubscribe = null;
-    attached = false;
-    nextRetryAt = now() + retryBackoffMs;
     releaseHandle(handle, stop);
   }
 
@@ -89,47 +86,45 @@ export function createPassiveQuotaSampler(
     }
   }
 
-  return {
-    attach(paseo) {
-      if (disposed || attached) return;
-      if (nextRetryAt > 0 && now() < nextRetryAt) return;
-      if (!paseo || typeof paseo.observeEvents !== "function") return;
-      let handle: PassiveQuotaEventSubscription | null = null;
-      let stop: (() => void) | null = null;
-      try {
-        handle = paseo.observeEvents([USAGE_REPORT_CHANGED_EVENT]);
-        stop = handle.subscribe({
-          snapshot: () => {},
-          update: handleMessage,
-          error: () => {
-            if (handle) detachOnFailure(handle);
-          },
-        });
-        subscription = handle;
-        unsubscribe = stop;
-        attached = true;
+  function attach(paseo: PassiveQuotaHost | null | undefined): void {
+    if (disposed || subscription || now() < nextRetryAt || !paseo?.observeEvents) return;
+    clearTimeout(retry);
+    let handle: PassiveQuotaEventSubscription | null = null;
+    function onFailure(): void {
+      if (disposed || subscription !== handle || retry) return;
+      detach();
+      nextRetryAt = now() + retryBackoffMs;
+      retry = setTimeout(() => {
         nextRetryAt = 0;
-        if (handle.ready && typeof handle.ready.catch === "function") {
-          const boundHandle = handle;
-          handle.ready.catch(() => detachOnFailure(boundHandle));
-        }
-      } catch {
-        releaseHandle(handle, stop);
-        subscription = null;
-        unsubscribe = null;
-        attached = false;
-        nextRetryAt = now() + retryBackoffMs;
-      }
-    },
+        attach(paseo);
+      }, retryBackoffMs);
+      retry.unref();
+    }
+    retry = undefined;
+    try {
+      handle = paseo.observeEvents([USAGE_REPORT_CHANGED_EVENT]);
+      subscription = handle;
+      void handle.ready?.catch(onFailure);
+      const stop = handle.subscribe({
+        snapshot: () => {},
+        update: (message) => {
+          if (subscription === handle) handleMessage(message);
+        },
+        error: onFailure,
+      });
+      if (subscription === handle) unsubscribe = stop;
+      else stop();
+    } catch {
+      onFailure();
+    }
+  }
+
+  return {
+    attach,
+    detach,
     dispose() {
-      if (disposed) return;
       disposed = true;
-      attached = false;
-      const handle = subscription;
-      const stop = unsubscribe;
-      subscription = null;
-      unsubscribe = null;
-      releaseHandle(handle, stop);
+      detach();
     },
   };
 }

@@ -29,13 +29,32 @@ export default function contribute(server: PluginServerContext) {
   let historyConfigLoaded = false;
   let limitsConfigLoaded = false;
 
+  const quotaHistory = createQuotaHistoryService({
+    isEnabled: () => currentLimits.quotaHistoryEnabled,
+    isPassiveCodexScanEnabled: () => currentLimits.passiveCodexScan,
+    getRetentionDays: () => currentRetentionDays,
+    onStorageError: (error) => {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.warn(`Quota history storage error: ${detail}`);
+    },
+  });
+  const passiveSampler = createPassiveQuotaSampler({
+    recordSnapshots: (snapshots) => quotaHistory.recordSnapshots(snapshots),
+  });
+  function applyLimits(settings: LimitsSettings): void {
+    currentLimits = settings;
+    limitsConfigLoaded = true;
+    // Paseo releases a caller's event subscriptions as soon as its RPC returns.
+    if (settings.quotaHistoryEnabled) passiveSampler.attach(server.paseo);
+    else passiveSampler.detach();
+  }
+
   const stopHistorySub = history.subscribe((state) => {
     currentRetentionDays = state.status === "ready" ? state.values.retentionDays : null;
     historyConfigLoaded = true;
   });
   const stopLimitsSub = limitsConfig.subscribe((state) => {
-    currentLimits = state.status === "ready" ? state.values : { ...DEFAULT_LIMITS_SETTINGS };
-    limitsConfigLoaded = true;
+    applyLimits(state.status === "ready" ? state.values : DEFAULT_LIMITS_SETTINGS);
   });
   const historyConfigReady = history
     .read()
@@ -56,14 +75,11 @@ export default function contribute(server: PluginServerContext) {
   const limitsConfigReady = limitsConfig
     .read()
     .then((state) => {
-      if (!limitsConfigLoaded) {
-        if (state.status === "ready") currentLimits = state.values;
-        limitsConfigLoaded = true;
-      }
+      if (!limitsConfigLoaded) applyLimits(state.status === "ready" ? state.values : currentLimits);
       return currentLimits;
     })
     .catch(() => {
-      limitsConfigLoaded = true;
+      if (!limitsConfigLoaded) applyLimits(currentLimits);
       return currentLimits;
     });
 
@@ -83,38 +99,19 @@ export default function contribute(server: PluginServerContext) {
     () => prices.read(),
     () => history.read(),
   );
-  const quotaHistory = createQuotaHistoryService({
-    isEnabled: () => currentLimits.quotaHistoryEnabled,
-    isPassiveCodexScanEnabled: () => currentLimits.passiveCodexScan,
-    getRetentionDays: () => currentRetentionDays,
-    onStorageError: (error) => {
-      const detail = error instanceof Error ? error.message : String(error);
-      console.warn(`Quota history storage error: ${detail}`);
-    },
-  });
   // Warm passive Codex rollout history asynchronously at daemon boot so foreground chart reads
   // hit committed SQLite immediately without waiting on rollout directory scans.
   void Promise.all([limitsConfigReady, historyConfigReady]).then(() =>
     quotaHistory.warmPassiveScan(30),
   );
-  const passiveSampler = createPassiveQuotaSampler({
-    recordSnapshots: (snapshots) => quotaHistory.recordSnapshots(snapshots),
-  });
-  const stopTurnSampling = server.addHook("agent.turn.after", async (_payload, ctx) => {
-    if (currentLimits.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
-  });
   const { resetCredits, claudeLimits, antigravityLimits } = createDaemonAccountServices({
     onQuotaSnapshots: (snapshots) => {
       quotaHistory.recordSnapshots(snapshots);
     },
   });
-  server.handle(getUsageSummary, (input, ctx) => {
-    if (currentLimits.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
-    return usage.readSummary(input, ctx.paseo);
-  });
+  server.handle(getUsageSummary, (input, ctx) => usage.readSummary(input, ctx.paseo));
   server.handle(listResetCredits, async (_input, ctx) => {
     const cfg = await readLimitsConfig();
-    if (cfg.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
     const enabled = new Set<ResetCreditProvider>(["claude"]);
     if (cfg.codexResetCredits) enabled.add("codex");
     const result = await resetCredits.list(ctx.paseo, { enabledProviders: enabled });
@@ -123,7 +120,6 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(redeemResetCredit, async (input, ctx) => {
     const cfg = await readLimitsConfig();
-    if (cfg.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
     const result = await resetCredits.use(input, ctx.paseo);
     if (result.outcome === "reset") {
       quotaHistory.recordCreditRedemption({
@@ -136,7 +132,6 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(listClaudeLoginLimits, async (_input, ctx) => {
     const cfg = await readLimitsConfig();
-    if (cfg.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
     if (!cfg.claudeExtraLogins) return { accounts: [] };
     const result = await claudeLimits(ctx.paseo);
     quotaHistory.recordClaudeLimits(result.accounts);
@@ -144,7 +139,6 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(listAntigravityLoginLimits, async (_input, ctx) => {
     const cfg = await readLimitsConfig();
-    if (cfg.quotaHistoryEnabled) passiveSampler.attach(ctx.paseo);
     if (!cfg.antigravityExtraLogins) return { accounts: [] };
     const result = await antigravityLimits(ctx.paseo);
     quotaHistory.recordAntigravityLimits(result.accounts);
@@ -162,7 +156,6 @@ export default function contribute(server: PluginServerContext) {
   return () => {
     stopHistorySub();
     stopLimitsSub();
-    stopTurnSampling();
     passiveSampler.dispose();
     quotaHistory.close();
   };

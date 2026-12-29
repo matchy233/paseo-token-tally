@@ -69,7 +69,7 @@ Paseo host providers.listUsage() ───────────────�
 limits.claude-logins (Anthropic OAuth API) ───────────────►  quota.record-snapshots)
 limits.antigravity-logins (agy --gemini_dir usage --json) ─►        │
 reset-credits.list / .use (Claude API + codex app-server) ─►  SQLite quota-history.sqlite
-Passive hooks (agent.turn.after + Codex rollout backfill) ─►        │
+Paseo usage notifications + Codex rollout backfill       ─►        │
                                                                     ▼
                                                             quota.history (charts & cycles)
 ```
