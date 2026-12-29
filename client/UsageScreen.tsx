@@ -1250,7 +1250,7 @@ function screenMenus(
 
 export function UsageScreen({ theme, layout, host, navigation }: PluginScreenProps) {
   const compact = layout.compact;
-  const [screenWidth, onScreenLayout] = useMeasuredWidth("screen");
+  const [screenWidth, onScreenLayout, root] = useMeasuredWidth("screen");
   const headerMode = resolveHeaderMode(screenWidth, compact);
   const stackedHeader = headerIsStacked(screenWidth, compact);
   const compactPage = pageIsCompact(screenWidth, compact);
@@ -1335,7 +1335,6 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const needed = data.usage?.request.historyDays;
   const historyShortfall = useRetentionShortfall(host.id, needed?.compared);
   const shownShortfall = useRetentionShortfall(host.id, needed?.shown);
-  const root = useRef<View>(null);
   useUsageShortcuts(root, onLimits, (shortcut) =>
     shortcut.kind === "tab" ? setTab(shortcut.tab) : setRange(shortcut.range),
   );

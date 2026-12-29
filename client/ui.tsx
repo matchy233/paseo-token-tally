@@ -21,26 +21,35 @@ import {
 const MAX_MEASURED_WIDTHS = 256;
 const measuredWidths = new Map<string, number>();
 
-/**
- * Measures a container's width via `onLayout` and remembers the last non-zero value by key so
- * remounting a tab or screen renders with its real responsive layout on frame 0 without flashing.
- */
-export function useMeasuredWidth(key: string): [number, (event: LayoutChangeEvent) => void] {
+export function useMeasuredWidth(key: string) {
+  const ref = useRef<View>(null);
   const [width, setWidth] = useState(() => measuredWidths.get(key) ?? 0);
-  const onLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const next = Math.floor(event.nativeEvent.layout.width);
+  const measure = useCallback(
+    (value: number) => {
+      const next = Math.floor(value);
       if (next <= 0) return;
       if (!measuredWidths.has(key) && measuredWidths.size >= MAX_MEASURED_WIDTHS) {
         const oldest = measuredWidths.keys().next().value;
         if (oldest !== undefined) measuredWidths.delete(oldest);
       }
       measuredWidths.set(key, next);
-      setWidth((current) => (current === next ? current : next));
+      setWidth(next);
     },
     [key],
   );
-  return [width, onLayout];
+  // onLayout can arrive after the first paint, even when the pane has a cached width.
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const element = webElement(node);
+    if (element) measure(element.getBoundingClientRect().width);
+    else node.measure((_x, _y, width) => measure(width));
+  }, [measure]);
+  const onLayout = useCallback(
+    (event: LayoutChangeEvent) => measure(event.nativeEvent.layout.width),
+    [measure],
+  );
+  return [width, onLayout, ref] as const;
 }
 
 export function textStyles(theme: PluginTheme) {

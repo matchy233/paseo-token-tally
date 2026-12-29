@@ -1202,7 +1202,7 @@ const Breakdown = memo(function Breakdown({
 
 export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
   const { theme, compact, overview, metric, resolution } = props;
-  const [contentWidth, onContentLayout] = useMeasuredWidth("overview");
+  const [contentWidth, onContentLayout, contentRef] = useMeasuredWidth("overview");
   const layout = overviewLayout(contentWidth, compact);
   const shareBarStyle = {
     width: layout.shareBarFullWidth ? "100%" : "50%",
@@ -1226,6 +1226,7 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
   );
   return (
     <View
+      ref={contentRef}
       onLayout={onContentLayout}
       style={{ gap: layout.spacious ? 32 : 24 }}
     >

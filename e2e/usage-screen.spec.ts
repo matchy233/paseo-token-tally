@@ -469,6 +469,20 @@ test("adapts header, hero chart, Totals, and ShareBar to narrow desktop panes wi
   });
   const page = await context.newPage();
   try {
+    await page.addInitScript(() => {
+      const first = new Map<string, string>();
+      function sample() {
+        for (const label of ["Refresh usage", "Usage chart."]) {
+          const box = document.querySelector(`[aria-label^="${label}"]`)?.getBoundingClientRect();
+          if (!box?.width) continue;
+          const bounds = [box.x, box.y, box.width, box.height].join(",");
+          if (!first.has(label)) first.set(label, bounds);
+          if (first.get(label) !== bounds) throw new Error(`${label} moved from ${first.get(label)} to ${bounds}`);
+        }
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
     const { pageErrors } = await openUsageScreen(page, daemon.baseUrl);
 
     // Narrow desktop pane (< 896px) uses T3-style Select dropdowns in a single non-overflowing row.
