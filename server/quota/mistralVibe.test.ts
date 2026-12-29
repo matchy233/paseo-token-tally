@@ -12,6 +12,34 @@ import { VIBE_ACCOUNT, vibeListedUsage, vibeReportChangedEvent } from "../../sha
 import { createQuotaHistoryService } from "./service.js";
 
 describe("Mistral Vibe quota history", () => {
+  it("keeps monthly readings from two unlabeled API logins separate in the same time bucket", async () => {
+    const at = "2026-12-20T12:00:00Z";
+    const service = createQuotaHistoryService({
+      dbPath: ":memory:",
+      enablePassiveCodexScan: false,
+      now: () => Date.parse(at) + 60_000,
+    });
+    try {
+      const { type, payload } = vibeReportChangedEvent(at);
+      const entry = payload.report;
+      for (const usedPct of [15, 65]) {
+        const monthly = { ...entry.report.windows[0], usedPct, remainingPct: 100 - usedPct };
+        const report = {
+          ...entry,
+          id: `mistral-vibe:private-locator-${usedPct}`,
+          account: {},
+          report: { ...entry.report, windows: [monthly] },
+        };
+        service.recordSnapshots(parseUsageReportChangedEvent({ type, payload: { ...payload, report } }));
+      }
+      const { series } = await service.getHistory({ provider: "mistral-vibe" });
+      expect(series.map((s) => s.currentRemainingPct).sort()).toEqual([35, 85]);
+      expect(JSON.stringify(series)).not.toContain("private-locator");
+    } finally {
+      service.close();
+    }
+  });
+
   it("keeps pushed and listed readings in the same monthly series across a restart", async () => {
     const dir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-vibe-"));
     const dbPath = NodePath.join(dir, "quota-history.sqlite");

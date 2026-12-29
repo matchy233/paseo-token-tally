@@ -107,7 +107,7 @@ Paseo's built-in `mistral-vibe` usage source (`mistral-vibe-provider`) reports u
 - **No duration**: the windows carry no `durationSeconds`. Token Tally treats them as monthly and stores a null duration, so they get no pace projection.
 - **Sidebar label**: it shows the allowance with the least left, named by the source's `shortLabel` (`mo` or `API`), because both windows have the same kind.
 - **Over the allowance**: `usedPct` can exceed 100 and is clamped.
-- **Account identity**: an OIDC login is labeled with its email. API-key logins have no label, and `listUsage()` gives no report ID, so two of them share one history series.
+- An OIDC login uses its email. Each unlabeled API-key login gets a history series keyed by a short digest of its `usage.list()` report ID. Identically named cards show that tag.
 - **Text details** (extra usage enabled, invalid allowance data) are not shown on cards that have windows.
 
 ### 2. Extra Claude logins (`server/resetCredits/claudeLimits.ts`)
