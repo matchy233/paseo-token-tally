@@ -64,8 +64,10 @@ function setup(logins: Record<string, Login>) {
     });
     return connectCodexRpc({ stdin, stdout });
   };
+  const directories = async () => [...homes, NodePath.join(dir, "never-signed-in")];
   const accounts = createCodexAccounts({
-    homes: async () => [...homes, NodePath.join(dir, "never-signed-in")],
+    homes: directories,
+    redemptionHomes: directories,
     now: () => 0,
     log: (message) => logged.push(message),
     onQuotaSnapshots: (snapshots) =>

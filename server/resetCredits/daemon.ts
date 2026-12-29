@@ -10,7 +10,7 @@ import { codexEnv, connectCodexRpc, type CodexRpc } from "./codex.js";
 import { createCodexAccounts } from "./codexAccounts.js";
 import { antigravityHomes } from "../antigravityHomes.js";
 import { claudeHomes, type ProviderConfigClient } from "../claudeHomes.js";
-import { codexHomes } from "../codexHomes.js";
+import { codexHomes, codexRedemptionHomes } from "../codexHomes.js";
 import {
   ANTIGRAVITY_USAGE_TIMEOUT_MS,
   antigravityUsageEnv,
@@ -83,8 +83,8 @@ export async function openCodex(home: string): Promise<CodexRpc> {
   }
 }
 
-async function currentCodexHomes(paseo: ProviderConfigClient | undefined) {
-  return codexHomes({ environment: process.env, home: NodeOS.homedir(), paseo });
+function codexSource(paseo: ProviderConfigClient | undefined) {
+  return { environment: process.env, home: NodeOS.homedir(), paseo };
 }
 
 /** Looked up on every call, so a home configured after the daemon started is found. */
@@ -131,7 +131,8 @@ export function createDaemonAccountServices(options?: {
     currentAntigravityHomes,
   );
   const codex = createCodexAccounts({
-    homes: currentCodexHomes,
+    homes: (paseo) => codexHomes(codexSource(paseo)),
+    redemptionHomes: (paseo) => codexRedemptionHomes(codexSource(paseo)),
     open: openCodex,
     now: Date.now,
     log: (message) => console.warn(message),

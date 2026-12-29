@@ -20,6 +20,7 @@ const UNREADABLE = "A Codex login could not be read. See the daemon log.";
 export interface CodexAccountsDeps {
   /** Every CODEX_HOME to read. Never one of an API-key provider: its login is not the one it uses. */
   readonly homes: (paseo?: ProviderConfigClient) => Promise<readonly string[]>;
+  readonly redemptionHomes: (paseo?: ProviderConfigClient) => Promise<readonly string[]>;
   readonly open: (home: string) => Promise<CodexRpc>;
   readonly now: () => number;
   readonly log: (message: string) => void;
@@ -98,7 +99,11 @@ export function createCodexAccounts(deps: CodexAccountsDeps): ResetCreditReader 
     email: string,
     paseo: ProviderConfigClient | undefined,
   ): Promise<string> {
-    const homes = await existing(await deps.homes(paseo));
+    const folders = await deps.redemptionHomes(paseo).catch((error: unknown) => {
+      deps.log(`Checking Codex sign-ins failed: ${errorText(error)}`);
+      throw new CodexRefusal("Nothing was spent. Check the Paseo and ZeroSub account settings.");
+    });
+    const homes = await existing(folders);
     const { values, failed } = await perHome(homes, deps.log, (home) =>
       readCodexLogin(() => deps.open(home)),
     );
