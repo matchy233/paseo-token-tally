@@ -121,6 +121,22 @@ function Overridden({
   );
 }
 
+const theme = {
+  colors: {
+    surface0: "#fff",
+    surface1: "#fafafa",
+    surface2: "#eee",
+    border: "#ccc",
+    foreground: "#111",
+    foregroundMuted: "#555",
+    accent: "#04c",
+    accentForeground: "#fff",
+    statusSuccess: "#080",
+    statusWarning: "#a60",
+    statusDanger: "#c00",
+  },
+};
+
 const Screen = withPluginUsageBackend(Overridden);
 
 function chooseHeaderOption(control: "Usage period" | "Usage metric", option: string) {
@@ -139,21 +155,7 @@ function renderUsage(
     layout: { compact, platform: compact ? "ios" : "web" },
     openScreen: () => {},
     params: {},
-    theme: {
-      colors: {
-        surface0: "#fff",
-        surface1: "#fafafa",
-        surface2: "#eee",
-        border: "#ccc",
-        foreground: "#111",
-        foregroundMuted: "#555",
-        accent: "#04c",
-        accentForeground: "#fff",
-        statusSuccess: "#080",
-        statusWarning: "#a60",
-        statusDanger: "#c00",
-      },
-    },
+    theme,
   };
   usePaseo.mockReturnValue(paseo);
   listCredits.mockResolvedValue({ accounts: [], errors: [] });
@@ -239,16 +241,21 @@ it("keeps figures on screen across period changes, preserves Breakdown tab, and 
   expect(screen.getAllByText("$12.34").length).toBeGreaterThan(0);
 });
 
-it("reads every machine an embedding page supplies and adds their costs together", async () => {
-  const bucket = (costUsd: number): UsageSummary["buckets"][number] => ({
-    bucket: "2026-11-28T11",
+function usageBucket(
+  bucket: string,
+  costUsd: number,
+  uncachedInputTokens = 1_000,
+  outputTokens = 0,
+): UsageSummary["buckets"][number] {
+  return {
+    bucket,
     provider: "claude",
     model: "claude-sonnet-4-5",
     totals: {
-      uncachedInputTokens: 1_000,
+      uncachedInputTokens,
       cachedInputTokens: 0,
       cacheCreationTokens: 0,
-      outputTokens: 100,
+      outputTokens,
       reasoningTokens: 0,
     },
     costUsd,
@@ -256,19 +263,10 @@ it("reads every machine an embedding page supplies and adds their costs together
     cacheSavingsUsd: 0,
     records: 1,
     unpricedRecords: 0,
-  });
-  const costs: Record<string, number> = { desk: 10.5, mini: 4.25 };
-  const summarize = vi.fn<UsageBackend["summarize"]>(async (serverId, input) =>
-    UsageSummary.parse({
-      readAt: "2026-11-28T12:00:00Z",
-      resolution: input.resolution,
-      timeZone: input.timeZone,
-      buckets: [bucket(costs[serverId]!)],
-      sources: [{ provider: "claude", status: "ok", sessions: 1, scannedFiles: 1, message: null }],
-      pricing: { status: "fresh", fetchedAt: null, knownModels: 1 },
-      scanDurationMs: 0,
-    }),
-  );
+  };
+}
+
+function renderTwoMachines(summarize: UsageBackend["summarize"]) {
   renderUsage({}, false, [], {
     machines: [
       { serverId: "desk", label: "Desk", status: "online" },
@@ -276,6 +274,22 @@ it("reads every machine an embedding page supplies and adds their costs together
     ],
     summarize,
   });
+}
+
+it("reads every machine an embedding page supplies and adds their costs together", async () => {
+  const costs: Record<string, number> = { desk: 10.5, mini: 4.25 };
+  const summarize = vi.fn<UsageBackend["summarize"]>(async (serverId, input) =>
+    UsageSummary.parse({
+      readAt: "2026-11-28T12:00:00Z",
+      resolution: input.resolution,
+      timeZone: input.timeZone,
+      buckets: [usageBucket("2026-11-28T11", costs[serverId]!, 1_000, 100)],
+      sources: [{ provider: "claude", status: "ok", sessions: 1, scannedFiles: 1, message: null }],
+      pricing: { status: "fresh", fetchedAt: null, knownModels: 1 },
+      scanDurationMs: 0,
+    }),
+  );
+  renderTwoMachines(summarize);
 
   await screen.findAllByText("$14.75");
   const asked = new Set(summarize.mock.calls.map(([serverId]) => serverId));
@@ -299,23 +313,9 @@ it("counts sessions two machines share once, in this period and the one before",
       resolution: input.resolution,
       timeZone: input.timeZone,
       buckets: held(serverId, input).map(({ costUsd, project, bucket }) => ({
-        bucket,
-        provider: "claude",
-        model: "claude-sonnet-4-5",
+        ...usageBucket(bucket, costUsd, costUsd * 100),
         project,
         agent: null,
-        totals: {
-          uncachedInputTokens: costUsd * 100,
-          cachedInputTokens: 0,
-          cacheCreationTokens: 0,
-          outputTokens: 0,
-          reasoningTokens: 0,
-        },
-        costUsd,
-        categoryCostUsd: { input: costUsd, cacheRead: 0, cacheWrite: 0, output: 0 },
-        cacheSavingsUsd: 0,
-        records: 1,
-        unpricedRecords: 0,
       })),
       sessionPresence: input.sessionPresence
         ? held(serverId, input).map(({ sessionId, costUsd, project, bucket }) => ({
@@ -342,13 +342,7 @@ it("counts sessions two machines share once, in this period and the one before",
       scanDurationMs: 0,
     }),
   );
-  renderUsage({}, false, [], {
-    machines: [
-      { serverId: "desk", label: "Desk", status: "online" },
-      { serverId: "mini", label: "Mini", status: "online" },
-    ],
-    summarize,
-  });
+  renderTwoMachines(summarize);
   fireEvent.click(await screen.findByRole("tab", { name: "7 days" }));
 
   await screen.findAllByText("$15.00");
@@ -363,25 +357,7 @@ function oneRecord(input: UsageSummaryInput, costUsd: number): UsageSummary {
     readAt: new Date().toISOString(),
     resolution: input.resolution,
     timeZone: input.timeZone,
-    buckets: [
-      {
-        bucket: input.since.slice(0, input.resolution === "hour" ? 13 : 10),
-        provider: "claude",
-        model: "claude-sonnet-4-5",
-        totals: {
-          uncachedInputTokens: 1_000,
-          cachedInputTokens: 0,
-          cacheCreationTokens: 0,
-          outputTokens: 0,
-          reasoningTokens: 0,
-        },
-        costUsd,
-        categoryCostUsd: { input: costUsd, cacheRead: 0, cacheWrite: 0, output: 0 },
-        cacheSavingsUsd: 0,
-        records: 1,
-        unpricedRecords: 0,
-      },
-    ],
+    buckets: [usageBucket(input.since.slice(0, input.resolution === "hour" ? 13 : 10), costUsd)],
     sources: [{ provider: "claude", status: "ok", sessions: 0, scannedFiles: 0, message: null }],
     pricing: { status: "fresh", fetchedAt: null, knownModels: 1 },
     scanDurationMs: 0,
@@ -394,17 +370,11 @@ it("reads the period before again on refresh, also within the same minute", asyn
     let earlierCost = 8;
     let ready = Promise.resolve();
     const earlierAnswers: string[] = [];
-    renderUsage({}, false, [], {
-      machines: [
-        { serverId: "desk", label: "Desk", status: "online" },
-        { serverId: "mini", label: "Mini", status: "online" },
-      ],
-      summarize: async (serverId, input) => {
-        if (serverId === "mini") await ready;
-        const earlier = input.since < "2026-11-27T11:00:00.000Z";
-        if (earlier) earlierAnswers.push(serverId);
-        return oneRecord(input, earlier ? earlierCost : 10);
-      },
+    renderTwoMachines(async (serverId, input) => {
+      if (serverId === "mini") await ready;
+      const earlier = input.since < "2026-11-27T11:00:00.000Z";
+      if (earlier) earlierAnswers.push(serverId);
+      return oneRecord(input, earlier ? earlierCost : 10);
     });
     await screen.findByText("+25.0% vs the previous 24 hours");
 
@@ -436,13 +406,7 @@ it("compares every machine over the period just before the one on screen, also w
       if (serverId === "mini") await ready;
       return oneRecord(input, input.since < shownSince ? 8 : 10);
     });
-    renderUsage({}, false, [], {
-      machines: [
-        { serverId: "desk", label: "Desk", status: "online" },
-        { serverId: "mini", label: "Mini", status: "online" },
-      ],
-      summarize,
-    });
+    renderTwoMachines(summarize);
     const earlierAsks = (serverId: string) =>
       asked.flatMap(({ serverId: id, input }) =>
         id === serverId && input.since < shownSince ? [input] : [],
@@ -844,11 +808,16 @@ it("refetches quota history after an initial delayed history response when snaps
   await screen.findByText(/Through /);
 });
 
-it("loads weekly history on demand (7d/30d), never for the 5h window, and refreshes active window history on manual refresh", async () => {
+function renderCodexLimits() {
   const list = vi.fn<ListUsage>().mockResolvedValue({
     reports: [entry("codex", available("Pro", session(20), weekly(30)))],
   });
   renderUsage(usageHost(list), false);
+  return list;
+}
+
+it("loads weekly history on demand (7d/30d), never for the 5h window, and refreshes active window history on manual refresh", async () => {
+  const list = renderCodexLimits();
   readHistory.mockReset().mockResolvedValue({
     generatedAt: "2026-11-28T12:00:00Z",
     days: 7,
@@ -892,26 +861,14 @@ it("keeps All models in the breadcrumb on compact mobile and clamps overflowing 
 
   const sampleBuckets: UsageSummary["buckets"] = [
     {
-      bucket: "2026-11-28T11",
-      provider: "claude",
-      model: "claude-sonnet-4-5",
-      totals: { uncachedInputTokens: 1_000, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 100, reasoningTokens: 0 },
-      costUsd: 5,
+      ...usageBucket("2026-11-28T11", 5, 1_000, 100),
       categoryCostUsd: { input: 3, cacheRead: 0, cacheWrite: 0, output: 2 },
-      cacheSavingsUsd: 0,
-      records: 1,
-      unpricedRecords: 0,
     },
     {
-      bucket: "2026-11-28T11",
+      ...usageBucket("2026-11-28T11", 3, 1_000, 100),
       provider: "codex",
       model: "gpt-5.4",
-      totals: { uncachedInputTokens: 1_000, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 100, reasoningTokens: 0 },
-      costUsd: 3,
       categoryCostUsd: { input: 2, cacheRead: 0, cacheWrite: 0, output: 1 },
-      cacheSavingsUsd: 0,
-      records: 1,
-      unpricedRecords: 0,
     },
   ];
   renderUsage({}, true, sampleBuckets);
@@ -955,10 +912,7 @@ it("keeps All models in the breadcrumb on compact mobile and clamps overflowing 
 });
 
 it("polls only one active history range during passive backfill and refreshes sibling ranges when done", async () => {
-  const list = vi.fn<ListUsage>().mockResolvedValue({
-    reports: [entry("codex", available("Pro", session(20), weekly(30)))],
-  });
-  renderUsage(usageHost(list), false);
+  renderCodexLimits();
 
   let pending = true;
   let callsFor7d = 0;
@@ -1044,21 +998,7 @@ it("shows the tighter Mistral Vibe allowance in the sidebar", async () => {
         currentScreen={null}
         openScreen={() => {}}
         openPopover={() => {}}
-        theme={{
-          colors: {
-            surface0: "#fff",
-            surface1: "#fafafa",
-            surface2: "#eee",
-            border: "#ccc",
-            foreground: "#111",
-            foregroundMuted: "#555",
-            accent: "#04c",
-            accentForeground: "#fff",
-            statusSuccess: "#080",
-            statusWarning: "#a60",
-            statusDanger: "#c00",
-          },
-        }}
+        theme={theme}
         layout={{ compact: false, platform: "web" }}
         host={{ id: "selected", label: "Selected host" }}
       />
