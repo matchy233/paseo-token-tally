@@ -1,6 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
 
-import type { AccountResetCredits } from "../../shared/contracts/resetCredits.js";
 import type { ProviderConfigClient } from "../claudeHomes.js";
 import {
   claudeRedemptionError,
@@ -9,39 +8,41 @@ import {
   redeemListedClaudeResetCredit,
   type ClaudeCard,
   type ClaudeDeps,
-  type ClaudeListing,
   type ClaudeLogin,
 } from "./claude.js";
 import { readClaudeLimits } from "./claudeLimits.js";
 import type { ResetCreditReader } from "./service.js";
 
-/**
- * Gives each listed credit an id that only its login, organization, token and grant produce, so a
- * client holding an older list cannot spend for whoever is listed now. Cards are never dropped: a
- * later or failed read must not void one whose login is unchanged, and `use` checks the login.
- */
+/** Stable per login and grant so another client's refresh cannot redirect a confirmation. */
 function creditCards() {
   const key = randomBytes(32);
   const cards = new Map<string, ClaudeCard>();
 
-  function issue(
-    accounts: readonly AccountResetCredits[],
-    listings: ReadonlyMap<string | null, ClaudeListing>,
-  ): AccountResetCredits[] {
-    return accounts.map((account) => {
+  function issue(read: Awaited<ReturnType<typeof readClaudeAccountsWithErrors>>) {
+    const { listings, errors, notices } = read;
+    // A failed request gives no new evidence. An empty or ambiguous list withdraws old choices.
+    if (!errors.length || notices.length || read.accounts.length) cards.clear();
+    const accounts = read.accounts.flatMap((account) => {
       const email = account.email?.toLowerCase() ?? null;
       const listed = listings.get(email);
-      const identity = [listed?.login.configDir, listed?.organization, listed?.token, email];
+      if (!listed) {
+        if (account.availableCount > 0) {
+          notices.push("Claude resets are unavailable because the login or organization could not be identified.");
+        }
+        return [];
+      }
+      const identity = [listed.login.configDir, listed.organization, listed.token, email];
       const options = account.options.map((option) => {
         const grantId = option.creditId;
         if (grantId === null) return option;
         const hmac = createHmac("sha256", key).update(JSON.stringify([...identity, grantId]));
         const creditId = hmac.digest("base64url");
-        if (listed) cards.set(creditId, { listed, grantId });
+        cards.set(creditId, { listed, grantId });
         return { ...option, creditId };
       });
       return { ...account, options };
     });
+    return { accounts, errors, notices };
   }
 
   return { issue, find: (creditId: string) => cards.get(creditId) };
@@ -56,11 +57,8 @@ export function createClaudeAccounts(
   const cards = creditCards();
   const resetCredits: ResetCreditReader = {
     read: async (paseo) => {
-      const { listings, accounts, ...rest } = await readClaudeAccountsWithErrors(
-        await logins(paseo),
-        usage,
-      );
-      return { ...rest, accounts: cards.issue(accounts, listings) };
+      const read = await readClaudeAccountsWithErrors(await logins(paseo), usage);
+      return cards.issue(read);
     },
     use: async (email, creditId, requestId, paseo) => {
       if (!creditId) throw new Error("Claude needs a reset credit to redeem.");

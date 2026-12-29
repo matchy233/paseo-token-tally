@@ -896,6 +896,19 @@ describe("Claude reset credits are bound to what was listed", () => {
     expect(posts).toEqual(["org-b tok-b"]);
   });
 
+  it("withdraws a pending confirmation once two organizations offer the same grant", async () => {
+    const { grants, posts, signIn, list, card, use, nextRead } = world();
+    signIn(DEFAULT, "org-a", "tok-a");
+    signIn(MANAGED, "org-b", "tok-b");
+    grants["tok-b"] = ["g1"];
+    const before = await card();
+    grants["tok-a"] = ["g1"];
+    nextRead();
+    expect((await list()).accounts).toEqual([]);
+    await expect(use(before)).rejects.toThrow("Nothing was spent");
+    expect(posts).toEqual([]);
+  });
+
   it("keeps a dialog valid across later reads of the same login, failed ones included", async () => {
     const { grants, posts, signIn, list, card, use, nextRead } = world();
     signIn(DEFAULT, "org-a", "tok-a");
