@@ -33,6 +33,11 @@ function snap(overrides: Partial<QuotaSnapshotInput> = {}): QuotaSnapshotInput {
   };
 }
 
+function readingFor(account: Partial<QuotaSnapshotInput>) {
+  return (capturedAtMs: number, usedPct: number, resetsAtMs: number) =>
+    snap({ ...account, capturedAtMs, usedPct, remainingPct: 100 - usedPct, resetsAtMs });
+}
+
 describe("QuotaHistoryStore & service", () => {
   it("stops linking default history when a Managed login is added between rollout scans", async () => {
     const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "quota-new-home-"));
@@ -701,87 +706,30 @@ describe("QuotaHistoryStore & service", () => {
     const store = new QuotaHistoryStore(":memory:");
     try {
       const nowMs = Date.parse("2026-12-20T18:00:00Z");
-      const schedPrevReset = Date.parse("2026-12-10T12:00:00Z");
-      const earlyPrevReset = Date.parse("2026-12-17T12:00:00Z");
-
+      const codexReading = readingFor({ provider: "codex", accountKey: "u@example.com" });
+      const claudeReading = readingFor({
+        provider: "claude",
+        accountKey: "c@example.com",
+        windowId: "seven_day",
+        source: "oauth",
+      });
+      const geminiReading = readingFor({
+        provider: "antigravity",
+        accountKey: "a@example.com",
+        windowId: "gemini-weekly",
+      });
+      const scheduled = Date.parse("2026-12-10T12:00:00Z");
+      const nextWeek = Date.parse("2026-12-17T12:00:00Z");
+      const rebound = Date.parse("2026-12-22T12:00:00Z");
       store.recordSnapshots([
-        // Codex: one scheduled reset (after prev.resetsAtMs), one early reset (48h before prev.resetsAtMs).
-        snap({
-          provider: "codex",
-          accountKey: "u@example.com",
-          capturedAtMs: Date.parse("2026-12-10T10:00:00Z"),
-          usedPct: 80,
-          remainingPct: 20,
-          resetsAtMs: schedPrevReset,
-        }),
-        snap({
-          provider: "codex",
-          accountKey: "u@example.com",
-          capturedAtMs: Date.parse("2026-12-10T13:00:00Z"),
-          usedPct: 0,
-          remainingPct: 100,
-          resetsAtMs: earlyPrevReset,
-        }),
-        snap({
-          provider: "codex",
-          accountKey: "u@example.com",
-          capturedAtMs: Date.parse("2026-12-15T12:00:00Z"),
-          usedPct: 0,
-          remainingPct: 100,
-          resetsAtMs: Date.parse("2026-12-22T12:00:00Z"),
-        }),
-        // Claude: early provider reset (3 days before prev resetsAt).
-        snap({
-          provider: "claude",
-          accountKey: "c@example.com",
-          windowId: "seven_day",
-          capturedAtMs: Date.parse("2026-12-14T10:00:00Z"),
-          usedPct: 75,
-          remainingPct: 25,
-          resetsAtMs: Date.parse("2026-12-18T10:00:00Z"),
-          source: "oauth",
-        }),
-        snap({
-          provider: "claude",
-          accountKey: "c@example.com",
-          windowId: "seven_day",
-          capturedAtMs: Date.parse("2026-12-15T10:00:00Z"),
-          usedPct: 0,
-          remainingPct: 100,
-          resetsAtMs: Date.parse("2026-12-22T10:00:00Z"),
-          source: "oauth",
-        }),
-        // Antigravity: early provider reset (2 days before prev resetsAt) and jitter-tolerant scheduled reset (30s early).
-        snap({
-          provider: "antigravity",
-          accountKey: "a@example.com",
-          windowId: "gemini-weekly",
-          capturedAtMs: Date.parse("2026-12-10T11:00:00Z"),
-          usedPct: 90,
-          remainingPct: 10,
-          resetsAtMs: Date.parse("2026-12-10T12:00:00Z"),
-          source: "cli",
-        }),
-        snap({
-          provider: "antigravity",
-          accountKey: "a@example.com",
-          windowId: "gemini-weekly",
-          capturedAtMs: Date.parse("2026-12-10T11:59:30Z"),
-          usedPct: 0,
-          remainingPct: 100,
-          resetsAtMs: Date.parse("2026-12-17T12:00:00Z"),
-          source: "cli",
-        }),
-        snap({
-          provider: "antigravity",
-          accountKey: "a@example.com",
-          windowId: "gemini-weekly",
-          capturedAtMs: Date.parse("2026-12-15T12:00:00Z"),
-          usedPct: 0,
-          remainingPct: 100,
-          resetsAtMs: Date.parse("2026-12-22T12:00:00Z"),
-          source: "cli",
-        }),
+        codexReading(Date.parse("2026-12-10T10:00:00Z"), 80, scheduled),
+        codexReading(Date.parse("2026-12-10T13:00:00Z"), 0, nextWeek),
+        codexReading(Date.parse("2026-12-15T12:00:00Z"), 0, rebound),
+        claudeReading(Date.parse("2026-12-14T10:00:00Z"), 75, Date.parse("2026-12-18T10:00:00Z")),
+        claudeReading(Date.parse("2026-12-15T10:00:00Z"), 0, Date.parse("2026-12-22T10:00:00Z")),
+        geminiReading(Date.parse("2026-12-10T11:00:00Z"), 90, scheduled),
+        geminiReading(Date.parse("2026-12-10T11:59:30Z"), 0, nextWeek),
+        geminiReading(Date.parse("2026-12-15T12:00:00Z"), 0, rebound),
       ]);
 
       const history = store.queryHistory({ nowMs, days: 30 });
@@ -855,100 +803,38 @@ describe("QuotaHistoryStore & service", () => {
       const tLaterReset = Date.parse("2026-12-16T11:50:00Z");
       const nowMs = Date.parse("2026-12-16T13:00:00Z");
 
-      // Initial balance observation: 2 unexpired credits (earliest expires Dec 16 11:00Z).
-      store.observeResetCreditBalances(
-        [
-          {
-            provider: "codex",
-            email: "me@example.com",
-            availableCount: 2,
-            options: [
-              {
-                creditId: null,
-                label: "Codex reset",
-                description: "Resets",
-                availableCount: 2,
-                expiresAt: "2026-12-16T11:00:00Z",
-              },
-            ],
-          },
-        ],
-        t0,
-      );
-
-      // Early reset happens in codex-passive (rollout logs have no email).
+      const poll = (availableCount: number, at: number) =>
+        store.observeResetCreditBalances([{
+          provider: "codex",
+          email: "me@example.com",
+          availableCount,
+          options: availableCount === 0 ? [] : [{
+            creditId: null,
+            label: "Codex reset",
+            description: "Resets",
+            availableCount,
+            expiresAt: "2026-12-16T11:00:00Z",
+          }],
+        }], at);
+      const passive = readingFor({ accountKey: "codex-passive", source: "passive" });
+      poll(2, t0);
       store.recordSnapshots([
-        snap({
-          provider: "codex",
-          accountKey: "codex-passive",
-          capturedAtMs: tBefore,
-          usedPct: 95,
-          remainingPct: 5,
-          resetsAtMs: Date.parse("2026-12-20T10:00:00Z"),
-          source: "passive",
-        }),
-        snap({
-          provider: "codex",
-          accountKey: "codex-passive",
-          capturedAtMs: tReset,
-          usedPct: 0,
-          remainingPct: 100,
-          resetsAtMs: Date.parse("2026-12-22T10:00:00Z"),
-          source: "passive",
-        }),
+        passive(tBefore, 95, Date.parse("2026-12-20T10:00:00Z")),
+        passive(tReset, 0, Date.parse("2026-12-22T10:00:00Z")),
       ]);
 
       // Before credit poll observes drop, early reset is classified as rebound.
       expect(store.queryHistory({ nowMs, days: 7 }).series[0]?.resets[0]?.reason).toBe("rebound");
 
       // Credit poll observes drop 2 -> 1 while earliest credit has NOT expired (10:30 < Dec 16 11:00).
-      const inferred = store.observeResetCreditBalances(
-        [
-          {
-            provider: "codex",
-            email: "me@example.com",
-            availableCount: 1,
-            options: [
-              {
-                creditId: null,
-                label: "Codex reset",
-                description: "Resets",
-                availableCount: 1,
-                expiresAt: "2026-12-16T11:00:00Z",
-              },
-            ],
-          },
-        ],
-        tPoll,
-      );
+      const inferred = poll(1, tPoll);
       expect(inferred).toBe(1);
       expect(store.queryHistory({ nowMs, days: 7 }).series[0]?.resets[0]?.reason).toBe(
         "credit_redeemed",
       );
 
-      // Next day: early provider reset happens at 11:50Z, and the remaining credit expired at 11:00Z (1 -> 0).
-      store.recordSnapshots([
-        snap({
-          provider: "codex",
-          accountKey: "codex-passive",
-          capturedAtMs: tLaterReset,
-          usedPct: 0,
-          remainingPct: 100,
-          resetsAtMs: Date.parse("2026-12-23T11:50:00Z"),
-          source: "passive",
-        }),
-      ]);
-      const expiredDrop = store.observeResetCreditBalances(
-        [
-          {
-            provider: "codex",
-            email: "me@example.com",
-            availableCount: 0,
-            options: [],
-          },
-        ],
-        tExpirePoll,
-      );
+      store.recordSnapshots([passive(tLaterReset, 0, Date.parse("2026-12-23T11:50:00Z"))]);
+      const expiredDrop = poll(0, tExpirePoll);
       expect(expiredDrop).toBe(0);
       expect(store.queryHistory({ nowMs, days: 7 }).series[0]?.resets.map((r) => r.reason)).toEqual([
         "credit_redeemed",
@@ -966,23 +852,10 @@ describe("QuotaHistoryStore & service", () => {
     const t2 = Date.parse("2026-12-15T10:30:00Z");
     const nowMs = Date.parse("2026-12-15T11:00:00Z");
     try {
+      const claude = readingFor({ provider: "claude", accountKey: "alice@example.com" });
       store.recordSnapshots([
-        snap({
-          provider: "claude",
-          accountKey: "alice@example.com",
-          capturedAtMs: t1,
-          usedPct: 90,
-          remainingPct: 10,
-          resetsAtMs: Date.parse("2026-12-15T14:00:00Z"),
-        }),
-        snap({
-          provider: "claude",
-          accountKey: "alice@example.com",
-          capturedAtMs: t2,
-          usedPct: 0,
-          remainingPct: 100,
-          resetsAtMs: Date.parse("2026-12-15T15:30:00Z"),
-        }),
+        claude(t1, 90, Date.parse("2026-12-15T14:00:00Z")),
+        claude(t2, 0, Date.parse("2026-12-15T15:30:00Z")),
       ]);
       expect(store.queryHistory({ nowMs, days: 1 }).series[0]?.resets.map((r) => r.reason)).toEqual([
         "rebound",

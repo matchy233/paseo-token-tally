@@ -81,6 +81,48 @@ const service = (environment: NodeJS.ProcessEnv = {}, fetchApi?: FetchApi, scanH
     now: () => Date.parse("2026-11-26T12:00:00Z"),
   });
 
+const directoryFile = () => NodePath.join(dataDir, "agent-directory.json");
+
+const directoryService = () =>
+  createUsageService({
+    home,
+    environment: {},
+    dataDir,
+    fetchJson: async () => rates,
+    now: () => Date.parse("2026-11-26T12:00:00Z"),
+    agentDirectoryFile: directoryFile(),
+  });
+
+const archivedHomeAgent = (cwd: string) => ({
+  id: "ag-home",
+  title: "Home scratch",
+  provider: "pi",
+  cwd,
+  archivedAt: "2026-11-20T03:00:00Z",
+  sessionId: "sess-home-agent",
+});
+
+function directoryClient(...agents: {
+  id: string;
+  title: string;
+  provider: string;
+  cwd: string;
+  archivedAt?: string;
+  sessionId: string;
+}[]): AgentDirectoryClient {
+  return {
+    agents: {
+      list: async () => ({
+        entries: agents.map(({ sessionId, archivedAt = null, ...agent }) => ({
+          agent: { ...agent, labels: {}, archivedAt, persistence: { sessionId } },
+          project: null,
+        })),
+        pageInfo: { nextCursor: null, hasMore: false },
+      }),
+    },
+  };
+}
+
 const input: UsageSummaryInput = {
   since: "2026-11-20T00:00:00+08:00",
   until: "2026-11-27T00:00:00+08:00",
@@ -230,42 +272,17 @@ describe("usage service end-to-end", () => {
       claudeTurn("m1", "2026-11-20T01:00:00Z", "sess-agent"),
       claudeTurn("m2", "2026-11-20T02:00:00Z", "sess-plain"),
     ]);
-    const agentDirectoryFile = NodePath.join(dataDir, "agent-directory.json");
-    const paseo = {
-      agents: {
-        list: async () => ({
-          entries: [
-            {
-              agent: {
-                id: "ag-1",
-                title: "Fix the widget",
-                provider: "claude",
-                cwd: home,
-                labels: {},
-                archivedAt: null,
-                persistence: { sessionId: "sess-agent" },
-              },
-              project: null,
-            },
-          ],
-          pageInfo: { nextCursor: null, hasMore: false },
-        }),
-      },
-    };
-    const withFile = () =>
-      createUsageService({
-        home,
-        environment: {},
-        dataDir,
-        fetchJson: async () => rates,
-        now: () => Date.parse("2026-11-26T12:00:00Z"),
-        agentDirectoryFile,
-      });
-
-    const plugin = withFile();
+    const paseo = directoryClient({
+      id: "ag-1",
+      title: "Fix the widget",
+      provider: "claude",
+      cwd: home,
+      sessionId: "sess-agent",
+    });
+    const plugin = directoryService();
     await plugin.readSummary(input, paseo);
     await plugin.flush();
-    const standalone = await withFile().readSummary(input);
+    const standalone = await directoryService().readSummary(input);
 
     expect(standalone.agents?.["ag-1"]).toMatchObject({ title: "Fix the widget", sessions: 1 });
     expect(standalone.outsideSessions).toBe(1);
@@ -284,48 +301,17 @@ describe("usage service end-to-end", () => {
       { ...claudeTurn("m3", "2026-11-20T02:30:00Z", "sess-parent-agent"), cwd: parentDir },
       { ...claudeTurn("m4", "2026-11-20T02:45:00Z", "sess-nested"), cwd: nestedDir },
     ]);
-    const agentDirectoryFile = NodePath.join(dataDir, "agent-directory.json");
-    const paseo = {
-      agents: {
-        list: async () => ({
-          entries: [
-            {
-              agent: {
-                id: "ag-home",
-                title: "Home scratch",
-                provider: "pi",
-                cwd: home,
-                labels: {},
-                archivedAt: "2026-11-20T03:00:00Z",
-                persistence: { sessionId: "sess-home-agent" },
-              },
-              project: null,
-            },
-            {
-              agent: {
-                id: "ag-parent",
-                title: "Parent work",
-                provider: "claude",
-                cwd: parentDir,
-                labels: {},
-                archivedAt: null,
-                persistence: { sessionId: "sess-parent-agent" },
-              },
-              project: null,
-            },
-          ],
-          pageInfo: { nextCursor: null, hasMore: false },
-        }),
+    const paseo = directoryClient(
+      archivedHomeAgent(home),
+      {
+        id: "ag-parent",
+        title: "Parent work",
+        provider: "claude",
+        cwd: parentDir,
+        sessionId: "sess-parent-agent",
       },
-    };
-    const plugin = createUsageService({
-      home,
-      environment: {},
-      dataDir,
-      fetchJson: async () => rates,
-      now: () => Date.parse("2026-11-26T12:00:00Z"),
-      agentDirectoryFile,
-    });
+    );
+    const plugin = directoryService();
     const summary = await plugin.readSummary(input, paseo);
 
     expect(summary.projects?.["dir:my-app"]).toMatchObject({ name: "my-app", sessions: 1 });
@@ -342,10 +328,9 @@ describe("usage service end-to-end", () => {
       { ...claudeTurn("m1", "2026-11-20T01:00:00Z", "sess-entry"), cwd: parentDir },
       { ...claudeTurn("m2", "2026-11-20T02:00:00Z", "sess-nested"), cwd: nestedDir },
     ]);
-    const agentDirectoryFile = NodePath.join(dataDir, "agent-directory.json");
     await NodeFS.mkdir(dataDir, { recursive: true });
     await NodeFS.writeFile(
-      agentDirectoryFile,
+      directoryFile(),
       JSON.stringify({
         version: 1,
         entries: [
@@ -353,14 +338,7 @@ describe("usage service end-to-end", () => {
         ],
       }),
     );
-    const summary = await createUsageService({
-      home,
-      environment: {},
-      dataDir,
-      fetchJson: async () => rates,
-      now: () => Date.parse("2026-11-26T12:00:00Z"),
-      agentDirectoryFile,
-    }).readSummary(input);
+    const summary = await directoryService().readSummary(input);
 
     expect(summary.agents?.["cli"]).toMatchObject({ project: "dir:parent-proj", sessions: 1 });
     expect(summary.projects).toMatchObject({
@@ -385,11 +363,10 @@ describe("usage service end-to-end", () => {
       },
       ...turns,
     ]);
-    const agentDirectoryFile = NodePath.join(dataDir, "agent-directory.json");
     await NodeFS.mkdir(dataDir, { recursive: true });
     const saved = { title: null, provider: "codex", cwd: parentDir };
     await NodeFS.writeFile(
-      agentDirectoryFile,
+      directoryFile(),
       JSON.stringify({
         version: 1,
         entries: [
@@ -398,14 +375,7 @@ describe("usage service end-to-end", () => {
         ],
       }),
     );
-    const summary = await createUsageService({
-      home,
-      environment: {},
-      dataDir,
-      fetchJson: async () => rates,
-      now: () => Date.parse("2026-11-26T12:00:00Z"),
-      agentDirectoryFile,
-    }).readSummary(input);
+    const summary = await directoryService().readSummary(input);
 
     expect(summary.agents?.["cli"]).toMatchObject({ project: "dir:parent-proj", childSessions: 0 });
     expect(summary.projects).toMatchObject({ "dir:parent-proj": { sessions: 2 } });
@@ -426,36 +396,8 @@ describe("usage service end-to-end", () => {
       { ...claudeTurn("m1", "2026-11-20T01:00:00Z", "sess-home-agent"), cwd: homeCwd },
       { ...claudeTurn("m2", "2026-11-20T02:00:00Z", "sess-my-app"), cwd: projectDir },
     ]);
-    const agentDirectoryFile = NodePath.join(dataDir, "agent-directory.json");
-    const paseo = {
-      agents: {
-        list: async () => ({
-          entries: [
-            {
-              agent: {
-                id: "ag-home",
-                title: "Home scratch",
-                provider: "pi",
-                cwd: homeCwd,
-                labels: {},
-                archivedAt: "2026-11-20T03:00:00Z",
-                persistence: { sessionId: "sess-home-agent" },
-              },
-              project: null,
-            },
-          ],
-          pageInfo: { nextCursor: null, hasMore: false },
-        }),
-      },
-    };
-    const plugin = createUsageService({
-      home,
-      environment: {},
-      dataDir,
-      fetchJson: async () => rates,
-      now: () => Date.parse("2026-11-26T12:00:00Z"),
-      agentDirectoryFile,
-    });
+    const paseo = directoryClient(archivedHomeAgent(homeCwd));
+    const plugin = directoryService();
     const summary = await plugin.readSummary(input, paseo);
 
     expect(summary.projects?.["dir:my-app"]).toMatchObject({ name: "my-app", sessions: 1 });
