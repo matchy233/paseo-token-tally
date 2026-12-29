@@ -45,8 +45,8 @@
 
 | Provider | Source | Notes |
 | --- | --- | --- |
-| **Claude Code** | Local JSONL transcripts (`$CLAUDE_CONFIG_DIR` or `~/.claude`, `extends: claude` provider homes, zerosub homes) | Includes limits for accounts Paseo does not report, and reset-credit lookup & redemption, on the **Limits** tab |
-| **Codex** | Local rollouts (`~/.codex/sessions`, `archived_sessions`, `$CODEX_HOME`) | Includes reset-credit lookup & redemption via local `codex app-server` |
+| **Claude Code** | JSONL transcripts in each [account home](docs/providers.md#account-homes) | Extra CLI logins and reset credits on **Limits** |
+| **Codex** | Rollouts in `sessions` and `archived_sessions` in each [account home](docs/providers.md#account-homes) | Separate local quota history per home and reset credits via `codex app-server` |
 | **Antigravity** | Local SQLite conversations (`~/.gemini/*/conversations`, `~/.config/antigravity`) | Also reads T3 Code Antigravity profiles when present |
 | **OpenCode** | Local SQLite DB & legacy JSON storage (`~/.local/share/opencode`) | Deduplicates across 1.x / 2.x schemas |
 | **Pi** | Local JSONL sessions (`~/.pi/agent/sessions`, `$PI_CODING_AGENT_DIR`) | Handles forks and nested session folders |
@@ -56,6 +56,8 @@
 | **Grok** | Local sessions (`~/.grok/sessions`, `$GROK_HOME`) | Native parser, zero external dependencies |
 | **Muse** | Local sessions (`~/.local/share/muse/sessions`, `$XDG_DATA_HOME`) | Native parser, zero external dependencies |
 | **Cursor** | Cursor Dashboard API (`api2.cursor.sh`) | Uses existing local Cursor login; Cursor stores no local token logs |
+
+Claude and Codex include the default directory, Paseo Managed and Custom folders, provider environment overrides and ZeroSub accounts. Linked directories count once. **Mistral Vibe** appears on **Limits** and in the sidebar for monthly plan and API allowances only.
 
 Worktree-aware project attribution inspects workspace `.git/config` and `~/.ssh/config` so multiple Git worktrees (and WSL `/mnt/<drive>` paths on Windows) roll up under one project.
 
@@ -125,6 +127,10 @@ paseo plugin remove token-tally
 ```
 
 Open **Token Tally** from the sidebar footer, or press `Cmd/Ctrl+K` and run **Open usage**.
+
+With an agent tab focused, run **Open agent usage** to see its context window, latest token report and session metrics. These figures come directly from the agent and do not add to transcript totals.
+
+On **Limits**, refresh one account from its card or segment, or refresh all sources from the toolbar. Antigravity updates only on manual refresh. Codex checks the chosen login again before redeeming a reset credit.
 
 ## Settings
 

@@ -6,8 +6,13 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 
 - **本机会话记录与 agent 数据**：Claude Code、Codex、Antigravity、OpenCode、Pi、OMP（Oh My Pi）、Kilo Code、GitHub Copilot CLI、Grok 和 Muse。
 - **账号看板接口**：Cursor（Cursor 不在本地保存 token 历史，插件仅在本地已登录 Cursor 时读取本机登录态并向 Cursor Dashboard API 拉取计费记录）。
+- **Mistral Vibe** 在 **Limits** 和侧栏显示套餐与 API 的月度额度，不计入 token 和费用。
 
 ## 工作方式
+
+聚焦一个 agent 标签页，在 Command Center 选择 **Open agent usage**，可以查看上下文占用、最近一次上报的 token 和会话指标。这些数字由 agent 直接提供，不会再次计入历史汇总。
+
+**Limits** 工具栏可以刷新全部账号。也可从账号卡片或额度条的对应分段刷新单份报告。Antigravity 只在手动刷新时查询。开启额度历史后，关闭页面也会记录宿主主动推送的额度变化。
 
 从侧边栏底部或 Command Center（**Open usage**）打开 **Usage** 后，插件会以字节偏移和修改时间缓存的方式增量扫描各 provider 的本机会话文件，将解析结果缓存在 `$PASEO_HOME/plugin-data/token-tally`，并按时间段、provider、模型和项目汇总。
 
@@ -30,8 +35,8 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
 ## 数据访问、网络请求与限制
 
 - **本机只读访问**：
-  - 用户目录下的各 provider 会话与日志目录（`$CLAUDE_CONFIG_DIR` 或 `~/.claude`、继承 Claude 的 Paseo provider 所设的 `CLAUDE_CONFIG_DIR`、`$PASEO_HOME/zerosub/state.json` 列出的 Claude 账号目录、`~/.codex`、`$CODEX_HOME`、`~/.pi/agent/sessions`、`$PI_CODING_AGENT_DIR`、`$PI_CODING_AGENT_SESSION_DIR`、`~/.omp/agent/sessions`、`$OMP_CODING_AGENT_DIR`、`~/.grok/sessions`、`$GROK_HOME`、`~/.local/share/muse/sessions`、`~/.local/share/opencode`、`$XDG_DATA_HOME`、`~/.local/share/kilo`（`kilo.db`）、`~/.gemini/*/conversations`、`~/.config/antigravity`、`~/.copilot/session-state`（Copilot CLI 事件），以及存在时的 T3 Code Antigravity 配置目录）。
-  - 启用 `passiveCodexScan`（默认开启）时，会扫描 `~/.codex/sessions`（或 `$CODEX_HOME/sessions`）中的 rollout 日志以回填 Codex 额度历史。
+  - 用户目录下的各 provider 会话与日志目录（`$CLAUDE_CONFIG_DIR` 或 `~/.claude`、`$CODEX_HOME` 或 `~/.codex`、Paseo 为 Claude 和 Codex 配置的 Managed 和 Custom 目录、provider 环境变量指定的目录、`$PASEO_HOME/zerosub/state.json` 列出的账号目录、`~/.pi/agent/sessions`、`$PI_CODING_AGENT_DIR`、`$PI_CODING_AGENT_SESSION_DIR`、`~/.omp/agent/sessions`、`$OMP_CODING_AGENT_DIR`、`~/.grok/sessions`、`$GROK_HOME`、`~/.local/share/muse/sessions`、`~/.local/share/opencode`、`$XDG_DATA_HOME`、`~/.local/share/kilo`（`kilo.db`）、`~/.gemini/*/conversations`、`~/.config/antigravity`、`~/.copilot/session-state`（Copilot CLI 事件），以及存在时的 T3 Code Antigravity 配置目录）。
+  - 启用 `passiveCodexScan`（默认开启）时，会扫描各 Codex 目录的 `sessions` 和 `archived_sessions`，按目录分别记录额度历史。
   - 启用 `antigravityExtraLogins`（默认开启）时，会读取已发现的 Antigravity profile 目录内的 `antigravity-cli/settings.json` 与 `antigravity-cli/antigravity-oauth-token`，用于识别个人 OAuth 账号及邮箱归属。
   - 启用 `piBalances`（默认关闭，需手动开启）时，会读取 `~/.pi/agent/auth.json`（或 `$PI_CODING_AGENT_DIR/auth.json`）中的明文 DeepSeek / Moonshot API key。
   - 工作区 `.git/config` 与 `~/.ssh/config`（仅用于归一化仓库名做项目聚合）。
@@ -44,7 +49,7 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
   - **Cursor 用量**（可选，仅在本地已登录 Cursor 时触发）：读取本机 `state.vscdb` 或 `~/.config/cursor/auth.json` 中的访问令牌，并仅向 `https://api2.cursor.sh/aiserver.v1.DashboardService` 请求计费事件（禁用 HTTP 重定向）。
   - **Claude 额度与 reset credits** — 打开 **Limits** 页时，daemon 会向 `https://api.anthropic.com` 查询可读取的账号。`claudeExtraLogins` 默认开启，控制是否查询额外账号的额度窗口。可用的 reset credits 始终会查询，只有用户主动点击时才会兑换。在 macOS 上，daemon 跳过 `~/.claude`，对其他 Claude 目录使用 `/usr/bin/security` 读取 Claude Code 的 Keychain 条目。条目不存在或无法读取时，改读 `.credentials.json`。
   - **Antigravity 多账号额度**（默认开启 `antigravityExtraLogins`，仅在 **Limits** 页点击刷新且本机存在个人 `--gemini_dir` profile 时触发）：对每个 profile 执行本机 `agy --gemini_dir=<dir> usage --json` 查询额度窗口。
-  - **Codex reset credits**（默认开启 `codexResetCredits`，仅在打开 **Limits** 页且本机安装了 `codex` CLI 时触发）：通过 stdio 调用本机 `codex app-server` 查询并在用户点击时兑换，插件不直接读取 Codex 凭据。
+  - **Codex reset credits**（默认开启 `codexResetCredits`，仅在打开 **Limits** 页且本机安装了 `codex` CLI 时触发）：每个 CLI 登录目录分别运行本机 `codex app-server`。用户确认兑换后，插件再次核对邮箱、目录和可用的工作区 ID。目录读取不全或邮箱无法唯一匹配时，插件拒绝兑换。插件不直接读取 Codex 凭据。
   - **Pi API-key 余额**（需手动开启 `piBalances`，默认关闭）：使用 `~/.pi/agent/auth.json` 中的明文 key 通过 Paseo usage source 接口请求 `https://api.deepseek.com/user/balance`、`https://api.moonshot.cn/v1/users/me/balance` 或 `https://api.moonshot.ai/v1/users/me/balance`（禁用 HTTP 重定向）。
   - **侧边栏底部轮询**：每 60 秒调用一次 Paseo 宿主接口 `usage.list()`（不强制刷新）更新底部额度条，不直接请求外部服务商接口（额外的 Claude / Antigravity 账号卡片仅复用 Usage 页面最近一次拉取结果）。
 - **无遥测上报**：不会向任何第三方发送 prompt 文本、工具输出或会话内容。
