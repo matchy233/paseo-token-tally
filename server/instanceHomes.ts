@@ -44,6 +44,12 @@ export interface AccountHome {
   readonly label: string;
 }
 
+export interface DiscoveredHomes {
+  readonly homes: AccountHome[];
+  /** False when a configured CLI sign-in may be in a directory that `homes` does not list. */
+  readonly complete: boolean;
+}
+
 const DirectorySetting = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("managed") }),
   z.object({ mode: z.literal("custom"), path: z.string().trim().min(1) }),
@@ -59,12 +65,25 @@ const Provider = z.object({
   env: z.record(z.string(), z.unknown()).optional().catch(undefined),
   instanceSettings: InstanceSettings.optional().catch(undefined),
 });
-type Provider = z.infer<typeof Provider>;
+type Provider = z.infer<typeof Provider> & { readonly raw: unknown };
+
+/** The fields that can move a provider's directory, rejecting what `Provider` reads as absent. */
+const launchFields = (family: CliFamily) =>
+  z.object({
+    env: z.object({ [family.variable]: z.string().optional() }).optional(),
+    instanceSettings: z
+      .object({
+        [family.settingKey]: DirectorySetting.optional(),
+        credentialSource: z.string().optional(),
+      })
+      .optional(),
+  });
 
 const ZerosubState = z.object({ version: z.literal(1), accounts: z.array(z.unknown()) });
+const ZerosubEntry = z.object({ family: z.string() });
+// A null home is the CLI's own login, which the default directory covers.
 const ZerosubAccount = z.object({
-  family: z.string(),
-  home: z.string().min(1),
+  home: z.string().min(1).nullable(),
   auth: z.string().optional(),
 });
 
@@ -75,18 +94,23 @@ const SNAPSHOT_RETRY_MS = 100;
 
 async function configuredProviders(
   paseo: ProviderConfigClient | undefined,
-): Promise<ReadonlyMap<string, Provider>> {
+): Promise<{ providers: ReadonlyMap<string, Provider>; complete: boolean }> {
+  const providers = new Map<string, Provider>();
   try {
-    const raw = (await paseo?.config?.get())?.config.providers;
-    return new Map(
-      Object.entries(Providers.safeParse(raw).data ?? {}).flatMap(([id, value]) => {
-        const provider = Provider.safeParse(value);
-        return provider.success ? [[id, provider.data] as const] : [];
-      }),
-    );
+    const response = await paseo?.config?.get();
+    if (!response) return { providers, complete: false };
+    const { providers: configured = {} } = response.config;
+    const record = Providers.safeParse(configured);
+    let complete = record.success;
+    for (const [id, raw] of Object.entries(record.data ?? {})) {
+      const provider = Provider.safeParse(raw);
+      if (provider.success) providers.set(id, { ...provider.data, raw });
+      else complete = false;
+    }
+    return { providers, complete };
   } catch {
     // A daemon that does not hand out its config still has the default and ZeroSub homes.
-    return new Map();
+    return { providers, complete: false };
   }
 }
 
@@ -157,18 +181,21 @@ function launchChoice(family: CliFamily, chain: readonly Provider[], provider: P
 }
 
 /** The directory each configured instance launches its CLI with. */
-async function instanceHomes(family: CliFamily, source: HomeSource): Promise<AccountHome[]> {
-  const providers = await configuredProviders(source.paseo);
-  const instances = [...providers].flatMap(([id, provider]) => {
-    const chain = lineage(providers, id, family);
-    return chain ? [{ id, ...launchChoice(family, chain, provider) }] : [];
+async function instanceHomes(family: CliFamily, source: HomeSource): Promise<DiscoveredHomes> {
+  const configured = await configuredProviders(source.paseo);
+  const LaunchFields = launchFields(family);
+  const instances = [...configured.providers].flatMap(([id, provider]) => {
+    const chain = lineage(configured.providers, id, family);
+    if (!chain) return [];
+    const readable = chain.every(({ raw }) => LaunchFields.safeParse(raw).success);
+    return [{ id, readable, ...launchChoice(family, chain, provider) }];
   });
   const managed = await managedDirectories(
     source.paseo,
     instances.filter(({ setting }) => setting?.mode === "managed").map(({ id }) => id),
   );
   const userHome = source.environment["HOME"]?.trim() || source.home;
-  return instances.flatMap(({ id, setting, env, cliLogin }) => {
+  const homes = instances.flatMap(({ id, setting, env, cliLogin }) => {
     const dir =
       setting === undefined
         ? env
@@ -177,43 +204,76 @@ async function instanceHomes(family: CliFamily, source: HomeSource): Promise<Acc
           : managed.get(id);
     return dir ? [{ dir, cliLogin, label: id }] : [];
   });
+  return {
+    homes,
+    // Where an API key instance points does not matter to anyone's CLI sign-in.
+    complete:
+      configured.complete &&
+      instances.every(
+        ({ id, readable, setting, cliLogin }) =>
+          !cliLogin || (readable && (setting?.mode !== "managed" || managed.has(id))),
+      ),
+  };
 }
 
-async function zerosubHomes(family: CliFamily, source: HomeSource): Promise<AccountHome[]> {
+async function zerosubHomes(family: CliFamily, source: HomeSource): Promise<DiscoveredHomes> {
   const path = NodePath.join(paseoHome(source.environment, source.home), "zerosub", "state.json");
+  const homes: AccountHome[] = [];
   try {
     const { accounts } = ZerosubState.parse(JSON.parse(await NodeFS.readFile(path, "utf8")));
-    return accounts.flatMap((entry) => {
+    let complete = true;
+    for (const entry of accounts) {
+      const owner = ZerosubEntry.safeParse(entry).data?.family;
+      if (owner === undefined) complete = false;
+      if (owner !== family.provider) continue;
       const account = ZerosubAccount.safeParse(entry).data;
-      return account?.family === family.provider
-        ? [{ dir: account.home, cliLogin: account.auth !== "api", label: NodePath.basename(account.home) }]
-        : [];
-    });
-  } catch {
-    // The file is ZeroSub's internal format: absent or changed, it is not ours to report.
-    return [];
+      if (!account) {
+        complete = false;
+      } else if (account.home !== null) {
+        const { home: dir, auth } = account;
+        homes.push({ dir, cliLogin: auth !== "api", label: NodePath.basename(dir) });
+      }
+    }
+    return { homes, complete };
+  } catch (error) {
+    // The file is ZeroSub's internal format: absent or changed, stats go on without it.
+    return { homes, complete: (error as NodeJS.ErrnoException).code === "ENOENT" };
   }
 }
 
 /**
  * The default home (the daemon's env variable, else under `home`) first, then those of configured
- * Paseo instances and ZeroSub accounts, one entry per real directory.
+ * Paseo instances and ZeroSub accounts, one entry per real directory. Sources that cannot be read
+ * are skipped and reported through `complete`.
  */
-export async function accountHomes(family: CliFamily, source: HomeSource): Promise<AccountHome[]> {
+export async function discoverAccountHomes(
+  family: CliFamily,
+  source: HomeSource,
+): Promise<DiscoveredHomes> {
   const fallback =
     source.environment[family.variable]?.trim() ||
     NodePath.join(source.home, family.defaultDirectory);
+  const instances = await instanceHomes(family, source);
+  const zerosub = await zerosubHomes(family, source);
   const homes = [
     { dir: fallback, cliLogin: true, label: NodePath.basename(fallback) },
-    ...(await instanceHomes(family, source)),
-    ...(await zerosubHomes(family, source)),
+    ...instances.homes,
+    ...zerosub.homes,
   ].map((entry) => ({ ...entry, dir: NodePath.resolve(entry.dir) }));
   const targets = await Promise.all(
     homes.map(({ dir }) => NodeFS.realpath(dir).catch(() => dir)),
   );
-  return homes.flatMap((entry, index) =>
-    targets.indexOf(targets[index]!) === index
-      ? [{ ...entry, cliLogin: homes.some((other, at) => other.cliLogin && targets[at] === targets[index]) }]
-      : [],
-  );
+  return {
+    homes: homes.flatMap((entry, index) =>
+      targets.indexOf(targets[index]!) === index
+        ? [{ ...entry, cliLogin: homes.some((other, at) => other.cliLogin && targets[at] === targets[index]) }]
+        : [],
+    ),
+    complete: instances.complete && zerosub.complete,
+  };
+}
+
+/** Best effort, for history and limits: whatever `discoverAccountHomes` could read. */
+export async function accountHomes(family: CliFamily, source: HomeSource): Promise<AccountHome[]> {
+  return (await discoverAccountHomes(family, source)).homes;
 }

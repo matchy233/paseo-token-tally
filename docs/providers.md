@@ -33,6 +33,8 @@ Claude and Codex accounts each have their own config directory. `server/instance
 
 Usage, activity and history cover all of them (`claudeHistoryHomes`, `codexAccountHomes`). Account operations take only homes whose CLI sign-in is in use (`claudeHomes`, `codexHomes`): a directory selected only by `api_key` / `oauth_token` instances or ZeroSub `api` accounts is left out.
 
+History reads are best effort. `codexRedemptionHomes`, for reset-credit redemption, instead throws when a Codex CLI sign-in may be missing from the list: the daemon's provider config cannot be read, a CLI-login Codex instance has unreadable launch fields or no managed path, or ZeroSub's state exists but it or one of its Codex accounts cannot be read. A redemption requires that exactly one sign-in matches the email, so a partial list could let an ambiguous one through.
+
 A provider that is removed or moved to another folder takes its old directory out of discovery, so its history leaves the totals.
 
 ### Transcript scanning pipeline
