@@ -223,15 +223,21 @@ test("renders Breakdown charts side-by-side on wide screens, supports Line/Bar t
   expect(rowBox).not.toBeNull();
   expect(ringBox!.x + ringBox!.width).toBeLessThanOrEqual(rowBox!.x + 4);
 
-  // Unpriced model is absent from the Cost donut and hovering its row keeps Total cost in the center.
-  await expect(legend.getByRole("listitem", { name: new RegExp(E2E_MODELS.claudeUnpriced) })).toHaveCount(0);
+  // Hovering the last row can scroll the pane. Switching metrics returns it to the top.
+  const unpricedItem = legend.getByRole("listitem", { name: new RegExp(E2E_MODELS.claudeUnpriced) });
+  await expect(unpricedItem).toHaveCount(0);
+  const breakdown = page.getByRole("heading", { name: "Breakdown", exact: true });
+  const initialPosition = await breakdown.boundingBox();
+  expect(initialPosition).not.toBeNull();
+  await page.getByRole("tab", { name: "Tokens", exact: true }).click();
+  await expect(unpricedItem).toBeVisible();
+  expect(await breakdown.boundingBox()).toEqual(initialPosition);
+  await page.getByRole("tab", { name: "Cost", exact: true }).click();
+  await expect(unpricedItem).toHaveCount(0);
+  expect(await breakdown.boundingBox()).toEqual(initialPosition);
+
   await page.getByRole("button", { name: E2E_MODELS.claudeUnpriced }).hover();
   await expect(ring).toContainText("Total cost");
-
-  // Switching to Tokens includes the unpriced model in the donut.
-  await page.getByRole("tab", { name: "Tokens", exact: true }).click();
-  await expect(legend.getByRole("listitem", { name: new RegExp(E2E_MODELS.claudeUnpriced) })).toBeVisible();
-  await page.getByRole("tab", { name: "Cost", exact: true }).click();
 
   // Hovering and clicking the top slice (10 deg clockwise from 12 o'clock) opens that exact model.
   await ring.scrollIntoViewIfNeeded();
