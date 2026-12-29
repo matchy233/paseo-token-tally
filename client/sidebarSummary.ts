@@ -1,5 +1,5 @@
 import type { QuotaProvider } from "../shared/contracts/quota.js";
-import { knownProvider, PROVIDER_ORDER } from "./aggregate.js";
+import { knownProvider, QUOTA_PROVIDER_ORDER } from "./aggregate.js";
 import {
   displayLimitWindows,
   type LimitDisplayMode,
@@ -76,8 +76,8 @@ function sidebarWindows(pool: LimitPool): readonly LimitPoolWindow[] {
 
 const providerRank = (pool: LimitPool) => {
   const provider = knownProvider(pool.driver);
-  const index = provider === null ? -1 : PROVIDER_ORDER.indexOf(provider);
-  return index === -1 ? PROVIDER_ORDER.length : index;
+  const index = provider === null ? -1 : QUOTA_PROVIDER_ORDER.indexOf(provider);
+  return index === -1 ? QUOTA_PROVIDER_ORDER.length : index;
 };
 
 /** One entry per provider pool, in the screen's provider order. */

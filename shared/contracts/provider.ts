@@ -17,5 +17,5 @@ export const UsageProvider = z.enum([
 export type UsageProvider = z.infer<typeof UsageProvider>;
 
 /** Plan-limit owners. Those not in `UsageProvider` have no transcripts, so no tokens or cost. */
-export const QuotaProvider = z.enum(UsageProvider.options);
+export const QuotaProvider = z.enum([...UsageProvider.options, "mistral-vibe"]);
 export type QuotaProvider = z.infer<typeof QuotaProvider>;

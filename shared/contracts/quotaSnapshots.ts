@@ -11,6 +11,7 @@ const PROVIDER_MARKERS = [
   ["muse", ["muse"]],
   ["copilot", ["copilot"]],
   ["kilo", ["kilo"]],
+  ["mistral-vibe", ["mistral-vibe"]],
 ] as const satisfies readonly (readonly [QuotaProvider, readonly string[]])[];
 
 /** Maps a Paseo provider ID (e.g. from `listUsage`) onto a known quota provider. */
@@ -239,6 +240,7 @@ const PROVIDER_PRIORITY: readonly QuotaProvider[] = [
   "copilot",
   "omp",
   "kilo",
+  "mistral-vibe",
 ];
 
 function seriesPriority(entry: QuotaWindowSeries): number {

@@ -7,7 +7,7 @@ import { type LayoutChangeEvent, Pressable, Text, useWindowDimensions, View, typ
 import type { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import type { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { RpcOutput } from "@getpaseo/plugin";
-import { ALL_PROVIDERS } from "./aggregate.js";
+import { ALL_QUOTA_PROVIDERS } from "./aggregate.js";
 import { parseRgb, withAlpha } from "./glass.js";
 import { limitsModel } from "./limitCards.js";
 import { type LimitsReading, limitsReader } from "./limitsReader.js";
@@ -56,7 +56,7 @@ function useSidebarSources() {
     if (!limits.data) return EMPTY_SOURCES;
     const model = limitsModel(
       limits.data.providers,
-      ALL_PROVIDERS,
+      ALL_QUOTA_PROVIDERS,
       limits.dataUpdatedAt || limits.data.now,
       undefined,
       logins.data?.accounts,

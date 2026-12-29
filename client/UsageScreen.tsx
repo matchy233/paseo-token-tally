@@ -19,12 +19,14 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
+import type { QuotaProvider } from "../shared/contracts/quota.js";
 import type { UsageProvider } from "../shared/usage.js";
 import {
   knownProvider,
   type MergedUsageSummary,
   PROVIDER_LABELS,
   PROVIDER_ORDER,
+  QUOTA_PROVIDER_ORDER,
   type UsageMetric,
   usageNotices,
 } from "./aggregate.js";
@@ -58,6 +60,7 @@ import {
   showValue,
   valueLabel,
   visibleProviders,
+  visibleQuotaProviders,
 } from "./screenFilter.js";
 import type { UsageTab } from "./shortcuts.js";
 import {
@@ -114,24 +117,27 @@ function ProviderFilter({
   theme,
   filter,
   onChange,
+  onLimits,
 }: {
   readonly theme: PluginTheme;
   readonly filter: ScreenFilter;
   readonly onChange: FilterChange;
+  readonly onLimits: boolean;
 }) {
-  const all = allShown(filter, "providers", PROVIDER_ORDER);
-  const labelOf = (_: string, provider: string) => PROVIDER_LABELS[provider as UsageProvider];
+  const providers = onLimits ? QUOTA_PROVIDER_ORDER : PROVIDER_ORDER;
+  const all = allShown(filter, "providers", providers);
+  const labelOf = (_: string, provider: string) => PROVIDER_LABELS[provider as QuotaProvider];
   return (
     <FilterMenu
       theme={theme}
-      label={filterLabel("providers", PROVIDER_ORDER, filter.providers, labelOf)}
+      label={filterLabel("providers", providers, filter.providers, labelOf)}
       accessibilityLabel="Filter providers"
       all={{
         label: "All providers",
         checked: all,
-        onPress: () => onChange(showAll(filter, "providers", PROVIDER_ORDER, !all)),
+        onPress: () => onChange(showAll(filter, "providers", providers, !all)),
       }}
-      options={PROVIDER_ORDER.map((provider) => {
+      options={providers.map((provider) => {
         const shown = isShown(filter, "providers", provider);
         return {
           key: provider,
@@ -749,6 +755,7 @@ function UsageFigures({
 
 function ScreenContent(props: ContentProps) {
   const { theme, tab, visible, data } = props;
+  const limitsVisible = useMemo(() => visibleQuotaProviders(props.filter), [props.filter]);
   if (tab !== "limits" && props.shown.length === 0) {
     return <EmptyStateBlock theme={theme} message="Select a machine to see usage." />;
   }
@@ -782,7 +789,7 @@ function ScreenContent(props: ContentProps) {
           quotaHistoryByDays={data.quotaHistoryByDays}
           onRequestHistoryDays={data.requestHistoryDays}
           onPrefetchHistoryDays={data.prefetchHistoryDays}
-          visible={visible}
+          visible={limitsVisible}
           now={data.limits.now}
           displayMode={props.limitDisplayMode}
           refreshing={data.limitsRefreshing}
@@ -828,6 +835,7 @@ function ScreenHeader({
   controls,
   filters,
   reserveFilterRow = false,
+  onLimits,
 }: {
   readonly theme: PluginTheme;
   readonly mode: HeaderMode;
@@ -843,6 +851,7 @@ function ScreenHeader({
   readonly filters: ReactNode;
   /** Reserves the second row height on Limits so switching tabs never shifts content vertically. */
   readonly reserveFilterRow?: boolean;
+  readonly onLimits: boolean;
 }) {
   const role = roles(theme);
   const compact = mode === "compact";
@@ -850,7 +859,12 @@ function ScreenHeader({
   const filterCrumbs = (
     <>
       <View style={crumbSlot}>
-        <ProviderFilter theme={theme} filter={filter} onChange={onFilterChange} />
+        <ProviderFilter
+          theme={theme}
+          filter={filter}
+          onChange={onFilterChange}
+          onLimits={onLimits}
+        />
       </View>
       {project ? (
         <>
@@ -1361,6 +1375,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
           controls={controls}
           filters={menus.filters}
           reserveFilterRow={menus.reserveFilterRow}
+          onLimits={onLimits}
         />
         <ScrollView
           ref={scrollRef}

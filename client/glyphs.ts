@@ -34,6 +34,9 @@ export const OMP_GLYPH_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="7
 /** Kilo Code's mark, from https://kilo.ai/favicon/favicon.svg, without the yellow tile. */
 export const KILO_GLYPH_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="4.5 4.5 23 23"><g fill="currentColor"><path d="M23,26v-2h3v-5l-2-2h-4v2h-3v5l2,2h4ZM20,20h3v3h-3v-3Z"/><rect x="12" y="17" width="3" height="3"/><polygon points="26 12 23 12 23 9 20 6 17 6 17 9 20 9 20 12 17 12 17 15 26 15 26 12"/><polygon points="15 26 15 23 9 23 9 17 6 17 6 23.1875 8.8125 26 15 26"/><rect x="12" y="6" width="3" height="3"/><polygon points="9 12 12 12 12 15 15 15 15 12 12 9 9 9 9 6 6 6 6 15 9 15 9 12"/></g></svg>`;
 
+/** Mistral Vibe's mark, from Paseo's plugins/mistral-vibe-provider/icon.svg. */
+export const MISTRAL_VIBE_GLYPH_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" fill="currentColor"><path d="M8.8147 5.35803H5.35791V8.46914H8.8147V5.35803Z"/><path d="M22.6419 5.35803H19.1851V8.46914H22.6419V5.35803Z"/><path d="M15.7283 15.7284H12.2715V18.8395H15.7283V15.7284Z"/><path d="M8.8147 15.7284H5.35791V18.8395H8.8147V15.7284Z"/><path d="M22.6419 15.7284H19.1851V18.8395H22.6419V15.7284Z"/><path d="M12.2715 8.81482H5.35791V11.9259H12.2715V8.81482Z"/><path d="M12.2718 19.1852H1.90137V22.2963H12.2718V19.1852Z"/><path d="M26.0989 19.1852H15.7285V22.2963H26.0989V19.1852Z"/><path d="M22.6419 12.2716H5.35791V15.3827H22.6419V12.2716Z"/><path d="M22.6421 8.81482H15.7285V11.9259H22.6421V8.81482Z"/></svg>`;
+
 export const PROVIDER_GLYPHS: Readonly<Record<QuotaProvider, string>> = {
   claude: CLAUDE_GLYPH_SVG,
   codex: OPENAI_GLYPH_SVG,
@@ -46,4 +49,5 @@ export const PROVIDER_GLYPHS: Readonly<Record<QuotaProvider, string>> = {
   copilot: COPILOT_GLYPH_SVG,
   omp: OMP_GLYPH_SVG,
   kilo: KILO_GLYPH_SVG,
+  "mistral-vibe": MISTRAL_VIBE_GLYPH_SVG,
 };

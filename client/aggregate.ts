@@ -22,6 +22,10 @@ export const PROVIDER_ORDER: readonly UsageProvider[] = [
 ];
 export const ALL_PROVIDERS: ReadonlySet<UsageProvider> = new Set(PROVIDER_ORDER);
 
+/** Plan limits also cover providers that have no transcripts. */
+export const QUOTA_PROVIDER_ORDER: readonly QuotaProvider[] = [...PROVIDER_ORDER, "mistral-vibe"];
+export const ALL_QUOTA_PROVIDERS: ReadonlySet<QuotaProvider> = new Set(QUOTA_PROVIDER_ORDER);
+
 export const PROVIDER_LABELS: Record<QuotaProvider, string> = {
   codex: "Codex",
   claude: "Claude Code",
@@ -34,6 +38,7 @@ export const PROVIDER_LABELS: Record<QuotaProvider, string> = {
   copilot: "GitHub Copilot",
   omp: "OMP",
   kilo: "Kilo Code",
+  "mistral-vibe": "Mistral Vibe",
 };
 
 export { knownProvider } from "../shared/contracts/quotaSnapshots.js";

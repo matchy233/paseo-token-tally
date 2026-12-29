@@ -90,6 +90,15 @@ Paseo usage notifications + Codex rollout backfill       ─►        │
 
 `limitsReader` calls Paseo's host API `providers.listUsage()` and normalizes readings via `readingToProviderUsage`. This covers every provider Paseo tracks natively plus any plugin-registered usage source (such as `token-tally-pi`). The sidebar footer polls this endpoint every 60 seconds and never calls external provider APIs directly.
 
+#### Mistral Vibe (limits only)
+
+Paseo's built-in `mistral-vibe` usage source (`mistral-vibe-provider`) reports up to two monthly allowances, `monthly` (Vibe) and `api_monthly` (API). Token Tally shows them on **Limits** and in the sidebar and records their history. It does not read Vibe logs, so Vibe has no tokens, cost, sessions or activity: it is a `QuotaProvider`, not a `UsageProvider`, and the provider menu lists it only on **Limits**.
+
+- **No duration**: the windows carry no `durationSeconds`. Token Tally treats them as monthly and stores a null duration, so they get no pace projection.
+- **Over the allowance**: `usedPct` can exceed 100 and is clamped.
+- **Account identity**: an OIDC login is labeled with its email. API-key logins have no label, and `listUsage()` gives no report ID, so two of them share one history series.
+- **Text details** (extra usage enabled, invalid allowance data) are not shown on cards that have windows.
+
 ### 2. Extra Claude logins (`server/resetCredits/claudeLimits.ts`)
 
 - Gated by host setting `limits.claudeExtraLogins` (default `true`).
@@ -130,7 +139,9 @@ Paseo usage notifications + Codex rollout backfill       ─►        │
 
 When adding a provider to `server/usage/`, touch every layer below:
 
-1. **Contract**: Add the provider ID to `UsageProvider` in `shared/contracts/usage.ts` (re-exported by `shared/usage.ts` and `lib/contracts.ts`).
+A source with plan limits and no transcripts skips steps 1 to 3: add it to `QuotaProvider` (`shared/contracts/provider.ts`), the markers in `shared/contracts/quotaSnapshots.ts`, and `QUOTA_PROVIDER_ORDER` in `client/aggregate.ts`.
+
+1. **Contract**: Add the provider ID to `UsageProvider` in `shared/contracts/provider.ts` (re-exported by `shared/usage.ts` and `lib/contracts.ts`).
 2. **Parser & discovery**: Add `server/usage/<provider>.ts` implementing directory discovery and incremental parsing (use `transcriptScan.ts` for JSONL files) and wire it into `server/usage/sources.ts`.
 3. **Model mapping (if needed)**: Register a `providerRateModel` translator in `server/usage/modelAliases.ts` if the provider emits non-LiteLLM model names.
 4. **Client presentation**: Add display label, color, and glyph entries in `client/providers.tsx`, `client/glyphs.ts`, and `PROVIDER_ORDER` in `client/aggregate.ts`.

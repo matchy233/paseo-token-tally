@@ -1,5 +1,6 @@
 import {
   type Amount,
+  ALL_PROVIDERS,
   type MergedUsageBucket,
   type MergedUsageSummary,
   metricValue,
@@ -7,7 +8,7 @@ import {
   tokenCount,
   type UsageMetric,
 } from "./aggregate.js";
-import { NONE_KEY, optionLabel, type ScreenFilter } from "./screenFilter.js";
+import { NONE_KEY, optionLabel, type ScreenFilter, visibleProviders } from "./screenFilter.js";
 
 export type BreakdownView = "model" | "project" | "activity" | "time";
 export type BreakdownSource = Pick<MergedUsageSummary, "buckets" | "projects">;
@@ -32,7 +33,7 @@ export interface ProjectRow extends BreakdownAmount {
 
 /** Project session counts cover every provider and model, so filtering either makes them untrue. */
 export function sessionsKnown(filter: ScreenFilter): boolean {
-  return filter.providers.length === 0 && filter.models.length === 0;
+  return visibleProviders(filter).size === ALL_PROVIDERS.size && filter.models.length === 0;
 }
 
 /** Larger first on the metric, then on the other one. */

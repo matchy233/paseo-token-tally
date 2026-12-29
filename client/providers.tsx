@@ -21,6 +21,7 @@ const PROVIDER_SVG_ICONS: Readonly<Record<QuotaProvider, { readonly svg: string 
   copilot: { svg: PROVIDER_GLYPHS.copilot },
   omp: { svg: PROVIDER_GLYPHS.omp },
   kilo: { svg: PROVIDER_GLYPHS.kilo },
+  "mistral-vibe": { svg: PROVIDER_GLYPHS["mistral-vibe"] },
 };
 
 /** Codex draws in the theme's ink so it reads in light and dark themes. */
@@ -37,6 +38,7 @@ export function providerColors(theme: PluginTheme): Record<QuotaProvider, string
     copilot: "#8534f3",
     omp: "#d646b0",
     kilo: "#e7af36",
+    "mistral-vibe": "#fa500f",
   };
 }
 

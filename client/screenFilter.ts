@@ -1,6 +1,11 @@
 import type { QuotaProvider } from "../shared/contracts/quota.js";
 import type { UsageBucket, UsageProvider } from "../shared/usage.js";
-import { ALL_PROVIDERS, type MergedUsageSummary, PROVIDER_LABELS } from "./aggregate.js";
+import {
+  ALL_PROVIDERS,
+  ALL_QUOTA_PROVIDERS,
+  type MergedUsageSummary,
+  PROVIDER_LABELS,
+} from "./aggregate.js";
 
 export const FILTER_DIMENSIONS = ["providers", "machines", "models", "projects"] as const;
 export type FilterDimension = (typeof FILTER_DIMENSIONS)[number];
@@ -45,6 +50,12 @@ export function narrowsSessions(filter: ScreenFilter): boolean {
 
 export function visibleProviders(filter: ScreenFilter): ReadonlySet<UsageProvider> {
   return new Set([...ALL_PROVIDERS].filter((provider) => isShown(filter, "providers", provider)));
+}
+
+export function visibleQuotaProviders(filter: ScreenFilter): ReadonlySet<QuotaProvider> {
+  return new Set(
+    [...ALL_QUOTA_PROVIDERS].filter((provider) => isShown(filter, "providers", provider)),
+  );
 }
 
 export interface FilterChoice {

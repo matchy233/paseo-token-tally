@@ -106,7 +106,8 @@ function limitWindow(driver: string, window: ProviderUsageWindow): LimitWindow |
   if (used === null || (driver === "codex" && isCodexScoped(window))) return null;
   const seconds = window.durationSeconds ?? 0;
   const mins = seconds > 0 ? Math.round(seconds / 60) : undefined;
-  const kind = kindForDuration(mins);
+  // Vibe names its monthly allowances and reports no duration.
+  const kind = driver === "mistral-vibe" ? "monthly" : kindForDuration(mins);
   return {
     id: windowId(driver, window.id),
     kind,

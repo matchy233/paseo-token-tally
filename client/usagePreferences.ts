@@ -2,7 +2,7 @@
 // apps/web/src/components/usage/usagePagePreferences.ts, kept in device settings.
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
-import { UsageProvider } from "../shared/usage.js";
+import { QuotaProvider } from "../shared/contracts/quota.js";
 import { PROVIDER_ORDER } from "./aggregate.js";
 import type { BreakdownView } from "./breakdown.js";
 import type { ChartStyle } from "./chart.js";
@@ -60,7 +60,7 @@ export const UsagePreferencesSchema = z
     dayparts: DaypartsSchema,
     filter: z
       .object({
-        providers: z.array(UsageProvider).catch([]),
+        providers: z.array(QuotaProvider).catch([]),
         machines: Kept,
         models: Kept,
         projects: Kept,

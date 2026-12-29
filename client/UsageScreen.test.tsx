@@ -9,10 +9,12 @@ import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import { getQuotaHistory, recordQuotaSnapshots } from "../shared/quotaHistory.js";
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, UsageSummary, type UsageSummaryInput } from "../shared/usage.js";
+import { vibeListedUsage } from "../shared/mistralVibe.fixtures.js";
 import { withPluginUsageBackend } from "./PluginUsageBackend.js";
 import type { SettingsTransport } from "./settingsApi.js";
 import { type UsageBackend, UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageScreen } from "./UsageScreen.js";
+import { UsageSidebarItem } from "./UsageSidebarItem.js";
 import { headerIsStacked, modelFilterInBreadcrumb } from "./responsive.js";
 
 const {
@@ -59,6 +61,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: () => null,
   Modal: () => null,
+  SidebarRow: () => null,
   ScrollView: ({ children }: { children: ReactNode }) => children,
   TextInput: (props: Record<string, unknown>) => (
     <input
@@ -875,4 +878,76 @@ it("polls only one active history range during passive backfill and refreshes si
   await waitFor(() => expect(callsFor30d).toBe(3), { timeout: 2000 });
   await waitFor(() => expect(callsFor7d).toBe(2), { timeout: 2000 });
   expect(callsFor30d).toBe(3);
+});
+
+function vibePaseo(): Paseo {
+  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>().mockResolvedValue({
+    requestId: "vibe",
+    fetchedAt: "2026-11-28T12:00:00Z",
+    providers: [vibeListedUsage],
+  });
+  return { providers: { listUsage } as unknown as PluginPaseoApi["providers"] };
+}
+
+it("offers Mistral Vibe on Limits only, records its readings, and hides it from that menu", async () => {
+  renderUsage(vibePaseo(), false);
+  const toggleProviderMenu = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Filter providers" }));
+  const offered = () =>
+    within(screen.getByRole("menu", { name: "Filter providers" }))
+      .getAllByRole("checkbox")
+      .map((item) => item.getAttribute("aria-label"));
+  toggleProviderMenu();
+  expect(offered()).toContain("Kilo Code");
+  expect(offered()).not.toContain("Mistral Vibe");
+  toggleProviderMenu();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  await screen.findByText("API · Monthly");
+  expect(screen.getByText("Monthly")).toBeTruthy();
+  await waitFor(() => expect(recordSnapshots).toHaveBeenCalled());
+  expect(recordSnapshots.mock.calls[0]![0].snapshots).toMatchObject([
+    { provider: "mistral-vibe", windowId: "monthly", usedPct: 42 },
+    { provider: "mistral-vibe", windowId: "api_monthly", usedPct: 100 },
+  ]);
+
+  toggleProviderMenu();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Mistral Vibe" }));
+  await waitFor(() => expect(screen.queryByText("API · Monthly")).toBeNull());
+
+  fireEvent.click(screen.getByRole("tab", { name: "Cost" }));
+  expect(screen.getByRole("button", { name: "Filter providers" }).textContent).toContain(
+    "All providers",
+  );
+});
+
+it("shows the tighter Mistral Vibe allowance in the sidebar", async () => {
+  usePaseo.mockReturnValue(vibePaseo());
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <UsageSidebarItem
+        currentScreen={null}
+        openScreen={() => {}}
+        openPopover={() => {}}
+        theme={{
+          colors: {
+            surface0: "#fff",
+            surface1: "#fafafa",
+            surface2: "#eee",
+            border: "#ccc",
+            foreground: "#111",
+            foregroundMuted: "#555",
+            accent: "#04c",
+            accentForeground: "#fff",
+            statusSuccess: "#080",
+            statusWarning: "#a60",
+            statusDanger: "#c00",
+          },
+        }}
+        layout={{ compact: false, platform: "web" }}
+        host={{ id: "selected", label: "Selected host" }}
+      />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("button", { name: "Token Tally: Mistral Vibe mo 0% left" });
 });

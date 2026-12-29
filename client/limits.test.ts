@@ -11,6 +11,11 @@ import {
   multiCycleResetSummaries,
 } from "./cycleChart.js";
 import { knownProvider } from "../shared/contracts/quotaSnapshots.js";
+import { vibeListedUsage } from "../shared/mistralVibe.fixtures.js";
+import { ALL_PROVIDERS } from "./aggregate.js";
+import { sessionsKnown } from "./breakdown.js";
+import { NO_FILTER } from "./screenFilter.js";
+import { UsagePreferencesSchema } from "./usagePreferences.js";
 import { limitAccounts } from "./limitAccounts.js";
 import { hatchSvg, hatchWidthPercent, paceMark } from "./limitBar.js";
 import { limitsModel, poolBarLayout } from "./limitCards.js";
@@ -1086,5 +1091,27 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     expect(svg).toContain(`stroke="${LIGHT_THEME.colors.statusSuccess}"`);
     expect(svg).toContain(`stroke="${LIGHT_THEME.colors.accent}"`);
     expect(findSvgIconProblem(svg)).toBeNull();
+  });
+});
+
+describe("Mistral Vibe, a provider with limits and no transcripts", () => {
+  it("reads both allowances as monthly windows without inventing a duration", () => {
+    const { accounts } = limitAccounts([
+      { ...vibeListedUsage, sourceLabel: null, fetchedAt: null, error: null },
+    ]);
+    expect(
+      accounts[0]!.windows.map(({ id, kind, windowDurationMins }) => [id, kind, windowDurationMins]),
+    ).toEqual([
+      ["monthly", "monthly", undefined],
+      ["api_monthly", "monthly", undefined],
+    ]);
+    expect(ALL_PROVIDERS.has("mistral-vibe" as never)).toBe(false);
+  });
+
+  it("keeps a saved filter that hides it, without making project session counts unknown", () => {
+    const filter = { ...NO_FILTER, providers: ["mistral-vibe", "grok"] };
+    expect(UsagePreferencesSchema.parse({ filter }).filter.providers).toEqual(filter.providers);
+    expect(sessionsKnown({ ...NO_FILTER, providers: ["mistral-vibe"] })).toBe(true);
+    expect(sessionsKnown(filter)).toBe(false);
   });
 });
