@@ -13,7 +13,7 @@ import {
   listAntigravityActivityFiles,
 } from "./antigravityActivity.js";
 import { antigravityHomes } from "../antigravityHomes.js";
-import { claudeHomes, type ProviderConfigClient } from "../claudeHomes.js";
+import { claudeHistoryHomes, type ProviderConfigClient } from "../claudeHomes.js";
 import { claudeUsageFormat } from "./claude.js";
 import { codexDirectories, codexUsageFormat } from "./codex.js";
 import { copilotDirectory, copilotUsageFormat } from "./copilot.js";
@@ -47,7 +47,7 @@ export async function transcriptSources(
   home: string,
   paseo?: ProviderConfigClient,
 ): Promise<TranscriptSource[]> {
-  const claudeProjects = (await claudeHomes({ environment, home, paseo })).map((dir) =>
+  const claudeProjects = (await claudeHistoryHomes({ environment, home, paseo })).map((dir) =>
     NodePath.join(dir, "projects"),
   );
   const claude = await realDirectories(claudeProjects);

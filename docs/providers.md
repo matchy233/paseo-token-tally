@@ -11,7 +11,7 @@ All providers emit `UsageRecord` entries (timestamp, provider, model, input/outp
 
 | Provider | Parser (`server/usage/`) | Default discovery paths | Env overrides | Format & key quirks |
 | --- | --- | --- | --- | --- |
-| **Claude Code** (`claude`) | `claude.ts` + `server/claudeHomes.ts` | `~/.claude/projects`, Paseo providers with `extends: "claude"` (`env.CLAUDE_CONFIG_DIR`), `$PASEO_HOME/zerosub/state.json` (`family: "claude"`) | `CLAUDE_CONFIG_DIR` | JSONL. Deduplicates across files via `messageId:requestId` (takes max per token channel). Tracks 1-hour cache-creation tokens (`cacheCreation1hInputTokens`), ignores `<synthetic>` models, extracts tool/MCP/skill/subagent activity. |
+| **Claude Code** (`claude`) | `claude.ts` + `server/claudeHomes.ts` | `projects` under every Claude [account home](#account-homes) | `CLAUDE_CONFIG_DIR` | JSONL. Deduplicates across files via `messageId:requestId` (takes max per token channel). Tracks 1-hour cache-creation tokens (`cacheCreation1hInputTokens`), ignores `<synthetic>` models, extracts tool/MCP/skill/subagent activity. |
 | **Codex** (`codex`) | `codex.ts` | `~/.codex/sessions`, `~/.codex/archived_sessions` | `CODEX_HOME` | JSONL rollouts. Stateful per-file parser tracks turn deltas and session metadata. Extracts activity and also supplies passive `rate_limits` events for SQLite quota history (`server/quota/codexRolloutQuota.ts`). |
 | **Antigravity** (`antigravity.ts`, `antigravityActivity.ts`) | `antigravity.ts` + `server/antigravityHomes.ts` | `~/.gemini/{antigravity,antigravity-cli,antigravity-ide,antigravity-backup}`, `~/.config/antigravity`, `--gemini_dir` homes from Paseo provider commands / zerosub, `~/.t3/userdata/providers/antigravity/*/antigravity-acp` | `ANTIGRAVITY_DATA_DIR` (comma-separated) | Conversation SQLite DBs with protobuf metadata cached separately in `antigravity-cache-v2.json`. Activity is scanned incrementally from `brain/<id>/.system_generated/logs/transcript.jsonl`. |
 | **OpenCode** (`opencode`) | `opencode.ts` | `~/.local/share/opencode` | `OPENCODE_DATA_DIR`, `XDG_DATA_HOME` | Reads `opencode*.db` SQLite databases and legacy JSON message files. Deduplicates across 1.x/2.x storage formats via `opencode:<id>`. |
@@ -22,6 +22,18 @@ All providers emit `UsageRecord` entries (timestamp, provider, model, input/outp
 | **Grok** (`grok`) | `grok.ts` | `~/.grok/sessions` | `GROK_HOME` | JSONL. Reports `costUsdTicks` (`1e10` ticks per USD) and inclusive `inputTokens`. Native parser with no external CLI. |
 | **Muse** (`muse`) | `muse.ts` | `~/.local/share/muse/sessions` | `XDG_DATA_HOME` | JSONL. Parses `model_completed` and `automated_review_completed` events and deduplicates across copied envelopes. |
 | **Cursor** (`cursor`) | `cursor.ts` | Local Cursor `state.vscdb` (Windows, macOS, Linux) or `~/.config/cursor/auth.json` | `CURSOR_ACCESS_TOKEN`, `CURSOR_TOKEN` | Fetches billed usage from `https://api2.cursor.sh/aiserver.v1.DashboardService` (`redirect: "error"`, 10s timeout, bounded scope concurrency of 3, sibling-scope abort on failure). Cached by covered interval (5-minute success TTL, 30-second error TTL) and deduplicated across paginated overlaps with KMP `boundaryOverlap`. |
+
+### Account homes
+
+Claude and Codex accounts each have their own config directory. `server/instanceHomes.ts` collects them, default first, one entry per real directory:
+
+1. **Default**: `CLAUDE_CONFIG_DIR` / `CODEX_HOME` of the daemon, else `~/.claude` / `~/.codex`.
+2. **Paseo providers**: every provider whose `extends` chain reaches `claude` / `codex`, resolved as Paseo 0.23 launches it: the provider's own `env` variable, else its folder setting (`configDir` / `codexHome`: `managed` takes `managedDirPath` from `providers.snapshot()`, `custom` expands `~`), else the `env` it inherits. Folder settings are not inherited, and `managedDirPath` alone does not mean Managed is selected.
+3. **ZeroSub**: `home` of each account of the family in `$PASEO_HOME/zerosub/state.json`.
+
+Usage, activity and history cover all of them (`claudeHistoryHomes`, `codexAccountHomes`). Account operations take only homes whose CLI sign-in is in use (`claudeHomes`, `codexHomes`): a directory selected only by `api_key` / `oauth_token` instances or ZeroSub `api` accounts is left out.
+
+A provider that is removed or moved to another folder takes its old directory out of discovery, so its history leaves the totals.
 
 ### Transcript scanning pipeline
 
@@ -81,7 +93,7 @@ Paseo usage notifications + Codex rollout backfill       ─►        │
 ### 2. Extra Claude logins (`server/resetCredits/claudeLimits.ts`)
 
 - Gated by host setting `limits.claudeExtraLogins` (default `true`).
-- Discovers Claude homes from `$CLAUDE_CONFIG_DIR`, `~/.claude`, Paseo `extends: "claude"` providers, and `$PASEO_HOME/zerosub/state.json` (`server/claudeHomes.ts`).
+- Reads the Claude [account homes](#account-homes) that use a CLI sign-in (`server/claudeHomes.ts`).
 - Reads account metadata from `.claude.json` and credentials from `.credentials.json`. On macOS it skips `~/.claude` and checks each other home’s Claude Code Keychain item first via `/usr/bin/security`. A missing or unreadable item allows file fallback. A signed-out item does not.
 - An expired token returns `error` as `{ expiresAt, configDir, windows }` instead of text, and no request is sent. The client turns it into a message naming the host, the config directory, and the command that refreshes the token (`expiredTokenText` in `client/limitsCopy.ts`).
 - Calls `https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1` through `claudeUsageReader` (`server/resetCredits/claudeAccounts.ts`) with bounded concurrency (3 logins at a time) and per-account error isolation so one failing account never discards healthy accounts. Shares a 5-minute success cache (30-second transient / 60-second HTTP 429 retry backoff) between `limits.claude-logins` and `reset-credits.list`, retaining the last successful response on transient errors.
