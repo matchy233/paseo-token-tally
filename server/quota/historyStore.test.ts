@@ -1131,4 +1131,77 @@ describe("QuotaHistoryStore & service", () => {
       await NodeFS.rm(home, { recursive: true, force: true });
     }
   });
+
+  it("keeps passive Codex limits apart per account home and reads a linked session folder once", async () => {
+    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-rl-accounts-"));
+    const nowMs = Date.parse("2026-12-20T15:00:00Z");
+    const capturedAtMs = Date.parse("2026-12-20T14:20:00Z");
+    const rollout = async (codexHome: string, usedPct: number) => {
+      const sessions = NodePath.join(codexHome, "sessions", "2026", "12", "20");
+      await NodeFS.mkdir(sessions, { recursive: true });
+      await NodeFS.writeFile(
+        NodePath.join(sessions, "rollout-a.jsonl"),
+        `${JSON.stringify({
+          timestamp: new Date(capturedAtMs).toISOString(),
+          type: "event_msg",
+          payload: {
+            type: "token_count",
+            rate_limits: {
+              secondary: {
+                used_percent: usedPct,
+                window_minutes: 10080,
+                resets_at: Math.floor(capturedAtMs / 1000) + 3600,
+              },
+            },
+          },
+        })}\n`,
+      );
+    };
+    const managed = NodePath.join(home, "managed");
+    const linked = NodePath.join(home, "linked");
+    await rollout(NodePath.join(home, ".codex"), 10);
+    await rollout(managed, 70);
+    await NodeFS.mkdir(linked);
+    await NodeFS.symlink(
+      NodePath.join(home, ".codex", "sessions"),
+      NodePath.join(linked, "sessions"),
+      "junction",
+    );
+    const providers = {
+      "codex-work": { extends: "codex", instanceSettings: { codexHome: { mode: "managed" } } },
+      "codex-linked": {
+        extends: "codex",
+        instanceSettings: { codexHome: { mode: "custom", path: linked } },
+      },
+    };
+    const service = createQuotaHistoryService({
+      dbPath: NodePath.join(home, "quota-history.sqlite"),
+      environment: {},
+      home,
+      now: () => nowMs,
+      paseo: {
+        config: { get: async () => ({ config: { providers } }) },
+        providers: {
+          snapshot: async () => ({
+            entries: [{ provider: "codex-work", instanceSettings: { managedDirPath: managed } }],
+          }),
+        },
+      },
+    });
+    try {
+      await service.warmPassiveScan(30);
+      const { series } = await service.getHistory({ days: 7 });
+      expect(
+        series
+          .map((s) => [s.accountKey.replace(/:[0-9a-f]{12}$/, ":<home>"), s.accountLabel, s.currentRemainingPct])
+          .sort(),
+      ).toEqual([
+        ["codex-passive", "Local history", 90],
+        ["codex-passive:<home>", "Local history · codex-work", 30],
+      ]);
+    } finally {
+      service.close();
+      await NodeFS.rm(home, { recursive: true, force: true });
+    }
+  });
 });

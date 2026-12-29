@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 import type { QuotaSnapshotInput } from "../../shared/contracts/quota.js";
-import { codexDirectories } from "../usage/codex.js";
+import { codexAccountHomes } from "../codexHomes.js";
+import type { HomeSource, ProviderConfigClient } from "../instanceHomes.js";
+import { codexSessionDirectories } from "../usage/codex.js";
 import { asObject, parseTimestampMs } from "../usage/records.js";
 import { parseCodexRateLimitsPayload } from "./normalize.js";
 
@@ -306,6 +309,39 @@ async function readFileSnapshots(
   return { ok: true, snapshots };
 }
 
+interface RolloutDirectory {
+  readonly dir: string;
+  readonly accountKey: string;
+  readonly accountLabel: string | null;
+}
+
+/**
+ * Session directories of every Codex home. The default home keeps the unsuffixed key so its stored
+ * history continues; every other home gets its own, so equal time buckets do not overwrite each
+ * other. A directory several homes link to is read once, as the first home's.
+ */
+async function rolloutDirectories(
+  source: HomeSource,
+  accountKey: string,
+): Promise<RolloutDirectory[]> {
+  const found = new Map<string, RolloutDirectory>();
+  for (const [index, home] of (await codexAccountHomes(source)).entries()) {
+    const target = await NodeFS.realpath(home.dir).catch(() => home.dir);
+    const identity =
+      index === 0
+        ? { accountKey, accountLabel: null }
+        : {
+            accountKey: `${accountKey}:${createHash("sha256").update(target).digest("hex").slice(0, 12)}`,
+            accountLabel: `Local history · ${home.label}`,
+          };
+    for (const dir of codexSessionDirectories(home.dir)) {
+      const real = await NodeFS.realpath(dir).catch(() => dir);
+      if (!found.has(real)) found.set(real, { dir, ...identity });
+    }
+  }
+  return [...found.values()];
+}
+
 /**
  * Passively scans local Codex rollout JSONL logs and returns staged file fingerprints without
  * mutating `knownFiles`. Callers must publish `scannedFingerprints` only after durable persistence
@@ -317,18 +353,23 @@ export async function scanCodexRolloutRateLimitsWithFingerprints(options: {
   readonly sinceMs: number;
   readonly accountKey?: string;
   readonly knownFiles?: ReadonlyMap<string, FileFingerprint>;
+  readonly paseo?: ProviderConfigClient | undefined;
 }): Promise<CodexRolloutScanResult> {
-  const accountKey = options.accountKey ?? CODEX_PASSIVE_ACCOUNT_KEY;
   const knownFiles = options.knownFiles;
-  const dirs = codexDirectories(options.environment, options.home);
-  const files: ScannedFileEntry[] = [];
+  const directories = await rolloutDirectories(
+    options,
+    options.accountKey ?? CODEX_PASSIVE_ACCOUNT_KEY,
+  );
+  const files: (ScannedFileEntry & Omit<RolloutDirectory, "dir">)[] = [];
   const seenPaths = new Set<string>();
   const fsLimit = createConcurrencyLimiter(SCAN_CONCURRENCY);
   let hadReadErrors = false;
-  for (const dir of dirs) {
-    if (await collectJsonlFiles(dir, options.sinceMs, files, seenPaths, fsLimit)) {
+  for (const { dir, accountKey, accountLabel } of directories) {
+    const inDirectory: ScannedFileEntry[] = [];
+    if (await collectJsonlFiles(dir, options.sinceMs, inDirectory, seenPaths, fsLimit)) {
       hadReadErrors = true;
     }
+    files.push(...inDirectory.map((entry) => ({ ...entry, accountKey, accountLabel })));
   }
 
   const targetFiles = knownFiles
@@ -347,7 +388,7 @@ export async function scanCodexRolloutRateLimitsWithFingerprints(options: {
   const scannedFingerprints = new Map<string, FileFingerprint>();
 
   await runBounded(targetFiles, SCAN_CONCURRENCY, async (entry) => {
-    const read = await readFileSnapshots(entry, accountKey);
+    const read = await readFileSnapshots(entry, entry.accountKey);
     if (!read.ok) {
       hadReadErrors = true;
       return;
@@ -368,7 +409,8 @@ export async function scanCodexRolloutRateLimitsWithFingerprints(options: {
       const key = `${snap.accountKey}\0${snap.windowId}\0${bucket}`;
       const existing = byBucket.get(key);
       if (!existing || snap.capturedAtMs >= existing.capturedAtMs) {
-        byBucket.set(key, snap);
+        const { accountLabel } = entry;
+        byBucket.set(key, accountLabel === null ? snap : { ...snap, accountLabel });
       }
     }
   });
@@ -391,6 +433,7 @@ export async function scanCodexRolloutRateLimits(options: {
   readonly home: string;
   readonly sinceMs: number;
   readonly accountKey?: string;
+  readonly paseo?: ProviderConfigClient | undefined;
 }): Promise<QuotaSnapshotInput[]> {
   const result = await scanCodexRolloutRateLimitsWithFingerprints(options);
   return [...result.snapshots];

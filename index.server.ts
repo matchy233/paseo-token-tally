@@ -30,6 +30,7 @@ export default function contribute(server: PluginServerContext) {
   let limitsConfigLoaded = false;
 
   const quotaHistory = createQuotaHistoryService({
+    paseo: server.paseo,
     isEnabled: () => currentLimits.quotaHistoryEnabled,
     isPassiveCodexScanEnabled: () => currentLimits.passiveCodexScan,
     getRetentionDays: () => currentRetentionDays,

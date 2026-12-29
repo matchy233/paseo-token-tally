@@ -9,6 +9,7 @@ import type {
   QuotaSnapshotInput,
 } from "../../shared/contracts/quota.js";
 import type { AccountResetCredits } from "../../shared/contracts/resetCredits.js";
+import type { ProviderConfigClient } from "../instanceHomes.js";
 import { paseoHome } from "../paseoHome.js";
 import {
   type FileFingerprint,
@@ -35,6 +36,8 @@ export interface QuotaHistoryServiceOptions {
   readonly dbPath?: string;
   readonly environment?: NodeJS.ProcessEnv;
   readonly home?: string;
+  /** Finds the Codex homes of configured provider instances for the passive scan. */
+  readonly paseo?: ProviderConfigClient | undefined;
   readonly now?: () => number;
   readonly enablePassiveCodexScan?: boolean;
   readonly isEnabled?: () => boolean;
@@ -245,6 +248,7 @@ export function createQuotaHistoryService(
           home,
           sinceMs,
           knownFiles: knownRolloutFiles,
+          paseo: options.paseo,
         });
 
         // Re-verify service/settings state immediately before committing to SQLite so
