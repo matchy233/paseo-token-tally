@@ -112,7 +112,11 @@ Paseo usage notifications + Codex rollout backfill       ─►        │
 
 - Exposed via `reset-credits.list` and `reset-credits.use`.
 - **Claude** (`claude.ts`): reuses `claudeUsageReader` for discovered logins; redeems via `POST https://api.anthropic.com/api/organizations/{org}/reset_rate_limits` with `program: "cedar_ember"`.
-- **Codex** (`codex.ts`): gated by `limits.codexResetCredits` (default `true`); spawns windowless `codex app-server` over stdio JSON-RPC (`account/read`, `account/rateLimits/read`, `account/rateLimitResetCredit/consume`). The plugin never reads Codex OAuth tokens directly. Live rate limits returned during `list` are normalized with `parseCodexRateLimitsPayload` and written to SQLite (`source: "rpc"`).
+- **Codex** (`codexAccounts.ts`, `codex.ts`): gated by `limits.codexResetCredits` (default `true`). Runs one windowless `codex app-server` per existing `codexHomes` directory over stdio JSON-RPC (`account/read`, `account/rateLimits/read`, `account/rateLimitResetCredit/consume`). The plugin never reads Codex OAuth tokens directly. Live rate limits returned during `list` are normalized with `parseCodexRateLimitsPayload` and written to SQLite (`source: "rpc"`), one home per email.
+  - Each app-server gets its home as `CODEX_HOME` and none of `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CODEX_API_KEY` or `CODEX_ACCESS_TOKEN`, so an inherited variable cannot replace the home's login.
+  - Accounts are matched by email. An email used by several homes, or a login without one, is not listed; a notice says why. Two directories signed in to the same account count as several.
+  - `use` spends nothing unless every home answers `account/read` and exactly one has the requested email. The connection that consumes reads the account first and, when the listing supplied an `accountId`, requires the same one (one email can belong to several workspaces). An app-server keeps the login it started with, so a sign-in change after that check does not move the spend.
+  - Errors sent to the client carry no paths; the daemon log does.
 - **Double-spend protection** (`service.ts`): requests are serialized per provider, cached for 5 minutes (`RESET_CREDITS_FRESH_MS`), and keyed by a caller-supplied `requestId`. Successful redemptions write a marker row to `quota_credit_redemptions` so quota history classifies the drop as `credit_redeemed` rather than `scheduled`.
 
 ### 5. Pi API-key balances (`server/piUsageSource.ts`)

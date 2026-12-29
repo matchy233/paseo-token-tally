@@ -18,6 +18,8 @@ export type ResetCreditReadResult =
   | {
       readonly accounts: AccountResetCredits[];
       readonly errors?: readonly string[];
+      /** Shown like errors, but a re-read would not change them, so they keep the full cache time. */
+      readonly notices?: readonly string[];
     };
 
 export interface ResetCreditReader {
@@ -38,18 +40,18 @@ interface Reading {
   readonly at: number;
   readonly accounts: readonly AccountResetCredits[];
   readonly errors: readonly string[];
+  readonly notices: readonly string[];
 }
 
 function normalizeReadResult(
   provider: ResetCreditProvider,
   raw: ResetCreditReadResult,
-): { readonly accounts: AccountResetCredits[]; readonly errors: string[] } {
-  if (Array.isArray(raw)) return { accounts: raw, errors: [] };
+): Omit<Reading, "at"> {
+  if (Array.isArray(raw)) return { accounts: raw, errors: [], notices: [] };
   const prefix = `${PROVIDER_NAMES[provider]}: `;
-  return {
-    accounts: raw.accounts,
-    errors: (raw.errors ?? []).map((err) => (err.startsWith(prefix) ? err : `${prefix}${err}`)),
-  };
+  const named = (messages: readonly string[] = []) =>
+    messages.map((message) => (message.startsWith(prefix) ? message : `${prefix}${message}`));
+  return { accounts: raw.accounts, errors: named(raw.errors), notices: named(raw.notices) };
 }
 
 export function createResetCreditService(deps: {
@@ -76,7 +78,9 @@ export function createResetCreditService(deps: {
   ): Promise<readonly string[]> {
     const last = readings.get(provider);
     const ttlMs = last && last.errors.length > 0 ? ERROR_RETRY_MS : FRESH_MS;
-    if (last && deps.now() - last.at < ttlMs) return Promise.resolve(last.errors);
+    if (last && deps.now() - last.at < ttlMs) {
+      return Promise.resolve([...last.errors, ...last.notices]);
+    }
 
     const active = inflight.get(provider);
     if (active) return active;
@@ -90,13 +94,9 @@ export function createResetCreditService(deps: {
           deps.log(`Reading ${PROVIDER_NAMES[provider]} reset credits partially failed: ${err}`);
         }
         if ((generation.get(provider) ?? 0) === gen) {
-          readings.set(provider, {
-            at: deps.now(),
-            accounts: result.accounts,
-            errors: result.errors,
-          });
+          readings.set(provider, { at: deps.now(), ...result });
         }
-        return result.errors;
+        return [...result.errors, ...result.notices];
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const formatted = `${PROVIDER_NAMES[provider]}: ${message}`;
@@ -107,6 +107,7 @@ export function createResetCreditService(deps: {
             at: deps.now(),
             accounts: last?.accounts ?? [],
             errors: [formatted],
+            notices: [],
           });
         }
         return [formatted];

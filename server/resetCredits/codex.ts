@@ -36,6 +36,7 @@ const AccountResponse = z.object({
     .optional(),
 });
 const RateLimitsResponse = z.object({
+  accountId: z.string().nullable().optional(),
   rateLimits: z.unknown().optional(),
   rateLimitResetCredits: z.unknown().optional(),
 });
@@ -230,57 +231,113 @@ export function parseCodexRateLimits(
   });
 }
 
+/** Anything here would sign the app-server in as someone other than its home's login. */
+const LOGIN_OVERRIDES = new Set([
+  "CODEX_HOME",
+  "OPENAI_API_KEY",
+  "OPENAI_BASE_URL",
+  "CODEX_API_KEY",
+  "CODEX_ACCESS_TOKEN",
+]);
+
+/** The environment for an app-server that must use the login stored in `home`. */
+export function codexEnv(environment: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+  // Windows matches variable names without case, so a differently cased one still counts.
+  const inherited = Object.entries(environment).filter(
+    ([name]) => !LOGIN_OVERRIDES.has(name.toUpperCase()),
+  );
+  return { ...Object.fromEntries(inherited), CODEX_HOME: home };
+}
+
+export interface CodexLogin {
+  readonly email: string | null;
+  readonly planType: string | null;
+}
+
+/** Undefined for API-key and signed-out logins, which have no banked resets. */
+async function readLogin(rpc: CodexRpc): Promise<CodexLogin | undefined> {
+  const { account } = AccountResponse.parse(
+    await rpc.request("account/read", { refreshToken: false }),
+  );
+  if (account?.type !== "chatgpt") return undefined;
+  return { email: account.email?.trim() || null, planType: account.planType ?? null };
+}
+
+async function readRateLimits(rpc: CodexRpc) {
+  return RateLimitsResponse.parse(await rpc.request("account/rateLimits/read", null));
+}
+
+export function readCodexLogin(open: OpenCodexRpc): Promise<CodexLogin | undefined> {
+  return withCodex(open, readLogin);
+}
+
+export interface CodexReading {
+  readonly login: CodexLogin;
+  readonly accountId: string | null;
+  readonly credits: AccountResetCredits | undefined;
+  readonly snapshots: QuotaSnapshotInput[];
+  /** Why the limits could not be read; the login above is still known. */
+  readonly failure?: unknown;
+}
+
+export function readCodexAccount(
+  open: OpenCodexRpc,
+  nowMs = Date.now(),
+): Promise<CodexReading | undefined> {
+  return withCodex(open, async (rpc) => {
+    const login = await readLogin(rpc);
+    if (!login) return undefined;
+    try {
+      const limits = await readRateLimits(rpc);
+      return {
+        login,
+        accountId: limits.accountId ?? null,
+        credits: codexResetCredits(limits.rateLimitResetCredits, login.email),
+        snapshots: parseCodexRateLimits(limits.rateLimits, { ...login, capturedAtMs: nowMs }),
+      };
+    } catch (failure) {
+      return { login, accountId: null, credits: undefined, snapshots: [], failure };
+    }
+  });
+}
+
 /** Reads both banked reset credits and live rate-limit windows from Codex `app-server`. */
-export function readCodexQuotaSnapshot(
+export async function readCodexQuotaSnapshot(
   open: OpenCodexRpc,
   nowMs = Date.now(),
 ): Promise<{
   readonly credits: AccountResetCredits | undefined;
   readonly snapshots: QuotaSnapshotInput[];
 }> {
-  return withCodex(open, async (rpc) => {
-    const account = AccountResponse.parse(
-      await rpc.request("account/read", { refreshToken: false }),
-    ).account;
-    if (account?.type !== "chatgpt") return { credits: undefined, snapshots: [] };
-    const email = account.email?.trim() || null;
-    const limits = RateLimitsResponse.parse(await rpc.request("account/rateLimits/read", null));
-    return {
-      credits: codexResetCredits(limits.rateLimitResetCredits, email),
-      snapshots: parseCodexRateLimits(limits.rateLimits, {
-        email,
-        planType: account.planType ?? null,
-        capturedAtMs: nowMs,
-      }),
-    };
-  });
+  const reading = await readCodexAccount(open, nowMs);
+  if (reading?.failure !== undefined) throw reading.failure;
+  return { credits: reading?.credits, snapshots: reading?.snapshots ?? [] };
 }
 
-/** The signed-in ChatGPT account's banked resets; undefined for API-key and signed-out logins. */
-export function readCodexResetCredits(
-  open: OpenCodexRpc,
-): Promise<AccountResetCredits | undefined> {
-  return withCodex(open, async (rpc) => {
-    const account = AccountResponse.parse(
-      await rpc.request("account/read", { refreshToken: false }),
-    ).account;
-    if (account?.type !== "chatgpt") return undefined;
-    const email = account.email?.trim() || null;
-    const limits = RateLimitsResponse.parse(await rpc.request("account/rateLimits/read", null));
-    return codexResetCredits(limits.rateLimitResetCredits, email);
-  });
-}
+/** A reason not to spend that is safe to show on a client. */
+export class CodexRefusal extends Error {}
 
-/** Redeems Codex's next credit. `requestId` is the attempt's idempotency key. */
+/**
+ * Redeems the next credit of the login `expected` names, checked on the connection that spends it:
+ * an app-server keeps the login it started with. `requestId` is the attempt's idempotency key.
+ */
 export function redeemCodexResetCredit(
   open: OpenCodexRpc,
   requestId: string,
+  expected: { readonly email: string; readonly accountId?: string | undefined },
 ): Promise<ResetCreditOutcome> {
   return withCodex(open, async (rpc) => {
+    const changed = new CodexRefusal("The Codex login changed. Refresh and try again.");
+    const login = await readLogin(rpc);
+    if (login?.email?.toLowerCase() !== expected.email.toLowerCase()) throw changed;
+    // One email can belong to several workspaces, each with its own credits.
+    if (expected.accountId && (await readRateLimits(rpc)).accountId !== expected.accountId) {
+      throw changed;
+    }
     const response = ConsumeResponse.safeParse(
       await rpc.request("account/rateLimitResetCredit/consume", { idempotencyKey: requestId }),
     );
-    if (!response.success) throw new Error("Codex could not redeem the reset.");
+    if (!response.success) throw new CodexRefusal("Codex could not redeem the reset.");
     return response.data.outcome;
   });
 }

@@ -6,14 +6,11 @@ import { execCommand, spawnProcess, terminateProcess } from "@getpaseo/plugin/se
 import type { QuotaSnapshotInput } from "../../shared/contracts/quota.js";
 import { claudeLogins } from "./claude.js";
 import { createClaudeAccounts } from "./claudeAccounts.js";
-import {
-  connectCodexRpc,
-  readCodexQuotaSnapshot,
-  redeemCodexResetCredit,
-  type OpenCodexRpc,
-} from "./codex.js";
+import { codexEnv, connectCodexRpc, type CodexRpc } from "./codex.js";
+import { createCodexAccounts } from "./codexAccounts.js";
 import { antigravityHomes } from "../antigravityHomes.js";
 import { claudeHomes, type ProviderConfigClient } from "../claudeHomes.js";
+import { codexHomes } from "../codexHomes.js";
 import {
   ANTIGRAVITY_USAGE_TIMEOUT_MS,
   antigravityUsageEnv,
@@ -70,9 +67,10 @@ function claudeVersion(): () => Promise<string> {
       .catch(() => FALLBACK_CLAUDE_VERSION));
 }
 
-export const openCodex: OpenCodexRpc = async () => {
+export async function openCodex(home: string): Promise<CodexRpc> {
   const { command, shell } = windowlessLaunch("codex", process.platform);
-  const child = spawnProcess(command, ["app-server"], { stdio: "pipe", env: process.env, shell });
+  const env = codexEnv(process.env, home);
+  const child = spawnProcess(command, ["app-server"], { stdio: "pipe", env, shell });
   // A missing binary emits `error` and never closes stdout; end it so pending requests fail.
   child.once("error", () => child.stdout.push(null));
   child.stderr.resume();
@@ -83,7 +81,11 @@ export const openCodex: OpenCodexRpc = async () => {
     await close();
     throw error;
   }
-};
+}
+
+async function currentCodexHomes(paseo: ProviderConfigClient | undefined) {
+  return codexHomes({ environment: process.env, home: NodeOS.homedir(), paseo });
+}
 
 /** Looked up on every call, so a home configured after the daemon started is found. */
 async function currentClaudeLogins(paseo: ProviderConfigClient | undefined) {
@@ -128,20 +130,17 @@ export function createDaemonAccountServices(options?: {
     },
     currentAntigravityHomes,
   );
+  const codex = createCodexAccounts({
+    homes: currentCodexHomes,
+    open: openCodex,
+    now: Date.now,
+    log: (message) => console.warn(message),
+    onQuotaSnapshots: options?.onQuotaSnapshots,
+  });
   const resetCredits = createResetCreditService({
     now: Date.now,
     log: (message) => console.warn(message),
-    readers: {
-      claude: claude.resetCredits,
-      codex: {
-        read: async () => {
-          const { credits, snapshots } = await readCodexQuotaSnapshot(openCodex, Date.now());
-          if (snapshots.length > 0) options?.onQuotaSnapshots?.(snapshots);
-          return credits ? [credits] : [];
-        },
-        use: (_email, _creditId, requestId) => redeemCodexResetCredit(openCodex, requestId),
-      },
-    },
+    readers: { claude: claude.resetCredits, codex },
   });
   return { resetCredits, claudeLimits: claude.limits, antigravityLimits };
 }
