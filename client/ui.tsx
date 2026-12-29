@@ -8,6 +8,7 @@ import { withAlpha } from "./glass.js";
 import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
 import {
+  ActivityIndicator,
   type LayoutChangeEvent,
   Platform,
   Pressable,
@@ -63,6 +64,52 @@ export function textStyles(theme: PluginTheme) {
     figure: { color: foreground, ...TEXT.base, fontWeight: WEIGHT.medium, fontVariant: TABULAR },
     axis: { color: foregroundMuted, ...TEXT["3xs"], fontVariant: TABULAR },
   } satisfies Record<string, TextStyle>;
+}
+
+export function useTooltipTrigger(onOpenChange?: (open: boolean) => void) {
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  function hover(next: boolean) {
+    setHovered(next);
+    onOpenChange?.(next || pinned);
+  }
+  return {
+    open: hovered || pinned,
+    trigger: {
+      onHoverIn: () => hover(true),
+      onHoverOut: () => hover(false),
+      onPress: () => {
+        setPinned((value) => !value);
+        onOpenChange?.(hovered || !pinned);
+      },
+    },
+  };
+}
+
+export const CENTERED_STATE = { alignItems: "center", justifyContent: "center" } as const;
+
+export const PAGE_STATE = { ...CENTERED_STATE, minHeight: 320 } as const;
+
+export function LoadingState({
+  theme, label, height, testID, children,
+}: {
+  readonly theme: PluginTheme;
+  readonly label: string;
+  readonly height?: number;
+  readonly testID?: string | undefined;
+  readonly children?: ReactNode;
+}) {
+  const page = height === undefined;
+  const text = textStyles(theme);
+  return (
+    <View testID={testID} style={[page ? PAGE_STATE : CENTERED_STATE, { height, gap: GAP.related }]}>
+      {children}
+      <ActivityIndicator size="small" color={roles(theme).muted} />
+      <Text accessibilityLiveRegion={page ? "polite" : undefined} style={page ? text.muted : text.label}>
+        {label}
+      </Text>
+    </View>
+  );
 }
 
 export interface SegmentOption<Value extends string> {

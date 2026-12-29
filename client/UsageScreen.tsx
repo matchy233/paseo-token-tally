@@ -11,7 +11,6 @@ import {
 } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Platform,
   type ScrollView as NativeScrollView,
   Text,
@@ -76,7 +75,7 @@ import {
   pageIsCompact,
   resolveHeaderMode,
 } from "./responsive.js";
-import { Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
+import { LoadingState, PAGE_STATE, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { UsageRangeControl } from "./UsageRangeControl.js";
@@ -143,20 +142,9 @@ function ProviderFilter({
   );
 }
 
-function LoadingBlock({ theme }: { readonly theme: PluginTheme }) {
-  return (
-    <View style={{ minHeight: 320, alignItems: "center", justifyContent: "center", gap: GAP.related }}>
-      <ActivityIndicator color={roles(theme).muted} />
-      <Text accessibilityLiveRegion="polite" style={textStyles(theme).muted}>
-        Loading usage…
-      </Text>
-    </View>
-  );
-}
-
 function EmptyStateBlock({ theme, message }: { readonly theme: PluginTheme; readonly message: string }) {
   return (
-    <View style={{ minHeight: 320, alignItems: "center", justifyContent: "center", padding: space(4) }}>
+    <View style={{ ...PAGE_STATE, padding: space(4) }}>
       <Text style={textStyles(theme).muted}>{message}</Text>
     </View>
   );
@@ -741,7 +729,7 @@ function ScreenContent(props: ContentProps) {
     return data.error ? (
       <EmptyStateBlock theme={theme} message={data.error.message} />
     ) : (
-      <LoadingBlock theme={theme} />
+      <LoadingState theme={theme} label="Loading usage…" />
     );
   }
   return (

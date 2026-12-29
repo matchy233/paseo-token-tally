@@ -51,7 +51,7 @@ import { formatBalanceSummary, formatDuration, formatResetsIn } from "./limitsCo
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
 import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { formatShortTime } from "./format.js";
-import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
+import { Segmented, textStyles, useMeasuredWidth, useTooltipTrigger } from "./ui.js";
 import { WindowHistoryChart } from "./WindowHistoryChart.js";
 import {
   historyDaysForRange,
@@ -118,20 +118,9 @@ const PaceIcon = memo(function PaceIcon({
   readonly onOpenChange?: (open: boolean) => void;
 }) {
   const role = roles(theme);
-  const [hovered, setHovered] = useState(false);
-  const [pinned, setPinned] = useState(false);
+  const { open, trigger } = useTooltipTrigger(onOpenChange);
   if (!pace) return <View aria-hidden style={{ width: 20, height: 20 }} />;
   const meta = PACE[pace];
-  const open = hovered || pinned;
-  const setHoverState = (next: boolean) => {
-    setHovered(next);
-    onOpenChange?.(next || pinned);
-  };
-  const togglePin = () => {
-    const next = !pinned;
-    setPinned(next);
-    onOpenChange?.(hovered || next);
-  };
   const detail =
     runsOutLabel !== null ? `At this pace, runs out in ${runsOutLabel}` : meta.detail;
   return (
@@ -140,9 +129,7 @@ const PaceIcon = memo(function PaceIcon({
         accessibilityRole="button"
         accessibilityLabel={`${meta.title}: ${detail}`}
         hitSlop={4}
-        onHoverIn={() => setHoverState(true)}
-        onHoverOut={() => setHoverState(false)}
-        onPress={togglePin}
+        {...trigger}
         style={{
           width: 20,
           height: 20,

@@ -83,7 +83,7 @@ import { drawsSvgImages } from "./platform.js";
 import { cacheSavingsText } from "./modelDetails.js";
 import { ShareBar } from "./ShareBar.js";
 import { SpeedCostBar } from "./UsageDialogSections.js";
-import { ChangeNote, HoverRow, Section, Segmented, textStyles, useMeasuredWidth } from "./ui.js";
+import { ChangeNote, HoverRow, Section, Segmented, textStyles, useMeasuredWidth, useTooltipTrigger } from "./ui.js";
 import { aggregateWeekdays, type WeekdaySummary } from "./weekday.js";
 import { bucketIdForKey, bucketItemKeys } from "./timeBuckets.js";
 import { TimeBarChart, type TimeBarRow, weekdayBarColor } from "./TimeBarChart.js";
@@ -228,21 +228,18 @@ const Headline = memo(function Headline({
 /** T3's tooltip-style popover on the API estimate: it opens on hover or press, above the icon. */
 function UnpricedInfo({ theme, share }: { readonly theme: PluginTheme; readonly share: number }) {
   const role = roles(theme);
-  const [hovered, setHovered] = useState(false);
-  const [pressed, setPressed] = useState(false);
+  const { open, trigger } = useTooltipTrigger();
   return (
     <View>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Unpriced usage details"
         hitSlop={8}
-        onPress={() => setPressed((value) => !value)}
-        onHoverIn={() => setHovered(true)}
-        onHoverOut={() => setHovered(false)}
+        {...trigger}
       >
         <Icon name="Info" size={ICON["3"]} color={role.muted} />
       </Pressable>
-      {hovered || pressed ? (
+      {open ? (
         <View
           pointerEvents="none"
           style={{

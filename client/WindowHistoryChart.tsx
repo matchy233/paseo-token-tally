@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { memo, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
+import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
 import type {
   QuotaBarPoint,
   QuotaResetReason,
@@ -36,7 +36,7 @@ import {
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
 import { useMaskEmails } from "./RedactedText.js";
 import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
+import { CENTERED_STATE, LoadingState, Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 import {
   accountChipLabel,
@@ -507,9 +507,8 @@ const { height: INLINE_PLOT_HEIGHT, axis: Y_AXIS_WIDTH } = WINDOW_PLOT;
 const CHART_BODY_HEIGHT = historyPlotHeight(WINDOW_PLOT);
 
 const historyMessage = {
+  ...CENTERED_STATE,
   height: CHART_BODY_HEIGHT,
-  alignItems: "center",
-  justifyContent: "center",
   paddingHorizontal: space(3),
   gap: GAP.inline,
 } as const;
@@ -738,9 +737,11 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
       </View>
 
       {waitingForHistory ? (
-        <View
+        <LoadingState
+          theme={theme}
+          label="Loading history…"
+          height={CHART_BODY_HEIGHT}
           testID={isCycleRange ? `window-history-loading-${limitWindow.id}` : undefined}
-          style={{ height: CHART_BODY_HEIGHT, alignItems: "center", justifyContent: "center", gap: GAP.related }}
         >
           {/* Measure the plot during the RPC so the first line uses the final axis width. */}
           <View
@@ -748,9 +749,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
             onLayout={onPlotLayout}
             style={{ position: "absolute", top: 0, left: 0, right: Y_AXIS_WIDTH, height: INLINE_PLOT_HEIGHT }}
           />
-          <ActivityIndicator size="small" color={role.muted} />
-          <Text style={text.label}>Loading history…</Text>
-        </View>
+        </LoadingState>
       ) : historyFailed ? (
         <View accessibilityRole="alert" style={historyMessage}>
           <Text style={[text.label, { textAlign: "center" }]}>

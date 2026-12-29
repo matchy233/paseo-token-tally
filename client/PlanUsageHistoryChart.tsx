@@ -42,7 +42,7 @@ import {
 import { redactText, sensitiveParts } from "./redaction.js";
 import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HatchFill } from "./SvgIconLeaf.js";
-import { Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
+import { CENTERED_STATE, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 
 const SELECTOR_ROW_HEIGHT = 28;
@@ -751,12 +751,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
       <HistoryCardFrame theme={theme} headerControls={headerControls}>
         <View
           testID="quota-history-state-viewport"
-          style={{
-            flex: 1,
-            minHeight: QUOTA_PLOT_HEIGHT,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
+          style={{ ...CENTERED_STATE, flex: 1, minHeight: QUOTA_PLOT_HEIGHT }}
         >
           {loading ? (
             <Text style={text.label}>Loading plan usage history…</Text>
