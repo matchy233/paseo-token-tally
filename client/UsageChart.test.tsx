@@ -2,6 +2,7 @@
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { UsageProvider } from "../shared/contracts/usage.js";
 import type { PeriodTotals } from "./aggregate.js";
 import {
   chartGeometry,
@@ -231,22 +232,37 @@ describe("chart sparse-point geometry", () => {
   });
 });
 
+function dailyChart(
+  periods: PeriodTotals[],
+  key: string,
+  providers: UsageProvider[] = ["claude", "codex"],
+  chartStyle: "line" | "bar" = "line",
+) {
+  return (
+    <UsageChart
+      theme={theme}
+      periods={periods}
+      providers={providers}
+      metric="cost"
+      resolution="day"
+      chartStyle={chartStyle}
+      widthCacheKey={`usage-chart-test-${key}`}
+    />
+  );
+}
+
+function expectWeekTicks() {
+  for (const label of ["DEC 14", "DEC 15", "DEC 16", "DEC 17", "DEC 18", "DEC 19", "DEC 20"]) {
+    expect(screen.getByText(label)).toBeTruthy();
+  }
+}
+
 describe("UsageChart 7d sparse line interactions", () => {
   it("renders hollow static dots, all 7 day ticks on wide 7d line charts, and shows day band + active dots on hover while keeping tooltip pointer-following", async () => {
     const layout = mockPlotLayout(600);
     try {
       const periods = makeDayPeriods(7);
-      render(
-        <UsageChart
-          theme={theme}
-          periods={periods}
-          providers={["claude", "codex"]}
-          metric="cost"
-          resolution="day"
-          chartStyle="line"
-          widthCacheKey="usage-chart-test-7d-wide"
-        />,
-      );
+      render(dailyChart(periods, "7d-wide"));
       await layout.flush();
 
       // 2 active providers x 7 days = 14 hollow static dots
@@ -256,9 +272,7 @@ describe("UsageChart 7d sparse line interactions", () => {
       expect(screen.queryAllByTestId("usage-chart-active-dot")).toHaveLength(0);
 
       // All 7 days shown on X axis at wide width
-      for (const label of ["DEC 14", "DEC 15", "DEC 16", "DEC 17", "DEC 18", "DEC 19", "DEC 20"]) {
-        expect(screen.getByText(label)).toBeTruthy();
-      }
+      expectWeekTicks();
 
       // Hover near day index 3 (x = 320, snapped to x = 300)
       const plot = screen.getByRole("img", { name: /Usage chart/ });
@@ -289,17 +303,7 @@ describe("UsageChart 7d sparse line interactions", () => {
     const layout = mockPlotLayout(600);
     try {
       const periods = makeDayPeriods(30);
-      render(
-        <UsageChart
-          theme={theme}
-          periods={periods}
-          providers={["claude", "codex"]}
-          metric="cost"
-          resolution="day"
-          chartStyle="line"
-          widthCacheKey="usage-chart-test-30d-wide"
-        />,
-      );
+      render(dailyChart(periods, "30d-wide"));
       await layout.flush();
 
       expect(screen.queryAllByTestId("usage-chart-static-dot")).toHaveLength(0);
@@ -321,17 +325,7 @@ describe("UsageChart 7d sparse line interactions", () => {
     const layout = mockPlotLayout(240);
     try {
       const periods = makeDayPeriods(7);
-      render(
-        <UsageChart
-          theme={theme}
-          periods={periods}
-          providers={["claude", "codex"]}
-          metric="cost"
-          resolution="day"
-          chartStyle="line"
-          widthCacheKey="usage-chart-test-7d-narrow"
-        />,
-      );
+      render(dailyChart(periods, "7d-narrow"));
       await layout.flush();
 
       expect(screen.getByText("DEC 14")).toBeTruthy();
@@ -347,40 +341,18 @@ describe("UsageChart 7d sparse line interactions", () => {
     const layout = mockPlotLayout(600);
     try {
       const periods = makeDayPeriods(7);
-      const { rerender } = render(
-        <UsageChart
-          theme={theme}
-          periods={periods}
-          providers={["claude", "codex", "grok"]}
-          metric="cost"
-          resolution="day"
-          chartStyle="bar"
-          widthCacheKey="usage-chart-test-7d-bar"
-        />,
-      );
+      const { rerender } = render(dailyChart(periods, "7d-bar", ["claude", "codex", "grok"], "bar"));
       await layout.flush();
 
       expect(screen.queryAllByTestId("usage-chart-static-dot")).toHaveLength(0);
-      for (const label of ["DEC 14", "DEC 15", "DEC 16", "DEC 17", "DEC 18", "DEC 19", "DEC 20"]) {
-        expect(screen.getByText(label)).toBeTruthy();
-      }
+      expectWeekTicks();
       const plot = screen.getByRole("img", { name: /Usage chart/ });
       fireEvent.pointerMove(plot, { clientX: 300, clientY: 90, pointerType: "mouse" });
       expect(screen.queryByTestId("usage-chart-active-band")).toBeNull();
       expect(screen.queryAllByTestId("usage-chart-active-dot")).toHaveLength(0);
 
       // In Line mode, grok has total === 0 across all 7 days so only claude + codex draw dots
-      rerender(
-        <UsageChart
-          theme={theme}
-          periods={periods}
-          providers={["claude", "codex", "grok"]}
-          metric="cost"
-          resolution="day"
-          chartStyle="line"
-          widthCacheKey="usage-chart-test-7d-bar"
-        />,
-      );
+      rerender(dailyChart(periods, "7d-bar", ["claude", "codex", "grok"]));
       expect(screen.getAllByTestId("usage-chart-static-dot")).toHaveLength(14);
       fireEvent.pointerMove(plot, { clientX: 300, clientY: 90, pointerType: "mouse" });
       expect(screen.getAllByTestId("usage-chart-active-dot")).toHaveLength(2);
@@ -404,17 +376,7 @@ describe("UsageChart 7d sparse line interactions", () => {
     const layout = mockPlotLayout(100);
     try {
       const periods = makeDayPeriods(7);
-      const { container } = render(
-        <UsageChart
-          theme={theme}
-          periods={periods}
-          providers={["claude"]}
-          metric="cost"
-          resolution="day"
-          chartStyle="line"
-          widthCacheKey="usage-chart-test-ultra-narrow"
-        />,
-      );
+      const { container } = render(dailyChart(periods, "ultra-narrow", ["claude"]));
       await layout.flush();
 
       const plot = screen.getByRole("img", { name: /Usage chart/ });
