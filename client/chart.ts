@@ -4,6 +4,7 @@
 // as an image; native builds draw stackedColumns() with Views instead.
 import { PLUGIN_SVG_ICON_MAX_BYTES } from "@getpaseo/plugin";
 import type { UsageMetric } from "./aggregate.js";
+import { GAP, space } from "./scale.js";
 
 export const TICK_COUNT = 4;
 export const PLOT_TOP = 8;
@@ -11,7 +12,7 @@ export const SPARSE_POINT_THRESHOLD = 14;
 export type ChartStyle = "line" | "bar";
 
 export function barGap(width: number, count: number): number {
-  return width >= count * 8 ? 4 : 0;
+  return width >= count * 2 * GAP.inline ? GAP.inline : 0;
 }
 
 export function isSparsePointCount(count: number): boolean {
@@ -315,7 +316,7 @@ export function stackedColumns(
   return { ...scale, columns };
 }
 
-const TOOLTIP_GAP = 12;
+const TOOLTIP_GAP = space(3);
 
 interface Size {
   readonly width: number;

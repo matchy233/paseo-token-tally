@@ -5,6 +5,7 @@ import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimi
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { listResetCredits } from "../shared/resetCredits.js";
 import type { QuotaProvider } from "../shared/contracts/quota.js";
+import { GAP } from "./scale.js";
 import { knownProvider } from "./aggregate.js";
 import { withAntigravityLogins } from "./antigravityLogins.js";
 import { withClaudeLogins } from "./claudeLogins.js";
@@ -41,7 +42,6 @@ export function buildAccountProfiles(pools: readonly LimitPool[]): ReadonlyMap<s
 
 /** Tailwind `@2xl` container width, where segments grow and show names. */
 const ROOMY_POOL_WIDTH = 672;
-const POOL_SEGMENT_GAP = 4;
 const MIN_SEGMENT_WIDTH = 140;
 const MIN_ROOMY_SEGMENT_WIDTH = 200;
 
@@ -72,7 +72,7 @@ export function poolBarLayout(pool: LimitPoolWindow, width: number) {
   const minSegmentWidth = roomy ? MIN_ROOMY_SEGMENT_WIDTH : MIN_SEGMENT_WIDTH;
   const count = pool.columns.length;
   const fitsSingleRow =
-    width === 0 || width >= count * minSegmentWidth + (count - 1) * POOL_SEGMENT_GAP;
+    width === 0 || width >= count * minSegmentWidth + (count - 1) * GAP.inline;
   const columnsPerRow = count > 1 && fitsSingleRow ? count : 1;
   const numbered = pool.columns.flatMap((column, position) =>
     column.window ? [{ member: column, index: position + 1 }] : [],

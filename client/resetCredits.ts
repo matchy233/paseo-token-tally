@@ -9,6 +9,7 @@ import type {
 import { knownProvider } from "./aggregate.js";
 import type { LimitAccount } from "./limits.js";
 import { formatDuration } from "./limitsCopy.js";
+import { space } from "./scale.js";
 import type { ProviderUsage } from "./usageReports.js";
 
 /**
@@ -137,7 +138,7 @@ export interface Rect {
   readonly height: number;
 }
 
-const POPOVER_GAP = 8;
+const POPOVER_GAP = space(2);
 
 export function popoverPlacement(
   anchor: Rect,

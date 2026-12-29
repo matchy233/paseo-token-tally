@@ -403,7 +403,7 @@ function focusMenuItem(menu: unknown, index: number | "first" | "last") {
   target?.focus();
 }
 
-const VIEWPORT_EDGE_MARGIN = 8;
+const VIEWPORT_EDGE_MARGIN = space(2);
 const DEFAULT_MAX_POPUP_HEIGHT = 400;
 const FLIP_MIN_HEIGHT = 120;
 
