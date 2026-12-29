@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Text, type TextStyle, View } from "react-native";
-import type { TableColumns } from "./responsive.js";
+import type { periodColumns, TableColumns } from "./responsive.js";
 import { roles, space, TABULAR } from "./scale.js";
 import { textStyles } from "./ui.js";
 
@@ -50,30 +50,42 @@ export function BreakdownHeader({
   interactive,
 }: {
   readonly theme: PluginTheme;
-  readonly columns: TableColumns;
+  readonly columns: TableColumns | ReturnType<typeof periodColumns>;
   readonly name: string;
-  readonly figures: readonly (readonly [label: string, width: number])[];
+  readonly figures: readonly (readonly [label: string, width: number, singleLine?: boolean])[];
   readonly interactive?: boolean;
 }) {
+  const numbered = "index" in columns;
   const label = { ...textStyles(theme).label, paddingVertical: space(2) };
   return (
     <View
       style={{
         flexDirection: "row",
-        alignItems: "center",
+        alignItems: numbered ? "center" : "stretch",
         borderBottomWidth: 1,
         borderBottomColor: roles(theme).border,
         paddingHorizontal: space(2),
       }}
     >
-      <Text style={[label, { width: columns.index, flexShrink: 0 }]}>#</Text>
-      <Text style={[label, { flex: 1, minWidth: 0 }]}>{name}</Text>
-      {figures.map(([title, width]) => (
-        <Text key={title} style={[label, { width, flexShrink: 0, textAlign: "right" }]}>
+      {numbered && <Text style={[label, { width: columns.index, flexShrink: 0 }]}>#</Text>}
+      <Text
+        style={[
+          label,
+          numbered ? { flex: 1, minWidth: 0 } : { minWidth: columns.firstMin, flexGrow: 1, textAlign: "left" },
+        ]}
+      >
+        {name}
+      </Text>
+      {figures.map(([title, width, singleLine]) => (
+        <Text
+          key={title}
+          numberOfLines={singleLine ? 1 : undefined}
+          style={[label, { width, flexShrink: 0, textAlign: "right" }]}
+        >
           {title}
         </Text>
       ))}
-      {interactive ? <View aria-hidden style={{ width: columns.cue, flexShrink: 0 }} /> : null}
+      {numbered && interactive ? <View aria-hidden style={{ width: columns.cue, flexShrink: 0 }} /> : null}
     </View>
   );
 }

@@ -10,7 +10,6 @@ import {
   ScrollView,
   Text,
   View,
-  type TextStyle,
 } from "react-native";
 import type { UsageResolution } from "../shared/usage.js";
 import {
@@ -34,6 +33,7 @@ import {
 import { floatingSurface } from "./surfaces.js";
 import { ActivityBreakdownTable, ActivityKindSummary } from "./ActivityBreakdown.js";
 import type { BreakdownView, ProjectRow } from "./breakdown.js";
+import { BreakdownHeader, figureStyle } from "./BreakdownCells.js";
 import { BreakdownDonut, type DonutNoun } from "./BreakdownDonut.js";
 import { BreakdownLayout, useBreakdownHeights, useBreakdownWidth } from "./breakdownLayout.js";
 import { ModelBreakdownTable, ProjectTable } from "./BreakdownTables.js";
@@ -404,14 +404,6 @@ const Totals = memo(function Totals({
   );
 });
 
-function headerCell(
-  theme: PluginTheme,
-  width: number | undefined,
-  align: "left" | "right",
-): TextStyle {
-  return { ...textStyles(theme).label, width, textAlign: align, paddingVertical: space(2) };
-}
-
 const PeriodRow = memo(function PeriodRow({
   theme,
   row,
@@ -437,13 +429,6 @@ const PeriodRow = memo(function PeriodRow({
     (hovered: boolean) => onHoverKeyChange(row.period, hovered),
     [onHoverKeyChange, row.period],
   );
-  const cell = (width: number, color = role.muted): TextStyle => ({
-    ...text.body,
-    width,
-    textAlign: "right",
-    color,
-    fontVariant: TABULAR,
-  });
   const firstColumn = { minWidth: cols.firstMin, flexGrow: 1 } as const;
   return (
     <HoverRow
@@ -462,12 +447,12 @@ const PeriodRow = memo(function PeriodRow({
         {formatPeriod(resolution, row.period, windowPeriods)}
       </Text>
       {providers.map((provider) => (
-        <Text key={provider} style={cell(cols.provider)}>
+        <Text key={provider} style={figureStyle(theme, cols.provider)}>
           {formatUsd(row.byProvider[provider]?.costUsd ?? 0)}
         </Text>
       ))}
-      <Text style={cell(cols.cost, role.foreground)}>{formatUsd(row.costUsd)}</Text>
-      <Text style={cell(cols.tokens)}>{formatTokens(row.totalTokens)}</Text>
+      <Text style={figureStyle(theme, cols.cost, true)}>{formatUsd(row.costUsd)}</Text>
+      <Text style={figureStyle(theme, cols.tokens)}>{formatTokens(row.totalTokens)}</Text>
     </HoverRow>
   );
 });
@@ -502,34 +487,20 @@ const PeriodTable = memo(function PeriodTable({
     () => overview.providers.map((entry) => entry.provider),
     [overview.providers],
   );
-  const firstColumn = { minWidth: cols.firstMin, flexGrow: 1 } as const;
   return (
     <View ref={tableRef} onLayout={onTableLayout} style={{ flexGrow: 1 }}>
       <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }} style={{ flexGrow: 0 }}>
         <View style={{ flexGrow: 1 }}>
-          <View
-            style={{
-              flexDirection: "row",
-              borderBottomWidth: 1,
-              borderBottomColor: roles(theme).border,
-              paddingHorizontal: space(2),
-            }}
-          >
-            <Text style={{ ...headerCell(theme, undefined, "left"), ...firstColumn }}>
-              {resolution === "hour" ? "Hour" : "Day"}
-            </Text>
-            {providers.map((provider) => (
-              <Text
-                key={provider}
-                numberOfLines={1}
-                style={headerCell(theme, cols.provider, "right")}
-              >
-                {PROVIDER_LABELS[provider]}
-              </Text>
-            ))}
-            <Text style={headerCell(theme, cols.cost, "right")}>Total</Text>
-            <Text style={headerCell(theme, cols.tokens, "right")}>Tokens</Text>
-          </View>
+          <BreakdownHeader
+            theme={theme}
+            columns={cols}
+            name={resolution === "hour" ? "Hour" : "Day"}
+            figures={[
+              ...providers.map((provider) => [PROVIDER_LABELS[provider], cols.provider, true] as const),
+              ["Total", cols.cost],
+              ["Tokens", cols.tokens],
+            ]}
+          />
           {rows.length === 0 ? (
             <Text style={[text.muted, { textAlign: "center", paddingVertical: space(6) }]}>
               No activity in this window.
