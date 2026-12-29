@@ -6,6 +6,7 @@ import type { QuotaWindowSeries } from "../shared/quotaHistory.js";
 import { ALL_PROVIDERS } from "./aggregate.js";
 import { chartGeometry, chartSvgs } from "./chart.js";
 import { PlanUsageHistoryChart } from "./PlanUsageHistoryChart.js";
+import { bucket, monthlyBars } from "./quotaHistory.fixtures.js";
 import { providerUsageToQuotaSnapshots } from "./quotaSnapshots.js";
 import { theme } from "./theme.fixtures.js";
 
@@ -31,40 +32,17 @@ const sampleSeries: readonly QuotaWindowSeries[] = [
     mostRecentResetObserved: true,
     nextResetAtMs: Date.parse("2026-12-26T07:00:00Z"),
     bars: [
-      {
-        bucketStartMs: Date.parse("2026-12-11T12:00:00Z"),
-        bucketEndMs: Date.parse("2026-12-12T00:00:00Z"),
-        remainingPct: 12,
-        minRemainingPct: 12,
-        maxRemainingPct: 12,
-        sampleCount: 1,
-        hasReset: false,
-        resetReasons: [],
-      },
-      {
-        bucketStartMs: Date.parse("2026-12-12T00:00:00Z"),
-        bucketEndMs: Date.parse("2026-12-12T12:00:00Z"),
-        remainingPct: 100,
-        minRemainingPct: 100,
-        maxRemainingPct: 100,
-        sampleCount: 1,
-        hasReset: true,
-        resetReasons: ["scheduled"],
-      },
-      {
-        bucketStartMs: Date.parse("2026-12-19T00:00:00Z"),
-        bucketEndMs: Date.parse("2026-12-19T12:00:00Z"),
-        remainingPct: 0,
-        minRemainingPct: 0,
-        maxRemainingPct: 0,
-        sampleCount: 2,
-        hasReset: false,
-        resetReasons: [],
-      },
+      bucket("2026-12-11T12:00:00Z", 12),
+      bucket("2026-12-12T00:00:00Z", 100, undefined, "scheduled"),
+      { ...bucket("2026-12-19T00:00:00Z", 0), sampleCount: 2 },
     ],
     resets: [],
   },
 ];
+
+const gappedBars = [null, 65, null, 60, null].map((pct, i) =>
+  bucket(Date.parse("2026-12-11T00:00:00Z") + i * 12 * 3_600_000, pct),
+);
 
 afterEach(cleanup);
 
@@ -205,23 +183,11 @@ describe("PlanUsageHistoryChart & snapshot conversion", () => {
   });
 
   it("renders dashed hatched estimated bars for quiet gaps in Bar mode while leaving leading nulls empty", () => {
-    const gappedSeries: QuotaWindowSeries[] = [
-      {
-        ...sampleSeries[0]!,
-        bars: [
-          { bucketStartMs: Date.parse("2026-12-11T00:00:00Z"), bucketEndMs: Date.parse("2026-12-11T12:00:00Z"), remainingPct: null, minRemainingPct: null, maxRemainingPct: null, sampleCount: 0, hasReset: false, resetReasons: [] },
-          { bucketStartMs: Date.parse("2026-12-11T12:00:00Z"), bucketEndMs: Date.parse("2026-12-12T00:00:00Z"), remainingPct: 65, minRemainingPct: 65, maxRemainingPct: 65, sampleCount: 1, hasReset: false, resetReasons: [] },
-          { bucketStartMs: Date.parse("2026-12-12T00:00:00Z"), bucketEndMs: Date.parse("2026-12-12T12:00:00Z"), remainingPct: null, minRemainingPct: null, maxRemainingPct: null, sampleCount: 0, hasReset: false, resetReasons: [] },
-          { bucketStartMs: Date.parse("2026-12-12T12:00:00Z"), bucketEndMs: Date.parse("2026-12-13T00:00:00Z"), remainingPct: 60, minRemainingPct: 60, maxRemainingPct: 60, sampleCount: 1, hasReset: false, resetReasons: [] },
-          { bucketStartMs: Date.parse("2026-12-13T00:00:00Z"), bucketEndMs: Date.parse("2026-12-13T12:00:00Z"), remainingPct: null, minRemainingPct: null, maxRemainingPct: null, sampleCount: 0, hasReset: false, resetReasons: [] },
-        ],
-      },
-    ];
     render(
       <PlanUsageHistoryChart
         theme={theme}
         compact={false}
-        series={gappedSeries}
+        series={[{ ...sampleSeries[0]!, bars: gappedBars }]}
         visible={ALL_PROVIDERS}
         days={7}
         chartStyle="bar"
@@ -232,21 +198,11 @@ describe("PlanUsageHistoryChart & snapshot conversion", () => {
   });
 
   it("does not fall back to Bar mode on frame 0 when chartStyle is line and plot width is unmeasured", () => {
-    const gappedSeries: QuotaWindowSeries[] = [
-      {
-        ...sampleSeries[0]!,
-        bars: [
-          { bucketStartMs: Date.parse("2026-12-11T12:00:00Z"), bucketEndMs: Date.parse("2026-12-12T00:00:00Z"), remainingPct: 65, minRemainingPct: 65, maxRemainingPct: 65, sampleCount: 1, hasReset: false, resetReasons: [] },
-          { bucketStartMs: Date.parse("2026-12-12T00:00:00Z"), bucketEndMs: Date.parse("2026-12-12T12:00:00Z"), remainingPct: null, minRemainingPct: null, maxRemainingPct: null, sampleCount: 0, hasReset: false, resetReasons: [] },
-          { bucketStartMs: Date.parse("2026-12-12T12:00:00Z"), bucketEndMs: Date.parse("2026-12-13T00:00:00Z"), remainingPct: 60, minRemainingPct: 60, maxRemainingPct: 60, sampleCount: 1, hasReset: false, resetReasons: [] },
-        ],
-      },
-    ];
     render(
       <PlanUsageHistoryChart
         theme={theme}
         compact={false}
-        series={gappedSeries}
+        series={[{ ...sampleSeries[0]!, bars: gappedBars.slice(1, 4) }]}
         visible={ALL_PROVIDERS}
         days={7}
         chartStyle="line"
@@ -323,35 +279,11 @@ describe("PlanUsageHistoryChart & snapshot conversion", () => {
   });
 
   it("color-codes scheduled, provider/early, and credit reset lines, labels, and legend", () => {
-    const base = Date.parse("2026-11-20T00:00:00Z");
-    const bucketMs = 12 * 3_600_000;
-    const makeBars = (mixed: boolean) =>
-      Array.from({ length: 60 }, (_, idx) => {
-        const reason =
-          idx === 8
-            ? ("scheduled" as const)
-            : mixed && idx === 28
-              ? ("rebound" as const)
-              : mixed && idx === 48
-                ? ("credit_redeemed" as const)
-                : null;
-        return {
-          bucketStartMs: base + idx * bucketMs,
-          bucketEndMs: base + (idx + 1) * bucketMs,
-          remainingPct: reason ? 100 : 55,
-          minRemainingPct: reason ? 100 : 55,
-          maxRemainingPct: reason ? 100 : 55,
-          sampleCount: 1,
-          hasReset: reason !== null,
-          resetReasons: reason ? [reason] : [],
-        };
-      });
-
     const { rerender } = render(
       <PlanUsageHistoryChart
         theme={theme}
         compact={false}
-        series={[{ ...sampleSeries[0]!, bars: makeBars(false), resets: [] }]}
+        series={[{ ...sampleSeries[0]!, bars: monthlyBars(false, 55) }]}
         visible={ALL_PROVIDERS}
         days={30}
         now={now}
@@ -364,7 +296,7 @@ describe("PlanUsageHistoryChart & snapshot conversion", () => {
       <PlanUsageHistoryChart
         theme={theme}
         compact={false}
-        series={[{ ...sampleSeries[0]!, bars: makeBars(true), resets: [] }]}
+        series={[{ ...sampleSeries[0]!, bars: monthlyBars(true, 55) }]}
         visible={ALL_PROVIDERS}
         days={30}
         now={now}

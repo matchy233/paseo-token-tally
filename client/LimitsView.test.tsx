@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ALL_PROVIDERS } from "./aggregate.js";
 import { LimitsView, type QuotaHistoryByDays } from "./LimitsView.js";
+import { bucket, monthlyBars } from "./quotaHistory.fixtures.js";
 import { RedactionProvider, SensitiveText } from "./RedactedText.js";
 import type { ProviderUsage } from "./usageReports.js";
 import { theme } from "./theme.fixtures.js";
@@ -78,18 +79,8 @@ function weeklyAccount(
   } satisfies ProviderUsage & { email: string };
 }
 
-function bucket(start: string | number, remainingPct: number | null): QuotaBarPoint {
-  const bucketStartMs = typeof start === "string" ? Date.parse(start) : start;
-  return {
-    bucketStartMs,
-    bucketEndMs: bucketStartMs + 4 * 3_600_000,
-    remainingPct,
-    minRemainingPct: remainingPct,
-    maxRemainingPct: remainingPct,
-    sampleCount: remainingPct === null ? 0 : 1,
-    hasReset: false,
-    resetReasons: [],
-  };
+function fourHourBucket(start: string | number, remaining: number | null) {
+  return bucket(start, remaining, 4 * 3_600_000);
 }
 
 function weeklySeries(
@@ -275,7 +266,7 @@ describe("LimitsView balances", () => {
     ];
 
     const onRequestHistoryDays = vi.fn();
-    const bars = [bucket("2026-12-19T08:00:00Z", 80), bucket("2026-12-19T12:00:00Z", 70)];
+    const bars = [fourHourBucket("2026-12-19T08:00:00Z", 80), fourHourBucket("2026-12-19T12:00:00Z", 70)];
     const through = Date.parse("2026-12-19T16:00:00Z");
     const update = renderLimits(providers, {
       masked: false,
@@ -314,16 +305,14 @@ describe("LimitsView balances", () => {
       weeklyAccount("codex", "solo", 9, "2026-12-26T12:00:00Z"),
     ];
     const base = Date.parse("2026-11-21T00:00:00Z");
-    const bars = Array.from({ length: 12 }, (_, idx): QuotaBarPoint => ({
-      bucketStartMs: base + idx * 12 * 3_600_000,
-      bucketEndMs: base + (idx + 1) * 12 * 3_600_000,
-      remainingPct: idx % 3 === 0 ? 100 : 60,
-      minRemainingPct: idx % 3 === 0 ? 100 : 60,
-      maxRemainingPct: idx % 3 === 0 ? 100 : 60,
-      sampleCount: 1,
-      hasReset: idx > 0 && idx % 3 === 0,
-      resetReasons: idx > 0 && idx % 3 === 0 ? ["scheduled"] : [],
-    }));
+    const bars = Array.from({ length: 12 }, (_, idx) =>
+      bucket(
+        base + idx * 12 * 3_600_000,
+        idx % 3 === 0 ? 100 : 60,
+        12 * 3_600_000,
+        idx > 0 && idx % 3 === 0 ? "scheduled" : undefined,
+      ),
+    );
 
     renderLimits(providers, {
       compact: true,
@@ -374,7 +363,7 @@ describe("LimitsView balances", () => {
       ];
       const base = Date.parse("2026-12-19T00:00:00Z");
       const pcts = [95, 62, 31, 14];
-      const bars = pcts.map((pct, idx) => bucket(base + idx * 4 * 3_600_000, pct));
+      const bars = pcts.map((pct, idx) => fourHourBucket(base + idx * 4 * 3_600_000, pct));
       renderLimits(providers, {
         quotaHistoryByDays: history([weeklySeries(providers[0]!, bars, base + 16 * 3_600_000)]),
       });
@@ -554,8 +543,8 @@ describe("LimitsView balances", () => {
     // Even when a single populated current bucket exists alongside empty allocated buckets,
     // keep holding the loading frame while Codex backfill is pending (no observed fill run yet).
     const live = weeklySeries(providers[0]!, [
-      bucket("2026-12-17T08:00:00Z", null),
-      bucket(now - 4 * 3_600_000, 38),
+      fourHourBucket("2026-12-17T08:00:00Z", null),
+      fourHourBucket(now - 4 * 3_600_000, 38),
     ], now);
     update({ quotaHistoryByDays: history([live], { passiveScanPending: true }) });
     expect(screen.getByTestId("window-history-loading-weekly")).toBeTruthy();
@@ -574,7 +563,7 @@ describe("LimitsView balances", () => {
     expect(screen.queryByText(/Pace 50% \(-12%\)/)).toBeNull();
 
     // Once history arrives, the full cycle chart renders immediately.
-    const cycleBars = [bucket("2026-12-17T08:00:00Z", 92), bucket("2026-12-19T08:00:00Z", 64)];
+    const cycleBars = [fourHourBucket("2026-12-17T08:00:00Z", 92), fourHourBucket("2026-12-19T08:00:00Z", 64)];
     const cycle = weeklySeries(providers[0]!, cycleBars, Date.parse("2026-12-19T12:00:00Z"));
     update({ quotaHistoryByDays: history([cycle]) });
     expect(screen.queryByTestId("window-history-loading-weekly")).toBeNull();
@@ -585,37 +574,13 @@ describe("LimitsView balances", () => {
     const providers = [
       weeklyAccount("codex", "solo", 11, "2026-12-27T12:00:00Z"),
     ];
-    const base = Date.parse("2026-11-20T00:00:00Z");
-    const bucketMs = 12 * 3_600_000;
-    const makeBars = (mixed: boolean) =>
-      Array.from({ length: 60 }, (_, idx) => {
-        const isScheduled = idx === 8;
-        const isRebound = mixed && idx === 28;
-        const isCredit = mixed && idx === 48;
-        const resetReasons: ("scheduled" | "rebound" | "credit_redeemed")[] = isScheduled
-          ? ["scheduled"]
-          : isRebound
-            ? ["rebound"]
-            : isCredit
-              ? ["credit_redeemed"]
-              : [];
-        return {
-          bucketStartMs: base + idx * bucketMs,
-          bucketEndMs: base + (idx + 1) * bucketMs,
-          remainingPct: resetReasons.length > 0 ? 100 : 60,
-          minRemainingPct: resetReasons.length > 0 ? 100 : 60,
-          maxRemainingPct: resetReasons.length > 0 ? 100 : 60,
-          sampleCount: 1,
-          hasReset: resetReasons.length > 0,
-          resetReasons,
-        };
-      });
-
-    const makeHistory = (mixed: boolean) =>
-      history([weeklySeries(providers[0]!, makeBars(mixed), base + 60 * bucketMs)], {
+    const makeHistory = (mixed: boolean) => {
+      const bars = monthlyBars(mixed, 60);
+      return history([weeklySeries(providers[0]!, bars, bars.at(-1)!.bucketEndMs)], {
         days: 30,
         bucketHours: 12,
       });
+    };
 
     const update = renderLimits(providers, { quotaHistoryByDays: makeHistory(false) });
 

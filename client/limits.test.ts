@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import type { QuotaBarPoint, QuotaResetEvent, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import type { AccountResetCredits } from "../shared/resetCredits.js";
+import { bucket } from "./quotaHistory.fixtures.js";
+import { theme as LIGHT_THEME } from "./theme.fixtures.js";
 import { antigravityTarget, updateAntigravityLogins, withAntigravityLogins } from "./antigravityLogins.js";
 import {
   cycleChartGeometry,
@@ -54,22 +56,6 @@ const NOW = Date.parse("2026-09-03T12:00:00.000Z");
 const HOUR = 3_600_000;
 const BASE = Date.parse("2026-12-10T00:00:00Z");
 
-const LIGHT_THEME: PluginTheme = {
-  colors: {
-    surface0: "#ffffff",
-    surface1: "#f5f5f5",
-    surface2: "#e8e8e8",
-    border: "#d0d0d0",
-    foreground: "#111111",
-    foregroundMuted: "#666666",
-    accent: "#6b4ce6",
-    accentForeground: "#ffffff",
-    statusSuccess: "#15803d",
-    statusWarning: "#b45309",
-    statusDanger: "#b91c1c",
-  },
-};
-
 const DARK_THEME: PluginTheme = {
   colors: {
     surface0: "#111318",
@@ -113,17 +99,7 @@ function makeBar(
   remainingPct: number | null,
   overrides: Partial<QuotaBarPoint> = {},
 ): QuotaBarPoint {
-  return {
-    bucketStartMs: BASE + index * 12 * HOUR,
-    bucketEndMs: BASE + (index + 1) * 12 * HOUR,
-    remainingPct,
-    minRemainingPct: remainingPct,
-    maxRemainingPct: remainingPct,
-    sampleCount: remainingPct === null ? 0 : 1,
-    hasReset: false,
-    resetReasons: [],
-    ...overrides,
-  };
+  return { ...bucket(BASE + index * 12 * HOUR, remainingPct), ...overrides };
 }
 
 function makeSeries(overrides: Partial<QuotaWindowSeries>): QuotaWindowSeries {
@@ -770,38 +746,10 @@ describe("pace, projections, bar geometry, and window history matching", () => {
       },
       refillPercent: 100,
     };
-    const bars: QuotaBarPoint[] = [
-      {
-        bucketStartMs: cycleStart,
-        bucketEndMs: cycleStart + 10 * min,
-        remainingPct: 96,
-        minRemainingPct: 96,
-        maxRemainingPct: 96,
-        sampleCount: 1,
-        hasReset: false,
-        resetReasons: [],
-      },
-      {
-        bucketStartMs: cycleStart + 10 * min,
-        bucketEndMs: cycleStart + 20 * min,
-        remainingPct: 88,
-        minRemainingPct: 88,
-        maxRemainingPct: 88,
-        sampleCount: 1,
-        hasReset: false,
-        resetReasons: [],
-      },
-      // 60-minute gap before next snapshot -> produces a dashed gap segment
-      {
-        bucketStartMs: cycleStart + 80 * min,
-        bucketEndMs: cycleStart + 90 * min,
-        remainingPct: 54,
-        minRemainingPct: 54,
-        maxRemainingPct: 54,
-        sampleCount: 1,
-        hasReset: false,
-        resetReasons: [],
-      },
+    const bars = [
+      bucket(cycleStart, 96, 10 * min),
+      bucket(cycleStart + 10 * min, 88, 10 * min),
+      bucket(cycleStart + 80 * min, 54, 10 * min),
     ];
     const colors = {
       series: "#d97757",
@@ -1034,36 +982,9 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     };
     const geom = cycleChartGeometry({
       bars: [
-        {
-          bucketStartMs: cycleStart,
-          bucketEndMs: cycleStart + 10 * min,
-          remainingPct: 80,
-          minRemainingPct: 80,
-          maxRemainingPct: 80,
-          sampleCount: 1,
-          hasReset: false,
-          resetReasons: [],
-        },
-        {
-          bucketStartMs: cycleStart + 40 * min,
-          bucketEndMs: cycleStart + 50 * min,
-          remainingPct: 100,
-          minRemainingPct: 100,
-          maxRemainingPct: 100,
-          sampleCount: 1,
-          hasReset: true,
-          resetReasons: ["rebound"],
-        },
-        {
-          bucketStartMs: cycleStart + 90 * min,
-          bucketEndMs: cycleStart + 100 * min,
-          remainingPct: 100,
-          minRemainingPct: 100,
-          maxRemainingPct: 100,
-          sampleCount: 1,
-          hasReset: true,
-          resetReasons: ["credit_redeemed"],
-        },
+        bucket(cycleStart, 80, 10 * min),
+        bucket(cycleStart + 40 * min, 100, 10 * min, "rebound"),
+        bucket(cycleStart + 90 * min, 100, 10 * min, "credit_redeemed"),
       ],
       resets: [
         {
