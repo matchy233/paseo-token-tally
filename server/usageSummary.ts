@@ -10,7 +10,7 @@ import {
   type UsageService,
 } from "./usage/service.js";
 
-/** Paseo gives plugins no data directory, so use `$PASEO_HOME/plugin-data/token-tally`. */
+/** Locates the daemon's caches for readers outside the plugin runtime. */
 export function pluginDataDir(environment: NodeJS.ProcessEnv, home: string): string {
   return NodePath.join(paseoHome(environment, home), "plugin-data", "token-tally");
 }
@@ -21,13 +21,12 @@ export function agentDirectoryFile(dataDir: string): string {
 }
 
 export function createDaemonUsageService(
+  dataDir: string,
   readPriceSettings: () => Promise<PriceSettingsRead>,
   readHistorySettings: () => Promise<HistorySettingsRead>,
 ): UsageService {
-  const home = NodeOS.homedir();
-  const dataDir = pluginDataDir(process.env, home);
   return createUsageService({
-    home,
+    home: NodeOS.homedir(),
     environment: process.env,
     dataDir,
     agentDirectoryFile: agentDirectoryFile(dataDir),

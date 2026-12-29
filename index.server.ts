@@ -79,6 +79,7 @@ export default function contribute(server: PluginServerContext) {
   );
 
   const usage = createDaemonUsageService(
+    server.dataDir,
     () => prices.read(),
     () => history.read(),
   );

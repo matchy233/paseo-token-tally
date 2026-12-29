@@ -15,7 +15,7 @@ $PASEO_HOME/
     └── quota-history.sqlite      WAL SQLite database of quota snapshots & reset events
 ```
 
-`$PASEO_HOME` resolution lives in `server/paseoHome.ts`. External consumers using `paseo-token-tally/core` or `paseo-token-tally/quota` can pass explicit cache/database paths via `createUsageService` and `createQuotaHistoryService`.
+The plugin uses Paseo's `server.dataDir` for the scan caches, rates, and agent directory. The quota database stays at its original path so existing history remains available. Standalone readers can locate the same cache directory with `pluginDataDir` from `paseo-token-tally/core` or pass explicit paths to `createUsageService` and `createQuotaHistoryService`.
 
 ## Incremental scan cache (`scan-cache-v5.json`)
 
