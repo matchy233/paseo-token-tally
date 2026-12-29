@@ -51,25 +51,21 @@ export async function transcriptSources(
   const claudeProjects = (await claudeHistoryHomes({ environment, home, paseo })).map((dir) =>
     NodePath.join(dir, "projects"),
   );
-  const claude = await realDirectories(claudeProjects);
+  const sources: TranscriptSource[] = [];
+  async function add(format: TranscriptFormat<unknown>, directories: readonly string[]) {
+    for (const dir of await realDirectories(directories)) sources.push({ format, dir });
+  }
+
+  await add(claudeUsageFormat, claudeProjects);
   const codexHomes = await codexAccountHomes({ environment, home, paseo });
-  const codex = await realDirectories(
-    codexHomes.flatMap(({ dir }) => codexSessionDirectories(dir)),
-  );
-  const pi = await realDirectories(piDirectories(environment, home));
-  const omp = await realDirectories(ompDirectories(environment, home));
-  const grok = await realDirectories(grokDirectories(environment, home));
-  const muse = await realDirectories(museDirectories(environment, home));
-  const copilot = [copilotDirectory(environment, home)];
-  return [
-    ...claude.map((dir) => ({ format: claudeUsageFormat as TranscriptFormat<unknown>, dir })),
-    ...codex.map((dir) => ({ format: codexUsageFormat as TranscriptFormat<unknown>, dir })),
-    ...pi.map((dir) => ({ format: piUsageFormat as TranscriptFormat<unknown>, dir })),
-    ...omp.map((dir) => ({ format: ompUsageFormat as TranscriptFormat<unknown>, dir })),
-    ...grok.map((dir) => ({ format: grokUsageFormat as TranscriptFormat<unknown>, dir })),
-    ...muse.map((dir) => ({ format: museUsageFormat as TranscriptFormat<unknown>, dir })),
-    ...copilot.map((dir) => ({ format: copilotUsageFormat as TranscriptFormat<unknown>, dir })),
-  ];
+  const codexSessions = codexHomes.flatMap(({ dir }) => codexSessionDirectories(dir));
+  await add(codexUsageFormat, codexSessions);
+  await add(piUsageFormat, piDirectories(environment, home));
+  await add(ompUsageFormat, ompDirectories(environment, home));
+  await add(grokUsageFormat, grokDirectories(environment, home));
+  await add(museUsageFormat, museDirectories(environment, home));
+  sources.push({ format: copilotUsageFormat, dir: copilotDirectory(environment, home) });
+  return sources;
 }
 
 /** T3 Code also counts the Antigravity profiles it runs agents in; read them when present. */

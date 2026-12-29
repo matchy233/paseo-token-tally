@@ -231,54 +231,37 @@ function createPiUsageFormat(provider: PiProvider): TranscriptFormat<PiState> {
 export const piUsageFormat: TranscriptFormat<PiState> = createPiUsageFormat("pi");
 export const ompUsageFormat: TranscriptFormat<PiState> = createPiUsageFormat("omp");
 
-/** Parses one file's lines the way a scan does, with one state for the file. */
-export function parsePiLines(lines: readonly string[]): readonly UsageRecord[] {
-  const state: PiState = { sessionId: "" };
-  return lines.flatMap((line) => piUsageFormat.parseLine(line, state));
+function parseSession(format: TranscriptFormat<PiState>) {
+  return (lines: readonly string[]): readonly UsageRecord[] => {
+    const state: PiState = { sessionId: "" };
+    return lines.flatMap((line) => format.parseLine(line, state));
+  };
 }
 
-export function parseOmpLines(lines: readonly string[]): readonly UsageRecord[] {
-  const state: PiState = { sessionId: "" };
-  return lines.flatMap((line) => ompUsageFormat.parseLine(line, state));
-}
+export const parsePiLines = parseSession(piUsageFormat);
+export const parseOmpLines = parseSession(ompUsageFormat);
 
 function sessionDirectories(
   environment: NodeJS.ProcessEnv,
   home: string,
-  sessionEnvKey: string,
-  agentEnvKey: string,
-  dotDir: string,
+  provider: PiProvider,
 ): string[] {
+  const prefix = `${provider.toUpperCase()}_CODING_AGENT`;
   const expand = (value: string) =>
     value === "~" || value.startsWith("~/") || value.startsWith("~\\")
       ? NodePath.join(home, value.slice(1))
       : value;
-  const sessionDir = environment[sessionEnvKey]?.trim();
+  const sessionDir = environment[`${prefix}_SESSION_DIR`]?.trim();
   if (sessionDir) return [NodePath.resolve(expand(sessionDir))];
-  const agentDir = environment[agentEnvKey]?.trim();
-  return [
-    NodePath.resolve(agentDir ? expand(agentDir) : NodePath.join(home, dotDir, "agent"), "sessions"),
-  ];
+  const agentDir = environment[`${prefix}_DIR`]?.trim();
+  const root = agentDir ? expand(agentDir) : NodePath.join(home, `.${provider}`, "agent");
+  return [NodePath.resolve(root, "sessions")];
 }
 
-/** Where Pi stores session JSONL files, matching Pi's own lookup. */
 export function piDirectories(environment: NodeJS.ProcessEnv, home: string): string[] {
-  return sessionDirectories(
-    environment,
-    home,
-    "PI_CODING_AGENT_SESSION_DIR",
-    "PI_CODING_AGENT_DIR",
-    ".pi",
-  );
+  return sessionDirectories(environment, home, "pi");
 }
 
-/** OMP (oh-my-pi) uses Pi's session JSONL format under its own agent directory. */
 export function ompDirectories(environment: NodeJS.ProcessEnv, home: string): string[] {
-  return sessionDirectories(
-    environment,
-    home,
-    "OMP_CODING_AGENT_SESSION_DIR",
-    "OMP_CODING_AGENT_DIR",
-    ".omp",
-  );
+  return sessionDirectories(environment, home, "omp");
 }
