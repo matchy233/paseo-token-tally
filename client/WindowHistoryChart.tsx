@@ -6,7 +6,7 @@ import type {
   QuotaResetReason,
   QuotaWindowSeries,
 } from "../shared/contracts/quota.js";
-import { chartCanvasSide, tooltipPlacement } from "./chart.js";
+import { barGap, chartCanvasSide, tooltipPlacement } from "./chart.js";
 import { cycleChartGeometry, multiCycleResetSummaries } from "./cycleChart.js";
 import {
   CHART_BODY_HEIGHT,
@@ -113,10 +113,10 @@ const ProfileChips = memo(function ProfileChips({
         flexDirection: "row",
         flexWrap: "wrap",
         alignItems: "center",
-        padding: 2,
+        padding: 4,
         borderRadius: RADIUS.md,
         backgroundColor: theme.colors.surface2,
-        gap: 2,
+        gap: 4,
         flexShrink: 1,
         minWidth: 0,
       }}
@@ -137,9 +137,9 @@ const ProfileChips = memo(function ProfileChips({
               {
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 5,
+                gap: 4,
                 paddingHorizontal: 8,
-                paddingVertical: 3,
+                paddingVertical: 4,
                 minHeight: 22,
                 maxWidth: 160,
                 borderRadius: RADIUS.sm,
@@ -250,13 +250,13 @@ const ResetLegend = memo(function ResetLegend({
         flexWrap: "wrap",
         alignItems: "center",
         gap: 12,
-        paddingTop: 2,
+        paddingTop: 4,
       }}
     >
       {reasons.map((reason) => {
         const visual = resetReasonVisual(reason, theme);
         return (
-          <View key={reason} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+          <View key={reason} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
             <View
               style={{
                 width: 10,
@@ -326,8 +326,8 @@ const InlineTooltip = memo(function InlineTooltip({
         opacity: size ? 1 : 0,
         minWidth: Math.min(164, plotWidth),
         maxWidth: plotWidth,
-        paddingHorizontal: 10,
-        paddingVertical: 7,
+        paddingHorizontal: 8,
+        paddingVertical: 8,
         borderRadius: RADIUS.lg,
         borderWidth: 1,
         borderColor: withAlpha(theme.colors.border, 0.55),
@@ -336,7 +336,7 @@ const InlineTooltip = memo(function InlineTooltip({
         shadowOpacity: 0.12,
         shadowRadius: 12,
         shadowOffset: { width: 0, height: 6 },
-        gap: 3,
+        gap: 4,
       }}
     >
       <Text style={[muted, { ...TEXT["2xs"] }]}>
@@ -347,10 +347,10 @@ const InlineTooltip = memo(function InlineTooltip({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 10,
+          gap: 8,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <View
             style={{
               width: 8,
@@ -363,7 +363,7 @@ const InlineTooltip = memo(function InlineTooltip({
           />
           <Text style={muted}>{displayMode === "used" ? "Used" : "Remaining"}</Text>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {resetVisual ? (
             <Text style={{ color: resetVisual.color, ...TEXT["2xs"], fontWeight: WEIGHT.medium }}>
               {resetSummary ? `${resetVisual.shortLabel} · ${resetSummary}` : resetVisual.shortLabel}
@@ -485,8 +485,7 @@ const MultiCycleBarTrack = memo(function MultiCycleBarTrack({
         flex: 1,
         flexDirection: "row",
         alignItems: "flex-end",
-        gap: barCount > 45 ? 1 : 2,
-        paddingHorizontal: 1,
+        gap: barGap(plotWidth, barCount),
       }}
     >
       {slots.map((slot, idx) => (
@@ -933,7 +932,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
                 flex: 1,
                 alignItems: "center",
                 justifyContent: "center",
-                gap: 6,
+                gap: 8,
               }}
             >
               <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
@@ -974,7 +973,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
               alignItems: "center",
               justifyContent: "center",
               paddingHorizontal: 12,
-              gap: 2,
+              gap: 4,
             }}
           >
             <Text style={[text.body, { fontWeight: WEIGHT.medium, textAlign: "center" }]}>
@@ -1011,7 +1010,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
               flex: 1,
               alignItems: "center",
               justifyContent: "center",
-              gap: 6,
+              gap: 8,
             }}
           >
             <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
@@ -1039,7 +1038,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
             alignItems: "center",
             justifyContent: "center",
             paddingHorizontal: 12,
-            gap: 2,
+            gap: 4,
           }}
         >
           <Text style={[text.body, { fontWeight: WEIGHT.medium, textAlign: "center" }]}>

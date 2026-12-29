@@ -387,7 +387,7 @@ const Totals = memo(function Totals({
               width: columns === 2 ? "50%" : "20%",
               minWidth: 0,
               paddingRight: spacious ? 24 : 16,
-              gap: 2,
+              gap: 4,
             }}
           >
             <Text style={text.label}>{label}</Text>
@@ -1286,7 +1286,7 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
                 <View
                   pointerEvents="none"
                   accessibilityLiveRegion="polite"
-                  style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}
                 >
                   <ActivityIndicator size={12} color={theme.colors.foregroundMuted} />
                   <Text style={text.label}>Updating…</Text>

@@ -98,7 +98,7 @@ function ProjectAgentsList({
               ) : null}
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
-              <View style={{ alignItems: "flex-end", gap: 1 }}>
+              <View style={{ alignItems: "flex-end", gap: 4 }}>
                 <Text
                   style={[
                     text.body,

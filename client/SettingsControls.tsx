@@ -44,7 +44,7 @@ export function ResetInvalid({
   };
   if (step === "idle") {
     return (
-      <View style={{ gap: space(0.5) }}>
+      <View style={{ gap: space(1) }}>
         <View style={{ flexDirection: "row" }}>
           <Button
             theme={theme}

@@ -282,7 +282,7 @@ function CompactInput({
       style={{
         height: space(7),
         minWidth: 0,
-        paddingHorizontal: space(2.5) - 1,
+        paddingHorizontal: space(2),
         borderRadius: RADIUS.md,
         borderWidth: 1,
         borderColor: invalid ? role.destructive : role.border,

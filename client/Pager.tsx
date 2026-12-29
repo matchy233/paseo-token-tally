@@ -184,7 +184,7 @@ export const Pager = memo(function Pager({
             onPageSizeChange={onPageSizeChange}
           />
         ) : null}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space(1.5) }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space(1) }}>
           <PageButton
             theme={theme}
             label="Prev"

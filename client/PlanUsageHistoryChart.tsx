@@ -9,6 +9,7 @@ import type {
 import type { QuotaProvider } from "../shared/contracts/quota.js";
 import { PROVIDER_LABELS } from "./aggregate.js";
 import {
+  barGap,
   chartCanvasSide,
   type ChartStyle,
   tooltipPlacement,
@@ -49,8 +50,8 @@ const HEADLINE_ROW_MIN_HEIGHT = 58;
 const RESET_STRIP_HEIGHT = 18;
 const X_AXIS_ROW_MIN_HEIGHT = 16;
 const INNER_PANEL_PADDING = 16;
-const INNER_PANEL_GAP = 14;
-const CHART_GAP = 6;
+const INNER_PANEL_GAP = 16;
+const CHART_GAP = 8;
 const INNER_PANEL_MIN_HEIGHT =
   INNER_PANEL_PADDING * 2 +
   HEADLINE_ROW_MIN_HEIGHT +
@@ -103,13 +104,13 @@ const ResetMetaBadge = memo(function ResetMetaBadge({
   return (
     <View
       style={{
-        paddingHorizontal: 10,
-        paddingVertical: 6,
+        paddingHorizontal: 8,
+        paddingVertical: 8,
         borderRadius: RADIUS.md,
         borderWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface1,
-        gap: 1,
+        gap: 4,
       }}
     >
       <Text style={[text.label, { ...TEXT["2xs"] }]}>{label}</Text>
@@ -247,7 +248,7 @@ const QuotaTooltip = memo(function QuotaTooltip({
         opacity: size ? 1 : 0,
         minWidth: Math.min(160, plotWidth),
         maxWidth: plotWidth,
-        paddingHorizontal: 10,
+        paddingHorizontal: 8,
         paddingVertical: 8,
         borderRadius: 12,
         borderWidth: 1,
@@ -257,14 +258,14 @@ const QuotaTooltip = memo(function QuotaTooltip({
         shadowOpacity: 0.1,
         shadowRadius: 15,
         shadowOffset: { width: 0, height: 10 },
-        gap: 3,
+        gap: 4,
       }}
     >
       <Text style={[muted, { ...TEXT["2xs"] }]}>
         {`${formatShortDateTime(bar.bucketStartMs)} – ${formatShortDateTime(bar.bucketEndMs)}`}
       </Text>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <View
             style={{
               width: 8,
@@ -396,7 +397,7 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface1,
         padding: 16,
-        gap: 14,
+        gap: 16,
       }}
     >
       {/* Card Header */}
@@ -406,11 +407,11 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
           flexWrap: "wrap",
           alignItems: "flex-start",
           justifyContent: "space-between",
-          gap: 10,
+          gap: 8,
           zIndex: 40,
         }}
       >
-        <View style={{ gap: 2, flexShrink: 1 }}>
+        <View style={{ gap: 4, flexShrink: 1 }}>
           <Text style={{ color: theme.colors.foreground, ...TEXT.base, fontWeight: WEIGHT.semibold }}>
             Recent plan usage
           </Text>
@@ -568,7 +569,7 @@ const QuotaBarTrack = memo(function QuotaBarTrack({
         height: QUOTA_PLOT_HEIGHT,
         flexDirection: "row",
         alignItems: "flex-end",
-        gap: bars.length > 48 ? 2 : 3,
+        gap: barGap(plotWidth, bars.length),
       }}
     >
       {bars.map((bar, index) => (
@@ -976,7 +977,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
           gap: 12,
         }}
       >
-        <View style={{ gap: 2 }}>
+        <View style={{ gap: 4 }}>
           <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
             <Text
               style={{
@@ -1025,7 +1026,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
       </View>
 
       {/* Chart Area */}
-      <View style={{ gap: 6 }}>
+      <View style={{ gap: CHART_GAP }}>
         {/* Reset label strip above top gridline */}
         <View style={{ flexDirection: "row", alignItems: "flex-end", height: 18 }}>
           <View style={{ flex: 1, position: "relative", height: 18 }}>
@@ -1112,13 +1113,13 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
               flexWrap: "wrap",
               alignItems: "center",
               gap: 12,
-              paddingTop: 2,
+              paddingTop: 4,
             }}
           >
             {legendReasons.map((reason) => {
               const visual = resetReasonVisual(reason, theme);
               return (
-                <View key={reason} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                <View key={reason} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                   <View
                     style={{
                       width: 10,

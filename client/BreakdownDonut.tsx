@@ -78,7 +78,7 @@ function centerReadout({
         justifyContent: "center",
       }}
     >
-      <View style={{ width: innerWidth, alignItems: "center", gap: 2 }}>
+      <View style={{ width: innerWidth, alignItems: "center", gap: 4 }}>
         {activeSlice ? (
           <>
             <Text
@@ -383,7 +383,7 @@ function DonutFallbackBar({ slices }: { readonly slices: readonly DonutSlice[] }
   return (
     <View
       aria-hidden
-      style={{ flexDirection: "row", height: 10, gap: 2, borderRadius: 5, overflow: "hidden" }}
+      style={{ flexDirection: "row", height: 10, gap: 4, borderRadius: 5, overflow: "hidden" }}
     >
       {slices.map((slice) => (
         <View
@@ -412,8 +412,8 @@ function legendRowStyle(
     alignItems: "center",
     gap: space(2),
     minHeight: compact ? 36 : 26,
-    paddingHorizontal: space(1.5),
-    paddingVertical: space(0.5),
+    paddingHorizontal: space(1),
+    paddingVertical: space(1),
     borderRadius: RADIUS.md,
     backgroundColor: highlighted ? theme.colors.surface1 : "transparent",
     opacity: dimmed ? 0.52 : 1,
@@ -535,11 +535,11 @@ const LegendRow = memo(function LegendRow({
 const DONUT_LAYOUT = {
   stacked: {
     container: { gap: space(3) },
-    legend: { gap: space(0.5) },
+    legend: { gap: space(1) },
   },
   beside: {
     container: { flexDirection: "row" as const, alignItems: "center" as const, gap: space(5) },
-    legend: { flex: 1, minWidth: 0, gap: space(0.5) },
+    legend: { flex: 1, minWidth: 0, gap: space(1) },
   },
 } as const;
 

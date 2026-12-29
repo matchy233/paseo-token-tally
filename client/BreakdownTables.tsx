@@ -92,7 +92,7 @@ function NarrowFigures({
   const primaryColor =
     tokensPrimary || !unpriced ? theme.colors.foreground : theme.colors.foregroundMuted;
   return (
-    <View style={{ width, flexShrink: 0, alignItems: "flex-end", gap: 1 }}>
+    <View style={{ width, flexShrink: 0, alignItems: "flex-end", gap: 4 }}>
       <Text numberOfLines={1} style={[text.body, { color: primaryColor, fontVariant: TABULAR }]}>
         {primary}
       </Text>
@@ -214,7 +214,7 @@ function ShareLine({
   readonly color: string;
 }) {
   return (
-    <View aria-hidden style={{ marginTop: 6, height: 2, maxWidth: 192, width: "100%" }}>
+    <View aria-hidden style={{ marginTop: 8, height: 2, maxWidth: 192, width: "100%" }}>
       {value > 0 && peak > 0 ? (
         <View
           style={{
@@ -236,8 +236,8 @@ function MachineChip({ theme, label }: { readonly theme: PluginTheme; readonly l
       style={{
         maxWidth: "100%",
         flexShrink: 1,
-        paddingHorizontal: 6,
-        paddingVertical: 1,
+        paddingHorizontal: 8,
+        paddingVertical: 0,
         borderRadius: 999,
         borderWidth: 1,
         borderColor: theme.colors.border,
@@ -317,7 +317,7 @@ function DetailLine({
         flexWrap: "wrap",
         alignItems: "center",
         columnGap: 8,
-        rowGap: 2,
+        rowGap: 4,
       }}
     >
       {detail ? (
@@ -345,7 +345,7 @@ function RowTitleBlock({
 }) {
   const text = textStyles(theme);
   const titleNode = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 }}>
       {leading}
       <Text numberOfLines={1} style={[text.body, { flexShrink: 1, minWidth: 0 }]}>
         {title}
@@ -354,7 +354,7 @@ function RowTitleBlock({
   );
   if (inlineTrailing || !trailing) {
     return (
-      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6, minWidth: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 4, minWidth: 0 }}>
         {titleNode}
         {trailing}
       </View>
@@ -363,7 +363,7 @@ function RowTitleBlock({
   return (
     <View style={{ gap: 4, minWidth: 0 }}>
       {titleNode}
-      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6, minWidth: 0, maxWidth: "100%" }}>
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 4, minWidth: 0, maxWidth: "100%" }}>
         {trailing}
       </View>
     </View>
@@ -391,7 +391,7 @@ const BreakdownRow = memo(function BreakdownRow({
         flexDirection: "row",
         alignItems: "center",
         paddingHorizontal: 8,
-        paddingVertical: 10,
+        paddingVertical: 8,
         borderBottomWidth: 1,
         borderBottomColor: theme.colors.border,
       }}
@@ -401,7 +401,7 @@ const BreakdownRow = memo(function BreakdownRow({
           <Text style={[text.label, { width: columns.index, flexShrink: 0, fontVariant: TABULAR }]}>
             {row.index}
           </Text>
-          <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: 8, gap: 2 }}>
+          <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: 8, gap: 4 }}>
             <RowTitleBlock
               theme={theme}
               inlineTrailing={columns.mode === "wide"}
@@ -450,7 +450,7 @@ const MachineRows = memo(function MachineRows({
             alignItems: "center",
             paddingLeft: 8 + columns.index,
             paddingRight: 8,
-            paddingVertical: 6,
+            paddingVertical: 8,
             borderBottomWidth: 1,
             borderBottomColor: theme.colors.border,
             backgroundColor: theme.colors.surface1,

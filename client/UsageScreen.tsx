@@ -641,7 +641,7 @@ function ScreenBody({
     <View>
       <View
         accessibilityLiveRegion="polite"
-        style={hasCaption ? { gap: 2, marginBottom: 16 } : undefined}
+        style={hasCaption ? { gap: 4, marginBottom: 16 } : undefined}
       >
         {hasCaption
           ? caption.map((line, index) => (
@@ -926,7 +926,7 @@ function ScreenHeader({
         paddingLeft: compact ? 16 : 20,
         paddingRight: compact ? 8 : 12,
         paddingVertical: 8,
-        gap: stacked ? 6 : 8,
+        gap: 8,
         borderBottomWidth: 1,
         borderBottomColor: theme.colors.border,
       }}
@@ -962,7 +962,7 @@ function ScreenHeader({
               flexDirection: "row",
               flexWrap: "nowrap",
               alignItems: "center",
-              gap: space(1.5),
+              gap: space(1),
             }}
           >
             {filterCrumbs}
@@ -990,7 +990,7 @@ function ScreenHeader({
               minWidth: 0,
               flexDirection: "row",
               alignItems: "center",
-              gap: space(1.5),
+              gap: space(1),
             }}
           >
             <Text

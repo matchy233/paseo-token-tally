@@ -63,8 +63,8 @@ function KindBadge({ theme, kind }: { readonly theme: PluginTheme; readonly kind
   return (
     <View
       style={{
-        paddingHorizontal: 6,
-        paddingVertical: 1,
+        paddingHorizontal: 8,
+        paddingVertical: 0,
         borderRadius: RADIUS.full,
         borderWidth: 1,
         borderColor: theme.colors.border,
@@ -94,7 +94,7 @@ function ShareLine({
 }) {
   if (value <= 0 || peak <= 0) return null;
   return (
-    <View aria-hidden style={{ marginTop: 6, height: 2, maxWidth: 192, width: "100%" }}>
+    <View aria-hidden style={{ marginTop: 8, height: 2, maxWidth: 192, width: "100%" }}>
       <View
         style={{
           height: 2,
@@ -151,11 +151,11 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
 
   return (
     <View style={{ gap: 12 }}>
-      <View style={{ gap: 2 }}>
+      <View style={{ gap: 4 }}>
         <Text style={[text.body, { fontWeight: WEIGHT.medium }]}>By category</Text>
         <Text style={text.label}>{subtitleParts.join(" · ")}</Text>
       </View>
-      <View accessibilityRole="list" aria-label="Activity by category" style={{ gap: 10 }}>
+      <View accessibilityRole="list" aria-label="Activity by category" style={{ gap: 12 }}>
         {ACTIVITY_KIND_ORDER.map((kind) => {
           const entry = summary.byKind[kind];
           const selected = activeKind === kind;
@@ -181,7 +181,7 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
                 {
                   gap: 4,
                   paddingHorizontal: 8,
-                  paddingVertical: 6,
+                  paddingVertical: 8,
                   borderRadius: RADIUS.md,
                   borderWidth: 1,
                   borderColor: selected ? color : "transparent",
@@ -197,7 +197,7 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
                   gap: 8,
                 }}
               >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                   <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />
                   <Text style={text.body}>{ACTIVITY_KIND_LABELS[kind]}</Text>
                 </View>
@@ -332,7 +332,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
   });
 
   return (
-    <View onLayout={onLayout} style={{ gap: 10, flexGrow: 1 }}>
+    <View onLayout={onLayout} style={{ gap: 12, flexGrow: 1 }}>
       <View
         style={{
           flexDirection: "row",
@@ -422,7 +422,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
                   flexDirection: "row",
                   alignItems: "center",
                   paddingHorizontal: 8,
-                  paddingVertical: 10,
+                  paddingVertical: 8,
                   borderBottomWidth: 1,
                   borderBottomColor: theme.colors.border,
                 }}
@@ -432,13 +432,13 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
                 >
                   {slice.start + index}
                 </Text>
-                <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: 8, gap: 2 }}>
+                <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: 8, gap: 4 }}>
                   <View
                     style={{
                       flexDirection: "row",
                       alignItems: "center",
                       flexWrap: "wrap",
-                      gap: 6,
+                      gap: 4,
                       minWidth: 0,
                     }}
                   >
@@ -468,7 +468,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
                 </View>
 
                 {columns.mode === "narrow" ? (
-                  <View style={{ width: columns.figure, flexShrink: 0, alignItems: "flex-end", gap: 1 }}>
+                  <View style={{ width: columns.figure, flexShrink: 0, alignItems: "flex-end", gap: 4 }}>
                     <Text
                       numberOfLines={1}
                       style={[text.body, { color: theme.colors.foreground, fontVariant: TABULAR }]}

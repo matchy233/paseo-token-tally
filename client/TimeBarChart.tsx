@@ -148,8 +148,8 @@ const ROW_LAYOUT_STYLE = {
   stacked: {
     flexDirection: "column" as const,
     alignItems: "stretch" as const,
-    gap: space(1.5),
-    paddingVertical: space(1.5),
+    gap: space(1),
+    paddingVertical: space(2),
   },
 } as const;
 
@@ -165,7 +165,7 @@ function rowContainerStyle(
     {
       ...ROW_LAYOUT_STYLE[layout],
       minHeight: compact ? 36 : 28,
-      paddingHorizontal: space(1.5),
+      paddingHorizontal: space(1),
       borderRadius: RADIUS.sm,
       backgroundColor: highlighted ? theme.colors.surface1 : "transparent",
       opacity: dimmed || !interactive ? 0.45 : 1,
@@ -336,7 +336,7 @@ function StackedBarContent<Id extends string>({
           </Text>
           <ExtremumBadge theme={theme} extremum={row.extremum} />
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space(1.5), flexShrink: 0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space(1), flexShrink: 0 }}>
           <ValueReadout
             theme={theme}
             metric={metric}
@@ -452,7 +452,7 @@ function TimeBarChartInner<Id extends string>({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          paddingHorizontal: space(1.5),
+          paddingHorizontal: space(1),
         }}
       >
         <Text style={text.label}>{title}</Text>
@@ -465,7 +465,7 @@ function TimeBarChartInner<Id extends string>({
           {formatMetric(metric, total)}
         </Text>
       </View>
-      <View role="list" aria-label={listLabel} style={{ gap: space(0.5) }}>
+      <View role="list" aria-label={listLabel} style={{ gap: space(1) }}>
         {rows.map((row) => {
           const highlighted = activeId === row.id;
           return (

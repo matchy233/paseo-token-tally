@@ -94,7 +94,7 @@ function DaypartRow({
         gap: space(2),
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space(1.5), flex: 1, minWidth: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space(1), flex: 1, minWidth: 0 }}>
         <View
           aria-hidden
           style={{
@@ -169,8 +169,8 @@ export function DaypartEditor({ theme, boundaries, onChange }: DaypartEditorProp
             {
               flexDirection: "row",
               alignItems: "center",
-              gap: space(1.5),
-              paddingHorizontal: space(1.5),
+              gap: space(1),
+              paddingHorizontal: space(1),
               paddingVertical: space(1),
               borderRadius: RADIUS.sm,
             },
@@ -188,7 +188,7 @@ export function DaypartEditor({ theme, boundaries, onChange }: DaypartEditorProp
             accessibilityLabel="Reset time ranges"
             onPress={() => onChange(DEFAULT_DAYPARTS)}
             hitSlop={4}
-            style={[{ paddingHorizontal: space(1.5), paddingVertical: space(1) }, POINTER]}
+            style={[{ paddingHorizontal: space(1), paddingVertical: space(1) }, POINTER]}
           >
             <Text style={[text.label, { color: theme.colors.accent }]}>Reset</Text>
           </Pressable>
@@ -201,7 +201,7 @@ export function DaypartEditor({ theme, boundaries, onChange }: DaypartEditorProp
             borderWidth: 1,
             borderColor: theme.colors.border,
             borderRadius: RADIUS.md,
-            padding: space(2.5),
+            padding: space(3),
             gap: space(2),
           }}
         >

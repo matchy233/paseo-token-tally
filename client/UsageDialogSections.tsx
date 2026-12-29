@@ -35,7 +35,7 @@ export function UsageStats({
       {stats.map((stat) => (
         <View
           key={stat.label}
-          style={{ minWidth: compact ? "50%" : "25%", paddingRight: space(6), gap: space(0.5) }}
+          style={{ minWidth: compact ? "50%" : "25%", paddingRight: space(6), gap: space(1) }}
         >
           <Text style={text.label}>{stat.label}</Text>
           <Text style={figure}>{stat.value}</Text>

@@ -38,7 +38,7 @@ import {
 import { TABULAR, TEXT, WEIGHT } from "./scale.js";
 
 const POPOVER_WIDTH = 288;
-/** Long enough to cross the 6px gap from a segment into its popover. */
+/** Allow the pointer to cross the gap between a segment and its popover. */
 const HOVER_CLOSE_MS = 150;
 const INLINE_POPOVER = Platform.OS === "web";
 
@@ -400,7 +400,7 @@ function Section({
         gap: 4,
         ...(first
           ? {}
-          : { borderTopWidth: 1, borderTopColor: theme.colors.border, paddingTop: 10 }),
+          : { borderTopWidth: 1, borderTopColor: theme.colors.border, paddingTop: 12 }),
       }}
     >
       {children}
@@ -434,7 +434,7 @@ function SmallButton({
       onHoverOut={() => setHovered(false)}
       style={({ pressed }) => ({
         marginLeft: push ? "auto" : 0,
-        paddingHorizontal: 10,
+        paddingHorizontal: 8,
         paddingVertical: 4,
         borderRadius: 6,
         borderWidth: 1,
@@ -478,7 +478,7 @@ function SegmentDetails({
 }) {
   const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
   return (
-    <View style={{ gap: 10 }}>
+    <View style={{ gap: 12 }}>
       <Section theme={theme} first>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <ProviderMark provider={knownProvider(driver)} size={16} theme={theme} />

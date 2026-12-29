@@ -80,7 +80,7 @@ function DaysForm({
             color: colors.foreground,
             width: 80,
             height: space(8),
-            paddingHorizontal: space(2.5),
+            paddingHorizontal: space(2),
             borderRadius: RADIUS.lg,
             borderWidth: 1,
             borderColor: invalid ? colors.statusDanger : colors.border,

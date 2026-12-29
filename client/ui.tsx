@@ -93,7 +93,7 @@ function SegmentedInner<Value extends string>({
       accessibilityLabel={label}
       style={{
         flexDirection: "row",
-        padding: 2,
+        padding: 4,
         borderRadius: 8,
         backgroundColor: theme.colors.surface2,
       }}
@@ -112,8 +112,8 @@ function SegmentedInner<Value extends string>({
               minWidth: option.minWidth,
               alignItems: option.minWidth === undefined ? undefined : "center",
               justifyContent: "center",
-              paddingHorizontal: 10,
-              paddingVertical: 3,
+              paddingHorizontal: 8,
+              paddingVertical: 0,
               borderRadius: 6,
               borderWidth: 1,
               borderColor: selected ? theme.colors.border : "transparent",
@@ -280,7 +280,7 @@ function MenuTrigger({
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
       style={[
-        { flexDirection: "row", alignItems: "center", gap: space(0.5), minWidth: 0 },
+        { flexDirection: "row", alignItems: "center", gap: space(1), minWidth: 0 },
         outline ? outlineTrigger(role, lit, disabled) : null,
       ]}
     >
@@ -673,8 +673,8 @@ export function SelectMenu<Value extends string>({
             height: space(7),
             flexDirection: "row",
             alignItems: "center",
-            gap: space(1.5),
-            paddingHorizontal: outline ? space(2.5) - 1 : space(1.5),
+            gap: space(1),
+            paddingHorizontal: outline ? space(2) : space(1),
             borderRadius: outline ? RADIUS.lg : RADIUS.md,
             borderWidth: outline ? 1 : 0,
             borderColor: outline ? role.border : "transparent",
@@ -761,7 +761,7 @@ export function PopupSurface({
           if (!next) onClose();
         }}
       >
-        <Modal.Content scrollable contentContainerStyle={{ padding: space(3), gap: space(0.5) }}>
+        <Modal.Content scrollable contentContainerStyle={{ padding: space(3), gap: space(1) }}>
           <View role={role} aria-label={label}>
             {children}
           </View>
@@ -1051,8 +1051,8 @@ function outlineTrigger(
 ): ViewStyle {
   return {
     height: space(7),
-    gap: space(1.5),
-    paddingHorizontal: space(2.5) - 1,
+    gap: space(1),
+    paddingHorizontal: space(2),
     borderRadius: RADIUS.lg,
     borderWidth: 1,
     borderColor: role.border,
@@ -1086,7 +1086,7 @@ function MenuCheckboxItem({
           alignItems: hasDetail ? "flex-start" : "center",
           gap: space(2),
           minHeight: Platform.OS === "web" ? space(7) : space(10),
-          paddingVertical: hasDetail ? space(1.5) : space(1),
+          paddingVertical: hasDetail ? space(2) : space(1),
           paddingStart: space(2),
           paddingEnd: space(3),
           borderRadius: RADIUS.sm,
@@ -1095,10 +1095,10 @@ function MenuCheckboxItem({
         Platform.OS === "web" ? { cursor: "pointer" } : null,
       ]}
     >
-      <View style={{ width: ICON["4"], flexShrink: 0, paddingTop: hasDetail ? 2 : 0 }}>
+      <View style={{ width: ICON["4"], flexShrink: 0, paddingTop: hasDetail ? 4 : 0 }}>
         {option.checked ? <Icon name="Check" size={ICON["4"]} color={role.foreground} /> : null}
       </View>
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), minWidth: 0 }}>
           {option.leading}
           <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: role.foreground, ...TEXT.sm }}>
@@ -1127,13 +1127,13 @@ function MenuSearch({
 }) {
   const role = roles(theme);
   return (
-    <View style={{ paddingHorizontal: space(2), paddingTop: space(1.5), paddingBottom: space(1) }}>
+    <View style={{ paddingHorizontal: space(2), paddingTop: space(1), paddingBottom: space(1) }}>
       <View
         style={{
           flexDirection: "row",
           alignItems: "center",
           gap: space(1),
-          paddingBottom: space(1.5),
+          paddingBottom: space(1),
           borderBottomWidth: 1,
           borderColor: role.border,
         }}
@@ -1234,7 +1234,7 @@ export function Button({
         alignItems: "center",
         justifyContent: "center",
         gap: space(2),
-        paddingHorizontal: space(3) - 1,
+        paddingHorizontal: space(3),
         borderRadius: RADIUS.lg,
         borderWidth: 1,
         borderColor: primary ? colors.accent : "transparent",

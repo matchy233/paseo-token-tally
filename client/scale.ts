@@ -32,7 +32,6 @@ export const MONO =
 /** `tabular-nums`. */
 export const TABULAR: TextStyle["fontVariant"] = ["tabular-nums"];
 
-/** The spacing scale: `p-2.5` is `space(2.5)`. */
 export function space(steps: number): number {
   return steps * 4;
 }

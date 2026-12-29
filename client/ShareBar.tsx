@@ -29,8 +29,8 @@ export const ShareBar = memo(function ShareBar({
   );
   if (total <= 0) return null;
   return (
-    <Section theme={theme} title={title} aside={aside} gap={10}>
-      <View aria-hidden style={{ flexDirection: "row", height: 8, gap: 2 }}>
+    <Section theme={theme} title={title} aside={aside}>
+      <View aria-hidden style={{ flexDirection: "row", height: 8, gap: 4 }}>
         {visible.map((segment, index) => (
           <View
             key={segment.label}
@@ -55,7 +55,7 @@ export const ShareBar = memo(function ShareBar({
           <View
             key={segment.label}
             accessibilityLabel={`${segment.label} ${format(segment.value)}, ${formatPercent(segment.value / total)}`}
-            style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+            style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
           >
             <View
               style={{

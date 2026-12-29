@@ -14,6 +14,7 @@ import {
 import type { UsageProvider, UsageResolution } from "../shared/usage.js";
 import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js";
 import {
+  barGap,
   chartCanvasSide,
   chartGeometry,
   chartSvgs,
@@ -145,7 +146,7 @@ const Tooltip = memo(function Tooltip({
         opacity: size ? 1 : 0,
         minWidth: Math.min(144, plot.width),
         maxWidth: plot.width,
-        paddingHorizontal: 10,
+        paddingHorizontal: 8,
         paddingVertical: 8,
         borderRadius: 12,
         borderWidth: 1,
@@ -160,7 +161,7 @@ const Tooltip = memo(function Tooltip({
       <Text style={[muted, { marginBottom: 4 }]}>{label}</Text>
       {series.map((entry) => (
         <View key={entry.key} style={row}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
             {entry.mark ?? (
               <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: entry.color }} />
             )}
@@ -223,12 +224,12 @@ const SvgPlotLayer = memo(function SvgPlotLayer({
 
 const BarColumn = memo(function BarColumn({
   column,
-  paddingHorizontal,
+  barWidth,
   activeBackdrop,
   active,
 }: {
   readonly column: StackedColumn;
-  readonly paddingHorizontal: number;
+  readonly barWidth: number;
   readonly activeBackdrop: string;
   readonly active: boolean;
 }) {
@@ -238,13 +239,14 @@ const BarColumn = memo(function BarColumn({
         flex: 1,
         height: "100%",
         justifyContent: "flex-end",
-        paddingHorizontal,
         backgroundColor: active ? activeBackdrop : "transparent",
         borderRadius: 3,
       }}
     >
       <View
         style={{
+          width: barWidth,
+          alignSelf: "center",
           height: `${column.height * 100}%`,
           flexDirection: "column-reverse",
           borderTopLeftRadius: 2,
@@ -280,7 +282,7 @@ const BarPlotLayer = memo(function BarPlotLayer({
   readonly activeBackdrop: string;
   readonly activeIndex: number | null;
 }) {
-  const paddingHorizontal = Math.min(2, slot / 6);
+  const barWidth = slot - barGap(width, columns.length);
   return (
     <View style={{ width, height: PLOT_HEIGHT }}>
       {ticks.map((tick) => (
@@ -311,7 +313,7 @@ const BarPlotLayer = memo(function BarPlotLayer({
           <BarColumn
             key={column.period}
             column={column}
-            paddingHorizontal={paddingHorizontal}
+            barWidth={barWidth}
             activeBackdrop={activeBackdrop}
             active={activeIndex === index}
           />

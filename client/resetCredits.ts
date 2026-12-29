@@ -137,9 +137,8 @@ export interface Rect {
   readonly height: number;
 }
 
-const POPOVER_GAP = 6;
+const POPOVER_GAP = 8;
 
-/** T3's `side="top" sideOffset={6}`: centered above the segment, below it when the top has no room. */
 export function popoverPlacement(
   anchor: Rect,
   size: { readonly width: number; readonly height: number },

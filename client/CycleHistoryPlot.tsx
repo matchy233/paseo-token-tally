@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
-import { chartCanvasSide, tooltipPlacement } from "./chart.js";
+import { barGap, chartCanvasSide, tooltipPlacement } from "./chart.js";
 import {
   cycleChartSvg,
   cycleSlotIndexAt,
@@ -74,7 +74,7 @@ export const RightYAxis = memo(function RightYAxis({ theme }: { readonly theme: 
     <View
       style={{
         width: Y_AXIS_WIDTH,
-        paddingLeft: 6,
+        paddingLeft: 8,
         justifyContent: "space-between",
         alignItems: "flex-end",
       }}
@@ -418,8 +418,8 @@ const CycleTooltip = memo(function CycleTooltip({
         opacity: size ? 1 : 0,
         minWidth: Math.min(168, plotWidth),
         maxWidth: plotWidth,
-        paddingHorizontal: 10,
-        paddingVertical: 7,
+        paddingHorizontal: 8,
+        paddingVertical: 8,
         borderRadius: RADIUS.lg,
         borderWidth: 1,
         borderColor: withAlpha(theme.colors.border, 0.55),
@@ -428,7 +428,7 @@ const CycleTooltip = memo(function CycleTooltip({
         shadowOpacity: 0.12,
         shadowRadius: 12,
         shadowOffset: { width: 0, height: 6 },
-        gap: 3,
+        gap: 4,
       }}
     >
       <Text style={[muted, { ...TEXT["2xs"] }]}>
@@ -440,10 +440,10 @@ const CycleTooltip = memo(function CycleTooltip({
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: 10,
+            gap: 8,
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
             <View
               style={{
                 width: 8,
@@ -487,11 +487,11 @@ const CycleTooltip = memo(function CycleTooltip({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 10,
+          gap: 8,
         }}
       >
         <Text style={muted}>Pace</Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Text
             style={{
               color: theme.colors.foreground,
@@ -595,8 +595,7 @@ const CycleBarTrack = memo(function CycleBarTrack({
           flex: 1,
           flexDirection: "row",
           alignItems: "flex-end",
-          gap: slotCount > 36 ? 1 : 2,
-          paddingHorizontal: 1,
+          gap: barGap(plotWidth, slotCount),
         }}
       >
         {geometry.slots.map((slot) => (

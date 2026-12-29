@@ -166,8 +166,8 @@ const PaceIcon = memo(function PaceIcon({
             zIndex: 50,
             minWidth: 180,
             maxWidth: 240,
-            paddingHorizontal: 10,
-            paddingVertical: 7,
+            paddingHorizontal: 8,
+            paddingVertical: 8,
             borderRadius: RADIUS.md,
             borderWidth: 1,
             borderColor: withAlpha(theme.colors.border, 0.7),
@@ -176,7 +176,7 @@ const PaceIcon = memo(function PaceIcon({
             shadowOpacity: 0.12,
             shadowRadius: 12,
             shadowOffset: { width: 0, height: 6 },
-            gap: 2,
+            gap: 4,
           }}
         >
           <Text
@@ -310,7 +310,7 @@ const Tickets = memo(function Tickets({
   readonly color: string;
 }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       <Icon name="Ticket" size={12} color={color} />
       <Text style={{ color, ...TEXT["2xs"], fontWeight: WEIGHT.semibold, fontVariant: TABULAR }}>
         {count}
@@ -359,11 +359,11 @@ function ResetChip({
         flexShrink: 0,
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
+        gap: 4,
         borderRadius: 4,
         backgroundColor: theme.colors.surface0,
-        paddingHorizontal: 6,
-        paddingVertical: 2,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
       }}
     >
       <RefillAndTickets
@@ -460,7 +460,7 @@ function SegmentContent(props: {
         flex: 1,
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
+        gap: 4,
         paddingHorizontal: 8,
         overflow: "hidden",
       }}
@@ -566,7 +566,7 @@ const LegendRow = memo(function LegendRow(props: {
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
+        gap: 4,
         paddingHorizontal: 8,
         paddingVertical: 4,
         borderRadius: 6,
@@ -602,7 +602,7 @@ const LegendRow = memo(function LegendRow(props: {
           flexShrink: 0,
           flexDirection: "row",
           alignItems: "center",
-          gap: 6,
+          gap: 4,
         }}
       >
         <RefillAndTickets
@@ -789,7 +789,7 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
       style={[
         innerCard(theme),
         {
-          gap: 10,
+          gap: 12,
           zIndex: paceOpen ? 30 : undefined,
         },
       ]}
@@ -833,7 +833,7 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
         }}
       >
         <View style={{ width: layout.figuresWidth, gap: 4, zIndex: paceOpen ? 30 : undefined }}>
-          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 4 }}>
             <Text
               style={{
                 color: theme.colors.foreground,
@@ -946,7 +946,7 @@ function ReadStatus(props: {
   if (!label) return null;
   const dot = status === "error" ? theme.colors.statusDanger : theme.colors.foregroundMuted;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />
       <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.xs }}>
         {label}
@@ -1025,7 +1025,7 @@ function CardHeader(props: {
       >
         {children}
       </Text>
-      <View style={{ marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 10 }}>
+      <View style={{ marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 12 }}>
         {status ? <ReadStatus theme={theme} status={status} /> : null}
         {action}
       </View>
@@ -1055,7 +1055,7 @@ function WarningBox({
       }}
     >
       <Icon name="TriangleAlert" size={16} color={amber} />
-      <View style={{ flex: 1, gap: 2 }}>
+      <View style={{ flex: 1, gap: 4 }}>
         {messages.map((message) => (
           <Text key={message} style={{ color: amber, ...TEXT.sm }}>
             <SensitiveText text={message} />
@@ -1091,7 +1091,7 @@ function BalanceEntryRow({
   const valueColor = balanceToneColor(theme, balance.tone, theme.colors.foreground);
   const barColor = balanceToneColor(theme, balance.tone, accentColor);
   return (
-    <View style={{ gap: 6, minWidth: 0 }}>
+    <View style={{ gap: 4, minWidth: 0 }}>
       <View
         style={{
           flexDirection: "row",
@@ -1099,10 +1099,10 @@ function BalanceEntryRow({
           alignItems: "baseline",
           justifyContent: "space-between",
           columnGap: 16,
-          rowGap: 2,
+          rowGap: 4,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, ...TEXT.sm, flexShrink: 1 }}>
             {balance.label}
           </Text>

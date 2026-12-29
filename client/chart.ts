@@ -10,6 +10,10 @@ export const PLOT_TOP = 8;
 export const SPARSE_POINT_THRESHOLD = 14;
 export type ChartStyle = "line" | "bar";
 
+export function barGap(width: number, count: number): number {
+  return width >= count * 8 ? 4 : 0;
+}
+
 export function isSparsePointCount(count: number): boolean {
   return count > 0 && count <= SPARSE_POINT_THRESHOLD;
 }

@@ -20,7 +20,7 @@ Opened from the sidebar footer (**Token Tally**) or Command Center (**Open usage
   - Each reported account has a **Refresh account** action (card header, or the capacity bar segment popover). An account not fetched yet shows **Not checked** with that action. See [providers.md](providers.md#limits-and-reset-credit-sources).
   - Pools multi-account capacity bars per provider and toggles between **Remaining** and **Used** display modes (`limitDisplayMode`).
   - Short windows (12 hours or less, such as Claude Session or Codex 5-hour) show only their progress bar. Longer windows switch between **Progress**, **Line**, and **Bar**, with **This week / 7d / 30d** history ranges. Snapshots are recorded for every window either way.
-  - Renders `PlanUsageHistoryChart` from `quota.history` in **Line**, **Bar**, or **Cycle Pace** burndown modes (showing ideal pace, projected exhaustion/reset, and annotated reset markers).
+  - `WindowHistoryChart` renders quota history with reset markers and uses `CycleHistoryPlot` for the current cycle's pace and forecast. Embedded clients can also import `PlanUsageHistoryChart` from `./ui`.
   - Shows Claude and Codex reset credits (`reset-credits.list`) with an explicit **Redeem** confirmation (`reset-credits.use`). When several reports for one provider share an email, none offers that email's credits, even if only one has quota windows.
 
 ### 2. Sidebar footer item (`client/UsageSidebarItem.tsx`)
@@ -57,18 +57,20 @@ Rules that keep the figures honest:
 
 ## Responsive layout (`client/responsive.ts`)
 
-Layout decisions measure the plugin pane's actual width via `onLayout` rather than window width, because Paseo's sidebar and split panes change the available width independently of the viewport.
+Paseo's sidebar and split panes change the available width independently of the viewport. Measure the screen and overview separately in a layout effect before the first web paint. Keep `onLayout` for subsequent resizes. A cached width can belong to a different pane.
 
 | Constant | Width (px) | Behavior at or above threshold |
 | --- | --- | --- |
 | `PAGE_MAX_WIDTH` | `1360` | Maximum centered content width on wide monitors. |
 | `HEADER_WIDE_MIN_WIDTH` | `960` | Full segmented header controls on one row. |
-| `HEADER_INLINE_MIN_WIDTH` | `680` | Inline header layout; below this, period and metric collapse into compact dropdown selects. |
+| `HEADER_INLINE_MIN_WIDTH` | `680` | Breadcrumbs share the header row. Period and metric stay in menus until the wide breakpoint. |
 | `HERO_SIDE_BY_SIDE_MIN_WIDTH` | `720` | `UsageChart` and `UsageOverview` sit side-by-side; below this, they stack vertically and breakdown switches to a Table/Chart toggle on compact screens. |
 | `TOTALS_FIVE_COL_MIN_WIDTH` | `640` | Totals grid renders 5 columns; below this, wraps to 2 columns. |
 | `TABLE_WIDE_MIN_WIDTH` | `600` | Full multi-column breakdown tables. |
 | `TABLE_MEDIUM_MIN_WIDTH` | `440` | Compact multi-column tables; below this, figures stack into a single right column. |
 | `DONUT_HORIZONTAL_MIN_WIDTH` | `400` | Donut ring and legend sit side-by-side when stacked above the table. |
+
+Use multiples of 4px for gaps, margins and padding. Keep labels and icons close (4px), separate related controls by 8px and use 12–24px between groups and sections. Font metrics, borders and data coordinates have independent scales.
 
 ## Design tokens and surfaces
 
