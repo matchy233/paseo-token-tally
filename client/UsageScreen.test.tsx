@@ -10,6 +10,8 @@ import { getQuotaHistory, recordQuotaSnapshots } from "../shared/quotaHistory.js
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, UsageSummary, type UsageSummaryInput } from "../shared/usage.js";
 import { vibeReportChangedEvent } from "../shared/mistralVibe.fixtures.js";
+import type { QuotaHistoryOutput } from "../shared/contracts/quota.js";
+import { bucket } from "./quotaHistory.fixtures.js";
 import { withPluginUsageBackend } from "./PluginUsageBackend.js";
 import type { SettingsTransport } from "./settingsApi.js";
 import { type UsageBackend, UsageBackendContext, useUsageBackend } from "./usageBackend.js";
@@ -144,6 +146,10 @@ function chooseHeaderOption(control: "Usage period" | "Usage metric", option: st
   fireEvent.click(screen.getByRole("menuitem", { name: option }));
 }
 
+function emptyHistory(days: number, bucketHours = 4): QuotaHistoryOutput {
+  return { generatedAt: "2026-11-28T12:00:00Z", days, bucketHours, series: [] };
+}
+
 function renderUsage(
   paseo: Paseo = {},
   compact = true,
@@ -161,12 +167,7 @@ function renderUsage(
   listCredits.mockResolvedValue({ accounts: [], errors: [] });
   listLogins.mockResolvedValue({ accounts: [] });
   listAntigravityLogins.mockResolvedValue({ accounts: [] });
-  readHistory.mockResolvedValue({
-    generatedAt: "2026-11-28T12:00:00Z",
-    days: 30,
-    bucketHours: 12,
-    series: [],
-  });
+  readHistory.mockResolvedValue(emptyHistory(30, 12));
   recordSnapshots.mockResolvedValue({ recorded: 0, resetsDetected: 0 });
   summarizeHere.mockResolvedValue(
     UsageSummary.parse({
@@ -189,6 +190,7 @@ function renderUsage(
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.resetAllMocks();
 });
@@ -366,157 +368,141 @@ function oneRecord(input: UsageSummaryInput, costUsd: number): UsageSummary {
 
 it("reads the period before again on refresh, also within the same minute", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T10:05:05Z") });
-  try {
-    let earlierCost = 8;
-    let ready = Promise.resolve();
-    const earlierAnswers: string[] = [];
-    renderTwoMachines(async (serverId, input) => {
-      if (serverId === "mini") await ready;
-      const earlier = input.since < "2026-11-27T11:00:00.000Z";
-      if (earlier) earlierAnswers.push(serverId);
-      return oneRecord(input, earlier ? earlierCost : 10);
-    });
-    await screen.findByText("+25.0% vs the previous 24 hours");
+  let earlierCost = 8;
+  let ready = Promise.resolve();
+  const earlierAnswers: string[] = [];
+  renderTwoMachines(async (serverId, input) => {
+    if (serverId === "mini") await ready;
+    const earlier = input.since < "2026-11-27T11:00:00.000Z";
+    if (earlier) earlierAnswers.push(serverId);
+    return oneRecord(input, earlier ? earlierCost : 10);
+  });
+  await screen.findByText("+25.0% vs the previous 24 hours");
 
-    earlierCost = 5;
-    let answerMini = () => {};
-    ready = new Promise<void>((resolve) => (answerMini = resolve));
-    vi.setSystemTime(new Date("2026-11-28T10:05:35Z"));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
-    await waitFor(() => expect(earlierAnswers).toEqual(["desk", "mini", "desk"]));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(screen.getByText("+25.0% vs the previous 24 hours")).toBeTruthy();
+  earlierCost = 5;
+  let answerMini = () => {};
+  ready = new Promise<void>((resolve) => (answerMini = resolve));
+  vi.setSystemTime(new Date("2026-11-28T10:05:35Z"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await waitFor(() => expect(earlierAnswers).toEqual(["desk", "mini", "desk"]));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(screen.getByText("+25.0% vs the previous 24 hours")).toBeTruthy();
 
-    answerMini();
-    await screen.findByText("+100.0% vs the previous 24 hours");
-  } finally {
-    vi.useRealTimers();
-  }
+  answerMini();
+  await screen.findByText("+100.0% vs the previous 24 hours");
 });
 
 it("compares every machine over the period just before the one on screen, also while it refreshes", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T12:59:50Z") });
-  try {
-    const asked: { serverId: string; input: UsageSummaryInput }[] = [];
-    let answerMini = () => {};
-    let ready = new Promise<void>((resolve) => (answerMini = resolve));
-    const shownSince = "2026-11-27T13:00:00.000Z";
-    const summarize = vi.fn<UsageBackend["summarize"]>(async (serverId, input) => {
-      asked.push({ serverId, input });
-      if (serverId === "mini") await ready;
-      return oneRecord(input, input.since < shownSince ? 8 : 10);
-    });
-    renderTwoMachines(summarize);
-    const earlierAsks = (serverId: string) =>
-      asked.flatMap(({ serverId: id, input }) =>
-        id === serverId && input.since < shownSince ? [input] : [],
-      );
-    vi.setSystemTime(new Date("2026-11-28T13:05:00Z"));
-    await waitFor(() => expect(earlierAsks("desk")).toHaveLength(1));
-    vi.setSystemTime(new Date("2026-11-28T13:10:00Z"));
-    answerMini();
-    await waitFor(() => expect(earlierAsks("mini")).toHaveLength(1));
+  const asked: { serverId: string; input: UsageSummaryInput }[] = [];
+  let answerMini = () => {};
+  let ready = new Promise<void>((resolve) => (answerMini = resolve));
+  const shownSince = "2026-11-27T13:00:00.000Z";
+  const summarize = vi.fn<UsageBackend["summarize"]>(async (serverId, input) => {
+    asked.push({ serverId, input });
+    if (serverId === "mini") await ready;
+    return oneRecord(input, input.since < shownSince ? 8 : 10);
+  });
+  renderTwoMachines(summarize);
+  const earlierAsks = (serverId: string) =>
+    asked.flatMap(({ serverId: id, input }) =>
+      id === serverId && input.since < shownSince ? [input] : [],
+    );
+  vi.setSystemTime(new Date("2026-11-28T13:05:00Z"));
+  await waitFor(() => expect(earlierAsks("desk")).toHaveLength(1));
+  vi.setSystemTime(new Date("2026-11-28T13:10:00Z"));
+  answerMini();
+  await waitFor(() => expect(earlierAsks("mini")).toHaveLength(1));
 
-    expect(earlierAsks("desk")[0]?.until).toBe(shownSince);
-    expect(earlierAsks("mini")).toEqual(earlierAsks("desk"));
-    await screen.findByText("+25.0% vs the previous 24 hours");
+  expect(earlierAsks("desk")[0]?.until).toBe(shownSince);
+  expect(earlierAsks("mini")).toEqual(earlierAsks("desk"));
+  await screen.findByText("+25.0% vs the previous 24 hours");
 
-    vi.setSystemTime(new Date("2026-11-28T13:40:00Z"));
-    ready = new Promise(() => {});
-    fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
-    await waitFor(() => expect(earlierAsks("desk")).toHaveLength(2));
-    expect(screen.getByText("+25.0% vs the previous 24 hours")).toBeTruthy();
-  } finally {
-    vi.useRealTimers();
-  }
+  vi.setSystemTime(new Date("2026-11-28T13:40:00Z"));
+  ready = new Promise(() => {});
+  fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await waitFor(() => expect(earlierAsks("desk")).toHaveLength(2));
+  expect(screen.getByText("+25.0% vs the previous 24 hours")).toBeTruthy();
 });
 
 it("shows the days picked in the calendar, both ends included, and opens on them again", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 28, 15, 30) });
-  try {
-    const localMidnight = (month: number, day: number) => new Date(2026, month, day).toISOString();
-    const asked: UsageSummaryInput[] = [];
-    renderUsage({}, false, [], {
-      machines: [{ serverId: "desk", label: "Desk", status: "online" }],
-      summarize: async (_serverId, input) => {
-        asked.push(input);
-        return oneRecord(input, input.until <= localMidnight(9, 20) ? 8 : 10);
-      },
-    });
-    const pressDay = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const localMidnight = (month: number, day: number) => new Date(2026, month, day).toISOString();
+  const asked: UsageSummaryInput[] = [];
+  renderUsage({}, false, [], {
+    machines: [{ serverId: "desk", label: "Desk", status: "online" }],
+    summarize: async (_serverId, input) => {
+      asked.push(input);
+      return oneRecord(input, input.until <= localMidnight(9, 20) ? 8 : 10);
+    },
+  });
+  const pressDay = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Custom" }));
-    const calendar = screen.getByRole("dialog", { name: "Custom period" });
-    expect(within(calendar).getByText("Nov 27 – Nov 28 · 2 days")).toBeTruthy();
-    const unavailable = (name: string) =>
-      screen.getByRole("button", { name }).getAttribute("aria-disabled") === "true";
-    expect(["Nov 28, 2026", "Nov 29, 2026", "Next month"].map(unavailable)).toEqual([
-      false,
-      true,
-      true,
-    ]);
-    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
-    expect(within(calendar).getByRole("group", { name: "Oct 2026" })).toBeTruthy();
-    expect(unavailable("Next month")).toBe(false);
-    pressDay("Oct 23, 2026");
-    pressDay("Oct 20, 2026");
-    expect(within(calendar).getByText("Oct 20 – Oct 23 · 4 days")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Custom" }));
+  const calendar = screen.getByRole("dialog", { name: "Custom period" });
+  expect(within(calendar).getByText("Nov 27 – Nov 28 · 2 days")).toBeTruthy();
+  const unavailable = (name: string) =>
+    screen.getByRole("button", { name }).getAttribute("aria-disabled") === "true";
+  expect(["Nov 28, 2026", "Nov 29, 2026", "Next month"].map(unavailable)).toEqual([
+    false,
+    true,
+    true,
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+  expect(within(calendar).getByRole("group", { name: "Oct 2026" })).toBeTruthy();
+  expect(unavailable("Next month")).toBe(false);
+  pressDay("Oct 23, 2026");
+  pressDay("Oct 20, 2026");
+  expect(within(calendar).getByText("Oct 20 – Oct 23 · 4 days")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("tab", { name: "Oct 20 – Oct 23" }).getAttribute("aria-selected")).toBe(
-      "true",
-    );
-    await screen.findByText("+25.0% vs the previous 4 days");
-    expect(asked).toContainEqual(
-      expect.objectContaining({
-        since: localMidnight(9, 20),
-        until: localMidnight(9, 24),
-        resolution: "day",
-      }),
-    );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("tab", { name: "Oct 20 – Oct 23" }).getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  await screen.findByText("+25.0% vs the previous 4 days");
+  expect(asked).toContainEqual(
+    expect.objectContaining({
+      since: localMidnight(9, 20),
+      until: localMidnight(9, 24),
+      resolution: "day",
+    }),
+  );
 
-    fireEvent.click(screen.getByRole("tab", { name: "7 days" }));
-    await screen.findByText("0.0% vs the previous 7 days");
-    fireEvent.click(screen.getByRole("tab", { name: "Custom" }));
-    expect(screen.getByText("Oct 20 – Oct 23 · 4 days")).toBeTruthy();
-    pressDay("Oct 23, 2026");
-    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-    await screen.findByText("Hourly cost");
-    expect(asked).toContainEqual(
-      expect.objectContaining({
-        since: localMidnight(9, 23),
-        until: localMidnight(9, 24),
-        resolution: "hour",
-      }),
-    );
-  } finally {
-    vi.useRealTimers();
-  }
+  fireEvent.click(screen.getByRole("tab", { name: "7 days" }));
+  await screen.findByText("0.0% vs the previous 7 days");
+  fireEvent.click(screen.getByRole("tab", { name: "Custom" }));
+  expect(screen.getByText("Oct 20 – Oct 23 · 4 days")).toBeTruthy();
+  pressDay("Oct 23, 2026");
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await screen.findByText("Hourly cost");
+  expect(asked).toContainEqual(
+    expect.objectContaining({
+      since: localMidnight(9, 23),
+      until: localMidnight(9, 24),
+      resolution: "hour",
+    }),
+  );
 });
 
 it("says that usage may be missing when the days picked are older than the history kept", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 28, 9, 0) });
-  try {
-    renderUsage({}, false, [], {
-      machines: [{ serverId: "desk", label: "Desk", status: "online" }],
-      summarize: async (_serverId, input) => oneRecord(input, 10),
-    });
-    fireEvent.click(await screen.findByRole("tab", { name: "90 days" }));
-    await screen.findByText("Keep at least 180 days of history to compare with the previous 90 days");
+  renderUsage({}, false, [], {
+    machines: [{ serverId: "desk", label: "Desk", status: "online" }],
+    summarize: async (_serverId, input) => oneRecord(input, 10),
+  });
+  fireEvent.click(await screen.findByRole("tab", { name: "90 days" }));
+  await screen.findByText("Keep at least 180 days of history to compare with the previous 90 days");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Custom" }));
-    for (let month = 0; month < 3; month += 1) {
-      fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
-    }
-    fireEvent.click(screen.getByRole("button", { name: "Aug 20, 2026" }));
-    fireEvent.click(screen.getByRole("button", { name: "Aug 21, 2026" }));
-    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-
-    await screen.findByText("Older usage may be missing: this period needs 101 days of history");
-  } finally {
-    vi.useRealTimers();
+  fireEvent.click(screen.getByRole("tab", { name: "Custom" }));
+  for (let month = 0; month < 3; month += 1) {
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
   }
+  fireEvent.click(screen.getByRole("button", { name: "Aug 20, 2026" }));
+  fireEvent.click(screen.getByRole("button", { name: "Aug 21, 2026" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+  await screen.findByText("Older usage may be missing: this period needs 101 days of history");
 });
 
 it("goes by the days of history the embedding page keeps for its machines", async () => {
@@ -527,21 +513,17 @@ it("goes by the days of history the embedding page keeps for its machines", asyn
     write: unexpected,
     reset: unexpected,
   };
-  try {
-    renderUsage({}, false, [], {
-      machines: [
-        { serverId: "alpha", label: "Alpha", status: "online" },
-        { serverId: "beta", label: "Beta", status: "online" },
-      ],
-      summarize: async (_serverId, input) => oneRecord(input, 10),
-      settings: { history: keeps180Days, limits: keeps180Days, prices: keeps180Days },
-    });
-    fireEvent.click(await screen.findByRole("tab", { name: "90 days" }));
-    await screen.findByText("0.0% vs the previous 90 days");
-    expect(screen.queryByText(/days of history/)).toBeNull();
-  } finally {
-    vi.useRealTimers();
-  }
+  renderUsage({}, false, [], {
+    machines: [
+      { serverId: "alpha", label: "Alpha", status: "online" },
+      { serverId: "beta", label: "Beta", status: "online" },
+    ],
+    summarize: async (_serverId, input) => oneRecord(input, 10),
+    settings: { history: keeps180Days, limits: keeps180Days, prices: keeps180Days },
+  });
+  fireEvent.click(await screen.findByRole("tab", { name: "90 days" }));
+  await screen.findByText("0.0% vs the previous 90 days");
+  expect(screen.queryByText(/days of history/)).toBeNull();
 });
 
 it("asks a single machine for no session detail", async () => {
@@ -770,18 +752,7 @@ it("refetches quota history after an initial delayed history response when snaps
           mostRecentResetReason: null,
           mostRecentResetObserved: false,
           nextResetAtMs: Date.parse("2026-12-05T12:00:00Z"),
-          bars: [
-            {
-              bucketStartMs: Date.parse("2026-11-28T08:00:00Z"),
-              bucketEndMs: Date.parse("2026-11-28T12:00:00Z"),
-              remainingPct: 75,
-              minRemainingPct: 75,
-              maxRemainingPct: 75,
-              sampleCount: 1,
-              hasReset: false,
-              resetReasons: [],
-            },
-          ],
+          bars: [bucket("2026-11-28T08:00:00Z", 75, 4 * 3_600_000)],
           resets: [],
         },
       ],
@@ -798,12 +769,7 @@ it("refetches quota history after an initial delayed history response when snaps
   resolveRecord({ recorded: 1, resetsDetected: 0 });
   await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(1));
 
-  resolveInitialHistory({
-    generatedAt: "2026-11-28T12:00:00Z",
-    days: 7,
-    bucketHours: 4,
-    series: [],
-  });
+  resolveInitialHistory(emptyHistory(7));
   await waitFor(() => expect(readHistory).toHaveBeenCalledTimes(2));
   await screen.findByText(/Through /);
 });
@@ -816,18 +782,17 @@ function renderCodexLimits() {
   return list;
 }
 
-it("loads weekly history on demand (7d/30d), never for the 5h window, and refreshes active window history on manual refresh", async () => {
-  const list = renderCodexLimits();
-  readHistory.mockReset().mockResolvedValue({
-    generatedAt: "2026-11-28T12:00:00Z",
-    days: 7,
-    bucketHours: 4,
-    series: [],
-  });
-
+async function openCodexLimits() {
   fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
   await screen.findByText("80%");
   await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(1));
+}
+
+it("loads weekly history on demand (7d/30d), never for the 5h window, and refreshes active window history on manual refresh", async () => {
+  const list = renderCodexLimits();
+  readHistory.mockReset().mockResolvedValue(emptyHistory(7));
+
+  await openCodexLimits();
   expect(readHistory).not.toHaveBeenCalled();
 
   expect(screen.queryByRole("tablist", { name: "Session view" })).toBeNull();
@@ -927,17 +892,12 @@ it("polls only one active history range during passive backfill and refreshes si
       if (callsFor30d >= 3) pending = false;
     }
     return {
-      generatedAt: "2026-11-28T12:00:00Z",
-      days,
-      bucketHours: 4,
-      series: [],
+      ...emptyHistory(days),
       ...(pending ? { passiveScanPending: true } : {}),
     };
   });
 
-  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
-  await screen.findByText("80%");
-  await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(1));
+  await openCodexLimits();
 
   // Open both 7d and 30d while passive backfill is pending.
   fireEvent.click(within(screen.getByRole("tablist", { name: "Weekly view" })).getByRole("tab", { name: "Bar" }));
