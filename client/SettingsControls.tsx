@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { GAP, RADIUS, roles, TEXT } from "./scale.js";
+import { GAP, roles } from "./scale.js";
 import {
   type InvalidMachine,
   type MachineWrite,

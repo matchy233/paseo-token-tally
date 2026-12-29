@@ -3,11 +3,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { QuotaHistoryOutput, QuotaWindowSeries } from "../shared/quotaHistory.js";
 import type { QuotaProvider } from "../shared/contracts/quota.js";
+import { IconButton } from "./IconButton.js";
 import { cardSurface, floatingSurface } from "./surfaces.js";
 import type { LimitBalance, LimitProblem, ProviderUsage } from "./limitAccounts.js";
 import {
@@ -952,31 +953,17 @@ function RefreshAccountButton({
   readonly reportId: string | undefined;
   readonly refresh: AccountRefresh | undefined;
 }) {
-  const role = roles(theme);
   if (!refresh || reportId === undefined) return null;
-  const pending = refresh.pending === reportId;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Refresh ${name}`}
-      aria-busy={pending}
+    <IconButton
+      theme={theme}
+      variant="account"
+      icon="RefreshCw"
+      label={`Refresh ${name}`}
+      busy={refresh.pending === reportId}
       disabled={refresh.busy}
       onPress={() => refresh.run(reportId)}
-      hitSlop={8}
-      style={{
-        width: 20,
-        height: 20,
-        alignItems: "center",
-        justifyContent: "center",
-        opacity: refresh.busy && !pending ? 0.5 : 1,
-      }}
-    >
-      {pending ? (
-        <ActivityIndicator size={ICON["3.5"]} color={role.muted} />
-      ) : (
-        <Icon name="RefreshCw" size={ICON["3.5"]} color={role.muted} />
-      )}
-    </Pressable>
+    />
   );
 }
 

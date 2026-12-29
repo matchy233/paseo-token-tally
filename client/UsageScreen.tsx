@@ -13,7 +13,6 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   ActivityIndicator,
   Platform,
-  Pressable,
   type ScrollView as NativeScrollView,
   Text,
   View,
@@ -35,6 +34,7 @@ import {
   updateAntigravityLogins,
   withAntigravityLogins,
 } from "./antigravityLogins.js";
+import { IconButton } from "./IconButton.js";
 import { DimensionMenu, FilterBar, offersModels } from "./FilterBar.js";
 import { HISTORY_INFO, HistorySettingsCard } from "./HistorySettings.js";
 import { comparison, earlierSpan, missingUsageNote, retentionNote } from "./comparison.js";
@@ -200,79 +200,6 @@ function InlineErrorBanner({ theme, message }: { readonly theme: PluginTheme; re
         {message}
       </Text>
     </View>
-  );
-}
-
-const HEADER_ICON_BUTTON_STYLE = {
-  width: 28,
-  height: 28,
-  alignItems: "center",
-  justifyContent: "center",
-  flexShrink: 0,
-  borderRadius: RADIUS.md,
-} as const;
-
-const HEADER_ICON_SLOT_STYLE = {
-  width: 16,
-  height: 16,
-  alignItems: "center",
-  justifyContent: "center",
-} as const;
-
-function RefreshButton({
-  theme,
-  busy,
-  onPress,
-}: {
-  readonly theme: PluginTheme;
-  readonly busy: boolean;
-  readonly onPress: () => void;
-}) {
-  const role = roles(theme);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Refresh usage"
-      aria-busy={busy}
-      disabled={busy}
-      onPress={onPress}
-      hitSlop={6}
-      style={HEADER_ICON_BUTTON_STYLE}
-    >
-      <View style={HEADER_ICON_SLOT_STYLE}>
-        {busy ? (
-          <ActivityIndicator
-            size={ICON["4"]}
-            accessibilityLabel="Refreshing usage"
-            color={role.muted}
-          />
-        ) : (
-          <Icon name="RefreshCw" size={ICON["4"]} color={role.muted} />
-        )}
-      </View>
-    </Pressable>
-  );
-}
-
-function PricesButton({
-  theme,
-  onPress,
-}: {
-  readonly theme: PluginTheme;
-  readonly onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Custom model prices"
-      onPress={onPress}
-      hitSlop={6}
-      style={HEADER_ICON_BUTTON_STYLE}
-    >
-      <View style={HEADER_ICON_SLOT_STYLE}>
-        <Icon name="Tag" size={ICON["4"]} color={roles(theme).muted} />
-      </View>
-    </Pressable>
   );
 }
 
@@ -790,7 +717,7 @@ function UsageFigures({
 }
 
 function ScreenContent(props: ContentProps) {
-  const { theme, tab, visible, data } = props;
+  const { theme, tab, data } = props;
   const limitsVisible = useMemo(() => visibleQuotaProviders(props.filter), [props.filter]);
   if (tab !== "limits" && props.shown.length === 0) {
     return <EmptyStateBlock theme={theme} message="Select a machine to see usage." />;
@@ -1171,25 +1098,23 @@ function HeaderActions({
   return (
     <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0 }}>
       {showPrices ? (
-        onLimits ? (
-          <View
-            aria-hidden
-            pointerEvents="none"
-            style={[HEADER_ICON_BUTTON_STYLE, { opacity: 0 }]}
-          />
-        ) : (
-          <PricesButton theme={theme} onPress={onOpenPrices} />
-        )
-      ) : null}
-      {data.limitsUnavailable ? (
-        <View
-          aria-hidden
-          pointerEvents="none"
-          style={[HEADER_ICON_BUTTON_STYLE, { opacity: 0 }]}
+        <IconButton
+          theme={theme}
+          variant="header"
+          icon="Tag"
+          label="Custom model prices"
+          onPress={onLimits ? undefined : onOpenPrices}
         />
-      ) : (
-        <RefreshButton theme={theme} busy={data.refreshing} onPress={data.refresh} />
-      )}
+      ) : null}
+      <IconButton
+        theme={theme}
+        variant="header"
+        icon="RefreshCw"
+        label="Refresh usage"
+        busy={data.refreshing}
+        busyLabel="Refreshing usage"
+        onPress={data.limitsUnavailable ? undefined : data.refresh}
+      />
     </View>
   );
 }

@@ -12,7 +12,7 @@ import {
   showAll,
   showValue,
 } from "./screenFilter.js";
-import { GAP, space } from "./scale.js";
+import { GAP } from "./scale.js";
 import { FilterMenu } from "./ui.js";
 
 type Labelled = Pick<MergedUsageSummary, "buckets" | "projects">;

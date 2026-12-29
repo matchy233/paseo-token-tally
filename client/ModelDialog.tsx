@@ -8,7 +8,7 @@ import { type ModelTotals, type UsageMetric, type UsageOverview } from "./aggreg
 import { formatPercent, formatTokenCount } from "./format.js";
 import { modelStats } from "./modelDetails.js";
 import { PROVIDER_LABELS, ProviderMark } from "./providers.js";
-import { GAP, space } from "./scale.js";
+import { GAP } from "./scale.js";
 import type { ChartStyle } from "./chart.js";
 import { UsageChart } from "./UsageChart.js";
 import { UsageStats, UsageTypeBars } from "./UsageDialogSections.js";

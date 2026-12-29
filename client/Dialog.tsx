@@ -2,7 +2,7 @@
 // apps/web/src/components/ui/dialog.tsx, dialog-styles.ts and the `dialog-glass` and
 // `dialog-backdrop` utilities of apps/web/src/index.css.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { Modal } from "@getpaseo/plugin/client/ui";
 import {
   createContext,
   type ReactNode,
@@ -14,10 +14,11 @@ import {
   useState,
 } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { IconButton } from "./IconButton.js";
 import { floatingSurface } from "./surfaces.js";
 import { withAlpha } from "./glass.js";
 import { webDocument, webElement } from "./dom.js";
-import { GAP, ICON, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
+import { GAP, roles, space, TEXT, WEIGHT } from "./scale.js";
 
 interface Layer {
   readonly id: string;
@@ -167,7 +168,7 @@ function DialogLayer({
             <Text style={{ color: role.muted, ...TEXT.sm }}>{description}</Text>
           </View>
           {children}
-          <CloseButton theme={theme} onPress={() => close.current()} />
+          <IconButton variant="close" icon="X" label="Close" theme={theme} onPress={() => close.current()} />
         </View>
       </View>
     </OverlayContext.Provider>
@@ -225,40 +226,6 @@ function trapTab(card: HTMLElement, event: KeyboardEvent) {
   if (inside && active !== edge) return;
   event.preventDefault();
   (event.shiftKey ? last : first).focus();
-}
-
-/** T3's close: `Button size="icon" variant="ghost"`, top right. */
-function CloseButton({
-  theme,
-  onPress,
-}: {
-  readonly theme: PluginTheme;
-  readonly onPress: () => void;
-}) {
-  const role = roles(theme);
-  const [hovered, setHovered] = useState(false);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Close"
-      onPress={onPress}
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
-      style={{
-        position: "absolute",
-        top: space(2),
-        right: space(2),
-        width: space(8),
-        height: space(8),
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: RADIUS.lg,
-        backgroundColor: hovered ? role.highlight : "transparent",
-      }}
-    >
-      <Icon name="X" size={ICON["4"]} color={role.muted} />
-    </Pressable>
-  );
 }
 
 /** T3's `DialogPanel`: the scrolling body. `beforeFooter` trims its bottom as T3 does. */

@@ -2,9 +2,10 @@
 // Source: apps/web/src/components/usage/UsagePriceOverrides.tsx (the table rows) and
 // apps/web/src/components/ui/table.tsx, input.tsx (`size="compact"`), button.tsx (`icon-xs`).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
+import { TextInput } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View, type ViewStyle } from "react-native";
+import { IconButton } from "./IconButton.js";
 import { isPriceEdit, PRICE_FIELDS } from "./priceForm.js";
 import {
   aliasCell,
@@ -17,7 +18,7 @@ import {
   type TableTarget,
   toggleRow,
 } from "./priceTable.js";
-import { ICON, MONO, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { MONO, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { singleLineInputStyle } from "./ui.js";
 
 const MODEL: ViewStyle = { flexGrow: 0, flexShrink: 0, flexBasis: "22%" };
@@ -293,44 +294,5 @@ function CompactInput({
         ...(mono ? { fontFamily: MONO, fontVariant: TABULAR } : null),
       }}
     />
-  );
-}
-
-/** T3's `Button size="icon-xs" variant="ghost"`. */
-function IconButton({
-  theme,
-  icon,
-  label,
-  disabled,
-  onPress,
-}: {
-  readonly theme: PluginTheme;
-  readonly icon: string;
-  readonly label: string;
-  readonly disabled: boolean;
-  readonly onPress: () => void;
-}) {
-  const role = roles(theme);
-  const [hovered, setHovered] = useState(false);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={disabled}
-      onPress={onPress}
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
-      style={{
-        width: space(6),
-        height: space(6),
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: RADIUS.lg,
-        backgroundColor: hovered && !disabled ? role.highlight : "transparent",
-        opacity: disabled ? 0.64 : 1,
-      }}
-    >
-      <Icon name={icon} size={ICON["3.5"]} color={role.muted} />
-    </Pressable>
   );
 }
