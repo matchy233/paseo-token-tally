@@ -41,6 +41,7 @@ function compactWord(word: string): string | null {
 
 /** Paseo's compact window names: "5h", "wk", "mo", else the label's own short form, else none. */
 export function windowShortLabel(window: LimitPoolWindow): string {
+  if (window.shortLabel) return window.shortLabel;
   if (window.kind === "weekly") return "wk";
   if (window.kind === "monthly") return "mo";
   const duration = durationLabel(window.members[0]?.window.windowDurationMins);

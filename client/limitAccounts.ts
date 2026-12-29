@@ -107,11 +107,13 @@ function limitWindow(driver: string, window: ProviderUsageWindow): LimitWindow |
   const seconds = window.durationSeconds ?? 0;
   const mins = seconds > 0 ? Math.round(seconds / 60) : undefined;
   // Vibe names its monthly allowances and reports no duration.
-  const kind = driver === "mistral-vibe" ? "monthly" : kindForDuration(mins);
+  const vibe = driver === "mistral-vibe";
+  const kind = vibe ? "monthly" : kindForDuration(mins);
   return {
     id: windowId(driver, window.id),
     kind,
     label: windowLabel(driver, window, kind),
+    shortLabel: vibe ? window.shortLabel : undefined,
     usedPercent: used,
     resetsAt: resetTime(window.resetsAt),
     windowDurationMins: mins,

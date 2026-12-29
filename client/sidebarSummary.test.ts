@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { vibeListedUsage } from "../shared/mistralVibe.fixtures.js";
+import { limitAccounts } from "./limitAccounts.js";
 import { collectLimitPools, type LimitAccount, type LimitWindow } from "./limits.js";
 import { sidebarAccessibilityLabel, sidebarSources } from "./sidebarSummary.js";
 
@@ -38,6 +40,28 @@ function account(driver: string, windows: readonly LimitWindow[]): LimitAccount 
 }
 
 describe("sidebarSources", () => {
+  it.each([
+    { monthlyUsed: 42, apiUsed: 110, expected: "API 0% left" },
+    { monthlyUsed: 90, apiUsed: 20, expected: "mo 10% left" },
+  ])("names which Mistral Vibe allowance is the tighter one: $expected", (reading) => {
+    const [monthly, api] = vibeListedUsage.windows;
+    const { accounts } = limitAccounts([
+      {
+        ...vibeListedUsage,
+        windows: [
+          { ...monthly!, usedPct: reading.monthlyUsed, remainingPct: 100 - reading.monthlyUsed },
+          { ...api!, usedPct: reading.apiUsed, remainingPct: Math.max(0, 100 - reading.apiUsed) },
+        ],
+        sourceLabel: null,
+        fetchedAt: null,
+        error: null,
+      },
+    ]);
+    const sources = sidebarSources(collectLimitPools(accounts, NOW), "remaining");
+    expect(sidebarAccessibilityLabel("Token Tally", sources)).toBe(
+      `Token Tally: Mistral Vibe ${reading.expected}`,
+    );
+  });
   it("keeps the 5h and weekly allowance together in the sidebar summary", () => {
     const pools = collectLimitPools(
       [

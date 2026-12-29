@@ -949,5 +949,5 @@ it("shows the tighter Mistral Vibe allowance in the sidebar", async () => {
       />
     </QueryClientProvider>,
   );
-  await screen.findByRole("button", { name: "Token Tally: Mistral Vibe mo 0% left" });
+  await screen.findByRole("button", { name: "Token Tally: Mistral Vibe API 0% left" });
 });

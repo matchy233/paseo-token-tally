@@ -228,7 +228,7 @@ function SummaryGridGroup({
   readonly gap: number;
   readonly maxColumnWidth: number;
 }) {
-  const rowOrder = (label: string) => label === "wk" ? 1 : label === "mo" || label === "" ? 2 : 0;
+  const rowOrder = (label: string) => label === "wk" ? 1 : label === "mo" || label === "API" || label === "" ? 2 : 0;
   const labels = [...new Set(sources.flatMap((source) => source.values.map((value) => value.shortLabel)))];
   labels.sort((a, b) => rowOrder(a) - rowOrder(b));
   return (

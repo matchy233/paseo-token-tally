@@ -28,6 +28,8 @@ export interface LimitWindow {
   readonly id: string;
   readonly kind: LimitWindowKind;
   readonly label: string;
+  /** Set only where `kind` cannot tell two of a provider's windows apart. */
+  readonly shortLabel?: string | undefined;
   readonly usedPercent: number;
   readonly resetsAt?: string | undefined;
   readonly windowDurationMins?: number | undefined;
@@ -77,6 +79,7 @@ export interface LimitPoolWindow {
   readonly id: string;
   readonly kind: LimitWindowKind;
   readonly label: string;
+  readonly shortLabel?: string | undefined;
   readonly members: readonly LimitPoolMember[];
   readonly columns: readonly LimitPoolColumn[];
   readonly remainingPercent: number;
@@ -421,6 +424,7 @@ function poolWindow(
     id: first.account.driver === "codex" ? key : first.window.id,
     kind: first.window.kind,
     label: first.window.label,
+    shortLabel: first.window.shortLabel,
     members,
     columns: accounts.map(
       (account) => memberByAccount.get(account.key) ?? { account, window: null },
