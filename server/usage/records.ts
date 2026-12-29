@@ -3,6 +3,8 @@
 import type { TokenTotals, UsageProvider } from "../../shared/contracts/usage.js";
 import type { ActivityRecord } from "./activity.js";
 
+export { totalTokens } from "../../shared/tokenTotals.js";
+
 export type UsageSpeed = "standard" | "fast" | "ultrafast";
 
 /** One billed request read from a transcript. */
@@ -35,16 +37,6 @@ export const EMPTY_TOTALS: TokenTotals = {
   outputTokens: 0,
   reasoningTokens: 0,
 };
-
-export function totalTokens(totals: TokenTotals): number {
-  // reasoningTokens is a subset of outputTokens and must not be added again.
-  return (
-    totals.uncachedInputTokens +
-    totals.cachedInputTokens +
-    totals.cacheCreationTokens +
-    totals.outputTokens
-  );
-}
 
 export function tokenCount(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;

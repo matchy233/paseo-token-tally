@@ -2,7 +2,10 @@
 // usageBreakdown.ts and usageProviders.ts, reshaped for this plugin's bucket contract.
 import type { ActivityBucket } from "../shared/activity.js";
 import type { QuotaProvider } from "../shared/contracts/quota.js";
-import type { CategoryCost, UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
+import { totalTokens as tokenCount } from "../shared/tokenTotals.js";
+import type { CategoryCost, TokenTotals, UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
+
+export { tokenCount };
 
 export type UsageMetric = "cost" | "tokens";
 
@@ -298,14 +301,7 @@ export interface PeriodTotals extends Amount {
   readonly byProvider: Partial<Record<UsageProvider, Amount>>;
 }
 
-/** Reasoning is already inside output, so token counts leave it out. */
-export interface TokenSplit {
-  readonly uncachedInputTokens: number;
-  readonly cachedInputTokens: number;
-  readonly cacheCreationTokens: number;
-  readonly outputTokens: number;
-  readonly reasoningTokens: number;
-}
+export type TokenSplit = Readonly<TokenTotals>;
 
 /**
  * Whether `cacheSavingsUsd` covers every cached token: some lacked a cache-read price when
@@ -359,15 +355,6 @@ export const share = (part: number, whole: number) => (whole > 0 ? part / whole 
 function addAmount(target: MutableAmount, costUsd: number, totalTokens: number) {
   target.costUsd += costUsd;
   target.totalTokens += totalTokens;
-}
-
-export function tokenCount(totals: TokenSplit): number {
-  return (
-    totals.uncachedInputTokens +
-    totals.cachedInputTokens +
-    totals.cacheCreationTokens +
-    totals.outputTokens
-  );
 }
 
 function amountIn<Key>(map: Map<Key, MutableAmount>, key: Key): MutableAmount {
