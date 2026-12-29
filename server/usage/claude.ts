@@ -2,9 +2,9 @@
 // Source: apps/server/src/provider/Drivers/claudeUsage.ts
 import {
   classifyToolCall,
-  estimatePayloadTokens,
   isPendingToolMap,
-  rememberPendingTool,
+  toolCallRecords,
+  toolResultRecords,
   type ActivityRecord,
   type PendingToolRef,
 } from "./activity.js";
@@ -149,7 +149,12 @@ export function parseClaudeActivityLine(
   const timestampMs = parseTimestampMs(record["timestamp"]);
   if (timestampMs === null) return [];
   const sessionId = stringOrNull(record["sessionId"]) ?? "";
-  const origin = originFields(nonEmptyString(record["cwd"]));
+  const origin = {
+    provider: "claude",
+    timestampMs,
+    sessionId,
+    ...originFields(nonEmptyString(record["cwd"])),
+  } as const;
   const activities: ActivityRecord[] = [];
 
   if (type === "assistant") {
@@ -159,33 +164,9 @@ export function parseClaudeActivityLine(
       const rawName = stringOrNull(block["name"]);
       if (rawName === null) continue;
       const toolId = stringOrNull(block["id"]);
-      const inputObj = asObject(block["input"]);
-      const items = classifyToolCall(rawName, inputObj);
-      if (items.length === 0) continue;
-      const estInputTokens = estimatePayloadTokens(block["input"]);
-      if (toolId !== null) {
-        const pending = (state.pendingTools ??= {});
-        rememberPendingTool(pending, toolId, items[0]!);
-      }
-      for (const [index, item] of items.entries()) {
-        activities.push({
-          provider: "claude",
-          timestampMs,
-          sessionId,
-          ...origin,
-          kind: item.kind,
-          ...(item.namespace === undefined ? {} : { namespace: item.namespace }),
-          name: item.name,
-          calls: 1,
-          errors: 0,
-          ...(index === 0 && estInputTokens > 0 ? { estInputTokens } : {}),
-          dedupeKey:
-            toolId === null
-              ? null
-              : index === 0
-                ? `claude:tool:${toolId}`
-                : `claude:tool:${toolId}:${index}`,
-        });
+      const items = classifyToolCall(rawName, asObject(block["input"]));
+      for (const item of toolCallRecords(origin, state, toolId, items, block["input"])) {
+        activities.push(item);
       }
     }
     return activities;
@@ -196,27 +177,9 @@ export function parseClaudeActivityLine(
     if (block === null || block["type"] !== "tool_result") continue;
     const toolUseId = stringOrNull(block["tool_use_id"]);
     if (toolUseId === null) continue;
-    const ref = state.pendingTools?.[toolUseId];
-    if (state.pendingTools && toolUseId in state.pendingTools) {
-      delete state.pendingTools[toolUseId];
-    }
-    if (ref === undefined) continue;
-    const isError = block["is_error"] === true;
-    const estOutputTokens = estimatePayloadTokens(block["content"]);
-    if (!isError && estOutputTokens === 0) continue;
-    activities.push({
-      provider: "claude",
-      timestampMs,
-      sessionId,
-      ...origin,
-      kind: ref.kind,
-      ...(ref.namespace === undefined ? {} : { namespace: ref.namespace }),
-      name: ref.name,
-      calls: 0,
-      errors: isError ? 1 : 0,
-      ...(estOutputTokens > 0 ? { estOutputTokens } : {}),
-      dedupeKey: `claude:tool:${toolUseId}`,
-    });
+    activities.push(
+      ...toolResultRecords(origin, state, toolUseId, block["is_error"] === true, block["content"]),
+    );
   }
   return activities;
 }

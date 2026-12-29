@@ -9,7 +9,8 @@ import {
   classifyToolCall,
   estimatePayloadTokens,
   isPendingToolMap,
-  rememberPendingTool,
+  toolCallRecords,
+  toolResultRecords,
   skillNamesInText,
   type ActivityRecord,
   type PendingToolRef,
@@ -763,6 +764,7 @@ export function parseCodexActivityLine(
 
   if (record["type"] !== "response_item") return [];
 
+  const toolOrigin = { provider: "codex", timestampMs, sessionId: state.sessionId, ...origin } as const;
   const payloadType = payload["type"];
 
   if (payloadType === "function_call" || payloadType === "custom_tool_call") {
@@ -789,58 +791,13 @@ export function parseCodexActivityLine(
         }
       }
     }
-    if (items.length === 0) return [];
-    const estInputTokens = estimatePayloadTokens(payload["arguments"] ?? payload["input"]);
-    if (callId !== null) {
-      const pending = (state.pendingTools ??= {});
-      rememberPendingTool(pending, callId, items[0]!);
-    }
-    return items.map((item, index) => ({
-      provider: "codex",
-      timestampMs,
-      sessionId: state.sessionId,
-      ...origin,
-      kind: item.kind,
-      ...(item.namespace === undefined ? {} : { namespace: item.namespace }),
-      name: item.name,
-      calls: 1,
-      errors: 0,
-      ...(index === 0 && estInputTokens > 0 ? { estInputTokens } : {}),
-      dedupeKey:
-        callId === null
-          ? null
-          : index === 0
-            ? `codex:tool:${callId}`
-            : `codex:tool:${callId}:${index}`,
-    }));
+    return toolCallRecords(toolOrigin, state, callId, items, payload["arguments"] ?? payload["input"]);
   }
 
   if (payloadType === "function_call_output" || payloadType === "custom_tool_call_output") {
     const callId = nonEmptyString(payload["call_id"]);
     if (callId === undefined) return [];
-    const ref = state.pendingTools?.[callId];
-    if (state.pendingTools && callId in state.pendingTools) {
-      delete state.pendingTools[callId];
-    }
-    if (ref === undefined) return [];
-    const isError = isCodexToolOutputError(payload);
-    const estOutputTokens = estimatePayloadTokens(payload["output"]);
-    if (!isError && estOutputTokens === 0) return [];
-    return [
-      {
-        provider: "codex",
-        timestampMs,
-        sessionId: state.sessionId,
-        ...origin,
-        kind: ref.kind,
-        ...(ref.namespace === undefined ? {} : { namespace: ref.namespace }),
-        name: ref.name,
-        calls: 0,
-        errors: isError ? 1 : 0,
-        ...(estOutputTokens > 0 ? { estOutputTokens } : {}),
-        dedupeKey: `codex:tool:${callId}`,
-      },
-    ];
+    return toolResultRecords(toolOrigin, state, callId, isCodexToolOutputError(payload), payload["output"]);
   }
 
   return [];

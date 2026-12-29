@@ -4,9 +4,9 @@ import * as NodePath from "node:path";
 
 import {
   classifyToolCall,
-  estimatePayloadTokens,
   isPendingToolMap,
-  rememberPendingTool,
+  toolCallRecords,
+  toolResultRecords,
   type ActivityRecord,
   type PendingToolRef,
 } from "./activity.js";
@@ -130,7 +130,7 @@ function parsePiActivity(
   const message = asObject(entry["message"]);
   const timestampMs = parseTimestampMs(text(entry["timestamp"]));
   if (message === null || timestampMs === null) return [];
-  const origin = originFields(state.cwd);
+  const origin = { provider, timestampMs, sessionId: state.sessionId, ...originFields(state.cwd) };
 
   if (message["role"] === "assistant" && Array.isArray(message["content"])) {
     const activities: ActivityRecord[] = [];
@@ -142,33 +142,10 @@ function parsePiActivity(
       const rawName = text(block["name"]);
       if (rawName === null) continue;
       const callId = text(block["id"]);
-      const args = asObject(block["arguments"] ?? block["input"]);
-      const items = classifyToolCall(rawName, args);
-      if (items.length === 0) continue;
-      const estInputTokens = estimatePayloadTokens(block["arguments"] ?? block["input"]);
-      if (callId !== null) {
-        const pending = (state.pendingTools ??= {});
-        rememberPendingTool(pending, callId, items[0]!);
-      }
-      for (const [index, item] of items.entries()) {
-        activities.push({
-          provider,
-          timestampMs,
-          sessionId: state.sessionId,
-          ...origin,
-          kind: item.kind,
-          ...(item.namespace === undefined ? {} : { namespace: item.namespace }),
-          name: item.name,
-          calls: 1,
-          errors: 0,
-          ...(index === 0 && estInputTokens > 0 ? { estInputTokens } : {}),
-          dedupeKey:
-            callId === null
-              ? null
-              : index === 0
-                ? `${provider}:tool:${callId}`
-                : `${provider}:tool:${callId}:${index}`,
-        });
+      const input = block["arguments"] ?? block["input"];
+      const items = classifyToolCall(rawName, asObject(input));
+      for (const item of toolCallRecords(origin, state, callId, items, input)) {
+        activities.push(item);
       }
     }
     return activities;
@@ -176,30 +153,14 @@ function parsePiActivity(
 
   if (message["role"] === "toolResult") {
     const callId = text(message["toolCallId"]) ?? text(message["tool_use_id"]);
-    const pendingRef = callId !== null ? state.pendingTools?.[callId] : undefined;
-    if (callId !== null && state.pendingTools && callId in state.pendingTools) {
-      delete state.pendingTools[callId];
-    }
-    const isError = message["isError"] === true || message["is_error"] === true;
-    const estOutputTokens = estimatePayloadTokens(message["content"] ?? message["output"]);
-    if (!isError && estOutputTokens === 0) return [];
-    const ref = pendingRef ?? classifyToolCall(text(message["toolName"]) ?? "")[0];
-    if (ref === undefined) return [];
-    return [
-      {
-        provider,
-        timestampMs,
-        sessionId: state.sessionId,
-        ...origin,
-        kind: ref.kind,
-        ...(ref.namespace === undefined ? {} : { namespace: ref.namespace }),
-        name: ref.name,
-        calls: 0,
-        errors: isError ? 1 : 0,
-        ...(estOutputTokens > 0 ? { estOutputTokens } : {}),
-        dedupeKey: callId === null ? null : `${provider}:tool:${callId}`,
-      },
-    ];
+    return toolResultRecords(
+      origin,
+      state,
+      callId,
+      message["isError"] === true || message["is_error"] === true,
+      message["content"] ?? message["output"],
+      text(message["toolName"]),
+    );
   }
 
   return [];

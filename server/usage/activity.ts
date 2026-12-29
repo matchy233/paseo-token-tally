@@ -3,15 +3,12 @@ import type { UsageProvider, UsageResolution } from "../../shared/contracts/usag
 import { makeBucketLabeler, type Attribution } from "./aggregate.js";
 
 /** One tool, MCP, skill, or subagent invocation (or error update) read from a transcript. */
-export interface ActivityRecord {
+export interface ActivityRecord extends ClassifiedActivity {
   readonly provider: UsageProvider;
   readonly timestampMs: number;
   readonly sessionId: string;
   readonly cwd?: string;
   readonly parentSessionId?: string;
-  readonly kind: ActivityKind;
-  readonly namespace?: string;
-  readonly name: string;
   readonly calls: number;
   readonly errors: number;
   readonly durationMs?: number;
@@ -63,11 +60,7 @@ export interface ClassifiedActivity {
   readonly name: string;
 }
 
-export interface PendingToolRef {
-  readonly kind: ActivityKind;
-  readonly namespace?: string;
-  readonly name: string;
-}
+export type PendingToolRef = ClassifiedActivity;
 
 const MAX_PENDING_TOOLS = 256;
 
@@ -239,6 +232,68 @@ export function classifyToolCall(
   }
 
   return results;
+}
+
+type ToolOrigin = Pick<
+  ActivityRecord,
+  "provider" | "timestampMs" | "sessionId" | "cwd" | "parentSessionId"
+>;
+type ToolState = { pendingTools?: Record<string, PendingToolRef> };
+
+function toolKey(origin: ToolOrigin, id: string | null, index = 0): string | null {
+  if (id === null) return null;
+  const key = `${origin.provider}:tool:${id}`;
+  return index === 0 ? key : `${key}:${index}`;
+}
+
+export function toolCallRecords(
+  origin: ToolOrigin,
+  state: ToolState,
+  id: string | null,
+  items: readonly ClassifiedActivity[],
+  input: unknown,
+): ActivityRecord[] {
+  const first = items[0];
+  if (!first) return [];
+  if (id !== null) rememberPendingTool((state.pendingTools ??= {}), id, first);
+  // Only the primary call owns the payload and its eventual result. A skill can share the call.
+  const estInputTokens = estimatePayloadTokens(input);
+  return items.map((item, index) => ({
+    ...origin,
+    ...item,
+    calls: 1,
+    errors: 0,
+    ...(index === 0 && estInputTokens > 0 ? { estInputTokens } : {}),
+    dedupeKey: toolKey(origin, id, index),
+  }));
+}
+
+export function toolResultRecords(
+  origin: ToolOrigin,
+  state: ToolState,
+  id: string | null,
+  isError: boolean,
+  output: unknown,
+  fallbackName?: string | null,
+): ActivityRecord[] {
+  const pending = id === null ? undefined : state.pendingTools?.[id];
+  if (id !== null && state.pendingTools) delete state.pendingTools[id];
+  const ref = pending ?? (fallbackName ? classifyToolCall(fallbackName)[0] : undefined);
+  if (!ref) return [];
+  const estOutputTokens = estimatePayloadTokens(output);
+  if (!isError && estOutputTokens === 0) return [];
+  return [
+    {
+      ...origin,
+      kind: ref.kind,
+      ...(ref.namespace === undefined ? {} : { namespace: ref.namespace }),
+      name: ref.name,
+      calls: 0,
+      errors: isError ? 1 : 0,
+      ...(estOutputTokens > 0 ? { estOutputTokens } : {}),
+      dedupeKey: toolKey(origin, id),
+    },
+  ];
 }
 
 export function mergeActivityCopies(held: ActivityRecord, copy: ActivityRecord): ActivityRecord {
