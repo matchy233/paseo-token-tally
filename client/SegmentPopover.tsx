@@ -35,11 +35,10 @@ import {
   type RedeemAttempt,
   type SegmentDetailModel,
 } from "./segmentDetails.js";
-import { roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { DELAY_MS, GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 
 const POPOVER_WIDTH = 288;
 /** Allow the pointer to cross the gap between a segment and its popover. */
-const HOVER_CLOSE_MS = 150;
 const INLINE_POPOVER = Platform.OS === "web";
 
 export interface SegmentPayload {
@@ -160,7 +159,7 @@ function usePopover(rootRef: RefObject<View | null>, floatingRef: RefObject<View
         cancelClose();
         closeTimer.current = setTimeout(
           () => setActive((prev) => (prev?.pinned ? prev : null)),
-          HOVER_CLOSE_MS,
+          DELAY_MS.closePopover,
         );
       },
       keepOpen: cancelClose,
@@ -293,8 +292,8 @@ function Floating({
         width,
         // Hidden for the first frame, until its height is known.
         opacity: height > 0 ? 1 : 0,
-        padding: 12,
-        borderRadius: 12,
+        padding: space(3),
+        borderRadius: RADIUS.xl,
         borderWidth: 1,
         borderColor: withAlpha(role.border, 0.5),
         ...glassStyle(role.background, true),
@@ -365,7 +364,7 @@ function Row({
 }) {
   const role = roles(theme);
   return (
-    <View style={{ flexDirection: "row", columnGap: 12 }}>
+    <View style={{ flexDirection: "row", columnGap: GAP.group }}>
       <Text
         style={{ width: 72, color: role.muted, ...TEXT.xs, lineHeight: 18 }}
       >
@@ -399,10 +398,10 @@ function Section({
   return (
     <View
       style={{
-        gap: 4,
+        gap: GAP.inline,
         ...(first
           ? {}
-          : { borderTopWidth: 1, borderTopColor: roles(theme).border, paddingTop: 12 }),
+          : { borderTopWidth: 1, borderTopColor: roles(theme).border, paddingTop: space(3) }),
       }}
     >
       {children}
@@ -437,9 +436,9 @@ function SmallButton({
       onHoverOut={() => setHovered(false)}
       style={({ pressed }) => ({
         marginLeft: push ? "auto" : 0,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 6,
+        paddingHorizontal: space(2),
+        paddingVertical: space(1),
+        borderRadius: RADIUS.md,
         borderWidth: 1,
         borderColor: primary ? role.foreground : role.border,
         backgroundColor: primary
@@ -482,10 +481,10 @@ function SegmentDetails({
   const role = roles(theme);
   const muted = { color: role.muted, ...TEXT.xs } as const;
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: GAP.group }}>
       <Section theme={theme} first>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <ProviderMark provider={knownProvider(driver)} size={16} theme={theme} />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related }}>
+          <ProviderMark provider={knownProvider(driver)} size={ICON["4"]} theme={theme} />
           <Text
             numberOfLines={1}
             style={{
@@ -518,7 +517,7 @@ function SegmentDetails({
       {details.choices.length > 0 ? (
         <Section theme={theme}>
           {details.choices.map((choice) => (
-            <View key={choice.key} style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <View key={choice.key} style={{ flexDirection: "row", alignItems: "center", gap: GAP.group }}>
               <Text style={[muted, { flexShrink: 1, fontVariant: TABULAR }]}>{choice.summary}</Text>
               <SmallButton theme={theme} push label="Use" onPress={() => onRedeem(choice)} />
             </View>
@@ -592,7 +591,7 @@ function ResetCreditConfirm({
         <Text style={{ color: roles(theme).foreground, ...TEXT.sm }}>
           {choice?.confirmDescription}
         </Text>
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: GAP.related }}>
           <SmallButton
             theme={theme}
             label="Cancel"

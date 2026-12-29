@@ -8,7 +8,7 @@ import { type ModelTotals, type UsageMetric, type UsageOverview } from "./aggreg
 import { formatPercent, formatTokenCount } from "./format.js";
 import { modelStats } from "./modelDetails.js";
 import { PROVIDER_LABELS, ProviderMark } from "./providers.js";
-import { space } from "./scale.js";
+import { GAP, space } from "./scale.js";
 import type { ChartStyle } from "./chart.js";
 import { UsageChart } from "./UsageChart.js";
 import { UsageStats, UsageTypeBars } from "./UsageDialogSections.js";
@@ -46,7 +46,7 @@ export function ModelDialog({
       onClose={onClose}
     >
       <DialogPanel beforeFooter={footer}>
-        <View style={{ gap: space(8) }}>
+        <View style={{ gap: GAP.spacious }}>
           <UsageStats theme={theme} compact={compact} stats={modelStats(model, usage)} />
           {/* Unpriced cost is unknown, not zero, so its trend shows tokens. */}
           <UsageChart

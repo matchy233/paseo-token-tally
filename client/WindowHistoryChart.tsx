@@ -46,7 +46,7 @@ import {
 } from "./quotaChart.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
 import { useMaskEmails } from "./RedactedText.js";
-import { RADIUS, roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 import {
@@ -106,10 +106,10 @@ const ProfileChips = memo(function ProfileChips({
         flexDirection: "row",
         flexWrap: "wrap",
         alignItems: "center",
-        padding: 4,
+        padding: space(1),
         borderRadius: RADIUS.md,
         backgroundColor: role.track,
-        gap: 4,
+        gap: GAP.inline,
         flexShrink: 1,
         minWidth: 0,
       }}
@@ -130,9 +130,9 @@ const ProfileChips = memo(function ProfileChips({
               {
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 4,
-                paddingHorizontal: 8,
-                paddingVertical: 4,
+                gap: GAP.inline,
+                paddingHorizontal: space(2),
+                paddingVertical: space(1),
                 minHeight: 22,
                 maxWidth: 160,
                 borderRadius: RADIUS.sm,
@@ -189,14 +189,14 @@ const ResetLegend = memo(function ResetLegend({
         flexDirection: "row",
         flexWrap: "wrap",
         alignItems: "center",
-        gap: 12,
-        paddingTop: 4,
+        gap: GAP.group,
+        paddingTop: space(1),
       }}
     >
       {reasons.map((reason) => {
         const visual = resetReasonVisual(reason, theme);
         return (
-          <View key={reason} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <View key={reason} style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
             <View
               style={{
                 width: 10,
@@ -261,15 +261,15 @@ const InlineTooltip = memo(function InlineTooltip({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 8,
+          gap: GAP.related,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
           <View
             style={{
               width: 8,
               height: 8,
-              borderRadius: 4,
+              borderRadius: RADIUS.sm,
               backgroundColor: estimated ? role.background : layer.color,
               borderWidth: estimated ? 1.5 : 0,
               borderColor: layer.color,
@@ -277,7 +277,7 @@ const InlineTooltip = memo(function InlineTooltip({
           />
           <Text style={muted}>{displayMode === "used" ? "Used" : "Remaining"}</Text>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
           {resetVisual ? (
             <Text style={{ color: resetVisual.color, ...TEXT["2xs"], fontWeight: WEIGHT.medium }}>
               {resetSummary ? `${resetVisual.shortLabel} · ${resetSummary}` : resetVisual.shortLabel}
@@ -510,7 +510,7 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
                   top: slot.y - 4,
                   width: 8,
                   height: 8,
-                  borderRadius: 4,
+                  borderRadius: RADIUS.sm,
                   backgroundColor: estimated ? role.background : activeLayer.color,
                   borderWidth: 2,
                   borderColor: estimated ? activeLayer.color : role.background,
@@ -560,8 +560,8 @@ const historyMessage = {
   height: CHART_BODY_HEIGHT,
   alignItems: "center",
   justifyContent: "center",
-  paddingHorizontal: 12,
-  gap: 4,
+  paddingHorizontal: space(3),
+  gap: GAP.inline,
 } as const;
 
 export const WindowHistoryChart = memo(function WindowHistoryChart({
@@ -747,7 +747,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
   }, [isCycleRange, selectedEntry, activeLayer]);
 
   return (
-    <View style={{ gap: 8, minWidth: 0 }}>
+    <View style={{ gap: GAP.related, minWidth: 0 }}>
       {/* Compact inline toolbar: account profile chips (left) + range selector (right) */}
       <View
         style={{
@@ -755,7 +755,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
           flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 8,
+          gap: GAP.related,
           minHeight: 26,
         }}
       >
@@ -791,7 +791,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
       {waitingForHistory ? (
         <View
           testID={isCycleRange ? `window-history-loading-${limitWindow.id}` : undefined}
-          style={{ height: CHART_BODY_HEIGHT, alignItems: "center", justifyContent: "center", gap: 8 }}
+          style={{ height: CHART_BODY_HEIGHT, alignItems: "center", justifyContent: "center", gap: GAP.related }}
         >
           {/* Measure the plot during the RPC so the first line uses the final axis width. */}
           <View

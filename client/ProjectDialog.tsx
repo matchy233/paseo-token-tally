@@ -10,7 +10,7 @@ import type { ProjectAgentRow } from "./figures.js";
 import { formatCount, formatMetric, formatPercent, formatTokens, formatUsd } from "./format.js";
 import { isAllUnpriced, projectStats } from "./modelDetails.js";
 import { ProviderMark } from "./providers.js";
-import { ICON, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HoverRow, Section, textStyles } from "./ui.js";
 import type { ChartStyle } from "./chart.js";
 import { UsageChart } from "./UsageChart.js";
@@ -78,16 +78,16 @@ function ProjectAgentsList({
           flexDirection: "row" as const,
           alignItems: "center" as const,
           justifyContent: "space-between" as const,
-          gap: 12,
-          paddingHorizontal: 8,
-          paddingVertical: 8,
+          gap: GAP.group,
+          paddingHorizontal: space(2),
+          paddingVertical: space(2),
           borderBottomWidth: index < shown.length - 1 ? 1 : 0,
           borderBottomColor: role.border,
         };
         const content = (
           <>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
-              <ProviderMark provider={agent.provider} size={14} theme={theme} />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related, flex: 1, minWidth: 0 }}>
+              <ProviderMark provider={agent.provider} size={ICON["3.5"]} theme={theme} />
               <Text
                 numberOfLines={1}
                 style={[text.body, { fontWeight: WEIGHT.medium, flexShrink: 1 }]}
@@ -98,8 +98,8 @@ function ProjectAgentsList({
                 <Text style={[text.label, { ...TEXT["2xs"], flexShrink: 0 }]}>Archived</Text>
               ) : null}
             </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
-              <View style={{ alignItems: "flex-end", gap: 4 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related, flexShrink: 0 }}>
+              <View style={{ alignItems: "flex-end", gap: GAP.inline }}>
                 <Text
                   style={[
                     text.body,
@@ -120,7 +120,7 @@ function ProjectAgentsList({
         );
         if (onOpenAgent) {
           return (
-            <HoverRow key={agent.key} theme={theme} style={{ borderRadius: 6 }}>
+            <HoverRow key={agent.key} theme={theme} style={{ borderRadius: RADIUS.md }}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Open agent ${label}`}
@@ -139,7 +139,7 @@ function ProjectAgentsList({
         );
       })}
       {hiddenCount > 0 ? (
-        <Text style={[text.label, { paddingHorizontal: 8, paddingTop: 8 }]}>
+        <Text style={[text.label, { paddingHorizontal: space(2), paddingTop: space(2) }]}>
           {`+${formatCount(hiddenCount)} more ${hiddenCount === 1 ? "agent" : "agents"}`}
         </Text>
       ) : null}
@@ -172,7 +172,7 @@ export function ProjectDialog({
       onClose={onClose}
     >
       <DialogPanel>
-        <View style={{ gap: space(8) }}>
+        <View style={{ gap: GAP.spacious }}>
           <UsageStats theme={theme} compact={compact} stats={projectStats(usage)} />
           <UsageChart
             theme={theme}

@@ -10,7 +10,7 @@ import {
 } from "./aggregate.js";
 import { formatTokens, formatUsd } from "./format.js";
 import type { ModelStat } from "./modelDetails.js";
-import { roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { ShareBar } from "./ShareBar.js";
 import { textStyles } from "./ui.js";
 
@@ -31,11 +31,11 @@ export function UsageStats({
     fontVariant: TABULAR,
   };
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space(4) }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: GAP.section }}>
       {stats.map((stat) => (
         <View
           key={stat.label}
-          style={{ minWidth: compact ? "50%" : "25%", paddingRight: space(6), gap: space(1) }}
+          style={{ minWidth: compact ? "50%" : "25%", paddingRight: space(6), gap: GAP.inline }}
         >
           <Text style={text.label}>{stat.label}</Text>
           <Text style={figure}>{stat.value}</Text>
@@ -58,7 +58,7 @@ export function UsageTypeBars({
 }) {
   const half = { width: compact ? "100%" : "50%", paddingRight: compact ? 0 : space(5) } as const;
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space(8) }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: GAP.spacious }}>
       {unpriced ? null : (
         <View style={half}>
           <ShareBar

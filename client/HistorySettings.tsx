@@ -16,7 +16,7 @@ import {
   retentionText,
   saveHistory,
 } from "./historyEditor.js";
-import { RADIUS, roles, space, TEXT } from "./scale.js";
+import { GAP, RADIUS, roles, space, TEXT } from "./scale.js";
 import {
   type MachineWrite,
   machineWrite,
@@ -58,7 +58,7 @@ function DaysForm({
 }) {
   const role = roles(theme);
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), flexWrap: "wrap" }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related, flexWrap: "wrap" }}>
       <Segmented
         theme={theme}
         label={`Keep history on ${target.label}`}
@@ -464,7 +464,7 @@ export function HistorySettingsScreen({ theme, host }: PluginSurfaceProps) {
   const machines = historyTargets(useMachineList(host));
   return (
     <ScrollView>
-      <View style={{ gap: space(6) }}>
+      <View style={{ gap: GAP.panel }}>
         <DisplaySettingsView theme={theme} />
         <SettingsSection title="Usage history" info={HISTORY_INFO}>
           <HistorySettingsCard theme={theme} machines={machines} localServerId={host.id} />

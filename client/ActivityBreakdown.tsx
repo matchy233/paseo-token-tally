@@ -20,7 +20,7 @@ import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.
 import { ProviderMark } from "./providers.js";
 import { BreakdownHeader, figureStyle, ShareLine } from "./BreakdownCells.js";
 import { useTableColumns } from "./breakdownLayout.js";
-import { RADIUS, roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HoverRow, Segmented, textStyles } from "./ui.js";
 
 const POINTER = Platform.OS === "web" ? ({ cursor: "pointer" } as const) : null;
@@ -35,7 +35,7 @@ function KindBadge({ theme, kind }: { readonly theme: PluginTheme; readonly kind
   return (
     <View
       style={{
-        paddingHorizontal: 8,
+        paddingHorizontal: space(2),
         paddingVertical: 0,
         borderRadius: RADIUS.full,
         borderWidth: 1,
@@ -43,7 +43,7 @@ function KindBadge({ theme, kind }: { readonly theme: PluginTheme; readonly kind
         backgroundColor: role.container,
         flexDirection: "row",
         alignItems: "center",
-        gap: 4,
+        gap: GAP.inline,
         flexShrink: 0,
       }}
     >
@@ -98,12 +98,12 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
       ];
 
   return (
-    <View style={{ gap: 12 }}>
-      <View style={{ gap: 4 }}>
+    <View style={{ gap: GAP.group }}>
+      <View style={{ gap: GAP.inline }}>
         <Text style={[text.body, { fontWeight: WEIGHT.medium }]}>By category</Text>
         <Text style={text.label}>{subtitleParts.join(" · ")}</Text>
       </View>
-      <View accessibilityRole="list" aria-label="Activity by category" style={{ gap: 12 }}>
+      <View accessibilityRole="list" aria-label="Activity by category" style={{ gap: GAP.group }}>
         {ACTIVITY_KIND_ORDER.map((kind) => {
           const entry = summary.byKind[kind];
           const selected = activeKind === kind;
@@ -127,9 +127,9 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
               style={[
                 POINTER,
                 {
-                  gap: 4,
-                  paddingHorizontal: 8,
-                  paddingVertical: 8,
+                  gap: GAP.inline,
+                  paddingHorizontal: space(2),
+                  paddingVertical: space(2),
                   borderRadius: RADIUS.md,
                   borderWidth: 1,
                   borderColor: selected ? color : "transparent",
@@ -142,11 +142,11 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  gap: 8,
+                  gap: GAP.related,
                 }}
               >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />
+                <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
+                  <View style={{ width: 8, height: 8, borderRadius: RADIUS.sm, backgroundColor: color }} />
                   <Text style={text.body}>{ACTIVITY_KIND_LABELS[kind]}</Text>
                 </View>
                 <Text style={[text.label, { fontVariant: TABULAR }]}>{figureLabel}</Text>
@@ -273,14 +273,14 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
   const slice = useMemo(() => paginate(rows, page, pageSize), [rows, page, pageSize]);
 
   return (
-    <View {...tableProps} style={{ gap: 12, flexGrow: 1 }}>
+    <View {...tableProps} style={{ gap: GAP.group, flexGrow: 1 }}>
       <View
         style={{
           flexDirection: "row",
           flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 8,
+          gap: GAP.related,
         }}
       >
         <Segmented
@@ -290,7 +290,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
           onChange={onKindFilterChange}
           options={ACTIVITY_FILTER_OPTIONS}
         />
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: GAP.related }}>
           {hasTokens ? (
             <Segmented
               theme={theme}
@@ -326,11 +326,11 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
         />
 
         {!summary.available ? (
-          <Text style={[text.muted, { textAlign: "center", paddingVertical: 24 }]}>
+          <Text style={[text.muted, { textAlign: "center", paddingVertical: space(6) }]}>
             Tool and skill activity requires an updated host daemon.
           </Text>
         ) : rows.length === 0 ? (
-          <Text style={[text.muted, { textAlign: "center", paddingVertical: 24 }]}>
+          <Text style={[text.muted, { textAlign: "center", paddingVertical: space(6) }]}>
             No tool, skill, or MCP activity in this window.
           </Text>
         ) : (
@@ -348,8 +348,8 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
-                  paddingHorizontal: 8,
-                  paddingVertical: 8,
+                  paddingHorizontal: space(2),
+                  paddingVertical: space(2),
                   borderBottomWidth: 1,
                   borderBottomColor: role.border,
                 }}
@@ -359,13 +359,13 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
                 >
                   {slice.start + index}
                 </Text>
-                <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: 8, gap: 4 }}>
+                <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: space(2), gap: GAP.inline }}>
                   <View
                     style={{
                       flexDirection: "row",
                       alignItems: "center",
                       flexWrap: "wrap",
-                      gap: 4,
+                      gap: GAP.inline,
                       minWidth: 0,
                     }}
                   >
@@ -373,7 +373,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
                       style={{
                         flexDirection: "row",
                         alignItems: "center",
-                        gap: 4,
+                        gap: GAP.inline,
                         flexShrink: 0,
                       }}
                     >
@@ -397,7 +397,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
                 </View>
 
                 {columns.mode === "narrow" ? (
-                  <View style={{ width: columns.figure, flexShrink: 0, alignItems: "flex-end", gap: 4 }}>
+                  <View style={{ width: columns.figure, flexShrink: 0, alignItems: "flex-end", gap: GAP.inline }}>
                     <Text
                       numberOfLines={1}
                       style={[text.body, { color: role.foreground, fontVariant: TABULAR }]}
@@ -463,7 +463,7 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
         )}
 
         {hasTokens && rows.length > 0 ? (
-          <Text style={[text.label, { paddingHorizontal: 8, paddingTop: 8 }]}>
+          <Text style={[text.label, { paddingHorizontal: space(2), paddingTop: space(2) }]}>
             ~Tokens estimates tool input and output payload size (~chars / 4).
           </Text>
         ) : null}

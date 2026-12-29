@@ -17,7 +17,7 @@ import { ProviderMark, providerColors } from "./providers.js";
 import { BreakdownHeader, figureStyle, ShareLine } from "./BreakdownCells.js";
 import { useTableColumns } from "./breakdownLayout.js";
 import type { TableColumns } from "./responsive.js";
-import { ICON, roles, TABULAR, TEXT } from "./scale.js";
+import { GAP, ICON, roles, space, TABULAR, TEXT } from "./scale.js";
 import { ChangeNote, HoverRow, textStyles } from "./ui.js";
 
 export interface ProjectTableProps {
@@ -79,7 +79,7 @@ function NarrowFigures({
   const primaryColor =
     tokensPrimary || !unpriced ? role.foreground : role.muted;
   return (
-    <View style={{ width, flexShrink: 0, alignItems: "flex-end", gap: 4 }}>
+    <View style={{ width, flexShrink: 0, alignItems: "flex-end", gap: GAP.inline }}>
       <Text numberOfLines={1} style={[text.body, { color: primaryColor, fontVariant: TABULAR }]}>
         {primary}
       </Text>
@@ -182,7 +182,7 @@ function MachineChip({ theme, label }: { readonly theme: PluginTheme; readonly l
       style={{
         maxWidth: "100%",
         flexShrink: 1,
-        paddingHorizontal: 8,
+        paddingHorizontal: space(2),
         paddingVertical: 0,
         borderRadius: 999,
         borderWidth: 1,
@@ -262,8 +262,8 @@ function DetailLine({
         flexDirection: "row",
         flexWrap: "wrap",
         alignItems: "center",
-        columnGap: 8,
-        rowGap: 4,
+        columnGap: GAP.related,
+        rowGap: GAP.inline,
       }}
     >
       {detail ? (
@@ -291,7 +291,7 @@ function RowTitleBlock({
 }) {
   const text = textStyles(theme);
   const titleNode = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline, flexShrink: 1, minWidth: 0 }}>
       {leading}
       <Text numberOfLines={1} style={[text.body, { flexShrink: 1, minWidth: 0 }]}>
         {title}
@@ -300,16 +300,16 @@ function RowTitleBlock({
   );
   if (inlineTrailing || !trailing) {
     return (
-      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 4, minWidth: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: GAP.inline, minWidth: 0 }}>
         {titleNode}
         {trailing}
       </View>
     );
   }
   return (
-    <View style={{ gap: 4, minWidth: 0 }}>
+    <View style={{ gap: GAP.inline, minWidth: 0 }}>
       {titleNode}
-      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 4, minWidth: 0, maxWidth: "100%" }}>
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: GAP.inline, minWidth: 0, maxWidth: "100%" }}>
         {trailing}
       </View>
     </View>
@@ -336,8 +336,8 @@ const BreakdownRow = memo(function BreakdownRow({
       style={{
         flexDirection: "row",
         alignItems: "center",
-        paddingHorizontal: 8,
-        paddingVertical: 8,
+        paddingHorizontal: space(2),
+        paddingVertical: space(2),
         borderBottomWidth: 1,
         borderBottomColor: roles(theme).border,
       }}
@@ -347,7 +347,7 @@ const BreakdownRow = memo(function BreakdownRow({
           <Text style={[text.label, { width: columns.index, flexShrink: 0, fontVariant: TABULAR }]}>
             {row.index}
           </Text>
-          <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: 8, gap: 4 }}>
+          <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: space(2), gap: GAP.inline }}>
             <RowTitleBlock
               theme={theme}
               inlineTrailing={columns.mode === "wide"}
@@ -395,15 +395,15 @@ const MachineRows = memo(function MachineRows({
           style={{
             flexDirection: "row",
             alignItems: "center",
-            paddingLeft: 8 + columns.index,
-            paddingRight: 8,
-            paddingVertical: 8,
+            paddingLeft: space(2) + columns.index,
+            paddingRight: space(2),
+            paddingVertical: space(2),
             borderBottomWidth: 1,
             borderBottomColor: role.border,
             backgroundColor: role.container,
           }}
         >
-          <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: 8 }}>
+          <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: space(2) }}>
             <Text numberOfLines={1} style={text.body}>
               {machineLabel(machine.serverId)}
             </Text>
@@ -461,7 +461,7 @@ function Machines({
         >
           <Icon
             name={open ? "ChevronUp" : "ChevronDown"}
-            size={14}
+            size={ICON["3.5"]}
             color={roles(theme).muted}
           />
         </Pressable>
@@ -490,7 +490,7 @@ function useToggleSet(): [ReadonlySet<string>, (key: string) => void] {
 
 function NoRows({ theme }: Pick<ProjectTableProps, "theme">) {
   return (
-    <Text style={[textStyles(theme).muted, { textAlign: "center", paddingVertical: 24 }]}>
+    <Text style={[textStyles(theme).muted, { textAlign: "center", paddingVertical: space(6) }]}>
       No activity in this window.
     </Text>
   );
@@ -529,7 +529,7 @@ const ModelTableRow = memo(function ModelTableRow({
   );
   const handlePress = useCallback(() => onOpenModel?.(itemKey), [onOpenModel, itemKey]);
   const leading = useMemo(
-    () => <ProviderMark provider={model.provider} size={14} theme={theme} />,
+    () => <ProviderMark provider={model.provider} size={ICON["3.5"]} theme={theme} />,
     [model.provider, theme],
   );
   const row = useMemo<RowFrame>(

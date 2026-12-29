@@ -72,8 +72,6 @@ Paseo's sidebar and split panes change the available width independently of the 
 
 Remeasure the table and donut when the parent switches columns. Keep the same space for both Cost and Tokens legends using their actual wrapped heights at the current width. Empty data has no share bar.
 
-Use multiples of 4px for gaps, margins and padding. Keep labels and icons close (4px), separate related controls by 8px and use 12–24px between groups and sections. Font metrics, borders and data coordinates have independent scales.
-
 ## Design tokens
 
 Use the [Material 3 token model](https://m3.material.io/foundations/design-tokens/overview) with Paseo's theme. Choose a role by what the element does. Two roles may resolve to the same color in today's theme.
@@ -93,6 +91,21 @@ Read `roles(theme)` from [scale.ts](../client/scale.ts) during render. The host 
 [palette.ts](../client/palette.ts) owns categorical colors. `providerColors(theme)` preserves theme ink for Codex and Grok. `chartPalette(theme)` chooses activity and peak/low colors by background luminance. Keep project and account swatches in order. The donut separates projects from the accent, and quota plots check contrast against the current surface. Provider glyphs keep their original SVG artwork in `glyphs.ts`.
 
 The `./ui` entry point exposes `roles`, `providerColors`, `DAYPART_COLORS` and the scale without a host runtime dependency. Use `TEXT` for paired type sizes and line heights, `WEIGHT` for emphasis, `TABULAR` for aligned figures, `MONO` for code, `ICON` for glyph sizes and `RADIUS` for corners.
+
+### Spacing and timing
+
+Keep gaps, margins and padding on a 4px grid. Choose a gap by the relationship between siblings. Use the same token when computing whether a row fits. Use `space(n)` with a whole number of steps for insets and custom distances. Text metrics, border widths, touch targets and plot coordinates have independent scales.
+
+| Token | px | Example |
+| --- | ---: | --- |
+| `GAP.inline` | 4 | Icon and label |
+| `GAP.related` | 8 | Controls for one task |
+| `GAP.group` | 12 | Filter groups |
+| `GAP.section` | 16 | Cards in a list |
+| `GAP.panel` | 24 | Summary and breakdown |
+| `GAP.spacious` | 32 | Panels with extra room |
+
+`DELAY_MS` controls the grace period for leaving a quota popover (150ms), the pending indicator for stale data (300ms) and the sidebar tooltip (500ms). Cancel pending work when its trigger disappears. Keep layout changes synchronous. Reserve space for feedback so a spinner or wrapped legend cannot move adjacent controls.
 
 ## Keyboard shortcuts and privacy
 

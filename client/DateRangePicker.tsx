@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { webElement } from "./dom.js";
 import { formatDayLong, formatDayRange, formatMonth } from "./format.js";
-import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { Button, textStyles } from "./ui.js";
 import { periodWeekday, WEEKDAY_ORDER } from "./weekday.js";
 import { addDays, type DayRange, daysOf } from "./window.js";
@@ -207,7 +207,7 @@ export function DateRangePicker({
   };
 
   return (
-    <View style={{ padding: space(2), gap: space(2) }}>
+    <View style={{ padding: space(2), gap: GAP.related }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <MonthButton
           theme={theme}
@@ -263,7 +263,7 @@ export function DateRangePicker({
       <Text accessibilityLiveRegion="polite" style={text.label}>
         {`${formatDayRange(shown, max)} · ${count} ${count === 1 ? "day" : "days"}`}
       </Text>
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space(2) }}>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: GAP.related }}>
         <Button theme={theme} label="Cancel" variant="ghost" onPress={onCancel} />
         <Button theme={theme} label="Apply" onPress={() => onApply(days)} />
       </View>

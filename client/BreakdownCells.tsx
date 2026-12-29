@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Text, type TextStyle, View } from "react-native";
 import type { TableColumns } from "./responsive.js";
-import { roles, TABULAR } from "./scale.js";
+import { roles, space, TABULAR } from "./scale.js";
 import { textStyles } from "./ui.js";
 
 export function figureStyle(theme: PluginTheme, width: number, strong = false): TextStyle {
@@ -26,7 +26,7 @@ export function ShareLine({
   readonly color: string;
 }) {
   return (
-    <View aria-hidden style={{ marginTop: 8, height: 2, maxWidth: 192, width: "100%" }}>
+    <View aria-hidden style={{ marginTop: space(2), height: 2, maxWidth: 192, width: "100%" }}>
       {value > 0 && peak > 0 ? (
         <View
           style={{
@@ -55,7 +55,7 @@ export function BreakdownHeader({
   readonly figures: readonly (readonly [label: string, width: number])[];
   readonly interactive?: boolean;
 }) {
-  const label = { ...textStyles(theme).label, paddingVertical: 8 };
+  const label = { ...textStyles(theme).label, paddingVertical: space(2) };
   return (
     <View
       style={{
@@ -63,7 +63,7 @@ export function BreakdownHeader({
         alignItems: "center",
         borderBottomWidth: 1,
         borderBottomColor: roles(theme).border,
-        paddingHorizontal: 8,
+        paddingHorizontal: space(2),
       }}
     >
       <Text style={[label, { width: columns.index, flexShrink: 0 }]}>#</Text>

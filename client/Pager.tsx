@@ -10,7 +10,7 @@ import {
   resolvePageSize,
   shouldShowPager,
 } from "./pagination.js";
-import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { Segmented, type SegmentOption } from "./ui.js";
 
 type PageSizeKey = "5" | "10" | "20" | "50" | "all";
@@ -73,7 +73,7 @@ const PageButton = memo(function PageButton({
           height: space(7),
           flexDirection: "row",
           alignItems: "center",
-          gap: space(1),
+          gap: GAP.inline,
           paddingHorizontal: space(2),
           borderRadius: RADIUS.lg,
           borderWidth: 1,
@@ -158,7 +158,7 @@ export const Pager = memo(function Pager({
         flexWrap: "wrap",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: space(3),
+        gap: GAP.group,
         paddingTop: space(3),
         paddingHorizontal: space(2),
       }}
@@ -171,7 +171,7 @@ export const Pager = memo(function Pager({
           flexDirection: "row",
           flexWrap: "wrap",
           alignItems: "center",
-          gap: space(2),
+          gap: GAP.related,
           maxWidth: "100%",
           minWidth: 0,
         }}
@@ -184,7 +184,7 @@ export const Pager = memo(function Pager({
             onPageSizeChange={onPageSizeChange}
           />
         ) : null}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space(1) }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
           <PageButton
             theme={theme}
             label="Prev"

@@ -12,7 +12,7 @@ import {
   showAll,
   showValue,
 } from "./screenFilter.js";
-import { space } from "./scale.js";
+import { GAP, space } from "./scale.js";
 import { FilterMenu } from "./ui.js";
 
 type Labelled = Pick<MergedUsageSummary, "buckets" | "projects">;
@@ -90,7 +90,7 @@ export function FilterBar({
   const models = showModels && offersModels(summary, filter);
   if (!machines && !models) return null;
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space(3) }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: GAP.group }}>
       {machines}
       {models ? (
         <DimensionMenu

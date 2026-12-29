@@ -34,13 +34,13 @@ import { glassStyle, withAlpha } from "./glass.js";
 import { drawsSvgImages } from "./platform.js";
 import { boundingRectOf, pressOffset } from "./pointer.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
-import { roles, TABULAR, TEXT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { SvgIconLeaf } from "./SvgIconLeaf.js";
 import { textStyles, useMeasuredWidth } from "./ui.js";
 
 const PLOT_HEIGHT = 224;
 const AXIS_WIDTH = 56;
-const AXIS_GAP = 8;
+const AXIS_GAP = GAP.related;
 const STATIC_DOT_SIZE = 6;
 const STATIC_DOT_RADIUS = STATIC_DOT_SIZE / 2;
 const ACTIVE_DOT_SIZE = 8;
@@ -133,8 +133,8 @@ export function ChartTooltip({
         opacity: size ? 1 : 0,
         minWidth: Math.min(TOOLTIP_WIDTH[variant], plot.width),
         maxWidth: plot.width,
-        padding: 8,
-        borderRadius: inline ? 8 : 12,
+        padding: space(2),
+        borderRadius: inline ? RADIUS.lg : RADIUS.xl,
         borderWidth: 1,
         borderColor: withAlpha(role.border, inline ? 0.55 : 0.5),
         ...glassStyle(role.background, Platform.OS === "web"),
@@ -142,7 +142,7 @@ export function ChartTooltip({
         shadowOpacity: inline ? 0.12 : 0.1,
         shadowRadius: inline ? 12 : 15,
         shadowOffset: { width: 0, height: inline ? 6 : 10 },
-        gap: variant === "usage" ? 0 : 4,
+        gap: variant === "usage" ? 0 : GAP.inline,
       }}
     >
       {children}
@@ -177,16 +177,16 @@ const Tooltip = memo(function Tooltip({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
+    gap: GAP.group,
   } as const;
   return (
     <ChartTooltip theme={theme} pointer={pointer} plot={plot} variant="usage">
-      <Text style={[muted, { marginBottom: 4 }]}>{label}</Text>
+      <Text style={[muted, { marginBottom: space(1) }]}>{label}</Text>
       {series.map((entry) => (
         <View key={entry.key} style={row}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
             {entry.mark ?? (
-              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: entry.color }} />
+              <View style={{ width: 8, height: 8, borderRadius: RADIUS.sm, backgroundColor: entry.color }} />
             )}
             <Text style={muted}>{entry.label}</Text>
           </View>
@@ -198,7 +198,7 @@ const Tooltip = memo(function Tooltip({
       <View
         style={[
           row,
-          { borderTopWidth: 1, borderTopColor: role.border, paddingTop: 4, marginTop: 4 },
+          { borderTopWidth: 1, borderTopColor: role.border, paddingTop: space(1), marginTop: space(1) },
         ]}
       >
         <Text style={muted}>Total</Text>
@@ -269,8 +269,8 @@ const BarColumn = memo(function BarColumn({
           alignSelf: "center",
           height: `${column.height * 100}%`,
           flexDirection: "column-reverse",
-          borderTopLeftRadius: 2,
-          borderTopRightRadius: 2,
+          borderTopLeftRadius: RADIUS.xs,
+          borderTopRightRadius: RADIUS.xs,
           overflow: "hidden",
         }}
       >
@@ -403,7 +403,7 @@ const XAxis = memo(function XAxis({
   readonly activeIndex: number | null;
 }) {
   const axis = textStyles(theme).axis;
-  const activeAxis = { color: roles(theme).foreground, fontWeight: "600" as const };
+  const activeAxis = { color: roles(theme).foreground, fontWeight: WEIGHT.semibold };
   const label = (period: string | undefined) =>
     period === undefined ? "" : formatPeriod(resolution, period, periods).toUpperCase();
 
@@ -471,7 +471,7 @@ const XAxis = memo(function XAxis({
       style={{
         flexDirection: "row",
         justifyContent: "space-between",
-        gap: 8,
+        gap: GAP.related,
         height: TEXT["3xs"].lineHeight,
         overflow: "hidden",
       }}
@@ -747,7 +747,7 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
       : null;
 
   return (
-    <View style={{ flex: 1, gap: 4 }}>
+    <View style={{ flex: 1, gap: GAP.inline }}>
       <Pressable
         ref={pointer.plotRef}
         accessibilityRole="image"
@@ -769,7 +769,7 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
               width: activeBand.width,
               top: PLOT_TOP,
               bottom: 0,
-              borderRadius: 4,
+              borderRadius: RADIUS.sm,
               backgroundColor: withAlpha(role.foreground, 0.045),
             }}
           />
@@ -920,7 +920,7 @@ export const UsageChart = memo(function UsageChart({
       key: provider,
       label: PROVIDER_LABELS[provider],
       color: colors[provider],
-      mark: <ProviderMark provider={provider} size={12} theme={theme} />,
+      mark: <ProviderMark provider={provider} size={ICON["3"]} theme={theme} />,
       values: periods.map(({ byProvider }) => {
         const amount = byProvider[provider];
         return amount === undefined ? 0 : metricValue(amount, metric);

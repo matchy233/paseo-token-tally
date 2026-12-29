@@ -77,7 +77,7 @@ import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { overviewLayout, pageIsCompact } from "./responsive.js";
 import { UsageChart } from "./UsageChart.js";
 import type { ChartStyle } from "./chart.js";
-import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import type { ScreenFilter } from "./screenFilter.js";
 import { glassStyle } from "./glass.js";
 import { drawsSvgImages } from "./platform.js";
@@ -191,7 +191,7 @@ const Headline = memo(function Headline({
   const text = textStyles(theme);
   const unpricedShare = overview.records > 0 ? overview.unpricedRecords / overview.records : 0;
   return (
-    <View style={{ gap: 4 }}>
+    <View style={{ gap: GAP.inline }}>
       <Text
         style={{
           color: roles(theme).foreground,
@@ -212,7 +212,7 @@ const Headline = memo(function Headline({
           onOpenHistory={onOpenHistory}
         />
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
         <Text style={text.label}>
           {[sessionsLabel(overview.sessions), metric === "cost" ? "API estimate" : ""]
             .filter(Boolean)
@@ -290,25 +290,25 @@ const ProviderRows = memo(function ProviderRows({
   return (
     <>
       {ranked.map((entry) => (
-        <View key={entry.provider} style={{ gap: 4 }}>
+        <View key={entry.provider} style={{ gap: GAP.inline }}>
           <View
             style={{
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "space-between",
-              gap: 16,
+              gap: GAP.section,
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related, flexShrink: 1 }}>
               <View
                 style={{
                   width: 8,
                   height: 8,
-                  borderRadius: 4,
+                  borderRadius: RADIUS.sm,
                   backgroundColor: colors[entry.provider],
                 }}
               />
-              <ProviderMark provider={entry.provider} size={16} theme={theme} />
+              <ProviderMark provider={entry.provider} size={ICON["4"]} theme={theme} />
               <Text numberOfLines={1} style={[text.body, { flexShrink: 1 }]}>
                 {PROVIDER_LABELS[entry.provider]}
                 <Text
@@ -322,11 +322,11 @@ const ProviderRows = memo(function ProviderRows({
                 </Text>
               </Text>
             </View>
-            <Text style={[text.body, { fontWeight: "500", fontVariant: TABULAR }]}>
+            <Text style={[text.body, { fontWeight: WEIGHT.medium, fontVariant: TABULAR }]}>
               {formatMetric(metric, metricValue(entry, metric))}
             </Text>
           </View>
-          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: GAP.related }}>
             <Text style={text.label}>
               {metric === "cost"
                 ? `${formatPercent(entry.costShare)} of cost · ${formatTokenCount(entry.totalTokens)}`
@@ -381,15 +381,15 @@ const Totals = memo(function Totals({
   ];
   return (
     <Section theme={theme} title="Totals">
-      <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 16, paddingVertical: 4 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: GAP.section, paddingVertical: space(1) }}>
         {metrics.map(([label, { figure, text: figureText, known = () => true }]) => (
           <View
             key={label}
             style={{
               width: columns === 2 ? "50%" : "20%",
               minWidth: 0,
-              paddingRight: spacious ? 24 : 16,
-              gap: 4,
+              paddingRight: spacious ? space(6) : space(4),
+              gap: GAP.inline,
             }}
           >
             <Text style={text.label}>{label}</Text>
@@ -420,7 +420,7 @@ function headerCell(
   width: number | undefined,
   align: "left" | "right",
 ): TextStyle {
-  return { ...textStyles(theme).label, width, textAlign: align, paddingVertical: 8 };
+  return { ...textStyles(theme).label, width, textAlign: align, paddingVertical: space(2) };
 }
 
 const PeriodRow = memo(function PeriodRow({
@@ -463,8 +463,8 @@ const PeriodRow = memo(function PeriodRow({
       onHoverChange={handleHoverChange}
       style={{
         flexDirection: "row",
-        paddingHorizontal: 8,
-        paddingVertical: 8,
+        paddingHorizontal: space(2),
+        paddingVertical: space(2),
         borderBottomWidth: 1,
         borderBottomColor: role.border,
       }}
@@ -526,7 +526,7 @@ const PeriodTable = memo(function PeriodTable({
               flexDirection: "row",
               borderBottomWidth: 1,
               borderBottomColor: roles(theme).border,
-              paddingHorizontal: 8,
+              paddingHorizontal: space(2),
             }}
           >
             <Text style={{ ...headerCell(theme, undefined, "left"), ...firstColumn }}>
@@ -545,7 +545,7 @@ const PeriodTable = memo(function PeriodTable({
             <Text style={headerCell(theme, cols.tokens, "right")}>Tokens</Text>
           </View>
           {rows.length === 0 ? (
-            <Text style={[text.muted, { textAlign: "center", paddingVertical: 24 }]}>
+            <Text style={[text.muted, { textAlign: "center", paddingVertical: space(6) }]}>
               No activity in this window.
             </Text>
           ) : (
@@ -799,7 +799,7 @@ const BreakdownAside = memo(function BreakdownAside({
     [resolution],
   );
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: GAP.related }}>
       {compact && hasDonut ? (
         <Segmented
           theme={theme}
@@ -854,7 +854,7 @@ function BreakdownBody({
           width: spacious ? SPACIOUS_DONUT_COLUMN_WIDTH : DONUT_COLUMN_WIDTH,
           flexShrink: 0,
           alignSelf: "flex-start",
-          paddingTop: 4,
+          paddingTop: space(1),
         } as const)
       : ({ width: "100%" } as const);
     return (
@@ -863,7 +863,7 @@ function BreakdownBody({
           flexGrow: 1,
           flexDirection: rowLayout ? "row" : "column",
           alignItems: "stretch",
-          gap: chart ? (spacious ? 32 : 24) : 0,
+          gap: chart ? (spacious ? GAP.spacious : GAP.panel) : 0,
         }}
       >
         {chart ? (
@@ -1143,17 +1143,17 @@ const Breakdown = memo(function Breakdown({
   })();
 
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: GAP.group }}>
       <View
         style={{
           flexDirection: "row",
           flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 12,
+          gap: GAP.group,
         }}
       >
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: GAP.group }}>
           <Text accessibilityRole="header" style={textStyles(props.theme).sectionTitle}>
             Breakdown
           </Text>
@@ -1209,7 +1209,7 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
   const layout = overviewLayout(contentWidth, compact);
   const shareBarStyle = {
     width: layout.shareBarFullWidth ? "100%" : "50%",
-    paddingRight: layout.shareBarFullWidth ? 0 : layout.spacious ? 32 : 24,
+    paddingRight: layout.shareBarFullWidth ? 0 : layout.spacious ? GAP.spacious : GAP.panel,
   } as const;
   const dialogCompact = pageIsCompact(contentWidth, compact);
   const text = textStyles(theme);
@@ -1229,18 +1229,18 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
     <View
       ref={contentRef}
       onLayout={onContentLayout}
-      style={{ gap: layout.spacious ? 32 : 24 }}
+      style={{ gap: layout.spacious ? GAP.spacious : GAP.panel }}
     >
       <View
         style={{
           flexDirection: layout.heroSideBySide ? "row" : "column",
-          gap: layout.spacious ? 36 : 24,
+          gap: layout.spacious ? space(9) : GAP.panel,
         }}
       >
         <View
           style={{
             width: layout.heroSideBySide ? (layout.spacious ? 320 : 288) : "100%",
-            gap: 20,
+            gap: space(5),
           }}
         >
           <Headline
@@ -1258,20 +1258,20 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
             comparison={props.comparison}
           />
         </View>
-        <View style={{ flex: layout.heroSideBySide ? 1 : undefined, minWidth: 0, gap: 12 }}>
+        <View style={{ flex: layout.heroSideBySide ? 1 : undefined, minWidth: 0, gap: GAP.group }}>
           <View
             style={{
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "space-between",
-              gap: 8,
+              gap: GAP.related,
             }}
           >
             <View
               style={{
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 8,
+                gap: GAP.related,
                 flexShrink: 1,
                 minWidth: 0,
               }}
@@ -1287,9 +1287,9 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
                 <View
                   pointerEvents="none"
                   accessibilityLiveRegion="polite"
-                  style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline, flexShrink: 0 }}
                 >
-                  <ActivityIndicator size={12} color={roles(theme).muted} />
+                  <ActivityIndicator size={ICON["3"]} color={roles(theme).muted} />
                   <Text style={text.label}>Updating…</Text>
                 </View>
               ) : null}
@@ -1323,7 +1323,7 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
         comparison={props.comparison}
       />
       {overview.totalTokens > 0 ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space(8) }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: GAP.spacious }}>
           <View style={shareBarStyle}>
             <ShareBar
               theme={theme}
@@ -1351,7 +1351,7 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
         dialogCompact={dialogCompact}
       />
       {props.notices.length > 0 ? (
-        <View style={{ gap: 4 }}>
+        <View style={{ gap: GAP.inline }}>
           {props.notices.map((notice) => (
             <Text key={notice} style={text.muted}>
               {notice}

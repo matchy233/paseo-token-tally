@@ -57,7 +57,7 @@ import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
 import { providerUsageToQuotaSnapshots } from "./quotaSnapshots.js";
 import { RedactionProvider } from "./RedactedText.js";
-import { roles, space, TEXT, WEIGHT } from "./scale.js";
+import { DELAY_MS, GAP, ICON, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
 import {
   allShown,
   type FilterDimension,
@@ -152,7 +152,7 @@ function ProviderFilter({
           label: PROVIDER_LABELS[provider],
           checked: shown,
           onPress: () => onChange(showValue(filter, "providers", provider, !shown)),
-          leading: <ProviderMark provider={provider} size={14} theme={theme} />,
+          leading: <ProviderMark provider={provider} size={ICON["3.5"]} theme={theme} />,
         };
       })}
     />
@@ -161,7 +161,7 @@ function ProviderFilter({
 
 function LoadingBlock({ theme }: { readonly theme: PluginTheme }) {
   return (
-    <View style={{ minHeight: 320, alignItems: "center", justifyContent: "center", gap: 8 }}>
+    <View style={{ minHeight: 320, alignItems: "center", justifyContent: "center", gap: GAP.related }}>
       <ActivityIndicator color={roles(theme).muted} />
       <Text accessibilityLiveRegion="polite" style={textStyles(theme).muted}>
         Loading usage…
@@ -172,7 +172,7 @@ function LoadingBlock({ theme }: { readonly theme: PluginTheme }) {
 
 function EmptyStateBlock({ theme, message }: { readonly theme: PluginTheme; readonly message: string }) {
   return (
-    <View style={{ minHeight: 320, alignItems: "center", justifyContent: "center", padding: 16 }}>
+    <View style={{ minHeight: 320, alignItems: "center", justifyContent: "center", padding: space(4) }}>
       <Text style={textStyles(theme).muted}>{message}</Text>
     </View>
   );
@@ -186,16 +186,16 @@ function InlineErrorBanner({ theme, message }: { readonly theme: PluginTheme; re
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 8,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 8,
+        gap: GAP.related,
+        paddingHorizontal: space(3),
+        paddingVertical: space(2),
+        borderRadius: RADIUS.lg,
         borderWidth: 1,
         borderColor: role.destructive,
         backgroundColor: role.container,
       }}
     >
-      <Icon name="TriangleAlert" size={14} color={role.destructive} />
+      <Icon name="TriangleAlert" size={ICON["3.5"]} color={role.destructive} />
       <Text style={[textStyles(theme).label, { color: role.destructive, flexShrink: 1 }]}>
         {message}
       </Text>
@@ -209,7 +209,7 @@ const HEADER_ICON_BUTTON_STYLE = {
   alignItems: "center",
   justifyContent: "center",
   flexShrink: 0,
-  borderRadius: 6,
+  borderRadius: RADIUS.md,
 } as const;
 
 const HEADER_ICON_SLOT_STYLE = {
@@ -242,12 +242,12 @@ function RefreshButton({
       <View style={HEADER_ICON_SLOT_STYLE}>
         {busy ? (
           <ActivityIndicator
-            size={16}
+            size={ICON["4"]}
             accessibilityLabel="Refreshing usage"
             color={role.muted}
           />
         ) : (
-          <Icon name="RefreshCw" size={16} color={role.muted} />
+          <Icon name="RefreshCw" size={ICON["4"]} color={role.muted} />
         )}
       </View>
     </Pressable>
@@ -270,7 +270,7 @@ function PricesButton({
       style={HEADER_ICON_BUTTON_STYLE}
     >
       <View style={HEADER_ICON_SLOT_STYLE}>
-        <Icon name="Tag" size={16} color={roles(theme).muted} />
+        <Icon name="Tag" size={ICON["4"]} color={roles(theme).muted} />
       </View>
     </Pressable>
   );
@@ -643,7 +643,7 @@ function ScreenBody({
     <View>
       <View
         accessibilityLiveRegion="polite"
-        style={hasCaption ? { gap: 4, marginBottom: 16 } : undefined}
+        style={hasCaption ? { gap: GAP.inline, marginBottom: space(4) } : undefined}
       >
         {hasCaption
           ? caption.map((line, index) => (
@@ -734,7 +734,7 @@ function UsageFigures({
     () => [...usageNotices(usage.summary, visible), ...overrideNotices(shown)],
     [usage, visible, shown],
   );
-  const showPending = useDelayedFlag(data.stale, 300);
+  const showPending = useDelayedFlag(data.stale, DELAY_MS.pending);
   const handleModelUsage = useCallback(
     (model: Parameters<typeof modelUsage>[3]) =>
       modelUsage(usage.summary, usage.request.periods, filter, model),
@@ -750,7 +750,7 @@ function UsageFigures({
     [usage, visible, filter, metric],
   );
   return (
-    <View style={{ gap: 24 }}>
+    <View style={{ gap: GAP.panel }}>
       <UsageOverview
         theme={theme}
         compact={compact}
@@ -834,7 +834,7 @@ function ScreenContent(props: ContentProps) {
     );
   }
   return (
-    <View style={{ gap: 16 }}>
+    <View style={{ gap: GAP.section }}>
       {data.error ? <InlineErrorBanner theme={theme} message={data.error.message} /> : null}
       {content}
     </View>
@@ -917,10 +917,10 @@ function ScreenHeader({
     <View
       style={{
         zIndex: 10,
-        paddingLeft: compact ? 16 : 20,
-        paddingRight: compact ? 8 : 12,
-        paddingVertical: 8,
-        gap: 8,
+        paddingLeft: compact ? space(4) : space(5),
+        paddingRight: compact ? space(2) : space(3),
+        paddingVertical: space(2),
+        gap: GAP.related,
         borderBottomWidth: 1,
         borderBottomColor: role.border,
       }}
@@ -931,7 +931,7 @@ function ScreenHeader({
             style={{
               zIndex: 30,
               minHeight: 32,
-              gap: space(2),
+              gap: GAP.related,
               flexDirection: "row",
               flexWrap: "nowrap",
               alignItems: "center",
@@ -956,7 +956,7 @@ function ScreenHeader({
               flexDirection: "row",
               flexWrap: "nowrap",
               alignItems: "center",
-              gap: space(1),
+              gap: GAP.inline,
             }}
           >
             {filterCrumbs}
@@ -967,7 +967,7 @@ function ScreenHeader({
           style={{
             zIndex: 30,
             minHeight: 32,
-            columnGap: compact ? space(2) : space(3),
+            columnGap: compact ? GAP.related : GAP.group,
             flexDirection: "row",
             flexWrap: "nowrap",
             alignItems: "center",
@@ -984,7 +984,7 @@ function ScreenHeader({
               minWidth: 0,
               flexDirection: "row",
               alignItems: "center",
-              gap: space(1),
+              gap: GAP.inline,
             }}
           >
             <Text
@@ -1048,7 +1048,7 @@ function ScreenControls({
         style={{
           flexDirection: "row",
           alignItems: "center",
-          gap: 4,
+          gap: GAP.inline,
           marginLeft: "auto",
           flexShrink: 0,
         }}
@@ -1066,7 +1066,7 @@ function ScreenControls({
     );
   }
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related, flexShrink: 0 }}>
       <View
         style={{
           minWidth: RANGE_SLOT_MIN_WIDTH_WIDE,
@@ -1145,9 +1145,9 @@ function ScreenDialog({
 }
 
 const PAGE_PADDING: Record<PageDensity, { readonly paddingHorizontal: number; readonly paddingTop: number }> = {
-  compact: { paddingHorizontal: 16, paddingTop: 20 },
-  wide: { paddingHorizontal: 24, paddingTop: 28 },
-  spacious: { paddingHorizontal: 32, paddingTop: 32 },
+  compact: { paddingHorizontal: space(4), paddingTop: space(5) },
+  wide: { paddingHorizontal: space(6), paddingTop: space(7) },
+  spacious: { paddingHorizontal: space(8), paddingTop: space(8) },
 };
 
 function limitsCaption(hosts: readonly HostUsage[], label: string): readonly string[] | null {
@@ -1417,7 +1417,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
               width: "100%",
               maxWidth: PAGE_MAX_WIDTH,
               ...PAGE_PADDING[density],
-              paddingBottom: 48,
+              paddingBottom: space(12),
             }}
           >
             <ScreenBody

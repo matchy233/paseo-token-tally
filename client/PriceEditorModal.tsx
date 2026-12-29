@@ -29,7 +29,7 @@ import {
   withResult,
   writeTable,
 } from "./priceTable.js";
-import { RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
+import { GAP, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
 import { writeResultText } from "./settingsApi.js";
 import { Button, ResetInvalid } from "./SettingsControls.js";
 import { FilterMenu } from "./ui.js";
@@ -313,10 +313,10 @@ function ApplyTo({
         flexWrap: "wrap",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: space(2),
+        gap: GAP.related,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), minWidth: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related, minWidth: 0 }}>
         <Text style={{ color: role.foreground, ...TEXT.sm, fontWeight: WEIGHT.medium }}>
           Apply to
         </Text>
@@ -450,14 +450,14 @@ function SaveStatus({
 }) {
   const role = roles(theme);
   return (
-    <View accessibilityRole="none" role="status" style={{ gap: space(1) }}>
+    <View accessibilityRole="none" role="status" style={{ gap: GAP.inline }}>
       {attempt.destinations.map((target) => {
         const result = attempt.results.get(target.serverId) ?? null;
         const failed = result !== null && result.status !== "saved";
         return (
           <View
             key={target.serverId}
-            style={{ flexDirection: "row", justifyContent: "space-between", gap: space(3) }}
+            style={{ flexDirection: "row", justifyContent: "space-between", gap: GAP.group }}
           >
             <Text numberOfLines={1} style={{ color: role.muted, ...TEXT.xs, flexShrink: 1 }}>
               {target.label}
@@ -503,7 +503,7 @@ function Footer({
       <Text style={{ color: roles(theme).muted, ...TEXT.xs, flex: 1 }}>
         {hasChanges ? `Changes apply to ${destination}` : ""}
       </Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related }}>
         {hasChanges ? (
           <Button
             theme={theme}

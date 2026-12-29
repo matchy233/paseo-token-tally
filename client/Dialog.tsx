@@ -16,7 +16,7 @@ import {
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { glassStyle, withAlpha } from "./glass.js";
 import { webDocument, webElement } from "./dom.js";
-import { ICON, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
 
 interface Layer {
   readonly id: string;
@@ -160,8 +160,8 @@ function DialogLayer({
             { outlineWidth: 0 },
           ]}
         >
-          <View style={{ gap: space(2), padding: space(6), paddingBottom: space(3) }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
+          <View style={{ gap: GAP.related, padding: space(6), paddingBottom: space(3) }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related }}>
               {icon}
               <Text
                 role="heading"
@@ -282,12 +282,12 @@ export function DialogPanel({
   readonly children: ReactNode;
 }) {
   const overlay = useContext(OverlayContext);
-  if (!overlay) return <View style={{ gap: space(4) }}>{children}</View>;
+  if (!overlay) return <View style={{ gap: GAP.section }}>{children}</View>;
   return (
     <ScrollView
       style={{ flexShrink: 1 }}
       contentContainerStyle={{
-        gap: space(4),
+        gap: GAP.section,
         padding: space(6),
         paddingTop: space(1),
         paddingBottom: beforeFooter ? space(1) : space(6),
@@ -308,7 +308,7 @@ export function DialogFooter({ children }: { readonly children: ReactNode }) {
         flexWrap: "wrap",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: space(2),
+        gap: GAP.related,
         ...(overlay ? { paddingHorizontal: space(6), paddingVertical: space(4) } : null),
       }}
     >

@@ -8,7 +8,7 @@ import { type PluginAgentPanelProps, useAgent, useSettings } from "@getpaseo/plu
 import { ScrollView, Text, View } from "react-native";
 import { formatPercent, formatTokens, formatUsd } from "./format.js";
 import { RedactionProvider, SensitiveText } from "./RedactedText.js";
-import { RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { textStyles } from "./ui.js";
 import { storedPreferences, USAGE_PREFERENCES } from "./usagePreferences.js";
 
@@ -81,7 +81,7 @@ function Section({
         borderColor: roles(theme).border,
         borderRadius: RADIUS.lg,
         padding: space(3),
-        gap: space(2),
+        gap: GAP.related,
       }}
     >
       <Text accessibilityRole="header" style={styles.sectionTitle}>
@@ -105,7 +105,7 @@ function Rows({ theme, rows }: { readonly theme: PluginTheme; readonly rows: rea
   return rows.map((row, index) => (
     <View
       key={`${index}:${row.label}`}
-      style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space(3) }}
+      style={{ flexDirection: "row", flexWrap: "wrap", columnGap: GAP.group }}
     >
       <Text style={[styles.muted, { flexShrink: 1, minWidth: 0 }]}>
         <SensitiveText text={row.label} />
@@ -239,7 +239,7 @@ export function AgentUsagePanel({ theme, layout, params }: PluginAgentPanelProps
         style={{ flex: 1, backgroundColor: roles(theme).background }}
         contentContainerStyle={{ padding: space(layout.compact ? 4 : 6) }}
       >
-        <View style={{ width: "100%", maxWidth: 560, alignSelf: "center", gap: space(3) }}>
+        <View style={{ width: "100%", maxWidth: 560, alignSelf: "center", gap: GAP.group }}>
           {agent ? (
             <AgentFigures theme={theme} agent={agent} />
           ) : (

@@ -40,7 +40,7 @@ import {
   sortQuotaSeries,
 } from "./quotaSnapshots.js";
 import { redactText, sensitiveParts } from "./redaction.js";
-import { RADIUS, roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HatchFill } from "./SvgIconLeaf.js";
 import { Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
@@ -51,8 +51,8 @@ const HEADLINE_ROW_MIN_HEIGHT = 58;
 const RESET_STRIP_HEIGHT = 18;
 const X_AXIS_ROW_MIN_HEIGHT = 16;
 const INNER_PANEL_PADDING = 16;
-const INNER_PANEL_GAP = 16;
-const CHART_GAP = 8;
+const INNER_PANEL_GAP = GAP.section;
+const CHART_GAP = GAP.related;
 const INNER_PANEL_MIN_HEIGHT =
   INNER_PANEL_PADDING * 2 +
   HEADLINE_ROW_MIN_HEIGHT +
@@ -106,13 +106,13 @@ const ResetMetaBadge = memo(function ResetMetaBadge({
   return (
     <View
       style={{
-        paddingHorizontal: 8,
-        paddingVertical: 8,
+        paddingHorizontal: space(2),
+        paddingVertical: space(2),
         borderRadius: RADIUS.md,
         borderWidth: 1,
         borderColor: role.border,
         backgroundColor: role.container,
-        gap: 4,
+        gap: GAP.inline,
       }}
     >
       <Text style={[text.label, { ...TEXT["2xs"] }]}>{label}</Text>
@@ -235,13 +235,13 @@ const QuotaTooltip = memo(function QuotaTooltip({
       <Text style={[muted, { ...TEXT["2xs"] }]}>
         {`${formatShortDateTime(bar.bucketStartMs)} – ${formatShortDateTime(bar.bucketEndMs)}`}
       </Text>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: GAP.group }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
           <View
             style={{
               width: 8,
               height: 8,
-              borderRadius: 4,
+              borderRadius: RADIUS.sm,
               backgroundColor: isEstimated ? role.background : color,
               borderWidth: isEstimated ? 1.5 : 0,
               borderColor: color,
@@ -289,12 +289,12 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
       testID="quota-history-card"
       style={{
         minHeight: CARD_MIN_HEIGHT,
-        borderRadius: 12,
+        borderRadius: RADIUS.xl,
         borderWidth: 1,
         borderColor: role.border,
         backgroundColor: role.container,
-        padding: 16,
-        gap: 16,
+        padding: space(4),
+        gap: GAP.section,
       }}
     >
       {/* Card Header */}
@@ -304,11 +304,11 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
           flexWrap: "wrap",
           alignItems: "flex-start",
           justifyContent: "space-between",
-          gap: 8,
+          gap: GAP.related,
           zIndex: 40,
         }}
       >
-        <View style={{ gap: 4, flexShrink: 1 }}>
+        <View style={{ gap: GAP.inline, flexShrink: 1 }}>
           <Text style={{ color: role.foreground, ...TEXT.base, fontWeight: WEIGHT.semibold }}>
             Recent plan usage
           </Text>
@@ -330,7 +330,7 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
         testID="quota-history-panel"
         style={{
           minHeight: INNER_PANEL_MIN_HEIGHT,
-          borderRadius: 8,
+          borderRadius: RADIUS.lg,
           borderWidth: 1,
           borderColor: role.border,
           backgroundColor: role.background,
@@ -589,7 +589,7 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
                 top: hoveredY - 4,
                 width: 8,
                 height: 8,
-                borderRadius: 4,
+                borderRadius: RADIUS.sm,
                 backgroundColor: hoveredEstimated ? role.background : seriesColor,
                 borderWidth: hoveredEstimated ? 2 : 1.5,
                 borderColor: hoveredEstimated ? seriesColor : role.background,
@@ -669,7 +669,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
 
   const headerControls = useMemo(
     () => (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related, flexShrink: 0 }}>
         {drawsSvgImages ? (
           <Segmented
             theme={theme}
@@ -836,11 +836,11 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
           flexDirection: compact ? "column" : "row",
           alignItems: "flex-start",
           justifyContent: "space-between",
-          gap: 12,
+          gap: GAP.group,
         }}
       >
-        <View style={{ gap: 4 }}>
-          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+        <View style={{ gap: GAP.inline }}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: GAP.related, flexWrap: "wrap" }}>
             <Text
               style={{
                 color: role.foreground,
@@ -858,7 +858,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
           <Text style={text.label}>{headlineSub}</Text>
         </View>
 
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: GAP.related }}>
           <ResetMetaBadge
             theme={theme}
             label="Most recent reset"
@@ -943,7 +943,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
               height: QUOTA_PLOT_HEIGHT,
               justifyContent: "space-between",
               alignItems: "flex-end",
-              paddingLeft: 8,
+              paddingLeft: space(2),
             }}
           >
             <Text style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>100%</Text>
@@ -974,14 +974,14 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
               flexDirection: "row",
               flexWrap: "wrap",
               alignItems: "center",
-              gap: 12,
-              paddingTop: 4,
+              gap: GAP.group,
+              paddingTop: space(1),
             }}
           >
             {legendReasons.map((reason) => {
               const visual = resetReasonVisual(reason, theme);
               return (
-                <View key={reason} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <View key={reason} style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
                   <View
                     style={{
                       width: 10,

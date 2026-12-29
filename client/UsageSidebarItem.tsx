@@ -7,7 +7,7 @@ import { type LayoutChangeEvent, Pressable, Text, useWindowDimensions, View, typ
 import type { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import type { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { RpcOutput } from "@getpaseo/plugin";
-import { roles } from "./scale.js";
+import { DELAY_MS, GAP, ICON, RADIUS, roles, space, TABULAR, TEXT } from "./scale.js";
 import { ALL_QUOTA_PROVIDERS } from "./aggregate.js";
 import { parseRgb, withAlpha } from "./glass.js";
 import { limitsModel } from "./limitCards.js";
@@ -74,13 +74,11 @@ function useSidebarSources() {
   return { sources, caption: mode === "used" ? "Used" : null };
 }
 
-const GRID_GAP = 4;
-const GRID_ICON_GAP = 4;
-const PROVIDER_ICON_SIZE = 14;
+const PROVIDER_ICON_SIZE = ICON["3.5"];
 const METER_WIDTH = 24;
 const LINE_GAPS = {
-  regular: { withinSource: 4, betweenSources: 8 },
-  compact: { withinSource: 4, betweenSources: 4 },
+  regular: { withinSource: GAP.inline, betweenSources: GAP.related },
+  compact: { withinSource: GAP.inline, betweenSources: GAP.inline },
 };
 type LineSpacing = keyof typeof LINE_GAPS;
 
@@ -94,7 +92,7 @@ function SummaryText({
   readonly children: ReactNode;
 }) {
   const role = roles(theme);
-  const fontSize = theme.fontSize?.sm ?? 12;
+  const fontSize = theme.fontSize?.sm ?? TEXT.xs.fontSize;
   return (
     <Text
       numberOfLines={1}
@@ -102,7 +100,7 @@ function SummaryText({
         color: muted ? role.muted : role.foreground,
         fontSize,
         lineHeight: Math.ceil(fontSize * 4 / 3),
-        fontVariant: ["tabular-nums"],
+        fontVariant: TABULAR,
         flexShrink: 0,
       }}
     >
@@ -193,12 +191,12 @@ function SummaryGrid({
   readonly available: number;
   readonly fontScale: number;
 }) {
-  const scale = Math.max(1, ((theme.fontSize?.sm ?? 12) / 12) * fontScale);
+  const scale = Math.max(1, ((theme.fontSize?.sm ?? TEXT.xs.fontSize) / 12) * fontScale);
   const periodWidth = Math.max(18, ...sources.flatMap((source) =>
     source.values.map((value) => (value.shortLabel || "Other").length * 7),
   ));
   const labelRoom = Math.ceil((periodWidth + (caption ? 30 : 0)) * scale);
-  const columnRoom = Math.ceil(30 * scale) + PROVIDER_ICON_SIZE + GRID_ICON_GAP + GRID_GAP;
+  const columnRoom = Math.ceil(30 * scale) + PROVIDER_ICON_SIZE + 2 * GAP.inline;
   const remaining = available - labelRoom;
   const capacity = Math.max(1, Math.floor(remaining / columnRoom));
   const columns = Math.ceil(sources.length / Math.ceil(sources.length / capacity));
@@ -207,14 +205,14 @@ function SummaryGrid({
     groups.push(sources.slice(start, start + columns));
   }
   return (
-    <View style={{ flex: 1, rowGap: 4 }}>
+    <View style={{ flex: 1, rowGap: GAP.inline }}>
       {groups.map((group) => (
         <SummaryGridGroup
           key={group[0]?.key}
           theme={theme}
           sources={group}
           caption={caption}
-          maxColumnWidth={columnRoom + GRID_GAP}
+          maxColumnWidth={columnRoom + GAP.inline}
         />
       ))}
     </View>
@@ -236,8 +234,8 @@ function SummaryGridGroup({
   const labels = [...new Set(sources.flatMap((source) => source.values.map((value) => value.shortLabel)))];
   labels.sort((a, b) => rowOrder(a) - rowOrder(b));
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", columnGap: GRID_GAP }}>
-      <View style={{ flexDirection: "row", alignItems: "center", columnGap: 4 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", columnGap: GAP.inline }}>
+      <View style={{ flexDirection: "row", alignItems: "center", columnGap: GAP.inline }}>
         {caption ? <SummaryText theme={theme} muted>{caption}</SummaryText> : null}
         <View style={{ alignItems: "flex-end" }}>
           {labels.map((label) => (
@@ -255,7 +253,7 @@ function SummaryGridGroup({
             maxWidth: maxColumnWidth,
             flexDirection: "row",
             alignItems: "center",
-            columnGap: GRID_ICON_GAP,
+            columnGap: GAP.inline,
           }}
         >
           <ProviderMark provider={source.provider} size={PROVIDER_ICON_SIZE} theme={theme} />
@@ -313,7 +311,6 @@ function useSummaryLayout(sources: readonly SidebarSource[], fontKey: string, ca
 const MEASURE_BOX: ViewStyle = { position: "absolute", top: 0, left: 0, width: 10_000, opacity: 0 };
 
 // As host-monitor's footer item does: wait for the pointer to rest, so passing over stays quiet.
-const TOOLTIP_DELAY_MS = 500;
 
 function NameTooltip({ theme }: { readonly theme: PluginTheme }) {
   const role = roles(theme);
@@ -324,17 +321,17 @@ function NameTooltip({ theme }: { readonly theme: PluginTheme }) {
         position: "absolute",
         bottom: "100%",
         left: 8,
-        marginBottom: 4,
+        marginBottom: space(1),
         zIndex: 10,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 6,
+        paddingHorizontal: space(2),
+        paddingVertical: space(1),
+        borderRadius: RADIUS.md,
         borderWidth: 1,
         borderColor: role.border,
         backgroundColor: role.highlight,
       }}
     >
-      <Text numberOfLines={1} style={{ color: role.foreground, fontSize: theme.fontSize?.sm ?? 12 }}>
+      <Text numberOfLines={1} style={{ color: role.foreground, fontSize: theme.fontSize?.sm ?? TEXT.xs.fontSize }}>
         {TITLE}
       </Text>
     </View>
@@ -348,7 +345,7 @@ function useDelayedTooltip(hovered: boolean): boolean {
       setShown(false);
       return;
     }
-    const timer = setTimeout(() => setShown(true), TOOLTIP_DELAY_MS);
+    const timer = setTimeout(() => setShown(true), DELAY_MS.sidebarTooltip);
     return () => clearTimeout(timer);
   }, [hovered]);
   return shown;
@@ -408,9 +405,9 @@ function SidebarSummary({
               alignItems: "center",
               overflow: "hidden",
               minHeight: touch ? 44 : 28,
-              paddingVertical: 4,
-              paddingHorizontal: 8,
-              borderRadius: 8,
+              paddingVertical: space(1),
+              paddingHorizontal: space(2),
+              borderRadius: RADIUS.lg,
               backgroundColor: pressed || active ? selected : hovered ? hover : undefined,
             },
           ];

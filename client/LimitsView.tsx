@@ -47,7 +47,7 @@ import {
 import { glassStyle, withAlpha } from "./glass.js";
 import { formatBalanceSummary, formatDuration, formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
-import { RADIUS, roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { formatShortTime } from "./format.js";
 import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 import { WindowHistoryChart } from "./WindowHistoryChart.js";
@@ -96,7 +96,7 @@ const PACE: Record<
   },
 };
 
-const SEGMENT_RADIUS = 6;
+const SEGMENT_RADIUS = RADIUS.md;
 const FILL_OPACITY = 0.35;
 const HATCH_OPACITY = 0.2;
 
@@ -153,7 +153,7 @@ const PaceIcon = memo(function PaceIcon({
       >
         <Icon
           name={meta.icon}
-          size={14}
+          size={ICON["3.5"]}
           color={open ? role.foreground : role.muted}
         />
       </Pressable>
@@ -168,8 +168,8 @@ const PaceIcon = memo(function PaceIcon({
             zIndex: 50,
             minWidth: 180,
             maxWidth: 240,
-            paddingHorizontal: 8,
-            paddingVertical: 8,
+            paddingHorizontal: space(2),
+            paddingVertical: space(2),
             borderRadius: RADIUS.md,
             borderWidth: 1,
             borderColor: withAlpha(role.border, 0.7),
@@ -178,7 +178,7 @@ const PaceIcon = memo(function PaceIcon({
             shadowOpacity: 0.12,
             shadowRadius: 12,
             shadowOffset: { width: 0, height: 6 },
-            gap: 4,
+            gap: GAP.inline,
           }}
         >
           <Text
@@ -312,8 +312,8 @@ const Tickets = memo(function Tickets({
   readonly color: string;
 }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <Icon name="Ticket" size={12} color={color} />
+    <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
+      <Icon name="Ticket" size={ICON["3"]} color={color} />
       <Text style={{ color, ...TEXT["2xs"], fontWeight: WEIGHT.semibold, fontVariant: TABULAR }}>
         {count}
       </Text>
@@ -362,11 +362,11 @@ function ResetChip({
         flexShrink: 0,
         flexDirection: "row",
         alignItems: "center",
-        gap: 4,
-        borderRadius: 4,
+        gap: GAP.inline,
+        borderRadius: RADIUS.sm,
         backgroundColor: role.background,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
+        paddingHorizontal: space(2),
+        paddingVertical: space(1),
       }}
     >
       <RefillAndTickets
@@ -463,8 +463,8 @@ function SegmentContent(props: {
         flex: 1,
         flexDirection: "row",
         alignItems: "center",
-        gap: 4,
-        paddingHorizontal: 8,
+        gap: GAP.inline,
+        paddingHorizontal: space(2),
         overflow: "hidden",
       }}
     >
@@ -571,17 +571,17 @@ const LegendRow = memo(function LegendRow(props: {
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 4,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 6,
+        gap: GAP.inline,
+        paddingHorizontal: space(2),
+        paddingVertical: space(1),
+        borderRadius: RADIUS.md,
       }}
     >
       <View
         style={{
           width: 16,
           height: 16,
-          borderRadius: 4,
+          borderRadius: RADIUS.sm,
           alignItems: "center",
           justifyContent: "center",
         }}
@@ -593,7 +593,7 @@ const LegendRow = memo(function LegendRow(props: {
             right: 0,
             top: 0,
             bottom: 0,
-            borderRadius: 4,
+            borderRadius: RADIUS.sm,
             backgroundColor: color,
             opacity: FILL_OPACITY,
           }}
@@ -607,7 +607,7 @@ const LegendRow = memo(function LegendRow(props: {
           flexShrink: 0,
           flexDirection: "row",
           alignItems: "center",
-          gap: 4,
+          gap: GAP.inline,
         }}
       >
         <RefillAndTickets
@@ -652,10 +652,10 @@ const PoolBar = memo(function PoolBar({
     return map;
   }, [pool]);
   return (
-    <View onLayout={onLayout} style={{ minWidth: 0, gap: 4 }}>
-      <View style={{ gap: 4 }}>
+    <View onLayout={onLayout} style={{ minWidth: 0, gap: GAP.inline }}>
+      <View style={{ gap: GAP.inline }}>
         {layout.rows.map((slots, rowIndex) => (
-          <View key={rowIndex} style={{ flexDirection: "row", gap: 4 }}>
+          <View key={rowIndex} style={{ flexDirection: "row", gap: GAP.inline }}>
             {slots.map((slot) => {
               const payload = slot.column.window ? payloads.get(slot.column.account.key) : undefined;
               return payload ? (
@@ -716,7 +716,7 @@ function RefillLine({
             fontVariant: TABULAR,
           }}
         >
-          <Text style={{ color: role.foreground, fontWeight: "500" }}>
+          <Text style={{ color: role.foreground, fontWeight: WEIGHT.medium }}>
             ↻ +{next.restoresPercent}%
           </Text>{" "}
           in {formatDuration(next.at - now)}
@@ -796,7 +796,7 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
       style={[
         innerCard(theme),
         {
-          gap: 12,
+          gap: GAP.group,
           zIndex: paceOpen ? 30 : undefined,
         },
       ]}
@@ -806,7 +806,7 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 8,
+          gap: GAP.related,
         }}
       >
         <Text
@@ -835,12 +835,12 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
         style={{
           flexDirection: layout.flexDirection,
           alignItems: viewMode === "now" ? layout.alignItems : compact ? "stretch" : "flex-start",
-          columnGap: 24,
-          rowGap: 12,
+          columnGap: GAP.panel,
+          rowGap: GAP.group,
         }}
       >
-        <View style={{ width: layout.figuresWidth, gap: 4, zIndex: paceOpen ? 30 : undefined }}>
-          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 4 }}>
+        <View style={{ width: layout.figuresWidth, gap: GAP.inline, zIndex: paceOpen ? 30 : undefined }}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: GAP.inline }}>
             <Text
               style={{
                 color: role.foreground,
@@ -851,7 +851,7 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
             >
               {displayMode === "used" ? pool.usedPercent : pool.remainingPercent}%
             </Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
               <Text style={{ color: role.muted, ...TEXT.sm }}>
                 {displayMode === "used" ? "used" : "left"}
               </Text>
@@ -926,7 +926,7 @@ function CardFrame({
   readonly children: ReactNode;
 }) {
   return (
-    <View style={[box(theme, roles(theme).container, 12), { padding: CARD_PADDING, gap: 12 }]}>
+    <View style={[box(theme, roles(theme).container, 12), { padding: CARD_PADDING, gap: GAP.group }]}>
       {children}
     </View>
   );
@@ -934,7 +934,7 @@ function CardFrame({
 
 /** A T3 card inside the frame: one limit window, a login's balances, or a read problem. */
 function innerCard(theme: PluginTheme) {
-  return { ...box(theme, roles(theme).background, 8), padding: 16 } as const;
+  return { ...box(theme, roles(theme).background, 8), padding: space(4) } as const;
 }
 
 const STATUS_LABEL: Partial<Record<LimitProblem["status"], string>> = {
@@ -954,8 +954,8 @@ function ReadStatus(props: {
   if (!label) return null;
   const dot = status === "error" ? role.destructive : role.muted;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />
+    <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
+      <View style={{ width: 8, height: 8, borderRadius: RADIUS.sm, backgroundColor: dot }} />
       <Text style={{ color: role.muted, ...TEXT.xs }}>
         {label}
       </Text>
@@ -995,9 +995,9 @@ function RefreshAccountButton({
       }}
     >
       {pending ? (
-        <ActivityIndicator size={14} color={role.muted} />
+        <ActivityIndicator size={ICON["3.5"]} color={role.muted} />
       ) : (
-        <Icon name="RefreshCw" size={14} color={role.muted} />
+        <Icon name="RefreshCw" size={ICON["3.5"]} color={role.muted} />
       )}
     </Pressable>
   );
@@ -1018,11 +1018,11 @@ function CardHeader(props: {
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 8,
+        gap: GAP.related,
       }}
     >
       <View style={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
-        <ProviderMark provider={knownProvider(driver)} size={16} theme={theme} />
+        <ProviderMark provider={knownProvider(driver)} size={ICON["4"]} theme={theme} />
       </View>
       <Text
         style={{
@@ -1034,7 +1034,7 @@ function CardHeader(props: {
       >
         {children}
       </Text>
-      <View style={{ marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 12 }}>
+      <View style={{ marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: GAP.group }}>
         {status ? <ReadStatus theme={theme} status={status} /> : null}
         {action}
       </View>
@@ -1056,15 +1056,15 @@ function WarningBox({
       accessibilityRole="alert"
       style={{
         flexDirection: "row",
-        gap: 8,
-        padding: 12,
-        borderRadius: 8,
+        gap: GAP.related,
+        padding: space(3),
+        borderRadius: RADIUS.lg,
         borderWidth: 1,
         borderColor: amber,
       }}
     >
-      <Icon name="TriangleAlert" size={16} color={amber} />
-      <View style={{ flex: 1, gap: 4 }}>
+      <Icon name="TriangleAlert" size={ICON["4"]} color={amber} />
+      <View style={{ flex: 1, gap: GAP.inline }}>
         {messages.map((message) => (
           <Text key={message} style={{ color: amber, ...TEXT.sm }}>
             <SensitiveText text={message} />
@@ -1102,18 +1102,18 @@ function BalanceEntryRow({
   const valueColor = balanceToneColor(theme, balance.tone, role.foreground);
   const barColor = balanceToneColor(theme, balance.tone, accentColor);
   return (
-    <View style={{ gap: 4, minWidth: 0 }}>
+    <View style={{ gap: GAP.inline, minWidth: 0 }}>
       <View
         style={{
           flexDirection: "row",
           flexWrap: "wrap",
           alignItems: "baseline",
           justifyContent: "space-between",
-          columnGap: 16,
-          rowGap: 4,
+          columnGap: GAP.section,
+          rowGap: GAP.inline,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline, flexShrink: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: role.muted, ...TEXT.sm, flexShrink: 1 }}>
             {balance.label}
           </Text>
@@ -1145,7 +1145,7 @@ function BalanceEntryRow({
           aria-valuenow={Math.round(summary.usedFraction * 100)}
           style={{
             height: 4,
-            borderRadius: 2,
+            borderRadius: RADIUS.xs,
             backgroundColor: role.track,
             overflow: "hidden",
           }}
@@ -1154,7 +1154,7 @@ function BalanceEntryRow({
             style={{
               height: "100%",
               width: `${Math.round(summary.usedFraction * 1000) / 10}%`,
-              borderRadius: 2,
+              borderRadius: RADIUS.xs,
               backgroundColor: barColor,
               opacity: balance.tone === "danger" || balance.tone === "warning" ? 0.9 : 0.65,
             }}
@@ -1187,11 +1187,11 @@ function PoolBalancesCard({
   if (accountsWithBalances.length === 0) return null;
   const showAccount = accountsWithBalances.length > 1;
   return (
-    <View style={[innerCard(theme), { gap: 12 }]}>
+    <View style={[innerCard(theme), { gap: GAP.group }]}>
       <Text style={{ color: roles(theme).foreground, ...TEXT.sm, fontWeight: WEIGHT.medium }}>
         Balances
       </Text>
-      <View style={{ gap: 12 }}>
+      <View style={{ gap: GAP.group }}>
         {accountsWithBalances.flatMap((account) =>
           (account.balances ?? []).map((balance) => (
             <BalanceEntryRow
@@ -1306,7 +1306,7 @@ const BalanceCard = memo(function BalanceCard({
         <SensitiveText text={balance.displayName} />
       </CardHeader>
       {entries.length > 0 ? (
-        <View style={[innerCard(theme), { gap: 12 }]}>
+        <View style={[innerCard(theme), { gap: GAP.group }]}>
           {entries.map((entry) => (
             <BalanceEntryRow
               key={entry.id}
@@ -1322,11 +1322,11 @@ const BalanceCard = memo(function BalanceCard({
         <View
           style={[
             innerCard(theme),
-            { flexDirection: "row", flexWrap: "wrap", columnGap: 32, rowGap: 12 },
+            { flexDirection: "row", flexWrap: "wrap", columnGap: GAP.spacious, rowGap: GAP.group },
           ]}
         >
           {balance.details.map((detail) => (
-            <View key={detail.id} style={{ gap: 4 }}>
+            <View key={detail.id} style={{ gap: GAP.inline }}>
               <Text style={{ color: role.muted, ...TEXT.sm }}>
                 {detail.label}
               </Text>
@@ -1380,7 +1380,7 @@ const ProblemCard = memo(function ProblemCard({
   );
 });
 
-const CARD_GAP = 16;
+const CARD_GAP = GAP.section;
 
 /** A provider's pooled limits, one login's balance, or a login it could not read. */
 type LimitCard =

@@ -5,7 +5,7 @@ import { memo, type ReactNode, useMemo } from "react";
 import { Text, View } from "react-native";
 import type { ShareSegment } from "./aggregate.js";
 import { formatPercent } from "./format.js";
-import { roles, TABULAR } from "./scale.js";
+import { GAP, RADIUS, roles, TABULAR } from "./scale.js";
 import { Section, textStyles } from "./ui.js";
 
 interface ShareValues {
@@ -32,9 +32,10 @@ export const ShareBar = memo(function ShareBar({
     [visible],
   );
   if (total <= 0) return null;
+  const { foreground } = roles(theme);
   return (
     <Section theme={theme} title={title} aside={aside}>
-      <View aria-hidden style={{ flexDirection: "row", height: 8, gap: 4 }}>
+      <View aria-hidden style={{ flexDirection: "row", height: 8, gap: GAP.inline }}>
         {visible.map((segment, index) => (
           <View
             key={segment.label}
@@ -43,13 +44,13 @@ export const ShareBar = memo(function ShareBar({
               flexGrow: (segment.value / total) * 100,
               flexBasis: 0,
               minWidth: 4,
-              backgroundColor: roles(theme).foreground,
+              backgroundColor: foreground,
               opacity: segment.ink,
-              borderRadius: 2,
-              borderTopLeftRadius: index === 0 ? 4 : 2,
-              borderBottomLeftRadius: index === 0 ? 4 : 2,
-              borderTopRightRadius: index === visible.length - 1 ? 4 : 2,
-              borderBottomRightRadius: index === visible.length - 1 ? 4 : 2,
+              borderRadius: RADIUS.xs,
+              borderTopLeftRadius: index === 0 ? RADIUS.sm : RADIUS.xs,
+              borderBottomLeftRadius: index === 0 ? RADIUS.sm : RADIUS.xs,
+              borderTopRightRadius: index === visible.length - 1 ? RADIUS.sm : RADIUS.xs,
+              borderBottomRightRadius: index === visible.length - 1 ? RADIUS.sm : RADIUS.xs,
             }}
           />
         ))}
@@ -86,8 +87,8 @@ function Legend({
         width: "100%",
         flexDirection: "row",
         flexWrap: "wrap",
-        columnGap: 16,
-        rowGap: 4,
+        columnGap: GAP.section,
+        rowGap: GAP.inline,
         ...(measuring ? { right: "100%", opacity: 0 } : {}),
       }}
     >
@@ -99,13 +100,13 @@ function Legend({
             accessibilityLabel={
               measuring ? undefined : `${segment.label} ${value}, ${formatPercent(segment.value / total)}`
             }
-            style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+            style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}
           >
             <View
               style={{
                 width: 8,
                 height: 8,
-                borderRadius: 2,
+                borderRadius: RADIUS.xs,
                 backgroundColor: role.foreground,
                 opacity: segment.ink,
               }}

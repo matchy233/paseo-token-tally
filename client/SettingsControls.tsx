@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { RADIUS, roles, space, TEXT } from "./scale.js";
+import { GAP, RADIUS, roles, TEXT } from "./scale.js";
 import {
   type InvalidMachine,
   type MachineWrite,
@@ -44,7 +44,7 @@ export function ResetInvalid({
   };
   if (step === "idle") {
     return (
-      <View style={{ gap: space(1) }}>
+      <View style={{ gap: GAP.inline }}>
         <View style={{ flexDirection: "row" }}>
           <Button
             theme={theme}
@@ -66,9 +66,9 @@ export function ResetInvalid({
     );
   }
   return (
-    <View accessibilityLiveRegion="polite" style={{ gap: space(1) }}>
+    <View accessibilityLiveRegion="polite" style={{ gap: GAP.inline }}>
       <Text style={text.label}>{step === "pending" ? resetResultText(null) : warning}</Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related }}>
         <Button
           theme={theme}
           label="Cancel"

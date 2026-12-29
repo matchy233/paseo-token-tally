@@ -23,7 +23,7 @@ import { webElement } from "./dom.js";
 import { drawsSvgImages } from "./platform.js";
 import { boundingRectOf, pressOffset } from "./pointer.js";
 import { donutLegendBeside } from "./responsive.js";
-import { RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { SvgIconLeaf } from "./SvgIconLeaf.js";
 import { useBreakdownWidth } from "./breakdownLayout.js";
 import { textStyles } from "./ui.js";
@@ -51,8 +51,8 @@ const NOUN_LABELS: Readonly<Record<DonutNoun, string>> = {
 };
 
 function totalFontStyle(text: string): { readonly fontSize: number; readonly lineHeight: number } {
-  if (text.length >= 12) return { fontSize: 13, lineHeight: 18 };
-  if (text.length >= 10) return { fontSize: 15, lineHeight: 20 };
+  if (text.length >= 12) return TEXT.compactFigure;
+  if (text.length >= 10) return TEXT.figure;
   return TEXT.lg;
 }
 
@@ -80,7 +80,7 @@ function centerReadout({
         justifyContent: "center",
       }}
     >
-      <View style={{ width: innerWidth, alignItems: "center", gap: 4 }}>
+      <View style={{ width: innerWidth, alignItems: "center", gap: GAP.inline }}>
         {activeSlice ? (
           <>
             <Text
@@ -386,7 +386,7 @@ function DonutFallbackBar({ slices }: { readonly slices: readonly DonutSlice[] }
   return (
     <View
       aria-hidden
-      style={{ flexDirection: "row", height: 10, gap: 4, borderRadius: 5, overflow: "hidden" }}
+      style={{ flexDirection: "row", height: 10, gap: GAP.inline, borderRadius: 5, overflow: "hidden" }}
     >
       {slices.map((slice) => (
         <View
@@ -396,7 +396,7 @@ function DonutFallbackBar({ slices }: { readonly slices: readonly DonutSlice[] }
             flexBasis: 0,
             minWidth: 4,
             backgroundColor: slice.color,
-            borderRadius: 2,
+            borderRadius: RADIUS.xs,
           }}
         />
       ))}
@@ -413,7 +413,7 @@ function legendRowStyle(
   return {
     flexDirection: "row",
     alignItems: "center",
-    gap: space(2),
+    gap: GAP.related,
     minHeight: compact ? 36 : 26,
     paddingHorizontal: space(1),
     paddingVertical: space(1),
@@ -495,7 +495,7 @@ const LegendRow = memo(function LegendRow({
         style={{
           width: 8,
           height: 8,
-          borderRadius: 2,
+          borderRadius: RADIUS.xs,
           backgroundColor: slice.color,
           flexShrink: 0,
         }}
@@ -538,12 +538,12 @@ const LegendRow = memo(function LegendRow({
 
 const DONUT_LAYOUT = {
   stacked: {
-    container: { gap: space(3) },
-    legend: { gap: space(1) },
+    container: { gap: GAP.group },
+    legend: { gap: GAP.inline },
   },
   beside: {
     container: { flexDirection: "row" as const, alignItems: "center" as const, gap: space(5) },
-    legend: { flex: 1, minWidth: 0, gap: space(1) },
+    legend: { flex: 1, minWidth: 0, gap: GAP.inline },
   },
 } as const;
 

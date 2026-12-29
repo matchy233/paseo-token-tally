@@ -5,7 +5,7 @@ import { Platform, Pressable, Text, View } from "react-native";
 import type { UsageMetric } from "./aggregate.js";
 import { formatMetric, formatPercent } from "./format.js";
 import { chartPalette } from "./palette.js";
-import { RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import type { RowExtremum } from "./timeBuckets.js";
 import { textStyles } from "./ui.js";
 
@@ -72,7 +72,7 @@ function ExtremumBadge({
     >
       <Icon
         name={extremum === "peak" ? "Crown" : "ArrowDown"}
-        size={12}
+        size={ICON["3"]}
         color={palette.icon}
       />
     </View>
@@ -98,7 +98,7 @@ function BarTrack({
       style={{
         ...(flex ? { flex: 1, minWidth: 0 } : { width: "100%" }),
         height: 8,
-        borderRadius: 4,
+        borderRadius: RADIUS.sm,
         backgroundColor: roles(theme).track,
         overflow: "hidden",
       }}
@@ -109,7 +109,7 @@ function BarTrack({
             height: "100%",
             width: `${ratio * 100}%`,
             minWidth: 4,
-            borderRadius: 4,
+            borderRadius: RADIUS.sm,
             backgroundColor: color,
           }}
         />
@@ -122,13 +122,13 @@ const ROW_LAYOUT_STYLE = {
   inline: {
     flexDirection: "row" as const,
     alignItems: "center" as const,
-    gap: space(2),
+    gap: GAP.related,
     paddingVertical: space(1),
   },
   stacked: {
     flexDirection: "column" as const,
     alignItems: "stretch" as const,
-    gap: space(1),
+    gap: GAP.inline,
     paddingVertical: space(2),
   },
 } as const;
@@ -228,7 +228,7 @@ function InlineBarContent<Id extends string>({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: space(1),
+          gap: GAP.inline,
           flexShrink: 0,
         }}
       >
@@ -280,14 +280,14 @@ function StackedBarContent<Id extends string>({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: space(2),
+          gap: GAP.related,
         }}
       >
         <View
           style={{
             flexDirection: "row",
             alignItems: "center",
-            gap: space(1),
+            gap: GAP.inline,
             flexShrink: 1,
             minWidth: 0,
           }}
@@ -319,7 +319,7 @@ function StackedBarContent<Id extends string>({
           </Text>
           <ExtremumBadge theme={theme} extremum={row.extremum} />
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space(1), flexShrink: 0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline, flexShrink: 0 }}>
           <ValueReadout
             theme={theme}
             metric={metric}
@@ -429,7 +429,7 @@ function TimeBarChartInner<Id extends string>({
   if (rows.length === 0 || total <= 0) return null;
   const text = textStyles(theme);
   return (
-    <View style={{ gap: space(2) }}>
+    <View style={{ gap: GAP.related }}>
       <View
         style={{
           flexDirection: "row",
@@ -448,7 +448,7 @@ function TimeBarChartInner<Id extends string>({
           {formatMetric(metric, total)}
         </Text>
       </View>
-      <View role="list" aria-label={listLabel} style={{ gap: space(1) }}>
+      <View role="list" aria-label={listLabel} style={{ gap: GAP.inline }}>
         {rows.map((row) => {
           const highlighted = activeId === row.id;
           return (

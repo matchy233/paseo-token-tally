@@ -9,7 +9,9 @@ export const TEXT = {
   "3xs": { fontSize: 10, lineHeight: 14 },
   "2xs": { fontSize: 11, lineHeight: 16 },
   xs: { fontSize: 12, lineHeight: 16 },
+  compactFigure: { fontSize: 13, lineHeight: 18 },
   sm: { fontSize: 14, lineHeight: 20 },
+  figure: { fontSize: 15, lineHeight: 20 },
   base: { fontSize: 16, lineHeight: 24 },
   lg: { fontSize: 18, lineHeight: 28 },
   xl: { fontSize: 20, lineHeight: 28 },
@@ -36,8 +38,19 @@ export function space(steps: number): number {
   return steps * 4;
 }
 
+export const GAP = {
+  inline: space(1),
+  related: space(2),
+  group: space(3),
+  section: space(4),
+  panel: space(6),
+  spacious: space(8),
+} as const;
+
+export const DELAY_MS = { closePopover: 150, pending: 300, sidebarTooltip: 500 } as const;
+
 /** `rounded-*`, from `--radius: 0.5rem`. */
-export const RADIUS = { sm: 4, md: 6, lg: 8, xl: 12, "2xl": 16, full: 9999 } as const;
+export const RADIUS = { xs: 2, sm: 4, md: 6, lg: 8, xl: 12, "2xl": 16, full: 9999 } as const;
 
 /** Icon `size-*`. */
 export const ICON = { "3": 12, "3.5": 14, "4": 16, "4.5": 18 } as const;

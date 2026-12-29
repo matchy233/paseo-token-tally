@@ -12,7 +12,7 @@ import {
   sameDaypartBoundaries,
   stepDaypartBoundary,
 } from "./dayparts.js";
-import { RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { textStyles } from "./ui.js";
 
 export interface DaypartEditorProps {
@@ -93,16 +93,16 @@ function DaypartRow({
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: space(2),
+        gap: GAP.related,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space(1), flex: 1, minWidth: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline, flex: 1, minWidth: 0 }}>
         <View
           aria-hidden
           style={{
             width: 8,
             height: 8,
-            borderRadius: 2,
+            borderRadius: RADIUS.xs,
             backgroundColor: range.color,
             flexShrink: 0,
           }}
@@ -122,7 +122,7 @@ function DaypartRow({
           </Text>
         </View>
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space(1) }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
         <StepButton
           theme={theme}
           label={`Earlier ${range.label} start`}
@@ -160,7 +160,7 @@ export function DaypartEditor({ theme, boundaries, onChange }: DaypartEditorProp
   const ranges = daypartRanges(boundaries);
   const isDefault = sameDaypartBoundaries(boundaries, DEFAULT_DAYPARTS);
   return (
-    <View style={{ gap: space(2) }}>
+    <View style={{ gap: GAP.related }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <Pressable
           accessibilityRole="button"
@@ -172,7 +172,7 @@ export function DaypartEditor({ theme, boundaries, onChange }: DaypartEditorProp
             {
               flexDirection: "row",
               alignItems: "center",
-              gap: space(1),
+              gap: GAP.inline,
               paddingHorizontal: space(1),
               paddingVertical: space(1),
               borderRadius: RADIUS.sm,
@@ -180,7 +180,7 @@ export function DaypartEditor({ theme, boundaries, onChange }: DaypartEditorProp
             POINTER,
           ]}
         >
-          <Icon name="SlidersHorizontal" size={12} color={role.muted} />
+          <Icon name="SlidersHorizontal" size={ICON["3"]} color={role.muted} />
           <Text style={[text.label, { color: open ? role.foreground : role.muted }]}>
             {open ? "Done" : "Edit time ranges"}
           </Text>
@@ -205,7 +205,7 @@ export function DaypartEditor({ theme, boundaries, onChange }: DaypartEditorProp
             borderColor: role.border,
             borderRadius: RADIUS.md,
             padding: space(3),
-            gap: space(2),
+            gap: GAP.related,
           }}
         >
           <Text style={{ color: role.muted, ...TEXT["2xs"] }}>

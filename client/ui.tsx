@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type R
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
 import { webDocument, webElement } from "./dom.js";
 import { withAlpha } from "./glass.js";
-import { ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
 import {
   type LayoutChangeEvent,
@@ -94,8 +94,8 @@ function SegmentedInner<Value extends string>({
       accessibilityLabel={label}
       style={{
         flexDirection: "row",
-        padding: 4,
-        borderRadius: 8,
+        padding: space(1),
+        borderRadius: RADIUS.lg,
         backgroundColor: role.track,
       }}
     >
@@ -113,9 +113,9 @@ function SegmentedInner<Value extends string>({
               minWidth: option.minWidth,
               alignItems: option.minWidth === undefined ? undefined : "center",
               justifyContent: "center",
-              paddingHorizontal: 8,
+              paddingHorizontal: space(2),
               paddingVertical: 0,
-              borderRadius: 6,
+              borderRadius: RADIUS.md,
               borderWidth: 1,
               borderColor: selected ? role.border : "transparent",
               backgroundColor: selected ? role.background : "transparent",
@@ -143,7 +143,7 @@ export function Section({
   theme,
   title,
   aside,
-  gap = 8,
+  gap = GAP.related,
   children,
 }: {
   readonly theme: PluginTheme;
@@ -160,7 +160,7 @@ export function Section({
           flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 12,
+          gap: GAP.group,
         }}
       >
         <Text accessibilityRole="header" style={textStyles(theme).sectionTitle}>
@@ -281,7 +281,7 @@ function MenuTrigger({
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
       style={[
-        { flexDirection: "row", alignItems: "center", gap: space(1), minWidth: 0 },
+        { flexDirection: "row", alignItems: "center", gap: GAP.inline, minWidth: 0 },
         outline ? outlineTrigger(role, lit, disabled) : null,
       ]}
     >
@@ -559,7 +559,7 @@ function SelectOptionItem({
         {
           flexDirection: "row",
           alignItems: "center",
-          gap: space(2),
+          gap: GAP.related,
           minHeight: Platform.OS === "web" ? space(7) : space(10),
           paddingVertical: space(1),
           paddingStart: space(2),
@@ -674,7 +674,7 @@ export function SelectMenu<Value extends string>({
             height: space(7),
             flexDirection: "row",
             alignItems: "center",
-            gap: space(1),
+            gap: GAP.inline,
             paddingHorizontal: outline ? space(2) : space(1),
             borderRadius: outline ? RADIUS.lg : RADIUS.md,
             borderWidth: outline ? 1 : 0,
@@ -762,7 +762,7 @@ export function PopupSurface({
           if (!next) onClose();
         }}
       >
-        <Modal.Content scrollable contentContainerStyle={{ padding: space(3), gap: space(1) }}>
+        <Modal.Content scrollable contentContainerStyle={{ padding: space(3), gap: GAP.inline }}>
           <View role={role} aria-label={label}>
             {children}
           </View>
@@ -931,7 +931,7 @@ function FilterMenuSurface({
       >
         <Modal.Content
           scrollable={false}
-          contentContainerStyle={{ padding: space(3), gap: space(1), flex: 1, minHeight: 0 }}
+          contentContainerStyle={{ padding: space(3), gap: GAP.inline, flex: 1, minHeight: 0 }}
         >
           {header}
           <SheetScrollView style={{ flex: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled">
@@ -1007,7 +1007,7 @@ function MenuActionItem({
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: space(2),
+        gap: GAP.related,
         minHeight: Platform.OS === "web" ? space(7) : space(10),
         paddingVertical: space(1),
         paddingHorizontal: space(2),
@@ -1052,7 +1052,7 @@ function outlineTrigger(
 ): ViewStyle {
   return {
     height: space(7),
-    gap: space(1),
+    gap: GAP.inline,
     paddingHorizontal: space(2),
     borderRadius: RADIUS.lg,
     borderWidth: 1,
@@ -1085,7 +1085,7 @@ function MenuCheckboxItem({
         {
           flexDirection: "row",
           alignItems: hasDetail ? "flex-start" : "center",
-          gap: space(2),
+          gap: GAP.related,
           minHeight: Platform.OS === "web" ? space(7) : space(10),
           paddingVertical: hasDetail ? space(2) : space(1),
           paddingStart: space(2),
@@ -1096,11 +1096,11 @@ function MenuCheckboxItem({
         Platform.OS === "web" ? { cursor: "pointer" } : null,
       ]}
     >
-      <View style={{ width: ICON["4"], flexShrink: 0, paddingTop: hasDetail ? 4 : 0 }}>
+      <View style={{ width: ICON["4"], flexShrink: 0, paddingTop: hasDetail ? space(1) : 0 }}>
         {option.checked ? <Icon name="Check" size={ICON["4"]} color={role.foreground} /> : null}
       </View>
-      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), minWidth: 0 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: GAP.inline }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related, minWidth: 0 }}>
           {option.leading}
           <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: role.foreground, ...TEXT.sm }}>
             {option.label}
@@ -1133,7 +1133,7 @@ function MenuSearch({
         style={{
           flexDirection: "row",
           alignItems: "center",
-          gap: space(1),
+          gap: GAP.inline,
           paddingBottom: space(1),
           borderBottomWidth: 1,
           borderColor: role.border,
@@ -1183,12 +1183,12 @@ export function ChangeNote({
     <View
       role="img"
       aria-label={changeLabel(change)}
-      style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}
     >
       {direction === 0 ? null : (
         <Icon
           name={direction > 0 ? "TrendingUp" : "TrendingDown"}
-          size={12}
+          size={ICON["3"]}
           color={roles(theme).muted}
         />
       )}
@@ -1233,7 +1233,7 @@ export function Button({
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "center",
-        gap: space(2),
+        gap: GAP.related,
         paddingHorizontal: space(3),
         borderRadius: RADIUS.lg,
         borderWidth: 1,

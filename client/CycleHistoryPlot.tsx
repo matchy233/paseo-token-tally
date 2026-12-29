@@ -14,7 +14,7 @@ import { GridLines } from "./HistoryChartGuides.js";
 import { limitDisplayPercent, type LimitDisplayMode } from "./limits.js";
 import { resetReasonVisual } from "./quotaChart.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
-import { roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HatchFill } from "./SvgIconLeaf.js";
 import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 
@@ -22,7 +22,7 @@ export const INLINE_PLOT_HEIGHT = 136;
 export const Y_AXIS_WIDTH = 36;
 export const RESET_STRIP_HEIGHT = 16;
 export const X_AXIS_HEIGHT = 16;
-export const CHART_GAP = 4;
+export const CHART_GAP = GAP.inline;
 export const CHART_BODY_HEIGHT =
   RESET_STRIP_HEIGHT + CHART_GAP + INLINE_PLOT_HEIGHT + CHART_GAP + X_AXIS_HEIGHT;
 
@@ -47,7 +47,7 @@ export const RightYAxis = memo(function RightYAxis({ theme }: { readonly theme: 
     <View
       style={{
         width: Y_AXIS_WIDTH,
-        paddingLeft: 8,
+        paddingLeft: space(2),
         justifyContent: "space-between",
         alignItems: "flex-end",
       }}
@@ -202,8 +202,8 @@ const CycleBarColumn = memo(function CycleBarColumn({
             right: 0,
             bottom: 0,
             height: paceHeightPx,
-            borderTopLeftRadius: 2,
-            borderTopRightRadius: 2,
+            borderTopLeftRadius: RADIUS.xs,
+            borderTopRightRadius: RADIUS.xs,
             borderTopWidth: 1.5,
             borderTopColor: withAlpha(role.muted, slot.isFuture ? 0.48 : 0.62),
             backgroundColor: withAlpha(role.foreground, slot.isFuture ? 0.12 : 0.14),
@@ -295,7 +295,7 @@ const CycleStatusStrip = memo(function CycleStatusStrip({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 8,
+          gap: GAP.related,
           minWidth: 0,
         }}
       >
@@ -389,15 +389,15 @@ const CycleTooltip = memo(function CycleTooltip({
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: 8,
+            gap: GAP.related,
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
             <View
               style={{
                 width: 8,
                 height: 8,
-                borderRadius: 4,
+                borderRadius: RADIUS.sm,
                 backgroundColor: slot.isFuture || slot.estimated ? role.background : dotColor,
                 borderWidth: slot.isFuture || slot.estimated ? 1.5 : 0,
                 borderColor: dotColor,
@@ -436,11 +436,11 @@ const CycleTooltip = memo(function CycleTooltip({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 8,
+          gap: GAP.related,
         }}
       >
         <Text style={muted}>Pace</Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
           <Text
             style={{
               color: role.foreground,
