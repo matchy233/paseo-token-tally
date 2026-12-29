@@ -18,7 +18,6 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import type { QuotaProvider } from "../shared/contracts/quota.js";
 import type { UsageProvider } from "../shared/usage.js";
 import {
   knownProvider,
@@ -35,7 +34,7 @@ import {
   withAntigravityLogins,
 } from "./antigravityLogins.js";
 import { IconButton } from "./IconButton.js";
-import { DimensionMenu, FilterBar, offersModels } from "./FilterBar.js";
+import { ChoiceFilter, DimensionMenu, FilterBar, offersModels } from "./FilterBar.js";
 import { HISTORY_INFO, HistorySettingsCard } from "./HistorySettings.js";
 import { comparison, earlierSpan, missingUsageNote, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
@@ -59,13 +58,9 @@ import { providerUsageToQuotaSnapshots } from "./quotaSnapshots.js";
 import { RedactionProvider } from "./RedactedText.js";
 import { DELAY_MS, GAP, ICON, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
 import {
-  allShown,
   type FilterDimension,
-  filterLabel,
   isShown,
   type ScreenFilter,
-  showAll,
-  showValue,
   valueLabel,
   visibleProviders,
   visibleQuotaProviders,
@@ -81,7 +76,7 @@ import {
   pageIsCompact,
   resolveHeaderMode,
 } from "./responsive.js";
-import { FilterMenu, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
+import { Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { UsageRangeControl } from "./UsageRangeControl.js";
@@ -133,28 +128,17 @@ function ProviderFilter({
   readonly onLimits: boolean;
 }) {
   const providers = onLimits ? QUOTA_PROVIDER_ORDER : PROVIDER_ORDER;
-  const all = allShown(filter, "providers", providers);
-  const labelOf = (_: string, provider: string) => PROVIDER_LABELS[provider as QuotaProvider];
   return (
-    <FilterMenu
+    <ChoiceFilter
       theme={theme}
-      label={filterLabel("providers", providers, filter.providers, labelOf)}
-      accessibilityLabel="Filter providers"
-      all={{
-        label: "All providers",
-        checked: all,
-        onPress: () => onChange(showAll(filter, "providers", providers, !all)),
-      }}
-      options={providers.map((provider) => {
-        const shown = isShown(filter, "providers", provider);
-        return {
-          key: provider,
-          label: PROVIDER_LABELS[provider],
-          checked: shown,
-          onPress: () => onChange(showValue(filter, "providers", provider, !shown)),
-          leading: <ProviderMark provider={provider} size={ICON["3.5"]} theme={theme} />,
-        };
-      })}
+      filter={filter}
+      onChange={onChange}
+      dimension="providers"
+      choices={providers.map((provider) => ({
+        value: provider,
+        label: PROVIDER_LABELS[provider],
+        leading: <ProviderMark provider={provider} size={ICON["3.5"]} theme={theme} />,
+      }))}
     />
   );
 }

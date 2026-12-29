@@ -4,6 +4,7 @@ import { View } from "react-native";
 import type { MergedUsageSummary } from "./aggregate.js";
 import {
   allShown,
+  type FilterChoice,
   type FilterDimension,
   filterLabel,
   filterOptions,
@@ -13,51 +14,69 @@ import {
   showValue,
 } from "./screenFilter.js";
 import { GAP } from "./scale.js";
-import { FilterMenu } from "./ui.js";
+import { FilterMenu, type FilterOption, type MenuAction } from "./ui.js";
+
+interface FilterProps {
+  readonly theme: PluginTheme;
+  readonly filter: ScreenFilter;
+  readonly onChange: (next: ScreenFilter) => void;
+}
+
+type Choice = FilterChoice & Pick<FilterOption, "detail" | "leading">;
+
+export function ChoiceFilter({
+  theme, filter, onChange, dimension, choices, labelOf, ...menu
+}: FilterProps & {
+  readonly dimension: FilterDimension;
+  readonly choices: readonly Choice[];
+  readonly labelOf?: (dimension: FilterDimension, value: string) => string;
+  readonly searchable?: string;
+  readonly footer?: MenuAction;
+}) {
+  const values = choices.map((choice) => choice.value);
+  const all = allShown(filter, dimension, values);
+  const label = labelOf ?? ((_, value) => choices.find((choice) => choice.value === value)?.label ?? value);
+  return (
+    <FilterMenu
+      {...menu}
+      theme={theme}
+      label={filterLabel(dimension, values, filter[dimension], label)}
+      accessibilityLabel={`Filter ${dimension}`}
+      all={{
+        label: `All ${dimension}`,
+        checked: all,
+        onPress: () => onChange(showAll(filter, dimension, values, !all)),
+      }}
+      options={choices.map(({ value, ...choice }) => {
+        const checked = isShown(filter, dimension, value);
+        return {
+          ...choice,
+          key: value,
+          checked,
+          onPress: () => onChange(showValue(filter, dimension, value, !checked)),
+        };
+      })}
+    />
+  );
+}
 
 type Labelled = Pick<MergedUsageSummary, "buckets" | "projects">;
 
 const NOTHING_YET: Labelled = { buckets: [], projects: {} };
 
 export function DimensionMenu({
-  theme,
-  dimension,
-  summary,
-  filter,
-  labelOf,
-  onChange,
-}: {
-  readonly theme: PluginTheme;
+  dimension, summary, ...props
+}: FilterProps & {
   readonly dimension: "models" | "projects";
-  /** Undefined while loading; the menu still shows, so the header does not shift. */
   readonly summary: Labelled | undefined;
-  readonly filter: ScreenFilter;
   readonly labelOf: (dimension: FilterDimension, value: string) => string;
-  readonly onChange: (next: ScreenFilter) => void;
 }) {
-  const options = filterOptions(summary ?? NOTHING_YET, dimension, filter);
-  const universe = options.map((option) => option.value);
-  const all = allShown(filter, dimension, universe);
   return (
-    <FilterMenu
-      theme={theme}
+    <ChoiceFilter
+      {...props}
+      dimension={dimension}
       searchable={`Search ${dimension}`}
-      label={filterLabel(dimension, universe, filter[dimension], labelOf)}
-      accessibilityLabel={`Filter ${dimension}`}
-      all={{
-        label: `All ${dimension}`,
-        checked: all,
-        onPress: () => onChange(showAll(filter, dimension, universe, !all)),
-      }}
-      options={options.map((option) => {
-        const shown = isShown(filter, dimension, option.value);
-        return {
-          key: option.value,
-          label: option.label,
-          checked: shown,
-          onPress: () => onChange(showValue(filter, dimension, option.value, !shown)),
-        };
-      })}
+      choices={filterOptions(summary ?? NOTHING_YET, dimension, props.filter)}
     />
   );
 }
@@ -70,38 +89,19 @@ export function offersModels(summary: Labelled | undefined, filter: ScreenFilter
 
 /** The row under the breadcrumb: the machine menu, and optionally the model menu. */
 export function FilterBar({
-  theme,
-  machines,
-  summary,
-  filter,
-  labelOf,
-  onChange,
-  showModels = true,
-}: {
-  readonly theme: PluginTheme;
+  machines, showModels = true, ...menu
+}: FilterProps & {
   readonly machines: ReactNode;
-  /** The data before the screen filter, so no filter hides its own options. */
   readonly summary: Labelled | undefined;
-  readonly filter: ScreenFilter;
   readonly labelOf: (dimension: FilterDimension, value: string) => string;
-  readonly onChange: (next: ScreenFilter) => void;
   readonly showModels?: boolean;
 }) {
-  const models = showModels && offersModels(summary, filter);
+  const models = showModels && offersModels(menu.summary, menu.filter);
   if (!machines && !models) return null;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: GAP.group }}>
       {machines}
-      {models ? (
-        <DimensionMenu
-          theme={theme}
-          dimension="models"
-          summary={summary}
-          filter={filter}
-          labelOf={labelOf}
-          onChange={onChange}
-        />
-      ) : null}
+      {models ? <DimensionMenu {...menu} dimension="models" /> : null}
     </View>
   );
 }

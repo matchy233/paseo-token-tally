@@ -1,16 +1,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { HostUsage } from "./hosts.js";
 import { hostStatusText } from "./machines.js";
-import {
-  allShown,
-  filterLabel,
-  isShown,
-  type ScreenFilter,
-  showAll,
-  showValue,
-  valueLabel,
-} from "./screenFilter.js";
-import { FilterMenu } from "./ui.js";
+import type { ScreenFilter } from "./screenFilter.js";
+import { ChoiceFilter } from "./FilterBar.js";
 
 export function MachineFilter({
   theme,
@@ -27,29 +19,17 @@ export function MachineFilter({
   readonly onChange: (next: ScreenFilter) => void;
   readonly onOpenModelPrices: () => void;
 }) {
-  const serverIds = hosts.map((host) => host.serverId);
-  const all = allShown(filter, "machines", serverIds);
-  const labelOf = (_: string, value: string) => valueLabel("machines", value, hosts, undefined);
   return (
-    <FilterMenu
+    <ChoiceFilter
       theme={theme}
-      label={filterLabel("machines", serverIds, filter.machines, labelOf)}
-      accessibilityLabel="Filter machines"
-      all={{
-        label: "All machines",
-        checked: all,
-        onPress: () => onChange(showAll(filter, "machines", serverIds, !all)),
-      }}
-      options={hosts.map((host) => {
-        const shown = isShown(filter, "machines", host.serverId);
-        return {
-          key: host.serverId,
-          label: host.label,
-          checked: shown,
-          onPress: () => onChange(showValue(filter, "machines", host.serverId, !shown)),
-          detail: hostStatusText(host, timeZone),
-        };
-      })}
+      filter={filter}
+      onChange={onChange}
+      dimension="machines"
+      choices={hosts.map((host) => ({
+        value: host.serverId,
+        label: host.label,
+        detail: hostStatusText(host, timeZone),
+      }))}
       footer={{ label: "Model prices", icon: "SlidersHorizontal", onPress: onOpenModelPrices }}
     />
   );

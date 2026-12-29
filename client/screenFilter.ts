@@ -149,13 +149,6 @@ export function showAll(
   return { ...filter, [dimension]: hidden };
 }
 
-const NOUNS: Record<FilterDimension, string> = {
-  providers: "providers",
-  machines: "machines",
-  models: "models",
-  projects: "projects",
-};
-
 export function filterLabel(
   dimension: FilterDimension,
   universe: readonly string[],
@@ -163,9 +156,8 @@ export function filterLabel(
   labelOf: (dimension: FilterDimension, value: string) => string,
 ): string {
   const shown = universe.filter((value) => !hidden.includes(value));
-  const noun = NOUNS[dimension];
-  if (shown.length === universe.length) return `All ${noun}`;
+  if (shown.length === universe.length) return `All ${dimension}`;
   const [only] = shown;
-  if (only === undefined) return `No ${noun}`;
-  return shown.length === 1 ? labelOf(dimension, only) : `${shown.length} ${noun}`;
+  if (only === undefined) return `No ${dimension}`;
+  return shown.length === 1 ? labelOf(dimension, only) : `${shown.length} ${dimension}`;
 }
