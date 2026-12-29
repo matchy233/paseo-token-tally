@@ -872,6 +872,10 @@ export const codexUsageFormat: TranscriptFormat<CodexScanState> = {
   sharedSessionsAcrossFiles: true,
 };
 
+export function codexSessionDirectories(codexHome: string): string[] {
+  return [NodePath.join(codexHome, "sessions"), NodePath.join(codexHome, "archived_sessions")];
+}
+
 /**
  * `$CODEX_HOME` (else `~/.codex`) `sessions` and `archived_sessions`. T3 reads only `sessions` and
  * keeps archived rollouts through its scan cache; reading the archive gives a fresh cache the same
@@ -879,6 +883,7 @@ export const codexUsageFormat: TranscriptFormat<CodexScanState> = {
  */
 export function codexDirectories(environment: NodeJS.ProcessEnv, home: string): string[] {
   const configured = environment["CODEX_HOME"]?.trim();
-  const codexHome = configured ? NodePath.normalize(configured) : NodePath.join(home, ".codex");
-  return [NodePath.join(codexHome, "sessions"), NodePath.join(codexHome, "archived_sessions")];
+  return codexSessionDirectories(
+    configured ? NodePath.normalize(configured) : NodePath.join(home, ".codex"),
+  );
 }

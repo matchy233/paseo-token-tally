@@ -14,6 +14,7 @@
     "server/usage/**/*.ts",
     "server/quota/**/*.ts",
     "server/claudeHomes.ts",
+    "server/codexHomes.ts",
     "server/instanceHomes.ts",
     "server/paseoHome.ts",
     "server/resetCredits/claude.ts",

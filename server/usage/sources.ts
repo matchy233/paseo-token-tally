@@ -14,8 +14,9 @@ import {
 } from "./antigravityActivity.js";
 import { antigravityHomes } from "../antigravityHomes.js";
 import { claudeHistoryHomes, type ProviderConfigClient } from "../claudeHomes.js";
+import { codexAccountHomes } from "../codexHomes.js";
 import { claudeUsageFormat } from "./claude.js";
-import { codexDirectories, codexUsageFormat } from "./codex.js";
+import { codexSessionDirectories, codexUsageFormat } from "./codex.js";
 import { copilotDirectory, copilotUsageFormat } from "./copilot.js";
 import { readCursorToken, readCursorUsage, type CursorRead, type FetchApi } from "./cursor.js";
 import {
@@ -51,7 +52,10 @@ export async function transcriptSources(
     NodePath.join(dir, "projects"),
   );
   const claude = await realDirectories(claudeProjects);
-  const codex = await realDirectories(codexDirectories(environment, home));
+  const codexHomes = await codexAccountHomes({ environment, home, paseo });
+  const codex = await realDirectories(
+    codexHomes.flatMap(({ dir }) => codexSessionDirectories(dir)),
+  );
   const pi = await realDirectories(piDirectories(environment, home));
   const omp = await realDirectories(ompDirectories(environment, home));
   const grok = await realDirectories(grokDirectories(environment, home));

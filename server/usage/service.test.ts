@@ -169,6 +169,62 @@ describe("usage service end-to-end", () => {
     expect(summary.sessionPresence).toBeUndefined();
   });
 
+  it("counts the sessions of Managed, Custom and ZeroSub accounts once, keeping the default ones", async () => {
+    const custom = NodePath.join(home, "claude-work");
+    const managed = NodePath.join(home, "managed", "codex-work");
+    const zerosub = NodePath.join(home, "codex-zerosub");
+    const rollout = (dir: string, id: string, folder = "sessions") =>
+      write(
+        NodePath.join(dir, folder, `rollout-${id}.jsonl`),
+        codexRollout(id, "2026-11-20T03:00:00Z"),
+      );
+    await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
+      claudeTurn("m1", "2026-11-20T01:00:00Z"),
+    ]);
+    await rollout(NodePath.join(home, ".codex"), "c1");
+    await write(NodePath.join(custom, "projects", "p", "b.jsonl"), [
+      claudeTurn("m2", "2026-11-21T01:00:00Z", "s2"),
+    ]);
+    await rollout(managed, "c2");
+    await rollout(managed, "c3", "archived_sessions");
+    await rollout(zerosub, "c1");
+    await rollout(zerosub, "c4");
+    await write(NodePath.join(home, ".paseo", "zerosub", "state.json"), [
+      { version: 1, accounts: [{ family: "codex", home: zerosub, auth: "api" }] },
+    ]);
+    const providers = {
+      "claude-work": {
+        extends: "claude",
+        instanceSettings: { configDir: { mode: "custom", path: custom } },
+      },
+      "codex-work": { extends: "codex", instanceSettings: { codexHome: { mode: "managed" } } },
+    };
+    const paseo = {
+      agents: {
+        list: async () => ({ entries: [], pageInfo: { nextCursor: null, hasMore: false } }),
+      },
+      config: { get: async () => ({ config: { providers } }) },
+      providers: {
+        snapshot: async () => ({
+          entries: [{ provider: "codex-work", instanceSettings: { managedDirPath: managed } }],
+        }),
+      },
+    };
+
+    const summary = await service().readSummary(input, paseo);
+
+    expect(summary.sources.find((s) => s.provider === "claude")).toMatchObject({ sessions: 2 });
+    expect(summary.sources.find((s) => s.provider === "codex")).toMatchObject({ sessions: 4 });
+    expect(summary.buckets.map((b) => [b.bucket, b.provider, b.records, b.costUsd])).toEqual([
+      ["2026-11-20", "claude", 1, 25],
+      ["2026-11-20", "codex", 4, expect.closeTo(4.4)],
+      ["2026-11-21", "claude", 1, 25],
+    ]);
+    expect(
+      summary.activityBuckets?.some((b) => b.bucket === "2026-11-21" && b.name === "Bash"),
+    ).toBe(true);
+  });
+
   it("names Paseo agents from the saved directory when a reader has no Paseo client", async () => {
     await write(NodePath.join(home, ".claude", "projects", "p", "a.jsonl"), [
       claudeTurn("m1", "2026-11-20T01:00:00Z", "sess-agent"),
