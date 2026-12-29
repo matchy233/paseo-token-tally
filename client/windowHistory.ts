@@ -153,7 +153,7 @@ function matchSeriesForAccount(
     if (byEmail) return byEmail;
   }
 
-  const displayKey = account.displayName.trim().toLowerCase();
+  const displayKey = (account.accountName ?? account.displayName).trim().toLowerCase();
   const accountKey = account.key.trim().toLowerCase();
   const byName = candidates.find((s) => {
     const k = s.accountKey.trim().toLowerCase();

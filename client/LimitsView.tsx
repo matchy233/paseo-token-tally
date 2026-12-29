@@ -2,8 +2,8 @@
 // apps/web/src/components/usage/UsageLimitsPooled.tsx and UsageLimits.tsx (pooled limit cards).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
+import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { QuotaHistoryOutput, QuotaWindowSeries } from "../shared/quotaHistory.js";
@@ -38,7 +38,12 @@ import {
   type LimitPoolWindow,
 } from "./limits.js";
 import { SensitiveText } from "./RedactedText.js";
-import { SegmentPopoverRoot, SegmentTrigger, type SegmentPayload } from "./SegmentPopover.js";
+import {
+  SegmentPopoverRoot,
+  SegmentTrigger,
+  type AccountRefresh,
+  type SegmentPayload,
+} from "./SegmentPopover.js";
 import { glassStyle, withAlpha } from "./glass.js";
 import { formatBalanceSummary, formatDuration, formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
@@ -928,6 +933,7 @@ function innerCard(theme: PluginTheme) {
 const STATUS_LABEL: Partial<Record<LimitProblem["status"], string>> = {
   error: "Error",
   unavailable: "Unavailable",
+  not_fetched: "Not checked",
 };
 
 /** The status dot and word Paseo's Usage card shows on a report it could not read. */
@@ -940,7 +946,7 @@ function ReadStatus(props: {
   if (!label) return null;
   const dot = status === "error" ? theme.colors.statusDanger : theme.colors.foregroundMuted;
   return (
-    <View style={{ marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 6 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />
       <Text style={{ color: theme.colors.foregroundMuted, ...TEXT.xs }}>
         {label}
@@ -949,14 +955,54 @@ function ReadStatus(props: {
   );
 }
 
+/** Refreshes the one account a card shows; nothing for a card `usage.list` cannot name. */
+function RefreshAccountButton({
+  theme,
+  name,
+  reportId,
+  refresh,
+}: {
+  readonly theme: PluginTheme;
+  readonly name: string;
+  readonly reportId: string | undefined;
+  readonly refresh: AccountRefresh | undefined;
+}) {
+  if (!refresh || reportId === undefined) return null;
+  const pending = refresh.pending === reportId;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Refresh ${name}`}
+      aria-busy={pending}
+      disabled={refresh.busy}
+      onPress={() => refresh.run(reportId)}
+      hitSlop={8}
+      style={{
+        width: 20,
+        height: 20,
+        alignItems: "center",
+        justifyContent: "center",
+        opacity: refresh.busy && !pending ? 0.5 : 1,
+      }}
+    >
+      {pending ? (
+        <ActivityIndicator size={14} color={theme.colors.foregroundMuted} />
+      ) : (
+        <Icon name="RefreshCw" size={14} color={theme.colors.foregroundMuted} />
+      )}
+    </Pressable>
+  );
+}
+
 /** The provider's mark and name at the top of its card. */
 function CardHeader(props: {
   readonly theme: PluginTheme;
   readonly driver: string;
   readonly status?: LimitProblem["status"];
+  readonly action?: ReactNode;
   readonly children: ReactNode;
 }) {
-  const { theme, driver, status, children } = props;
+  const { theme, driver, status, action, children } = props;
   return (
     <View
       accessibilityRole="header"
@@ -979,7 +1025,10 @@ function CardHeader(props: {
       >
         {children}
       </Text>
-      {status ? <ReadStatus theme={theme} status={status} /> : null}
+      <View style={{ marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 10 }}>
+        {status ? <ReadStatus theme={theme} status={status} /> : null}
+        {action}
+      </View>
     </View>
   );
 }
@@ -1158,6 +1207,7 @@ const PoolSection = memo(function PoolSection({
   quotaHistoryByDays,
   onRequestHistoryDays,
   onPrefetchHistoryDays,
+  refresh,
 }: {
   readonly theme: PluginTheme;
   readonly compact: boolean;
@@ -1167,14 +1217,31 @@ const PoolSection = memo(function PoolSection({
   readonly quotaHistoryByDays?: QuotaHistoryByDays;
   readonly onRequestHistoryDays?: (days: QuotaHistoryDays) => void;
   readonly onPrefetchHistoryDays?: (days: QuotaHistoryDays) => void;
+  readonly refresh?: AccountRefresh;
 }) {
+  // Accounts of a shared card are refreshed from their segment; here they only show progress.
+  const only = pool.accounts.length === 1 ? pool.accounts[0]!.reportId : undefined;
+  const refreshing = pool.accounts.find(
+    (account) => account.reportId !== undefined && account.reportId === refresh?.pending,
+  );
   const provider = knownProvider(pool.driver);
   const color = provider ? providerColors(theme)[provider] : theme.colors.foreground;
   const windows = useMemo(() => displayLimitWindows(pool), [pool]);
   return (
     <CardFrame theme={theme}>
-      <CardHeader theme={theme} driver={pool.driver}>
-        {pool.label}
+      <CardHeader
+        theme={theme}
+        driver={pool.driver}
+        action={
+          <RefreshAccountButton
+            theme={theme}
+            name={pool.label}
+            reportId={only ?? refreshing?.reportId}
+            refresh={refresh}
+          />
+        }
+      >
+        <SensitiveText text={pool.label} />
       </CardHeader>
       {windows.map((row) => (
         <PoolWindowCard
@@ -1200,17 +1267,30 @@ const BalanceCard = memo(function BalanceCard({
   theme,
   balance,
   now,
+  refresh,
 }: {
   readonly theme: PluginTheme;
   readonly balance: LimitBalance;
   readonly now: number;
+  readonly refresh?: AccountRefresh;
 }) {
   const provider = knownProvider(balance.driver);
   const color = provider ? providerColors(theme)[provider] : theme.colors.foreground;
   const entries = balance.balances ?? [];
   return (
     <CardFrame theme={theme}>
-      <CardHeader theme={theme} driver={balance.driver}>
+      <CardHeader
+        theme={theme}
+        driver={balance.driver}
+        action={
+          <RefreshAccountButton
+            theme={theme}
+            name={balance.providerLabel}
+            reportId={balance.reportId}
+            refresh={refresh}
+          />
+        }
+      >
         <SensitiveText text={balance.displayName} />
       </CardHeader>
       {entries.length > 0 ? (
@@ -1260,13 +1340,27 @@ const BalanceCard = memo(function BalanceCard({
 const ProblemCard = memo(function ProblemCard({
   theme,
   problem,
+  refresh,
 }: {
   readonly theme: PluginTheme;
   readonly problem: LimitProblem;
+  readonly refresh?: AccountRefresh;
 }) {
   return (
     <CardFrame theme={theme}>
-      <CardHeader theme={theme} driver={problem.driver} status={problem.status}>
+      <CardHeader
+        theme={theme}
+        driver={problem.driver}
+        status={problem.status}
+        action={
+          <RefreshAccountButton
+            theme={theme}
+            name={problem.providerLabel}
+            reportId={problem.reportId}
+            refresh={refresh}
+          />
+        }
+      >
         <SensitiveText text={problem.displayName} />
       </CardHeader>
       <WarningBox theme={theme} messages={[problem.message]} />
@@ -1328,24 +1422,15 @@ function limitCards(
     ...pools.map((pool) => ({ kind: "pool" as const, key: `pool:${pool.driver}`, pool })),
     ...sortedBalances.map((balance) => ({
       kind: "balance" as const,
-      key: `balance:${balance.displayName}`,
+      key: `balance:${balance.key}`,
       balance,
     })),
     ...sortedProblems.map((problem) => ({
       kind: "problem" as const,
-      key: `problem:${problem.displayName}`,
+      key: `problem:${problem.key}`,
       problem,
     })),
   ];
-}
-
-interface LimitsSnapshot {
-  readonly visibleKey: string;
-  readonly pools: readonly LimitPool[];
-  readonly cards: readonly LimitCard[];
-  readonly notices: readonly string[];
-  readonly empty: boolean;
-  readonly readAt: number | null;
 }
 
 export const LimitsView = memo(function LimitsView({
@@ -1362,7 +1447,7 @@ export const LimitsView = memo(function LimitsView({
   visible,
   now,
   displayMode = "remaining",
-  refreshing = false,
+  refresh,
   onRedeemed,
 }: {
   readonly theme: PluginTheme;
@@ -1379,54 +1464,44 @@ export const LimitsView = memo(function LimitsView({
   readonly visible: ReadonlySet<QuotaProvider>;
   readonly now: number;
   readonly displayMode?: LimitDisplayMode;
-  readonly refreshing?: boolean;
-  readonly onRedeemed: () => void;
+  readonly refresh?: AccountRefresh;
+  readonly onRedeemed: (reportId?: string) => void;
 }) {
-  const visibleKey = useMemo(() => Array.from(visible).sort().join(","), [visible]);
   const model = useMemo(
     () => limitsModel(providers, visible, now, credits, logins, antigravityLogins, machine),
     [providers, visible, now, credits, logins, antigravityLogins, machine],
   );
   const readAt = useMemo(() => latestFetchedAt(providers), [providers]);
-  const currentSnapshot = useMemo<LimitsSnapshot>(
-    () => ({
-      visibleKey,
-      pools: model.pools,
-      cards: limitCards(model.pools, model.balances, model.problems),
-      notices: normalizeNotices(model.notices, readAt !== null),
-      empty: model.empty,
-      readAt,
-    }),
-    [visibleKey, model, readAt],
+  const cards = useMemo(() => limitCards(model.pools, model.balances, model.problems), [model]);
+  const notices = useMemo(
+    () => normalizeNotices(model.notices, readAt !== null),
+    [model, readAt],
   );
-  const lastCompleteRef = useRef<LimitsSnapshot | null>(null);
-  if (
-    lastCompleteRef.current === null ||
-    lastCompleteRef.current.visibleKey !== visibleKey ||
-    !refreshing
-  ) {
-    lastCompleteRef.current = currentSnapshot;
-  }
-  const shown = lastCompleteRef.current;
   return (
-    <SegmentPopoverRoot theme={theme} now={now} displayMode={displayMode} onRedeemed={onRedeemed}>
+    <SegmentPopoverRoot
+      theme={theme}
+      now={now}
+      displayMode={displayMode}
+      refresh={refresh}
+      onRedeemed={onRedeemed}
+    >
       <View style={{ gap: CARD_GAP }}>
-        {shown.readAt !== null && shown.cards.length > 0 ? (
+        {readAt !== null && cards.length > 0 ? (
           <Text
             style={[
               textStyles(theme).label,
               { minHeight: TEXT.xs.lineHeight, fontVariant: TABULAR },
             ]}
           >
-            {`Read at ${formatReadAt(shown.readAt)}`}
+            {`Read at ${formatReadAt(readAt)}`}
           </Text>
         ) : null}
-        {shown.empty ? (
+        {model.empty ? (
           <Text style={textStyles(theme).muted}>No provider reports subscription limits.</Text>
         ) : null}
-        {shown.cards.length > 0 ? (
+        {cards.length > 0 ? (
           <View style={{ gap: CARD_GAP }}>
-            {shown.cards.map((card) => {
+            {cards.map((card) => {
               if (card.kind === "pool") {
                 return (
                   <PoolSection
@@ -1439,19 +1514,33 @@ export const LimitsView = memo(function LimitsView({
                     quotaHistoryByDays={quotaHistoryByDays}
                     onRequestHistoryDays={onRequestHistoryDays}
                     onPrefetchHistoryDays={onPrefetchHistoryDays}
+                    refresh={refresh}
                   />
                 );
               }
               if (card.kind === "balance") {
                 return (
-                  <BalanceCard key={card.key} theme={theme} balance={card.balance} now={now} />
+                  <BalanceCard
+                    key={card.key}
+                    theme={theme}
+                    balance={card.balance}
+                    now={now}
+                    refresh={refresh}
+                  />
                 );
               }
-              return <ProblemCard key={card.key} theme={theme} problem={card.problem} />;
+              return (
+                <ProblemCard
+                  key={card.key}
+                  theme={theme}
+                  problem={card.problem}
+                  refresh={refresh}
+                />
+              );
             })}
           </View>
         ) : null}
-        {shown.notices.length > 0 ? <WarningBox theme={theme} messages={shown.notices} /> : null}
+        {notices.length > 0 ? <WarningBox theme={theme} messages={notices} /> : null}
       </View>
     </SegmentPopoverRoot>
   );

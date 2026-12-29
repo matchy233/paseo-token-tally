@@ -47,6 +47,14 @@ export interface SegmentPayload {
   readonly reset: LimitPoolReset | undefined;
 }
 
+/** Refreshes one account by its report id. */
+export interface AccountRefresh {
+  readonly pending: string | null;
+  /** A manual refresh is running, so no other can start. */
+  readonly busy: boolean;
+  readonly run: (reportId: string) => void;
+}
+
 interface Anchored {
   readonly key: string;
   readonly payload: SegmentPayload;
@@ -167,20 +175,22 @@ export function SegmentPopoverRoot({
   theme,
   now,
   displayMode = "remaining",
+  refresh,
   onRedeemed,
   children,
 }: {
   readonly theme: PluginTheme;
   readonly now: number;
   readonly displayMode?: LimitDisplayMode;
-  readonly onRedeemed: () => void;
+  readonly refresh?: AccountRefresh;
+  readonly onRedeemed: (reportId?: string) => void;
   readonly children: ReactNode;
 }) {
   const rootRef = useRef<View>(null);
   const floatingRef = useRef<View>(null);
   const [width, setWidth] = useState(0);
   const { active, actions, close } = usePopover(rootRef, floatingRef);
-  const [confirming, setConfirming] = useState<ResetCreditChoice | null>(null);
+  const [confirming, setConfirming] = useState<Redemption | null>(null);
   const handleRootLayout = useCallback((event: { nativeEvent: { layout: { width: number } } }) => {
     const next = event.nativeEvent.layout.width;
     setWidth((prev) => (prev === next ? prev : next));
@@ -191,9 +201,18 @@ export function SegmentPopoverRoot({
       theme={theme}
       details={segmentDetails(active.payload.member, active.payload.reset, now, displayMode)}
       driver={active.payload.member.account.driver}
+      busy={refresh?.busy ?? false}
+      onRefresh={
+        refresh && active.payload.member.account.reportId
+          ? () => {
+              close();
+              refresh.run(active.payload.member.account.reportId!);
+            }
+          : undefined
+      }
       onRedeem={(choice) => {
         close();
-        setConfirming(choice);
+        setConfirming({ choice, reportId: active.payload.member.account.reportId });
       }}
     />
   ) : null;
@@ -226,7 +245,7 @@ export function SegmentPopoverRoot({
         ) : null}
         <ResetCreditConfirm
           theme={theme}
-          choice={confirming}
+          redemption={confirming}
           onClose={handleCloseConfirm}
           onRedeemed={onRedeemed}
         />
@@ -446,11 +465,15 @@ function SegmentDetails({
   theme,
   details,
   driver,
+  busy,
+  onRefresh,
   onRedeem,
 }: {
   readonly theme: PluginTheme;
   readonly details: SegmentDetailModel;
   readonly driver: string;
+  readonly busy: boolean;
+  readonly onRefresh: (() => void) | undefined;
   readonly onRedeem: (choice: ResetCreditChoice) => void;
 }) {
   const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
@@ -498,27 +521,47 @@ function SegmentDetails({
           ))}
         </Section>
       ) : null}
+      {onRefresh ? (
+        <Section theme={theme}>
+          <View style={{ flexDirection: "row" }}>
+            <SmallButton
+              theme={theme}
+              push
+              label="Refresh account"
+              disabled={busy}
+              onPress={onRefresh}
+            />
+          </View>
+        </Section>
+      ) : null}
     </View>
   );
+}
+
+/** A confirmed credit and the account whose figures it changes. */
+interface Redemption {
+  readonly choice: ResetCreditChoice;
+  readonly reportId: string | undefined;
 }
 
 /** Redemption spends a credit, so it always asks first. */
 function ResetCreditConfirm({
   theme,
-  choice,
+  redemption,
   onClose,
   onRedeemed,
 }: {
   readonly theme: PluginTheme;
-  readonly choice: ResetCreditChoice | null;
+  readonly redemption: Redemption | null;
   readonly onClose: () => void;
-  readonly onRedeemed: () => void;
+  readonly onRedeemed: (reportId?: string) => void;
 }) {
+  const choice = redemption?.choice ?? null;
   const redeem = useUsageBackend().redeemResetCredit;
   const toast = useToast();
   const attempt = useRef<RedeemAttempt | null>(null);
   const mutation = useMutation({
-    mutationFn: (target: ResetCreditChoice) => {
+    mutationFn: ({ choice: target }: Redemption) => {
       attempt.current = redeemAttempt(attempt.current, target, Math.random);
       return redeem({
         provider: target.provider,
@@ -527,18 +570,18 @@ function ResetCreditConfirm({
         requestId: attempt.current.requestId,
       });
     },
-    onSuccess: ({ outcome }) => {
+    onSuccess: ({ outcome }, { reportId }) => {
       attempt.current = null;
       toast.show(outcomeText(outcome), { variant: outcome === "reset" ? "success" : "info" });
       onClose();
-      onRedeemed();
+      onRedeemed(reportId);
     },
     onError: (error) => toast.error(resetCreditFailureText(error)),
   });
   return (
     <Modal
       title="Use a reset credit?"
-      open={choice !== null}
+      open={redemption !== null}
       onOpenChange={(open) => !open && !mutation.isPending && onClose()}
     >
       <Modal.Content>
@@ -556,8 +599,8 @@ function ResetCreditConfirm({
             theme={theme}
             primary
             label={mutation.isPending ? "Using…" : "Use reset"}
-            disabled={mutation.isPending || choice === null}
-            onPress={() => choice && mutation.mutate(choice)}
+            disabled={mutation.isPending || redemption === null}
+            onPress={() => redemption && mutation.mutate(redemption)}
           />
         </View>
       </Modal.Content>

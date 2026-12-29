@@ -36,7 +36,12 @@ import { HISTORY_INFO, HistorySettingsCard } from "./HistorySettings.js";
 import { comparison, earlierSpan, missingUsageNote, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
 import { modelUsage, projectAgents, projectUsage, screenFigures } from "./figures.js";
-import type { LimitsReader } from "./limitsReader.js";
+import {
+  type LimitsReader,
+  type LimitsRequest,
+  readUsageReports,
+  USAGE_REPORTS_KEY,
+} from "./limitsReader.js";
 import { LimitsView, type QuotaHistoryByDays } from "./LimitsView.js";
 import type { HostUsage } from "./hosts.js";
 import { OverlayHost } from "./Dialog.js";
@@ -48,7 +53,6 @@ import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
 import { providerUsageToQuotaSnapshots } from "./quotaSnapshots.js";
 import { RedactionProvider } from "./RedactedText.js";
-import { accountEmail } from "./resetCredits.js";
 import { roles, space, TEXT, WEIGHT } from "./scale.js";
 import {
   allShown,
@@ -281,18 +285,18 @@ function useLimitsData(onLimits: boolean) {
   const backend = useUsageBackend();
   const { readLimits } = backend;
   const queryClient = useQueryClient();
-  // Read the reports Paseo has already captured from the host's cache via `providers.listUsage()`.
-  const limitsKey = ["usage-reports"] as const;
+  // An automatic read: the host answers from its cache and leaves manual sources alone.
   const limits = useQuery({
-    queryKey: limitsKey,
-    queryFn: readLimits ?? skipToken,
+    queryKey: USAGE_REPORTS_KEY,
+    queryFn: readLimits ? () => readUsageReports(queryClient, readLimits) : skipToken,
     staleTime: 60_000,
     gcTime: KEEP_MS,
     enabled: onLimits,
   });
   const refreshLimits = useMutation({
-    mutationFn: (read: LimitsReader) => read(),
-    onSuccess: (data) => queryClient.setQueryData(limitsKey, data),
+    mutationFn: ({ read, request }: { read: LimitsReader; request: LimitsRequest }) =>
+      readUsageReports(queryClient, read, request),
+    onSuccess: (data) => queryClient.setQueryData(USAGE_REPORTS_KEY, data),
   });
   // Banked resets come from this plugin's daemon; the limits show without them while they load.
   const listCredits = backend.listResetCredits;
@@ -313,13 +317,13 @@ function useLimitsData(onLimits: boolean) {
     enabled: onLimits && Boolean(readLimits),
     retry: false,
   });
+  // Reading these runs `agy`, which Google asks to do only when the user does, so only a refresh.
   const listAntigravityLogins = backend.listAntigravityLogins;
   const antigravityLogins = useQuery({
     queryKey: ["antigravity-logins"],
     queryFn: () => listAntigravityLogins({}),
-    staleTime: 60_000,
     gcTime: KEEP_MS,
-    enabled: onLimits && Boolean(readLimits),
+    enabled: false,
     retry: false,
   });
   const readHistory = backend.readQuotaHistory;
@@ -436,31 +440,22 @@ function useLimitsData(onLimits: boolean) {
     void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
   }, [anyHistoryRequested, anyHistoryFetching, queryClient]);
 
-  // Persist snapshots Paseo reports once the read settles (not mid-stream), updating the
-  // dedupe signature only after persistence succeeds so transient failures can retry.
-  // Hold bare Antigravity reports until `antigravityLogins` settles so they enrich with the
-  // default account email instead of creating a separate un-emailed `"antigravity"` series.
+  // Persist snapshots once the reads settle (not mid-stream), updating the dedupe signature only
+  // after persistence succeeds so transient failures can retry. A manual refresh publishes no
+  // `usage_report_changed`, so this is what records it, on whichever tab it settles. Extra
+  // Antigravity logins are awaited so a bare report joins the default account's series.
   const lastRecordedSig = useRef<string>("");
   const inFlightSig = useRef<string>("");
-  const limitsSettled = !limits.isFetching && !refreshLimits.isPending;
-  const snapshotProviders = useMemo(() => {
-    if (!limits.data) return [];
-    const accounts = antigravityLogins.data?.accounts;
-    if (accounts && accounts.length > 0) {
-      return withAntigravityLogins(limits.data.providers, accounts);
-    }
-    if (antigravityLogins.isPending) {
-      return limits.data.providers.filter(
-        (usage) =>
-          knownProvider(usage.providerId) !== "antigravity" ||
-          accountEmail(usage.displayName) !== undefined,
-      );
-    }
-    return limits.data.providers;
-  }, [limits.data, antigravityLogins.data, antigravityLogins.isPending]);
+  const limitsSettled =
+    !limits.isFetching && !refreshLimits.isPending && !antigravityLogins.isFetching;
+  const snapshotProviders = useMemo(
+    () =>
+      withAntigravityLogins(limits.data?.providers ?? [], antigravityLogins.data?.accounts ?? []),
+    [limits.data, antigravityLogins.data],
+  );
   useEffect(() => {
-    if (!onLimits || !limitsSettled || !limits.data) return;
-    const snapshots = providerUsageToQuotaSnapshots(snapshotProviders, limits.data.now);
+    if (!limitsSettled) return;
+    const snapshots = providerUsageToQuotaSnapshots(snapshotProviders);
     if (snapshots.length === 0) return;
     const sig = snapshots
       .map(
@@ -481,7 +476,7 @@ function useLimitsData(onLimits: boolean) {
       .catch(() => {
         if (inFlightSig.current === sig) inFlightSig.current = "";
       });
-  }, [onLimits, limitsSettled, limits.data, snapshotProviders, recordSnapshots, requestHistoryRefresh]);
+  }, [limitsSettled, snapshotProviders, recordSnapshots, requestHistoryRefresh]);
 
   // Server-side Codex CLI, Claude OAuth & Antigravity CLI reads also persist snapshots into SQLite;
   // consolidate invalidations until in-flight account fetches settle so refresh does not double-fetch history.
@@ -534,7 +529,7 @@ function useLimitsData(onLimits: boolean) {
 
   const refresh = useCallback(() => {
     if (!readLimits) return;
-    refreshLimits.mutate(readLimits);
+    refreshLimits.mutate({ read: readLimits, request: { forceRefresh: true } });
     void credits.refetch();
     void logins.refetch();
     void antigravityLogins.refetch();
@@ -546,6 +541,43 @@ function useLimitsData(onLimits: boolean) {
     antigravityLogins.refetch,
   ]);
 
+  const refreshAccount = useCallback(
+    (reportId: string) => {
+      if (!readLimits) return;
+      const request = { forceRefresh: true, reportIds: [reportId] };
+      refreshLimits.mutate({ read: readLimits, request });
+      const report = limits.data?.providers.find((usage) => usage.reportId === reportId);
+      // This plugin's own logins can hold the figures such a card shows.
+      const provider = report && knownProvider(report.providerId);
+      if (provider === "claude") void logins.refetch();
+      if (provider === "antigravity") void antigravityLogins.refetch();
+    },
+    [
+      readLimits,
+      refreshLimits.mutate,
+      limits.data,
+      logins.refetch,
+      antigravityLogins.refetch,
+    ],
+  );
+
+  const pendingReport = refreshLimits.isPending
+    ? (refreshLimits.variables.request.reportIds?.[0] ?? null)
+    : null;
+  const accountRefresh = useMemo(
+    () => ({ pending: pendingReport, busy: refreshLimits.isPending, run: refreshAccount }),
+    [pendingReport, refreshLimits.isPending, refreshAccount],
+  );
+
+  const redeemed = useCallback(
+    (reportId?: string) => {
+      void credits.refetch();
+      if (reportId === undefined) void logins.refetch();
+      else refreshAccount(reportId);
+    },
+    [credits.refetch, logins.refetch, refreshAccount],
+  );
+
   return {
     unavailable: !readLimits,
     limits: limits.data,
@@ -555,7 +587,8 @@ function useLimitsData(onLimits: boolean) {
     quotaHistoryByDays,
     requestHistoryDays,
     prefetchHistoryDays,
-    limitsRefreshing,
+    accountRefresh,
+    redeemed,
     refreshing: limitsRefreshing || anyHistoryFetching,
     error: limits.error ?? refreshLimits.error,
     refresh,
@@ -585,7 +618,8 @@ function useUsageData(
     prefetchHistoryDays: limits.prefetchHistoryDays,
     limitsMachine: host.label,
     stale: usage.stale,
-    limitsRefreshing: limits.limitsRefreshing,
+    accountRefresh: limits.accountRefresh,
+    redeemed: limits.redeemed,
     refreshing: onLimits ? limits.refreshing : usage.refreshing,
     error: onLimits ? limits.error : usage.error,
     refresh: onLimits ? limits.refresh : usage.refresh,
@@ -792,8 +826,8 @@ function ScreenContent(props: ContentProps) {
           visible={limitsVisible}
           now={data.limits.now}
           displayMode={props.limitDisplayMode}
-          refreshing={data.limitsRefreshing}
-          onRedeemed={data.refresh}
+          refresh={data.accountRefresh}
+          onRedeemed={data.redeemed}
         />
       </View>
     );

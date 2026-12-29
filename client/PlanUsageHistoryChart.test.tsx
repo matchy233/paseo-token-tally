@@ -107,11 +107,20 @@ describe("PlanUsageHistoryChart & snapshot conversion", () => {
           providerId: "claude",
           displayName: "   ",
           status: "available",
+          fetchedAt: "2026-12-19T12:00:00Z",
           windows: [{ id: "weekly", label: "Weekly", usedPct: 10 }],
         },
+        // No read time: recording it would invent a history point.
+        {
+          providerId: "codex",
+          displayName: "Codex",
+          status: "available",
+          fetchedAt: null,
+          windows: [{ id: "weekly", label: "Weekly", usedPct: 50 }],
+        },
       ],
-      now,
     );
+    expect(snapshots).toHaveLength(2);
     expect(snapshots[0]).toMatchObject({
       provider: "antigravity",
       accountKey: "me@example.com",

@@ -77,7 +77,7 @@ Sessions are mapped to a canonical project identity (`server/usage/projectResolv
 The **Limits** tab and sidebar footer aggregate five quota/balance channels:
 
 ```
-Paseo host providers.listUsage() ─────────────────────────► LimitsView + Sidebar Footer
+Paseo host usage.list() ──────────────────────────────────► LimitsView + Sidebar Footer
   (includes opt-in token-tally-pi usage source)                     │
                                                                     ▼ (client records via
 limits.claude-logins (Anthropic OAuth API) ───────────────►  quota.record-snapshots)
@@ -90,7 +90,14 @@ Paseo usage notifications + Codex rollout backfill       ─►        │
 
 ### 1. Paseo built-in usage reports (`client/limitsReader.ts`)
 
-`limitsReader` calls Paseo's host API `providers.listUsage()` and normalizes readings via `readingToProviderUsage`. This covers every provider Paseo tracks natively plus any plugin-registered usage source (such as `token-tally-pi`). The sidebar footer polls this endpoint every 60 seconds and never calls external provider APIs directly.
+`limitsReader` calls the official SDK's `paseo.usage.list()` and normalizes each report with `reportToProviderUsage` (`client/usageReports.ts`). This covers every usage source on the host, native or plugin-registered (such as `token-tally-pi`). It requires Paseo 0.23; there is no `providers.listUsage()` fallback.
+
+- **Automatic reads** (opening **Limits**, the 60-second sidebar poll) pass no `forceRefresh`. The host answers from its cache and does not fetch a manual source such as Antigravity. A manual source that was never fetched is `not_fetched` and its card says it updates only on refresh.
+- **Manual refresh**: the header button passes `forceRefresh: true`. A card's **Refresh account** button adds `reportIds: [id]`; other accounts stay as shown, and a named id missing from the answer is removed.
+- **Progressive display**: `onReport` upserts each account into the shared `["usage-reports"]` query cache. A response with an older `fetchedAt` never replaces a newer copy.
+- **Names and identity**: a card is titled with its `providerInstances` labels (or `sourceLabel`) plus the account label. History, reset credits, and extra-login matching key on `accountName` (the account label, or `sourceLabel` when there is none), so renaming a provider instance does not split a series.
+- **Old figures**: a failed read shows `lastSuccessful` figures marked stale, with the failure text. A deferred refresh is dated by `successfulAt`, not by the attempt.
+- **History**: the Usage screen records through `quota.record-snapshots` after reads settle, because a manual refresh publishes no `usage_report_changed`. Stale, `not_fetched`, and undated readings are skipped, and a reading is never dated with the current time.
 
 #### Mistral Vibe (limits only)
 
@@ -115,6 +122,7 @@ Paseo's built-in `mistral-vibe` usage source (`mistral-vibe-provider`) reports u
 
 - Gated by host setting `limits.antigravityExtraLogins` (default `true`).
 - Discovers `--gemini_dir` homes (`server/antigravityHomes.ts`) and keeps only personal consumer OAuth profiles (verified via `antigravity-cli/settings.json` and `antigravity-cli/antigravity-oauth-token` with `auth_method: "consumer"`).
+- The client calls `limits.antigravity-logins` only on a manual refresh (header, or an Antigravity card's **Refresh account**). `agy` never runs on tab open or polling, so extra-profile cards appear and record history only after a refresh.
 - Probes profiles through a reader-wide single-worker queue via `agy --gemini_dir=<dir> usage --json` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and auth/gateway environment variables stripped.
 - Enforces a 30-second per-profile timeout, a 60-second overall deadline returning cached partial results, a 5-minute fresh cache, a 30-second error backoff, and email deduplication.
 - Records normalized snapshots (`antigravityLimitsToSnapshots`) into SQLite with `source: "cli"`.

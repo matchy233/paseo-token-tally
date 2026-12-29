@@ -7,6 +7,7 @@ function loginCard({ email, planLabel, fetchedAt, windows, error }: AntigravityL
   return {
     providerId: "antigravity",
     displayName: `Antigravity (${email})`,
+    accountName: email,
     sourceLabel: "Antigravity",
     status: windows.length === 0 && error ? "error" : "available",
     planLabel,
@@ -34,6 +35,8 @@ function mergeReading(base: ProviderUsage, incoming: ProviderUsage): ProviderUsa
     ...primary,
     providerId: base.providerId,
     displayName: base.displayName,
+    accountName: base.accountName,
+    reportId: base.reportId,
     ...(planLabel ? { planLabel } : {}),
     ...(balances?.length ? { balances } : {}),
   };
@@ -67,9 +70,14 @@ function mergeBareAntigravity(
   if (!defaultEntry) return dropped;
   own.delete(defaultEmail);
   matchedIndex.set(defaultEmail, index);
+  const { card } = defaultEntry;
   result[index] = mergeReading(
-    { ...usage, displayName: defaultEntry.card.displayName },
-    defaultEntry.card,
+    {
+      ...usage,
+      displayName: `${usage.displayName} (${defaultEntry.login.email})`,
+      accountName: card.accountName,
+    },
+    card,
   );
   return dropped;
 }
@@ -98,7 +106,7 @@ export function withAntigravityLogins(
       result.push(usage);
       continue;
     }
-    const email = accountEmail(usage.displayName);
+    const email = accountEmail(usage.accountName ?? usage.displayName);
     if (!email) {
       bareIndices.push(result.length);
       result.push(usage);

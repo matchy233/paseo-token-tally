@@ -161,14 +161,18 @@ export interface LimitBalance {
   readonly driver: string;
   readonly providerLabel: string;
   readonly displayName: string;
+  readonly reportId?: string;
   readonly balances?: readonly LimitBalanceEntry[];
   readonly details: NonNullable<ProviderUsage["details"]>;
 }
 
 /** A login whose limits could not be read, or that reports none. */
 export interface LimitProblem {
+  readonly key: string;
   readonly driver: string;
+  readonly providerLabel: string;
   readonly displayName: string;
+  readonly reportId?: string;
   readonly status: ProviderUsage["status"];
   readonly message: string;
 }
@@ -189,7 +193,9 @@ function limitAccount(
     driver: usage.providerId,
     providerLabel: providerLabelOf(usage.displayName),
     displayName: usage.displayName,
-    email: accountEmail(usage.displayName),
+    accountName: usage.accountName,
+    reportId: usage.reportId,
+    email: accountEmail(usage.accountName ?? usage.displayName),
     plan: planOf(usage.providerId, usage.planLabel),
     planLabel: usage.planLabel?.trim() || undefined,
     source: usage.sourceLabel?.trim() || undefined,
@@ -212,13 +218,16 @@ export function limitAccounts(providers: readonly ProviderUsage[]): {
     const windows = usage.windows.flatMap((window) => limitWindow(driver, window) ?? []);
     const accountBalances = (usage.balances ?? []).map(limitBalance);
     const details = usage.details ?? [];
+    const key = usage.reportId ?? `${driver}:${index}`;
+    const { reportId } = usage;
     if (
       usage.status === "available" &&
       windows.length === 0 &&
       (accountBalances.length > 0 || details.length > 0)
     ) {
       balances.push({
-        key: `${driver}:${index}`,
+        key,
+        reportId,
         driver,
         providerLabel: providerLabelOf(usage.displayName),
         displayName: usage.displayName,
@@ -229,10 +238,12 @@ export function limitAccounts(providers: readonly ProviderUsage[]): {
     }
     const message = readProblem(usage, windows);
     if (message) {
-      problems.push({ driver, displayName: usage.displayName, status: usage.status, message });
+      const { displayName, status } = usage;
+      const providerLabel = providerLabelOf(displayName);
+      problems.push({ key, reportId, driver, providerLabel, displayName, status, message });
       return;
     }
-    accounts.push(limitAccount(usage, `${driver}:${index}`, windows, accountBalances));
+    accounts.push(limitAccount(usage, key, windows, accountBalances));
   });
   accounts.sort((left, right) => providerRank(left.driver) - providerRank(right.driver));
   return { accounts, balances, problems };

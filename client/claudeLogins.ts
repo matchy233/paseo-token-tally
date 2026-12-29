@@ -13,6 +13,7 @@ function loginCard(login: ClaudeLoginLimits, machine: string, now: number) {
   return {
     providerId: "claude",
     displayName: `Claude (${email})`,
+    accountName: email,
     sourceLabel: "Claude",
     status: windows.length === 0 && error ? "error" : "available",
     planLabel,
@@ -37,7 +38,9 @@ export function withClaudeLogins(
   );
   const merged = providers.map((usage) => {
     const email =
-      knownProvider(usage.providerId) === "claude" ? accountEmail(usage.displayName) : undefined;
+      knownProvider(usage.providerId) === "claude"
+        ? accountEmail(usage.accountName ?? usage.displayName)
+        : undefined;
     const mine = email && own.get(email);
     if (!email || !mine) return usage;
     own.delete(email);
@@ -49,6 +52,8 @@ export function withClaudeLogins(
       ...mine,
       providerId: usage.providerId,
       displayName: usage.displayName,
+      accountName: usage.accountName,
+      reportId: usage.reportId,
       ...(usage.balances?.length ? { balances: usage.balances } : {}),
     };
   });

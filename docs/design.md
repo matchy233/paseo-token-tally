@@ -16,7 +16,8 @@ Opened from the sidebar footer (**Token Tally**) or Command Center (**Open usage
   - **Breakdown section**: Switchable between **Model**, **Project**, **Activity** (Tools, Skills, MCP, Subagents), and **Hour** (24h dayparts with inline `DaypartEditor`) or **Day** (periods shown by day: weekday/date bars with highest/lowest badges). Model and Project tabs pair an interactive `BreakdownDonut` (hover/click bidirectional highlight, two-tap open on touch) with paginated tables (`Pager`: `5 / 10 / 20 / 50 / All`, capped on shorter ranges).
   - **Detail dialogs**: Clicking a model or project row/slice opens `ModelDialog` or `ProjectDialog` (scoped trend chart, cost/token split, per-model table, and direct **Set price** shortcut). `PriceEditorModal` (`client/PriceEditorModal.tsx`) edits host-scoped `pricing` overrides and aliases across one or all online machines, with Tab focus trapping and layered Escape handling (closes inner popover first, then dialog).
 - **Limits** (`client/LimitsView.tsx`):
-  - Displays live plan quota cards from Paseo's `providers.listUsage()`, merged with extra Claude and Antigravity profile cards (`limits.claude-logins`, `limits.antigravity-logins`).
+  - Displays plan quota cards from Paseo's `usage.list()`, merged with extra Claude and Antigravity profile cards (`limits.claude-logins`, `limits.antigravity-logins`). Extra Antigravity cards load only on a manual refresh.
+  - Each reported account has a **Refresh account** action (card header, or the capacity bar segment popover). An account not fetched yet shows **Not checked** with that action. See [providers.md](providers.md#limits-and-reset-credit-sources).
   - Pools multi-account capacity bars per provider and toggles between **Remaining** and **Used** display modes (`limitDisplayMode`).
   - Short windows (12 hours or less, such as Claude Session or Codex 5-hour) show only their progress bar. Longer windows switch between **Progress**, **Line**, and **Bar**, with **This week / 7d / 30d** history ranges. Snapshots are recorded for every window either way.
   - Renders `PlanUsageHistoryChart` from `quota.history` in **Line**, **Bar**, or **Cycle Pace** burndown modes (showing ideal pace, projected exhaustion/reset, and annotated reset markers).
@@ -24,7 +25,7 @@ Opened from the sidebar footer (**Token Tally**) or Command Center (**Open usage
 
 ### 2. Sidebar footer item (`client/UsageSidebarItem.tsx`)
 
-- Polls Paseo's `providers.listUsage()` every 60 seconds and reads cached `["claude-logins"]` and `["antigravity-logins"]` query data from TanStack Query without initiating external provider network calls on its own.
+- Polls Paseo's `usage.list()` every 60 seconds (never forcing a refresh) and reads cached `["claude-logins"]` and `["antigravity-logins"]` query data from TanStack Query without initiating external provider network calls on its own.
 - Measures the single-row summary with regular and compact spacing. It shows quota bars when they fit, then tries a text-only row with regular spacing, a tighter row with the same labels, and the multi-column quota grid.
 - Opens a detailed hover tooltip after a 500ms delay showing per-provider windows.
 

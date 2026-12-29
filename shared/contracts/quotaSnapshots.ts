@@ -14,7 +14,7 @@ const PROVIDER_MARKERS = [
   ["mistral-vibe", ["mistral-vibe"]],
 ] as const satisfies readonly (readonly [QuotaProvider, readonly string[]])[];
 
-/** Maps a Paseo provider ID (e.g. from `listUsage`) onto a known quota provider. */
+/** Maps a Paseo provider ID (e.g. from `usage.list`) onto a known quota provider. */
 export function knownProvider(providerId: string): QuotaProvider | null {
   const id = providerId.toLowerCase();
   if (id === "pi" || id === "token-tally-pi") return "pi";
@@ -44,6 +44,8 @@ export interface QuotaProviderWindowLike {
 export interface QuotaProviderUsageLike {
   readonly providerId: string;
   readonly displayName: string;
+  /** The account's own name when `displayName` carries provider aliases. */
+  readonly accountName?: string;
   readonly status: string;
   readonly stale?: boolean;
   readonly fetchedAt?: string | null;
@@ -197,22 +199,27 @@ export function parseUsageReportChangedEvent(message: unknown): QuotaSnapshotInp
   return usageReportToQuotaSnapshots(parsed.data.payload.report);
 }
 
-/** Converts Paseo's `ProviderUsage[]` (including Claude, Codex, Antigravity) into normalized quota history snapshots. */
+/**
+ * Converts the limit cards' accounts into quota history snapshots, keyed like
+ * `usageReportToQuotaSnapshots`: stale and undated readings are skipped, never dated now.
+ */
 export function providerUsageToQuotaSnapshots(
   providers: readonly QuotaProviderUsageLike[],
-  nowMs: number,
 ): QuotaSnapshotInput[] {
   const snapshots: QuotaSnapshotInput[] = [];
   for (const usage of providers) {
     if (usage.status !== "available" || usage.stale === true) continue;
     const provider = knownProvider(usage.providerId);
     if (provider === null) continue;
-    const { accountKey, accountLabel } = resolveAccountIdentity(provider, usage.displayName);
-    const safeCapturedAt =
+    const capturedAtMs =
       parsePositiveTimestampMs(usage.observedAt) ??
       parsePositiveTimestampMs(usage.successfulAt) ??
-      parsePositiveTimestampMs(usage.fetchedAt) ??
-      nowMs;
+      parsePositiveTimestampMs(usage.fetchedAt);
+    if (capturedAtMs === null) continue;
+    const { accountKey, accountLabel } = resolveAccountIdentity(
+      provider,
+      usage.accountName ?? usage.displayName,
+    );
 
     snapshots.push(
       ...windowsToQuotaSnapshots({
@@ -220,7 +227,7 @@ export function providerUsageToQuotaSnapshots(
         accountKey,
         accountLabel,
         planLabel: usage.planLabel ?? null,
-        capturedAtMs: safeCapturedAt,
+        capturedAtMs,
         windows: usage.windows,
       }),
     );

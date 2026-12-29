@@ -43,6 +43,10 @@ export interface LimitAccount {
   readonly providerLabel: string;
   /** Segment name, e.g. "Claude (Work)". */
   readonly displayName: string;
+  /** What history keys this account on when `displayName` carries provider aliases. */
+  readonly accountName?: string | undefined;
+  /** The `usage.list` id a refresh names; absent for logins this plugin read itself. */
+  readonly reportId?: string | undefined;
   /** Lowercased login email, when the account label names one. */
   readonly email: string | undefined;
   /** Plan tier for the capacity multipliers, e.g. "Max" (Claude) or "Pro 200" (Codex). */
@@ -123,11 +127,18 @@ export function collectLimitPools(
     const sorted = sortAccounts(driver, members, now);
     return {
       driver,
-      label: sorted[0]!.providerLabel,
+      label: poolLabel(sorted),
       accounts: sorted,
       windows: poolWindows(sorted, now),
     };
   });
+}
+
+/** Accounts under different provider aliases share only their source's name. */
+function poolLabel(accounts: readonly LimitAccount[]): string {
+  const { providerLabel, source } = accounts[0]!;
+  const shared = accounts.every((account) => account.providerLabel === providerLabel);
+  return shared ? providerLabel : (source ?? providerLabel);
 }
 
 /** Accounts in the order their first (shortest) window becomes usable, then by name. */

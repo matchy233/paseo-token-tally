@@ -77,7 +77,7 @@ External Host (Hub / Web Dashboard)
 | Contribution | ID | Purpose |
 | --- | --- | --- |
 | Screen | `usage` | Main **Usage** screen (`UsageScreen`) with Cost, Tokens, and Limits tabs. |
-| Sidebar footer item | `usage` | Compact **Token Tally** meter (`UsageSidebarItem`) with 60-second `providers.listUsage()` polling and hover breakdown. |
+| Sidebar footer item | `usage` | Compact **Token Tally** meter (`UsageSidebarItem`) with 60-second `usage.list()` polling and hover breakdown. |
 | Settings screen | `history` | **Usage history** settings (`HistorySettingsScreen`) combining device display preferences, host retention, and host limits toggles. |
 | Command Center item | `open-usage` | Global **Open usage** shortcut navigating to the `usage` screen. |
 | Agent panel | `agent-usage` | One agent's context window, latest token report, and session figures (`AgentUsagePanel`). Reads the host's agent snapshot with `useAgent`; no plugin RPC or scan. |
@@ -93,7 +93,7 @@ All custom RPCs are declared with Zod schemas in `shared/` and handled in `index
 | --- | --- | --- | --- |
 | `usage.summary` | `UsageSummaryInput` (`usage.ts`) | `UsageSummary` | Scans local transcripts incrementally, applies pricing & attribution, and returns bucketed cost/token/activity totals. |
 | `limits.claude-logins` | `{}` (`claudeLimits.ts`) | `{ accounts }` | Queries Anthropic OAuth usage API for extra Claude homes when `limits.claudeExtraLogins` is enabled; also records snapshots to SQLite. |
-| `limits.antigravity-logins` | `{}` (`antigravityLimits.ts`) | `{ accounts }` | Runs `agy --gemini_dir=<dir> usage --json` sequentially across personal OAuth profiles when `limits.antigravityExtraLogins` is enabled; records snapshots. |
+| `limits.antigravity-logins` | `{}` (`antigravityLimits.ts`) | `{ accounts }` | Called only on a manual refresh. Runs `agy --gemini_dir=<dir> usage --json` sequentially across personal OAuth profiles when `limits.antigravityExtraLogins` is enabled; records snapshots. |
 | `reset-credits.list` | `{}` (`resetCredits.ts`) | `{ accounts, errors }` | Lists available Claude and Codex reset credits (respects `limits.codexResetCredits`); feeds Codex live quota snapshots into SQLite. |
 | `reset-credits.use` | `UseResetCreditInput` (`resetCredits.ts`) | `{ outcome }` | Redeems the listed `creditId`, serialized per provider with an idempotency `requestId`, and records a redemption marker in SQLite. Codex checks the setting and the selected login again before spending. |
 | `quota.record-snapshots` | `{ snapshots, creditRedeemed? }` (`quotaHistory.ts`) | `{ recorded, resetsDetected }` | Persists client-observed Paseo usage reports into SQLite when `limits.quotaHistoryEnabled` is enabled. |
@@ -138,7 +138,7 @@ All custom RPCs are declared with Zod schemas in `shared/` and handled in `index
 
 `client/publicUi.ts` and everything reachable from it must never import runtime Paseo hooks (`usePaseo`, `useRpc`, `useHosts`, `getPaseoClient`). All host interaction flows through `UsageBackendContext` (`client/usageBackend.ts`):
 
-- Inside Paseo, `PluginUsageBackend` (`client/PluginUsageBackend.tsx`) provides a backend backed by Paseo RPCs, settings, and `providers.listUsage()`.
+- Inside Paseo, `PluginUsageBackend` (`client/PluginUsageBackend.tsx`) provides a backend backed by Paseo RPCs, settings, and `usage.list()`.
 - Outside Paseo, an external host supplies its own `UsageBackend` implementation and renders `UsageScreen` or individual chart/table components directly (for example via `react-native-web`).
 
 This boundary is enforced automatically by `server/publicUiBoundary.test.ts` (see [testing.md](testing.md#public-ui-boundary-test)).

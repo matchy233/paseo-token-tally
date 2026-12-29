@@ -74,6 +74,38 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
 }));
 
 type Paseo = Partial<PluginPaseoApi>;
+type ListUsage = PluginPaseoApi["usage"]["list"];
+type ReportEntry = Awaited<ReturnType<ListUsage>>["reports"][number];
+type Window = Extract<ReportEntry["report"], { status: "available" }>["windows"][number];
+
+const usageHost = (list: ListUsage): Paseo => ({ usage: { list } });
+
+function weekly(usedPct: number): Window {
+  return { id: "weekly", label: "Weekly", usedPct, durationSeconds: 7 * 24 * 3600 };
+}
+
+function session(usedPct: number): Window {
+  return { id: "five_hour", label: "5-hour", usedPct, durationSeconds: 5 * 3600 };
+}
+
+function entry(
+  sourceId: string,
+  report: ReportEntry["report"],
+  extra: Partial<ReportEntry> = {},
+): ReportEntry {
+  return {
+    id: `${sourceId}:one`,
+    sourceId,
+    sourceLabel: `${sourceId[0]!.toUpperCase()}${sourceId.slice(1)}`,
+    account: {},
+    fetchedAt: "2026-11-28T12:00:00Z",
+    report,
+    ...extra,
+  };
+}
+
+const available = (planLabel: string, ...windows: Window[]) =>
+  ({ status: "available", planLabel, windows }) as const;
 
 /** The plugin's backend, with what an embedding page would replace. */
 function Overridden({
@@ -553,19 +585,15 @@ it("asks a single machine for no session detail", async () => {
   expect(summarizeHere.mock.calls[0]![0]).not.toHaveProperty("sessionPresence");
 });
 
-it("loads Limits via providers.listUsage(), merges extra Claude/Antigravity logins, and degrades cleanly when RPCs are missing", async () => {
+it("loads Limits via usage.list(), merges extra Claude logins, and runs Antigravity logins only on refresh", async () => {
   renderUsage();
   chooseHeaderOption("Usage metric", "Limits");
   expect(screen.getByText("Usage limits are unavailable in this version of Paseo.")).toBeTruthy();
   cleanup();
+  listAntigravityLogins.mockClear();
 
-  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
-  listUsage.mockResolvedValue({
-    requestId: "limits",
-    fetchedAt: "2026-11-28T12:00:00Z",
-    providers: [],
-  });
-  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] });
+  const list = vi.fn<ListUsage>().mockResolvedValue({ reports: [] });
+  renderUsage(usageHost(list));
   listLogins.mockResolvedValueOnce({
     accounts: [
       {
@@ -583,37 +611,97 @@ it("loads Limits via providers.listUsage(), merges extra Claude/Antigravity logi
   await screen.findByText(
     /^The token saved on Selected host for ~\/\.claude\.work expired \d+d ago; .*`CLAUDE_CONFIG_DIR=~\/\.claude\.work claude`/,
   );
-  expect(screen.queryByText(/limits\.antigravity-logins/)).toBeNull();
+  // The automatic read leaves manual sources alone, and nothing runs `agy`.
+  expect(list.mock.calls[0]![0]?.forceRefresh).toBeUndefined();
+  expect(listAntigravityLogins).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
   await waitFor(() => {
-    expect(listUsage).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenCalledTimes(2);
     expect(listCredits).toHaveBeenCalledTimes(2);
     expect(listLogins).toHaveBeenCalledTimes(2);
+    expect(listAntigravityLogins).toHaveBeenCalledTimes(1);
   });
+  expect(list.mock.calls[1]![0]).toMatchObject({ forceRefresh: true });
+  expect(list.mock.calls[1]![0]?.reportIds).toBeUndefined();
+  expect(screen.queryByText(/limits\.antigravity-logins/)).toBeNull();
+});
+
+it("refreshes one unchecked account, keeps the others shown, and records only what was freshly read", async () => {
+  const codex = entry("codex", available("Pro", weekly(30)), {
+    account: { label: "me@example.com" },
+    providerInstances: [{ id: "work", label: "Work Codex" }],
+  });
+  const retained = entry(
+    "claude",
+    { status: "error", error: "Rate limited" },
+    {
+      account: { label: "old@example.com" },
+      lastSuccessful: {
+        fetchedAt: "2026-11-27T12:00:00Z",
+        report: available("Max", weekly(60)),
+      },
+    },
+  );
+  const unchecked = entry("antigravity", { status: "not_fetched" });
+  let finish!: () => void;
+  const fresh = entry("antigravity", available("Ultra", weekly(10)), {
+    fetchedAt: "2026-11-28T12:05:00Z",
+    refresh: "manual",
+  });
+  const list = vi.fn<ListUsage>().mockImplementation(async (options) => {
+    if (!options?.reportIds) return { reports: [codex, retained, unchecked] };
+    options.onReport?.(fresh);
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return { reports: [fresh] };
+  });
+  renderUsage(usageHost(list), false);
+
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  await screen.findByText(
+    "Not checked yet. Antigravity usage updates only when you refresh it.",
+  );
+  // A provider alias names the card; the stale read keeps its figures and says why.
+  expect(screen.getByText("Work Codex")).toBeTruthy();
+  expect(screen.getByText(/Claude \(old@example\.com\): Rate limited/)).toBeTruthy();
+  await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(1));
+  expect(recordSnapshots.mock.calls[0]![0].snapshots).toMatchObject([
+    { provider: "codex", accountKey: "me@example.com", remainingPct: 70 },
+  ]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Antigravity" }));
+  await screen.findByText("90%");
+  expect(list.mock.calls[1]![0]).toMatchObject({
+    reportIds: ["antigravity:one"],
+    forceRefresh: true,
+  });
+  expect(screen.getByText("Work Codex")).toBeTruthy();
+  expect(listAntigravityLogins).toHaveBeenCalled();
+  expect(recordSnapshots).toHaveBeenCalledTimes(1);
+
+  // Leaving Limits before the refresh answers still records it.
+  fireEvent.click(screen.getByRole("tab", { name: "Cost" }));
+  await act(async () => finish());
+  await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(2));
+  expect(recordSnapshots.mock.calls[1]![0].snapshots).toContainEqual(
+    expect.objectContaining({
+      provider: "antigravity",
+      accountKey: "antigravity",
+      remainingPct: 90,
+      capturedAtMs: Date.parse("2026-11-28T12:05:00Z"),
+    }),
+  );
+  expect(recordSnapshots.mock.calls[1]![0].snapshots).not.toContainEqual(
+    expect.objectContaining({ provider: "claude" }),
+  );
 });
 
 it("refetches quota history after an initial delayed history response when snapshots finish persisting mid-flight", async () => {
-  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
-  listUsage.mockResolvedValue({
-    requestId: "limits-initial",
-    fetchedAt: "2026-11-28T12:00:00Z",
-    providers: [
-      {
-        providerId: "claude",
-        displayName: "Claude",
-        status: "available",
-        planLabel: "Max",
-        windows: [
-          {
-            id: "weekly",
-            label: "Weekly",
-            usedPct: 25,
-            resetsAt: "2026-12-05T12:00:00Z",
-            durationSeconds: 7 * 24 * 3600,
-          },
-        ],
-      },
+  const list = vi.fn<ListUsage>().mockResolvedValue({
+    reports: [
+      entry("claude", available("Max", { ...weekly(25), resetsAt: "2026-12-05T12:00:00Z" })),
     ],
   });
 
@@ -622,7 +710,7 @@ it("refetches quota history after an initial delayed history response when snaps
     resolveInitialHistory = resolve;
   });
 
-  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] }, false);
+  renderUsage(usageHost(list), false);
   let resolveRecord!: (value: unknown) => void;
   recordSnapshots.mockReset().mockReturnValueOnce(
     new Promise((resolve) => {
@@ -690,24 +778,10 @@ it("refetches quota history after an initial delayed history response when snaps
 });
 
 it("loads weekly history on demand (7d/30d), never for the 5h window, and refreshes active window history on manual refresh", async () => {
-  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>();
-  listUsage.mockResolvedValue({
-    requestId: "limits-1",
-    fetchedAt: "2026-11-28T12:00:00Z",
-    providers: [
-      {
-        providerId: "codex",
-        displayName: "Codex",
-        status: "available",
-        planLabel: "Pro",
-        windows: [
-          { id: "five_hour", label: "5-hour", usedPct: 20, durationSeconds: 5 * 3600 },
-          { id: "weekly", label: "Weekly", usedPct: 30, durationSeconds: 7 * 24 * 3600 },
-        ],
-      },
-    ],
+  const list = vi.fn<ListUsage>().mockResolvedValue({
+    reports: [entry("codex", available("Pro", session(20), weekly(30)))],
   });
-  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] }, false);
+  renderUsage(usageHost(list), false);
   readHistory.mockReset().mockResolvedValue({
     generatedAt: "2026-11-28T12:00:00Z",
     days: 7,
@@ -730,24 +804,15 @@ it("loads weekly history on demand (7d/30d), never for the 5h window, and refres
   await screen.findAllByText("No history recorded yet");
 
   const callsBeforeRefresh = readHistory.mock.calls.length;
-  listUsage.mockResolvedValue({
-    requestId: "limits-2",
-    fetchedAt: "2026-11-28T12:01:00Z",
-    providers: [
-      {
-        providerId: "codex",
-        displayName: "Codex",
-        status: "available",
-        planLabel: "Pro",
-        windows: [
-          { id: "five_hour", label: "5-hour", usedPct: 25, durationSeconds: 5 * 3600 },
-          { id: "weekly", label: "Weekly", usedPct: 55, durationSeconds: 7 * 24 * 3600 },
-        ],
-      },
+  list.mockResolvedValue({
+    reports: [
+      entry("codex", available("Pro", session(25), weekly(55)), {
+        fetchedAt: "2026-11-28T12:01:00Z",
+      }),
     ],
   });
   fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
-  await waitFor(() => expect(listUsage).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(readHistory.mock.calls.length).toBeGreaterThan(callsBeforeRefresh));
 });
@@ -823,23 +888,10 @@ it("keeps All models in the breadcrumb on compact mobile and clamps overflowing 
 });
 
 it("polls only one active history range during passive backfill and refreshes sibling ranges when done", async () => {
-  const listUsage = vi.fn<PluginPaseoApi["providers"]["listUsage"]>().mockResolvedValue({
-    requestId: "limits-backfill",
-    fetchedAt: "2026-11-28T12:00:00Z",
-    providers: [
-      {
-        providerId: "codex",
-        displayName: "Codex",
-        status: "available",
-        planLabel: "Pro",
-        windows: [
-          { id: "five_hour", label: "5-hour", usedPct: 20, durationSeconds: 5 * 3600 },
-          { id: "weekly", label: "Weekly", usedPct: 30, durationSeconds: 7 * 24 * 3600 },
-        ],
-      },
-    ],
+  const list = vi.fn<ListUsage>().mockResolvedValue({
+    reports: [entry("codex", available("Pro", session(20), weekly(30)))],
   });
-  renderUsage({ providers: { listUsage } as unknown as PluginPaseoApi["providers"] }, false);
+  renderUsage(usageHost(list), false);
 
   let pending = true;
   let callsFor7d = 0;

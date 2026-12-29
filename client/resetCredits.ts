@@ -10,10 +10,14 @@ import { knownProvider } from "./aggregate.js";
 import type { LimitAccount } from "./limits.js";
 import { formatDuration } from "./limitsCopy.js";
 
-/** Paseo names an account "Claude (me@example.com)"; the email is how credits find their account. */
-export function accountEmail(displayName: string): string | undefined {
-  const label = /\(([^()]*)\)\s*$/.exec(displayName)?.[1]?.trim();
-  return label?.includes("@") ? label.toLowerCase() : undefined;
+/**
+ * The email in an account name, "me@example.com" or "Claude (me@example.com)"; it is how credits
+ * and extra logins find their account.
+ */
+export function accountEmail(name: string): string | undefined {
+  const trimmed = name.trim();
+  const label = /\(([^()]*)\)$/.exec(trimmed)?.[1]?.trim() ?? (/\s/.test(trimmed) ? "" : trimmed);
+  return label.includes("@") ? label.toLowerCase() : undefined;
 }
 
 /** A Claude profile such as `claude-work` has its own driver id but is still Claude's credits' owner. */

@@ -466,7 +466,8 @@ export function LimitsSettingsView({
     void queryClient.invalidateQueries({ queryKey: ["usage-reports"] });
     void queryClient.invalidateQueries({ queryKey: ["reset-credits"] });
     void queryClient.invalidateQueries({ queryKey: ["claude-logins"] });
-    void queryClient.invalidateQueries({ queryKey: ["antigravity-logins"] });
+    // Read only on a manual refresh, so invalidating would leave cards a toggle turned off.
+    void queryClient.resetQueries({ queryKey: ["antigravity-logins"] });
     void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
   };
   const reachable = machines.filter((machine) => apis.has(machine.serverId));

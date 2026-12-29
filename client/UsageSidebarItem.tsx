@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { type PluginSidebarItemProps, usePaseo, useSettings } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, memo, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { type LayoutChangeEvent, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
 import type { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
@@ -10,7 +10,12 @@ import type { RpcOutput } from "@getpaseo/plugin";
 import { ALL_QUOTA_PROVIDERS } from "./aggregate.js";
 import { parseRgb, withAlpha } from "./glass.js";
 import { limitsModel } from "./limitCards.js";
-import { type LimitsReading, limitsReader } from "./limitsReader.js";
+import {
+  type LimitsReading,
+  limitsReader,
+  readUsageReports,
+  USAGE_REPORTS_KEY,
+} from "./limitsReader.js";
 import { ProviderMark } from "./providers.js";
 import {
   sidebarAccessibilityLabel,
@@ -38,9 +43,10 @@ type AntigravityLogins = RpcOutput<typeof listAntigravityLoginLimits>;
  */
 function useSidebarSources() {
   const readLimits = limitsReader(usePaseo());
+  const queryClient = useQueryClient();
   const limits = useQuery<LimitsReading>({
-    queryKey: ["usage-reports"],
-    queryFn: readLimits ?? skipToken,
+    queryKey: USAGE_REPORTS_KEY,
+    queryFn: readLimits ? () => readUsageReports(queryClient, readLimits) : skipToken,
     staleTime: POLL_MS,
     gcTime: KEEP_MS,
     refetchInterval: POLL_MS,
