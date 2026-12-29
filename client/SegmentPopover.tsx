@@ -17,8 +17,8 @@ import {
   type RefObject,
 } from "react";
 import { Platform, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { floatingSurface } from "./surfaces.js";
 import { useUsageBackend } from "./usageBackend.js";
-import { glassStyle, withAlpha } from "./glass.js";
 import { RedactedText } from "./RedactedText.js";
 import type { LimitDisplayMode, LimitPoolMember, LimitPoolReset } from "./limits.js";
 import { knownProvider, ProviderMark } from "./providers.js";
@@ -293,14 +293,7 @@ function Floating({
         // Hidden for the first frame, until its height is known.
         opacity: height > 0 ? 1 : 0,
         padding: space(3),
-        borderRadius: RADIUS.xl,
-        borderWidth: 1,
-        borderColor: withAlpha(role.border, 0.5),
-        ...glassStyle(role.background, true),
-        shadowColor: "#000",
-        shadowOpacity: 0.12,
-        shadowRadius: 16,
-        shadowOffset: { width: 0, height: 4 },
+        ...floatingSurface(role, "segment"),
         cursor: "auto",
       }}
     >

@@ -14,7 +14,8 @@ import {
   useState,
 } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
-import { glassStyle, withAlpha } from "./glass.js";
+import { floatingSurface } from "./surfaces.js";
+import { withAlpha } from "./glass.js";
 import { webDocument, webElement } from "./dom.js";
 import { GAP, ICON, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
 
@@ -143,21 +144,8 @@ function DialogLayer({
           aria-label={title}
           tabIndex={-1}
           style={[
-            glassStyle(role.background, web),
-            {
-              width: "100%",
-              maxWidth,
-              maxHeight: "100%",
-              borderRadius: RADIUS["2xl"],
-              borderWidth: 1,
-              borderColor: withAlpha(role.foreground, 0.08),
-              shadowColor: "#000",
-              shadowOpacity: 0.9,
-              shadowRadius: 36,
-              shadowOffset: { width: 0, height: 24 },
-              elevation: 12,
-            },
-            { outlineWidth: 0 },
+            floatingSurface(role, "dialog"),
+            { width: "100%", maxWidth, maxHeight: "100%", outlineWidth: 0 },
           ]}
         >
           <View style={{ gap: GAP.related, padding: space(6), paddingBottom: space(3) }}>

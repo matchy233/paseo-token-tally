@@ -12,6 +12,7 @@ import {
   type PointerEvent,
 } from "react-native";
 import type { UsageProvider, UsageResolution } from "../shared/usage.js";
+import { floatingSurface } from "./surfaces.js";
 import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js";
 import {
   barGap,
@@ -30,7 +31,7 @@ import {
   type StackedColumn,
 } from "./chart.js";
 import { formatMetric, formatPeriod } from "./format.js";
-import { glassStyle, withAlpha } from "./glass.js";
+import { withAlpha } from "./glass.js";
 import { drawsSvgImages } from "./platform.js";
 import { boundingRectOf, pressOffset } from "./pointer.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
@@ -134,14 +135,7 @@ export function ChartTooltip({
         minWidth: Math.min(TOOLTIP_WIDTH[variant], plot.width),
         maxWidth: plot.width,
         padding: space(2),
-        borderRadius: inline ? RADIUS.lg : RADIUS.xl,
-        borderWidth: 1,
-        borderColor: withAlpha(role.border, inline ? 0.55 : 0.5),
-        ...glassStyle(role.background, Platform.OS === "web"),
-        shadowColor: "#000",
-        shadowOpacity: inline ? 0.12 : 0.1,
-        shadowRadius: inline ? 12 : 15,
-        shadowOffset: { width: 0, height: inline ? 6 : 10 },
+        ...floatingSurface(role, inline ? "inlineChart" : "chart"),
         gap: variant === "usage" ? 0 : GAP.inline,
       }}
     >

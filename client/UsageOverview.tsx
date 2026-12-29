@@ -6,7 +6,6 @@ import { memo, type ReactNode, useCallback, useEffect, useMemo, useState } from 
 import {
   ActivityIndicator,
   type LayoutChangeEvent,
-  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -32,6 +31,7 @@ import {
   type ActivitySummary,
   EMPTY_ACTIVITY_SUMMARY,
 } from "./activity.js";
+import { floatingSurface } from "./surfaces.js";
 import { ActivityBreakdownTable, ActivityKindSummary } from "./ActivityBreakdown.js";
 import type { BreakdownView, ProjectRow } from "./breakdown.js";
 import { BreakdownDonut, type DonutNoun } from "./BreakdownDonut.js";
@@ -79,7 +79,6 @@ import { UsageChart } from "./UsageChart.js";
 import type { ChartStyle } from "./chart.js";
 import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import type { ScreenFilter } from "./screenFilter.js";
-import { glassStyle } from "./glass.js";
 import { drawsSvgImages } from "./platform.js";
 import { cacheSavingsText } from "./modelDetails.js";
 import { ShareBar } from "./ShareBar.js";
@@ -257,10 +256,7 @@ function UnpricedInfo({ theme, share }: { readonly theme: PluginTheme; readonly 
         >
           <View
             style={{
-              ...glassStyle(role.background, Platform.OS === "web"),
-              borderRadius: RADIUS.md,
-              borderWidth: 1,
-              borderColor: role.border,
+              ...floatingSurface(role, "hint"),
               paddingHorizontal: space(2),
               paddingVertical: space(1),
             }}

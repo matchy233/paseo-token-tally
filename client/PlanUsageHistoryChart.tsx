@@ -7,6 +7,7 @@ import type {
   QuotaWindowSeries,
 } from "../shared/contracts/quota.js";
 import type { QuotaProvider } from "../shared/contracts/quota.js";
+import { CARD_PADDING, cardSurface } from "./surfaces.js";
 import { PROVIDER_LABELS } from "./aggregate.js";
 import {
   barGap,
@@ -50,11 +51,10 @@ const SELECTOR_ROW_HEIGHT = 28;
 const HEADLINE_ROW_MIN_HEIGHT = 58;
 const RESET_STRIP_HEIGHT = 18;
 const X_AXIS_ROW_MIN_HEIGHT = 16;
-const INNER_PANEL_PADDING = 16;
 const INNER_PANEL_GAP = GAP.section;
 const CHART_GAP = GAP.related;
 const INNER_PANEL_MIN_HEIGHT =
-  INNER_PANEL_PADDING * 2 +
+  CARD_PADDING * 2 +
   HEADLINE_ROW_MIN_HEIGHT +
   INNER_PANEL_GAP +
   RESET_STRIP_HEIGHT +
@@ -289,11 +289,7 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
       testID="quota-history-card"
       style={{
         minHeight: CARD_MIN_HEIGHT,
-        borderRadius: RADIUS.xl,
-        borderWidth: 1,
-        borderColor: role.border,
-        backgroundColor: role.container,
-        padding: space(4),
+        ...cardSurface(role, "outer"),
         gap: GAP.section,
       }}
     >
@@ -330,11 +326,7 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
         testID="quota-history-panel"
         style={{
           minHeight: INNER_PANEL_MIN_HEIGHT,
-          borderRadius: RADIUS.lg,
-          borderWidth: 1,
-          borderColor: role.border,
-          backgroundColor: role.background,
-          padding: INNER_PANEL_PADDING,
+          ...cardSurface(role, "inner"),
           gap: INNER_PANEL_GAP,
         }}
       >

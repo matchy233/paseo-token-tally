@@ -3,11 +3,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
-import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { QuotaHistoryOutput, QuotaWindowSeries } from "../shared/quotaHistory.js";
 import type { QuotaProvider } from "../shared/contracts/quota.js";
+import { cardSurface, floatingSurface } from "./surfaces.js";
 import type { LimitBalance, LimitProblem, ProviderUsage } from "./limitAccounts.js";
 import {
   cardLayout,
@@ -44,7 +45,7 @@ import {
   type AccountRefresh,
   type SegmentPayload,
 } from "./SegmentPopover.js";
-import { glassStyle, withAlpha } from "./glass.js";
+import { withAlpha } from "./glass.js";
 import { formatBalanceSummary, formatDuration, formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
 import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
@@ -170,14 +171,7 @@ const PaceIcon = memo(function PaceIcon({
             maxWidth: 240,
             paddingHorizontal: space(2),
             paddingVertical: space(2),
-            borderRadius: RADIUS.md,
-            borderWidth: 1,
-            borderColor: withAlpha(role.border, 0.7),
-            ...glassStyle(role.background, Platform.OS === "web"),
-            shadowColor: "#000",
-            shadowOpacity: 0.12,
-            shadowRadius: 12,
-            shadowOffset: { width: 0, height: 6 },
+            ...floatingSurface(role, "summary"),
             gap: GAP.inline,
           }}
         >
@@ -794,7 +788,7 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
   return (
     <View
       style={[
-        innerCard(theme),
+        cardSurface(roles(theme), "inner"),
         {
           gap: GAP.group,
           zIndex: paceOpen ? 30 : undefined,
@@ -905,18 +899,6 @@ const PoolWindowCard = memo(function PoolWindowCard(props: {
   );
 });
 
-const CARD_PADDING = 16;
-
-/** A rounded, bordered box with the given background. */
-function box(theme: PluginTheme, background: string, radius: number) {
-  return {
-    borderRadius: radius,
-    borderWidth: 1,
-    borderColor: roles(theme).border,
-    backgroundColor: background,
-  } as const;
-}
-
 /** What a card's drag moves: Paseo's Usage card surface, which follows the theme. */
 function CardFrame({
   theme,
@@ -926,15 +908,10 @@ function CardFrame({
   readonly children: ReactNode;
 }) {
   return (
-    <View style={[box(theme, roles(theme).container, 12), { padding: CARD_PADDING, gap: GAP.group }]}>
+    <View style={[cardSurface(roles(theme), "outer"), { gap: GAP.group }]}>
       {children}
     </View>
   );
-}
-
-/** A T3 card inside the frame: one limit window, a login's balances, or a read problem. */
-function innerCard(theme: PluginTheme) {
-  return { ...box(theme, roles(theme).background, 8), padding: space(4) } as const;
 }
 
 const STATUS_LABEL: Partial<Record<LimitProblem["status"], string>> = {
@@ -1187,7 +1164,7 @@ function PoolBalancesCard({
   if (accountsWithBalances.length === 0) return null;
   const showAccount = accountsWithBalances.length > 1;
   return (
-    <View style={[innerCard(theme), { gap: GAP.group }]}>
+    <View style={[cardSurface(roles(theme), "inner"), { gap: GAP.group }]}>
       <Text style={{ color: roles(theme).foreground, ...TEXT.sm, fontWeight: WEIGHT.medium }}>
         Balances
       </Text>
@@ -1306,7 +1283,7 @@ const BalanceCard = memo(function BalanceCard({
         <SensitiveText text={balance.displayName} />
       </CardHeader>
       {entries.length > 0 ? (
-        <View style={[innerCard(theme), { gap: GAP.group }]}>
+        <View style={[cardSurface(roles(theme), "inner"), { gap: GAP.group }]}>
           {entries.map((entry) => (
             <BalanceEntryRow
               key={entry.id}
@@ -1321,7 +1298,7 @@ const BalanceCard = memo(function BalanceCard({
       {balance.details.length > 0 ? (
         <View
           style={[
-            innerCard(theme),
+            cardSurface(roles(theme), "inner"),
             { flexDirection: "row", flexWrap: "wrap", columnGap: GAP.spacious, rowGap: GAP.group },
           ]}
         >

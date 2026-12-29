@@ -1,6 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Modal, ScrollView as SheetScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { menuSurface } from "./surfaces.js";
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
 import { webDocument, webElement } from "./dom.js";
 import { withAlpha } from "./glass.js";
@@ -303,22 +304,6 @@ function MenuTrigger({
       </View>
     </Pressable>
   );
-}
-
-function popupSurfaceStyle(role: ReturnType<typeof roles>): ViewStyle {
-  return {
-    position: "absolute",
-    padding: space(1),
-    borderRadius: RADIUS.lg,
-    borderWidth: 1,
-    borderColor: role.border,
-    backgroundColor: role.popover,
-    shadowColor: "#000",
-    shadowOpacity: 0.55,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 16 },
-    elevation: 6,
-  };
 }
 
 const openMenuClosers = new Set<() => void>();
@@ -776,7 +761,7 @@ export function PopupSurface({
       role={role}
       aria-label={label}
       style={[
-        popupSurfaceStyle(roles(theme)),
+        menuSurface(roles(theme)),
         {
           ...(clamped.flipAbove
             ? { bottom: space(7) + space(1) }
@@ -949,7 +934,7 @@ function FilterMenuSurface({
       role="menu"
       aria-label={title}
       style={[
-        popupSurfaceStyle(role),
+        menuSurface(role),
         {
           ...(clamped.flipAbove
             ? { bottom: (outline ? space(7) : TEXT.sm.lineHeight) + space(1) }
