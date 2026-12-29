@@ -1,4 +1,5 @@
 import type { PluginPaseoApi } from "@getpaseo/plugin/client";
+import { usageAccount } from "../shared/contracts/quotaSnapshots.js";
 import { formatAgo, formatDuration } from "./limitsCopy.js";
 
 /** One account's report from the official `usage.list()`. */
@@ -32,6 +33,8 @@ export interface ProviderUsage {
   readonly reportId?: string;
   /** What history and credits key this account on; `displayName` may carry provider aliases. */
   readonly accountName?: string;
+  /** Tells an unlabeled account from its source's others when their names match. */
+  readonly accountTag?: string;
   /** When the host last tried, which orders two copies of one report. */
   readonly attemptedAt?: string;
   readonly observedAt?: string | null;
@@ -124,12 +127,19 @@ export function reportToProviderUsage(entry: UsageReportEntry, now: number): Pro
   const aliases = entry.providerInstances?.map((instance) => instance.label).join(" · ");
   const name = aliases || entry.sourceLabel;
   const account = entry.account.label?.trim();
+  const identity = usageAccount({
+    id: entry.id,
+    sourceId: entry.sourceId,
+    sourceLabel: entry.sourceLabel,
+    accountLabel: account,
+  });
   return {
     providerId: entry.sourceId,
     displayName: account ? `${name} (${account})` : name,
     sourceLabel: entry.sourceLabel,
     reportId: entry.id,
-    accountName: account || entry.sourceLabel,
+    accountName: identity.name,
+    accountTag: identity.tag,
     attemptedAt: entry.fetchedAt,
     ...readingOf(entry, now),
   };

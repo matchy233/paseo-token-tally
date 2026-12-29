@@ -67,6 +67,7 @@ const UsageWindowSchema = z.object({
 });
 
 const UsageReportEntrySchema = z.object({
+  id: z.string().optional(),
   sourceId: z.string().min(1),
   sourceLabel: z.string().optional(),
   account: z
@@ -97,6 +98,33 @@ const UsageReportChangedEventSchema = z.object({
 function extractEmail(displayName: string): string | undefined {
   const label = /\(([^()]*)\)\s*$/.exec(displayName)?.[1]?.trim();
   return label?.includes("@") ? label.toLowerCase() : undefined;
+}
+
+/** FNV-1a: a report id can identify the account, so only a short digest of it is ever shown. */
+function reportTag(reportId: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < reportId.length; index += 1) {
+    hash = Math.imul(hash ^ reportId.charCodeAt(index), 0x01000193);
+  }
+  return `#${(hash >>> 0).toString(16).padStart(8, "0").slice(0, 6)}`;
+}
+
+/**
+ * What history keys a reported account on. A source can report several accounts without a label, so
+ * those carry a tag of the report id; `<source>:default`, a source's only login, needs none.
+ */
+export function usageAccount(report: {
+  readonly id?: string;
+  readonly sourceId: string;
+  readonly sourceLabel?: string;
+  readonly accountLabel?: string;
+}): { readonly name: string; readonly tag?: string } {
+  const label = report.accountLabel?.trim();
+  if (label) return { name: label };
+  const source = report.sourceLabel?.trim() || report.sourceId;
+  if (!report.id || report.id === `${report.sourceId}:default`) return { name: source };
+  const tag = reportTag(report.id);
+  return { name: `${source} ${tag}`, tag };
 }
 
 function parsePositiveTimestampMs(value: string | null | undefined): number | null {
@@ -179,8 +207,8 @@ export function usageReportToQuotaSnapshots(rawReport: unknown): QuotaSnapshotIn
     (hasDeferredRefresh ? null : parsePositiveTimestampMs(entry.fetchedAt));
   if (capturedAtMs === null) return [];
 
-  const rawDisplayName = entry.account?.label?.trim() || entry.sourceLabel?.trim() || provider;
-  const { accountKey, accountLabel } = resolveAccountIdentity(provider, rawDisplayName);
+  const account = usageAccount({ ...entry, accountLabel: entry.account?.label });
+  const { accountKey, accountLabel } = resolveAccountIdentity(provider, account.name);
 
   return windowsToQuotaSnapshots({
     provider,

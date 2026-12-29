@@ -205,6 +205,19 @@ function limitAccount(
   };
 }
 
+/** Cards that would read alike show the tag their history is keyed on. */
+function tellApart(providers: readonly ProviderUsage[]): readonly ProviderUsage[] {
+  const counts = new Map<string, number>();
+  for (const { displayName } of providers) {
+    counts.set(displayName, (counts.get(displayName) ?? 0) + 1);
+  }
+  return providers.map((usage) =>
+    usage.accountTag && counts.get(usage.displayName)! > 1
+      ? { ...usage, displayName: `${usage.displayName} (${usage.accountTag})` }
+      : usage,
+  );
+}
+
 export function limitAccounts(providers: readonly ProviderUsage[]): {
   readonly accounts: LimitAccount[];
   readonly balances: LimitBalance[];
@@ -213,7 +226,7 @@ export function limitAccounts(providers: readonly ProviderUsage[]): {
   const accounts: LimitAccount[] = [];
   const balances: LimitBalance[] = [];
   const problems: LimitProblem[] = [];
-  providers.forEach((usage, index) => {
+  tellApart(providers).forEach((usage, index) => {
     const driver = usage.providerId;
     const windows = usage.windows.flatMap((window) => limitWindow(driver, window) ?? []);
     const accountBalances = (usage.balances ?? []).map(limitBalance);

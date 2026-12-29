@@ -16,6 +16,7 @@ import { type UsageBackend, UsageBackendContext, useUsageBackend } from "./usage
 import { UsageScreen } from "./UsageScreen.js";
 import { UsageSidebarItem } from "./UsageSidebarItem.js";
 import { headerIsStacked, modelFilterInBreadcrumb } from "./responsive.js";
+import { usageReportToQuotaSnapshots } from "../shared/contracts/quotaSnapshots.js";
 
 const {
   summarizeHere,
@@ -94,7 +95,7 @@ function entry(
   extra: Partial<ReportEntry> = {},
 ): ReportEntry {
   return {
-    id: `${sourceId}:one`,
+    id: `${sourceId}:default`,
     sourceId,
     sourceLabel: `${sourceId[0]!.toUpperCase()}${sourceId.slice(1)}`,
     account: {},
@@ -674,7 +675,7 @@ it("refreshes one unchecked account, keeps the others shown, and records only wh
   fireEvent.click(screen.getByRole("button", { name: "Refresh Antigravity" }));
   await screen.findByText("90%");
   expect(list.mock.calls[1]![0]).toMatchObject({
-    reportIds: ["antigravity:one"],
+    reportIds: ["antigravity:default"],
     forceRefresh: true,
   });
   expect(screen.getByText("Work Codex")).toBeTruthy();
@@ -696,6 +697,35 @@ it("refreshes one unchecked account, keeps the others shown, and records only wh
   expect(recordSnapshots.mock.calls[1]![0].snapshots).not.toContainEqual(
     expect.objectContaining({ provider: "claude" }),
   );
+});
+
+it("tells a source's unlabeled accounts apart in cards and history without showing their ids", async () => {
+  const unlabeled = (key: string, usedPct: number) =>
+    entry("cursor", available("Pro", weekly(usedPct)), { id: `cursor:${key}` });
+  const reports = [
+    unlabeled("secret-first", 10),
+    unlabeled("secret-second", 20),
+    entry("grok", available("Pro", weekly(30))),
+  ];
+  renderUsage(usageHost(vi.fn<ListUsage>().mockResolvedValue({ reports })), false);
+
+  fireEvent.click(screen.getByRole("tab", { name: "Limits" }));
+  const segments = await screen.findAllByRole("button", { name: /^Cursor \(#[0-9a-f]{6}\):/ });
+  const names = segments.map((segment) => segment.getAttribute("aria-label")!.split(":")[0]);
+  expect(new Set(names).size).toBe(2);
+  expect(document.body.innerHTML).not.toContain("secret");
+
+  await waitFor(() => expect(recordSnapshots).toHaveBeenCalled());
+  const snapshots: readonly { readonly accountKey: string }[] =
+    recordSnapshots.mock.calls[0]![0].snapshots;
+  const keys = snapshots.map((snapshot) => snapshot.accountKey);
+  expect(new Set(keys).size).toBe(3);
+  expect(keys).toContain("grok");
+  expect(keys.join()).not.toContain("secret");
+  // The background sampler reads the same reports and must write the same series.
+  expect(
+    reports.flatMap((report) => usageReportToQuotaSnapshots(report).map((s) => s.accountKey)),
+  ).toEqual(keys);
 });
 
 it("refetches quota history after an initial delayed history response when snapshots finish persisting mid-flight", async () => {
