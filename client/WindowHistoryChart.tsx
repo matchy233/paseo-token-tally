@@ -69,7 +69,7 @@ export interface WindowHistoryChartProps {
   readonly hasActiveCycle?: boolean;
   readonly onRangeChange: (range: WindowHistoryRange) => void;
   readonly series: readonly QuotaWindowSeries[];
-  readonly codexAccountCount?: number | undefined;
+  readonly codexAccountCount?: number | null | undefined;
   readonly loading: boolean;
   readonly passiveScanPending?: boolean;
   readonly error?: unknown;

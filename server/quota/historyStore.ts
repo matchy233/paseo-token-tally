@@ -190,7 +190,7 @@ export class QuotaHistoryStore {
   private readonly retentionDays: number;
   private readonly stmts: CachedStatements;
   private cachedHasSnapshots: boolean | null = null;
-  private codexHomes = 1;
+  private codexHomes: number | null = 1;
   private codexOwners?: NodeStatementSync;
 
   constructor(
@@ -666,12 +666,13 @@ export class QuotaHistoryStore {
     if (this.ownsDb) this.db.close();
   }
 
-  observeCodexHomes(count: number): void {
+  observeCodexHomes(count: number | null): void {
     this.codexHomes = count;
   }
 
   // Rollouts carry no email. Even one visible card can belong to a different home.
-  private codexAccountCount(): number {
+  private codexAccountCount(): number | null {
+    if (this.codexHomes === null) return null;
     this.codexOwners ??= this.db.prepare(`
       WITH owners AS (
         SELECT account_key FROM quota_snapshots WHERE provider = 'codex' GROUP BY account_key

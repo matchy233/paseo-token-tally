@@ -615,6 +615,7 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     });
     expect(matchWindowHistory(pool, sessionWindow, [local])[0]?.series).toBe(local);
     expect(matchWindowHistory(pool, sessionWindow, [local], 2)[0]?.series).toBeNull();
+    expect(matchWindowHistory(pool, sessionWindow, [local], null)[0]?.series).toBeNull();
     for (const key of ["codex-passive:work", "work@example.com"]) {
       const other = makeSeries({ accountKey: key, accountLabel: key });
       expect(matchWindowHistory(pool, sessionWindow, [local, other])[0]?.series).toBeNull();

@@ -4,8 +4,8 @@ import * as NodePath from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 import type { QuotaSnapshotInput } from "../../shared/contracts/quota.js";
-import { codexAccountHomes } from "../codexHomes.js";
-import type { HomeSource, ProviderConfigClient } from "../instanceHomes.js";
+import { discoverCodexHomes } from "../codexHomes.js";
+import type { AccountHome, ProviderConfigClient } from "../instanceHomes.js";
 import { codexSessionDirectories } from "../usage/codex.js";
 import { asObject, parseTimestampMs } from "../usage/records.js";
 import { parseCodexRateLimitsPayload } from "./normalize.js";
@@ -35,7 +35,7 @@ export interface FileFingerprint {
 }
 
 export interface CodexRolloutScanResult {
-  readonly homeCount: number;
+  readonly homeCount: number | null;
   readonly snapshots: readonly QuotaSnapshotInput[];
   /** Fingerprints of files successfully read & parsed during this scan (stage until persisted!). */
   readonly scannedFingerprints: ReadonlyMap<string, FileFingerprint>;
@@ -322,11 +322,11 @@ interface RolloutDirectory {
  * other. A directory several homes link to is read once, as the first home's.
  */
 async function rolloutDirectories(
-  source: HomeSource,
+  homes: readonly AccountHome[],
   accountKey: string,
 ): Promise<RolloutDirectory[]> {
   const found = new Map<string, RolloutDirectory>();
-  for (const [index, home] of (await codexAccountHomes(source)).entries()) {
+  for (const [index, home] of homes.entries()) {
     const target = await NodeFS.realpath(home.dir).catch(() => home.dir);
     const identity =
       index === 0
@@ -357,8 +357,9 @@ export async function scanCodexRolloutRateLimitsWithFingerprints(options: {
   readonly paseo?: ProviderConfigClient | undefined;
 }): Promise<CodexRolloutScanResult> {
   const knownFiles = options.knownFiles;
+  const { homes, complete } = await discoverCodexHomes(options);
   const directories = await rolloutDirectories(
-    options,
+    homes,
     options.accountKey ?? CODEX_PASSIVE_ACCOUNT_KEY,
   );
   const files: (ScannedFileEntry & Omit<RolloutDirectory, "dir">)[] = [];
@@ -417,7 +418,7 @@ export async function scanCodexRolloutRateLimitsWithFingerprints(options: {
   });
 
   return {
-    homeCount: new Set(directories.map((directory) => directory.accountKey)).size,
+    homeCount: complete || !options.paseo ? homes.length : null,
     snapshots: [...byBucket.values()].sort((a, b) => a.capturedAtMs - b.capturedAtMs),
     scannedFingerprints,
     seenPaths,

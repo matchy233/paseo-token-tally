@@ -244,7 +244,7 @@ export function matchWindowHistory(
   pool: LimitPool,
   window: LimitPoolWindow,
   allSeries: readonly QuotaWindowSeries[],
-  codexAccountCount = 1,
+  codexAccountCount: number | null = 1,
 ): readonly MatchedAccountHistory[] {
   const provider = knownProvider(pool.driver);
   if (!provider) {

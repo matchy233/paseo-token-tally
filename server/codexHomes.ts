@@ -1,7 +1,6 @@
 // Which Codex homes this daemon's agents use.
 import {
   type AccountHome,
-  accountHomes,
   type CliFamily,
   discoverAccountHomes,
   type HomeSource,
@@ -15,8 +14,12 @@ const CODEX: CliFamily = {
 };
 
 /** Every Codex home with history to count, the default first. */
-export function codexAccountHomes(source: HomeSource) {
-  return accountHomes(CODEX, source);
+export async function codexAccountHomes(source: HomeSource) {
+  return (await discoverCodexHomes(source)).homes;
+}
+
+export function discoverCodexHomes(source: HomeSource) {
+  return discoverAccountHomes(CODEX, source);
 }
 
 const signInDirectories = (homes: readonly AccountHome[]) =>
@@ -35,7 +38,7 @@ export async function codexHomes(source: HomeSource): Promise<string[]> {
  * throws rather than return a list that may miss a second one.
  */
 export async function codexRedemptionHomes(source: HomeSource): Promise<string[]> {
-  const { homes, complete } = await discoverAccountHomes(CODEX, source);
+  const { homes, complete } = await discoverCodexHomes(source);
   if (!complete) {
     throw new Error(
       "Could not list every Codex sign-in on this host. Check that the Paseo and ZeroSub account settings can be read, then try again.",

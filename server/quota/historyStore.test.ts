@@ -34,6 +34,43 @@ function snap(overrides: Partial<QuotaSnapshotInput> = {}): QuotaSnapshotInput {
 }
 
 describe("QuotaHistoryStore & service", () => {
+  it.each(["disabled", "unreadable", "single"])(
+    "only associates an anonymous rollover with a redemption after confirming one home (%s)",
+    async (discovery) => {
+      const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "quota-owner-"));
+      const nowMs = Date.parse("2026-12-02T13:00:00Z");
+      const atMs = nowMs - 60_000;
+      const service = createQuotaHistoryService({
+        dbPath: ":memory:",
+        home,
+        environment: {},
+        now: () => nowMs,
+        enablePassiveCodexScan: discovery !== "disabled",
+        paseo: { config: { get: async () => {
+          if (discovery === "unreadable") throw new Error("no config");
+          return { config: {} };
+        } } },
+      });
+      try {
+        const local = { accountKey: "codex-passive", source: "passive" as const };
+        service.recordSnapshots([
+          snap({ ...local, capturedAtMs: atMs - 90_000 }),
+          snap({ ...local, capturedAtMs: atMs, usedPct: 0, remainingPct: 100 }),
+        ]);
+        await service.warmPassiveScan(30);
+        service.recordCreditRedemption({ provider: "codex", accountKey: "me@example.com", atMs });
+        const answer = QuotaHistoryOutput.parse(await service.getHistory());
+        expect(answer.codexAccountCount).toBe(discovery === "single" ? 1 : null);
+        expect(answer.series[0]?.resets[0]?.reason).toBe(
+          discovery === "single" ? "credit_redeemed" : "rebound",
+        );
+      } finally {
+        service.close();
+        await NodeFS.rm(home, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.each(["codex-passive:abcd", "other@example.com"])(
     "keeps an unrelated redemption out of default rollout history when %s is present",
     (secondAccount) => {

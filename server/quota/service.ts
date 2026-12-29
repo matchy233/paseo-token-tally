@@ -111,13 +111,18 @@ export function createQuotaHistoryService(
 
   function ensureStore(): QuotaHistoryStore | null {
     if (closed) return null;
-    if (store !== null) return store;
+    if (store !== null) {
+      if (options.paseo && !isPassiveCodexScanEnabled()) store.observeCodexHomes(null);
+      return store;
+    }
     const currentMs = now();
     if (nextStoreRetryAt > 0 && currentMs < nextStoreRetryAt) return null;
     try {
       store = new QuotaHistoryStore(
         options.loadSqlite ? { path: dbPath, loadSqlite: options.loadSqlite } : dbPath,
       );
+      // On a Paseo host the default rollout may predate any known signed-in account.
+      if (options.paseo) store.observeCodexHomes(null);
       nextStoreRetryAt = 0;
       return store;
     } catch (error) {
@@ -301,6 +306,7 @@ export function createQuotaHistoryService(
         }
       } catch (error) {
         // Passive backfill is best-effort and must never fail history reads or advance fingerprints.
+        if (options.paseo) activeStore.observeCodexHomes(null);
         // Back off retries so persistent storage failures terminate client polling instead of looping.
         recordPassiveScanFailure(now());
         onStorageError?.(error);
