@@ -1,6 +1,5 @@
 import { z } from "zod";
-import type { QuotaSnapshotInput, QuotaWindowSeries } from "./quota.js";
-import type { UsageProvider } from "./usage.js";
+import type { QuotaProvider, QuotaSnapshotInput, QuotaWindowSeries } from "./quota.js";
 
 const PROVIDER_MARKERS = [
   ["claude", ["claude", "anthropic"]],
@@ -12,10 +11,10 @@ const PROVIDER_MARKERS = [
   ["muse", ["muse"]],
   ["copilot", ["copilot"]],
   ["kilo", ["kilo"]],
-] as const satisfies readonly (readonly [UsageProvider, readonly string[]])[];
+] as const satisfies readonly (readonly [QuotaProvider, readonly string[]])[];
 
-/** Maps a Paseo provider ID (e.g. from `listUsage`) onto a known usage provider. */
-export function knownProvider(providerId: string): UsageProvider | null {
+/** Maps a Paseo provider ID (e.g. from `listUsage`) onto a known quota provider. */
+export function knownProvider(providerId: string): QuotaProvider | null {
   const id = providerId.toLowerCase();
   if (id === "pi" || id === "token-tally-pi") return "pi";
   if (id === "omp" || id === "token-tally-omp" || id === "oh-my-pi") return "omp";
@@ -27,7 +26,7 @@ export function knownProvider(providerId: string): UsageProvider | null {
 }
 
 /** Matches `client/limitAccounts.ts`: Claude's main weekly window is keyed as `seven_day`. */
-export function normalizeQuotaWindowId(provider: UsageProvider, windowId: string): string {
+export function normalizeQuotaWindowId(provider: QuotaProvider, windowId: string): string {
   return provider === "claude" && windowId === "weekly" ? "seven_day" : windowId;
 }
 
@@ -103,7 +102,7 @@ function parsePositiveTimestampMs(value: string | null | undefined): number | nu
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
-function resolveAccountIdentity(provider: UsageProvider, displayName: string): {
+function resolveAccountIdentity(provider: QuotaProvider, displayName: string): {
   accountKey: string;
   accountLabel: string;
 } {
@@ -115,7 +114,7 @@ function resolveAccountIdentity(provider: UsageProvider, displayName: string): {
 }
 
 function windowsToQuotaSnapshots(args: {
-  readonly provider: UsageProvider;
+  readonly provider: QuotaProvider;
   readonly accountKey: string;
   readonly accountLabel: string;
   readonly planLabel: string | null;
@@ -228,7 +227,7 @@ export function providerUsageToQuotaSnapshots(
   return snapshots;
 }
 
-const PROVIDER_PRIORITY: readonly UsageProvider[] = [
+const PROVIDER_PRIORITY: readonly QuotaProvider[] = [
   "codex",
   "claude",
   "antigravity",
@@ -255,7 +254,7 @@ function seriesPriority(entry: QuotaWindowSeries): number {
 
 export function sortQuotaSeries(
   series: readonly QuotaWindowSeries[],
-  visible?: ReadonlySet<UsageProvider>,
+  visible?: ReadonlySet<QuotaProvider>,
 ): QuotaWindowSeries[] {
   const filtered = visible ? series.filter((entry) => visible.has(entry.provider)) : [...series];
   return [...filtered].sort(

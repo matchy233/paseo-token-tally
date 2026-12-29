@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { UsageProvider } from "./usage.js";
+import { QuotaProvider } from "./provider.js";
+
+export { QuotaProvider };
 
 export const QuotaSnapshotSource = z.enum(["passive", "paseo", "cli", "oauth", "hub"]);
 export type QuotaSnapshotSource = z.infer<typeof QuotaSnapshotSource>;
@@ -8,7 +10,7 @@ export const QuotaResetReason = z.enum(["scheduled", "credit_redeemed", "rebound
 export type QuotaResetReason = z.infer<typeof QuotaResetReason>;
 
 export const QuotaSnapshotInput = z.object({
-  provider: UsageProvider,
+  provider: QuotaProvider,
   accountKey: z.string().min(1),
   accountLabel: z.string().nullable().optional(),
   planLabel: z.string().nullable().optional(),
@@ -24,7 +26,7 @@ export const QuotaSnapshotInput = z.object({
 export type QuotaSnapshotInput = z.infer<typeof QuotaSnapshotInput>;
 
 export const QuotaResetEvent = z.object({
-  provider: UsageProvider,
+  provider: QuotaProvider,
   accountKey: z.string(),
   windowId: z.string(),
   detectedAtMs: z.number().int().nonnegative(),
@@ -50,7 +52,7 @@ export const QuotaBarPoint = z.object({
 export type QuotaBarPoint = z.infer<typeof QuotaBarPoint>;
 
 export const QuotaWindowSeries = z.object({
-  provider: UsageProvider,
+  provider: QuotaProvider,
   accountKey: z.string(),
   accountLabel: z.string(),
   planLabel: z.string().nullable(),
@@ -73,7 +75,7 @@ export const QuotaHistoryInput = z.object({
   days: z.number().int().min(1).max(90).default(30),
   bucketHours: z.number().int().min(1).max(24).optional(),
   bucketMinutes: z.number().int().min(5).max(1440).optional(),
-  provider: UsageProvider.optional(),
+  provider: QuotaProvider.optional(),
 });
 export type QuotaHistoryInput = z.input<typeof QuotaHistoryInput>;
 

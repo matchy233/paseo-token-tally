@@ -14,7 +14,7 @@ import type {
   QuotaWindowSeries,
 } from "../../shared/contracts/quota.js";
 import type { AccountResetCredits } from "../../shared/contracts/resetCredits.js";
-import type { UsageProvider } from "../../shared/contracts/usage.js";
+import type { QuotaProvider } from "../../shared/contracts/quota.js";
 import { CODEX_PASSIVE_ACCOUNT_KEY } from "./codexRolloutQuota.js";
 
 const MINUTE_MS = 60 * 1000;
@@ -44,7 +44,7 @@ export function loadBuiltinSqliteDatabaseSync(): SqliteDatabaseSyncCtor | null {
 }
 
 interface StoredSnapshot {
-  readonly provider: UsageProvider;
+  readonly provider: QuotaProvider;
   readonly accountKey: string;
   readonly accountLabel: string | null;
   readonly planLabel: string | null;
@@ -59,7 +59,7 @@ interface StoredSnapshot {
 }
 
 export interface CreditRedemptionMarker {
-  readonly provider: UsageProvider;
+  readonly provider: QuotaProvider;
   readonly accountKey: string;
   readonly atMs: number;
 }
@@ -528,7 +528,7 @@ export class QuotaHistoryStore {
            AND detected_at_ms < previous_resets_at_ms - ?`,
       )
       .all(RESET_JITTER_MS) as unknown as Array<{
-      provider: UsageProvider;
+      provider: QuotaProvider;
       account_key: string;
       window_id: string;
     }>;
@@ -688,7 +688,7 @@ export class QuotaHistoryStore {
 
   private insertRedemptionAndCollectWindows(
     marker: CreditRedemptionMarker,
-  ): Array<{ provider: UsageProvider; accountKey: string; windowId: string }> {
+  ): Array<{ provider: QuotaProvider; accountKey: string; windowId: string }> {
     const accountKey = normalizeAccountKey(marker.accountKey);
     const result = this.stmts.insertCreditRedemption.run(
       marker.provider,
@@ -704,9 +704,9 @@ export class QuotaHistoryStore {
   }
 
   private listWindowsForAccount(
-    provider: UsageProvider,
+    provider: QuotaProvider,
     accountKey: string,
-  ): Array<{ provider: UsageProvider; accountKey: string; windowId: string }> {
+  ): Array<{ provider: QuotaProvider; accountKey: string; windowId: string }> {
     const windows = this.stmts.selectWindowIdsForAccount.all(
       provider,
       accountKey,
@@ -824,7 +824,7 @@ export class QuotaHistoryStore {
       "provider" | "accountKey" | "windowId" | "capturedAtMs" | "remainingPct" | "resetsAtMs"
     >;
     interface AffectedSeries {
-      readonly provider: UsageProvider;
+      readonly provider: QuotaProvider;
       readonly accountKey: string;
       readonly windowId: string;
       needsFullRebuild: boolean;
@@ -934,7 +934,7 @@ export class QuotaHistoryStore {
   }
 
   private readLatestTransitionPoint(
-    provider: UsageProvider,
+    provider: QuotaProvider,
     accountKey: string,
     windowId: string,
   ): Pick<
@@ -946,7 +946,7 @@ export class QuotaHistoryStore {
       | undefined;
     if (!row) return null;
     return {
-      provider: row["provider"] as UsageProvider,
+      provider: row["provider"] as QuotaProvider,
       accountKey: String(row["account_key"]),
       windowId: String(row["window_id"]),
       capturedAtMs: Number(row["captured_at_ms"]),
@@ -958,7 +958,7 @@ export class QuotaHistoryStore {
   }
 
   private appendResetsForKey(
-    provider: UsageProvider,
+    provider: QuotaProvider,
     accountKey: string,
     windowId: string,
     priorLatest: Pick<
@@ -1012,7 +1012,7 @@ export class QuotaHistoryStore {
 
   /** Used inside `initSchema` before prepared statements are initialized. */
   private recomputeResetsForKeyDirect(
-    provider: UsageProvider,
+    provider: QuotaProvider,
     accountKey: string,
     windowId: string,
   ): number {
@@ -1064,7 +1064,7 @@ export class QuotaHistoryStore {
   }
 
   private recomputeResetsForKey(
-    provider: UsageProvider,
+    provider: QuotaProvider,
     accountKey: string,
     windowId: string,
   ): number {
@@ -1090,7 +1090,7 @@ export class QuotaHistoryStore {
   }
 
   private rebuildResetsFromRows(
-    provider: UsageProvider,
+    provider: QuotaProvider,
     accountKey: string,
     windowId: string,
     rows: readonly Record<string, unknown>[],
@@ -1100,7 +1100,7 @@ export class QuotaHistoryStore {
   ): number {
     const credits = creditRows.map((row) => Number(row.at_ms));
     const snapshots: StoredSnapshot[] = rows.map((row) => ({
-      provider: row["provider"] as UsageProvider,
+      provider: row["provider"] as QuotaProvider,
       accountKey: String(row["account_key"]),
       accountLabel: row["account_label"] == null ? null : String(row["account_label"]),
       planLabel: row["plan_label"] == null ? null : String(row["plan_label"]),
@@ -1172,7 +1172,7 @@ export class QuotaHistoryStore {
     readonly days?: number;
     readonly bucketHours?: number;
     readonly bucketMinutes?: number;
-    readonly provider?: UsageProvider;
+    readonly provider?: QuotaProvider;
   }): QuotaHistoryOutput {
     const days = Math.max(1, Math.min(90, Math.round(options.days ?? 30)));
     const rawBucketHours = options.bucketHours ?? defaultBucketHoursForDays(days);
@@ -1191,7 +1191,7 @@ export class QuotaHistoryStore {
         ? this.stmts.rangeSnapshotsProvider.all(options.provider, startMs, endMs)
         : this.stmts.rangeSnapshotsAll.all(startMs, endMs)
     ) as unknown as Array<{
-      provider: UsageProvider;
+      provider: QuotaProvider;
       account_key: string;
       window_id: string;
       captured_at_ms: number;
@@ -1211,7 +1211,7 @@ export class QuotaHistoryStore {
     const snapshotsByKey = new Map<
       string,
       {
-        provider: UsageProvider;
+        provider: QuotaProvider;
         accountKey: string;
         windowId: string;
         rows: Array<{ capturedAtMs: number; remainingPct: number }>;
@@ -1251,7 +1251,7 @@ export class QuotaHistoryStore {
     ) as unknown as Array<Record<string, unknown>>;
     const resetsByKey = new Map<string, QuotaResetEvent[]>();
     for (const row of rangeResetRows) {
-      const provider = row["provider"] as UsageProvider;
+      const provider = row["provider"] as QuotaProvider;
       const accountKey = String(row["account_key"]);
       const windowId = String(row["window_id"]);
       const key = `${provider}\0${accountKey}\0${windowId}`;
@@ -1328,7 +1328,7 @@ export class QuotaHistoryStore {
   }
 
   private assembleWindowSeries(
-    provider: UsageProvider,
+    provider: QuotaProvider,
     accountKey: string,
     windowId: string,
     rows: readonly { capturedAtMs: number; remainingPct: number }[],

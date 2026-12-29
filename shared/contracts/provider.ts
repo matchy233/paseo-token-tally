@@ -15,3 +15,7 @@ export const UsageProvider = z.enum([
   "kilo",
 ]);
 export type UsageProvider = z.infer<typeof UsageProvider>;
+
+/** Plan-limit owners. Those not in `UsageProvider` have no transcripts, so no tokens or cost. */
+export const QuotaProvider = z.enum(UsageProvider.options);
+export type QuotaProvider = z.infer<typeof QuotaProvider>;

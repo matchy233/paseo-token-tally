@@ -7,7 +7,7 @@ import { Platform, Pressable, Text, View } from "react-native";
 import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { QuotaHistoryOutput, QuotaWindowSeries } from "../shared/quotaHistory.js";
-import type { UsageProvider } from "../shared/usage.js";
+import type { QuotaProvider } from "../shared/contracts/quota.js";
 import type { LimitBalance, LimitProblem, ProviderUsage } from "./limitAccounts.js";
 import {
   cardLayout,
@@ -1375,7 +1375,7 @@ export const LimitsView = memo(function LimitsView({
   readonly onPrefetchHistoryDays?: (days: QuotaHistoryDays) => void;
   /** The host the limits were read on. */
   readonly machine?: string;
-  readonly visible: ReadonlySet<UsageProvider>;
+  readonly visible: ReadonlySet<QuotaProvider>;
   readonly now: number;
   readonly displayMode?: LimitDisplayMode;
   readonly refreshing?: boolean;

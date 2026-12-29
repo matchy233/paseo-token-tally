@@ -1,3 +1,4 @@
+import type { QuotaProvider } from "../shared/contracts/quota.js";
 import type { UsageBucket, UsageProvider } from "../shared/usage.js";
 import { ALL_PROVIDERS, type MergedUsageSummary, PROVIDER_LABELS } from "./aggregate.js";
 
@@ -73,7 +74,7 @@ export function valueLabel(
   machines: readonly { readonly serverId: string; readonly label: string }[],
   summary: Pick<MergedUsageSummary, "projects"> | undefined,
 ): string {
-  if (dimension === "providers") return PROVIDER_LABELS[value as UsageProvider] ?? value;
+  if (dimension === "providers") return PROVIDER_LABELS[value as QuotaProvider] ?? value;
   if (dimension === "machines") {
     return machines.find((machine) => machine.serverId === value)?.label ?? value;
   }

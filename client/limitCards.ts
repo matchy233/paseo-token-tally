@@ -4,7 +4,7 @@ import type { RpcOutput } from "@getpaseo/plugin";
 import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { listResetCredits } from "../shared/resetCredits.js";
-import type { UsageProvider } from "../shared/usage.js";
+import type { QuotaProvider } from "../shared/contracts/quota.js";
 import { knownProvider } from "./aggregate.js";
 import { withAntigravityLogins } from "./antigravityLogins.js";
 import { withClaudeLogins } from "./claudeLogins.js";
@@ -149,7 +149,7 @@ function staleNotice({ status, displayName, error, fetchedAt }: ProviderUsage, n
  */
 export function limitsModel(
   providers: readonly ProviderUsage[],
-  visible: ReadonlySet<UsageProvider>,
+  visible: ReadonlySet<QuotaProvider>,
   now: number,
   credits: ResetCreditList = { accounts: [], errors: [] },
   logins: readonly ClaudeLoginLimits[] = [],

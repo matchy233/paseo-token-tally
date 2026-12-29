@@ -4,7 +4,7 @@ import type {
   QuotaResetEvent,
   QuotaWindowSeries,
 } from "../shared/contracts/quota.js";
-import type { UsageProvider } from "../shared/contracts/usage.js";
+import type { QuotaProvider } from "../shared/contracts/quota.js";
 import { knownProvider, normalizeQuotaWindowId } from "../shared/contracts/quotaSnapshots.js";
 import type { LimitAccount, LimitPool, LimitPoolWindow } from "./limits.js";
 import { providerColors } from "./providers.js";
@@ -66,7 +66,7 @@ export function historyDaysForRange(range: WindowHistoryRange): QuotaHistoryDays
 
 /** Returns contrast-checked harmonious line colors for 1..N accounts in a window card. */
 export function accountLineColors(
-  provider: UsageProvider | null,
+  provider: QuotaProvider | null,
   count: number,
   theme: PluginTheme,
 ): readonly string[] {
@@ -110,7 +110,7 @@ function seriesKindFromMetadata(series: QuotaWindowSeries): "session" | "weekly"
 }
 
 function seriesMatchesWindow(
-  provider: UsageProvider,
+  provider: QuotaProvider,
   window: LimitPoolWindow,
   series: QuotaWindowSeries,
 ): boolean {
@@ -140,7 +140,7 @@ function seriesEmail(series: QuotaWindowSeries): string | undefined {
 }
 
 function matchSeriesForAccount(
-  provider: UsageProvider,
+  provider: QuotaProvider,
   account: LimitAccount,
   singleAccount: boolean,
   candidates: readonly QuotaWindowSeries[],

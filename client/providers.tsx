@@ -4,12 +4,12 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo } from "react";
 import { View } from "react-native";
-import type { UsageProvider } from "../shared/usage.js";
+import type { QuotaProvider } from "../shared/contracts/quota.js";
 import { PROVIDER_GLYPHS } from "./glyphs.js";
 
 export { knownProvider, PROVIDER_LABELS } from "./aggregate.js";
 
-const PROVIDER_SVG_ICONS: Readonly<Record<UsageProvider, { readonly svg: string }>> = {
+const PROVIDER_SVG_ICONS: Readonly<Record<QuotaProvider, { readonly svg: string }>> = {
   claude: { svg: PROVIDER_GLYPHS.claude },
   codex: { svg: PROVIDER_GLYPHS.codex },
   antigravity: { svg: PROVIDER_GLYPHS.antigravity },
@@ -24,7 +24,7 @@ const PROVIDER_SVG_ICONS: Readonly<Record<UsageProvider, { readonly svg: string 
 };
 
 /** Codex draws in the theme's ink so it reads in light and dark themes. */
-export function providerColors(theme: PluginTheme): Record<UsageProvider, string> {
+export function providerColors(theme: PluginTheme): Record<QuotaProvider, string> {
   return {
     codex: theme.colors.foreground,
     claude: "#d97757",
@@ -45,7 +45,7 @@ const ProviderMarkInner = memo(function ProviderMarkInner({
   size,
   color,
 }: {
-  readonly provider: UsageProvider | null;
+  readonly provider: QuotaProvider | null;
   readonly size: number;
   readonly color: string;
 }) {
@@ -64,7 +64,7 @@ export function ProviderMark({
   size,
   theme,
 }: {
-  readonly provider: UsageProvider | null;
+  readonly provider: QuotaProvider | null;
   readonly size: number;
   readonly theme: PluginTheme;
 }) {

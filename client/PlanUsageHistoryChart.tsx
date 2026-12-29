@@ -6,7 +6,7 @@ import type {
   QuotaResetReason,
   QuotaWindowSeries,
 } from "../shared/contracts/quota.js";
-import type { UsageProvider } from "../shared/contracts/usage.js";
+import type { QuotaProvider } from "../shared/contracts/quota.js";
 import { PROVIDER_LABELS } from "./aggregate.js";
 import {
   chartCanvasSide,
@@ -66,7 +66,7 @@ export interface PlanUsageHistoryChartProps {
   readonly theme: PluginTheme;
   readonly compact: boolean;
   readonly series: readonly QuotaWindowSeries[];
-  readonly visible: ReadonlySet<UsageProvider>;
+  readonly visible: ReadonlySet<QuotaProvider>;
   readonly days: 7 | 30;
   readonly onDaysChange?: (days: 7 | 30) => void;
   readonly chartStyle?: ChartStyle;

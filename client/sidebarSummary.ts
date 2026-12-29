@@ -1,4 +1,4 @@
-import type { UsageProvider } from "../shared/usage.js";
+import type { QuotaProvider } from "../shared/contracts/quota.js";
 import { knownProvider, PROVIDER_ORDER } from "./aggregate.js";
 import {
   displayLimitWindows,
@@ -18,7 +18,7 @@ export interface SidebarValue {
 
 export interface SidebarSource {
   readonly key: string;
-  readonly provider: UsageProvider | null;
+  readonly provider: QuotaProvider | null;
   readonly label: string;
   readonly values: readonly SidebarValue[];
 }

@@ -1,6 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/usage/
 // usageBreakdown.ts and usageProviders.ts, reshaped for this plugin's bucket contract.
 import type { ActivityBucket } from "../shared/activity.js";
+import type { QuotaProvider } from "../shared/contracts/quota.js";
 import type { CategoryCost, UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
 
 export type UsageMetric = "cost" | "tokens";
@@ -21,7 +22,7 @@ export const PROVIDER_ORDER: readonly UsageProvider[] = [
 ];
 export const ALL_PROVIDERS: ReadonlySet<UsageProvider> = new Set(PROVIDER_ORDER);
 
-export const PROVIDER_LABELS: Record<UsageProvider, string> = {
+export const PROVIDER_LABELS: Record<QuotaProvider, string> = {
   codex: "Codex",
   claude: "Claude Code",
   grok: "Grok Build",
