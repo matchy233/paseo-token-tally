@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsRow, SettingsSection, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ComponentType, useState } from "react";
 import { ActivityIndicator, ScrollView, View } from "react-native";
 import { DEFAULT_RETENTION_DAYS, HistorySettings } from "../shared/historySettings.js";
 import { DEFAULT_LIMITS_SETTINGS, LimitsSettings } from "../shared/limitsSettings.js";
@@ -21,7 +21,6 @@ import {
   type MachineWrite,
   machineWrite,
   type SettingsApi,
-  type SettingsReadResult,
   writeResultText,
 } from "./settingsApi.js";
 import { Button, ResetInvalid } from "./SettingsControls.js";
@@ -99,12 +98,20 @@ function DaysForm({
   );
 }
 
-interface MachineProps {
+interface SettingsViewProps {
+  readonly theme: PluginTheme;
+  readonly machines: readonly HistoryTarget[];
+  readonly localServerId: string;
+}
+
+interface MachineProps<Values> {
   readonly theme: PluginTheme;
   readonly target: HistoryTarget;
-  readonly api: SettingsApi<HistorySettings>;
+  readonly api: SettingsApi<Values>;
   readonly onSaved: (serverId: string) => void;
 }
+
+type FormProps<Values> = MachineProps<Values> & { readonly stored: Values };
 
 function historyRowStatus(
   stored: HistorySettings,
@@ -126,7 +133,7 @@ function ReadyHistory({
   api,
   onSaved,
   stored,
-}: MachineProps & { readonly stored: HistorySettings }) {
+}: FormProps<HistorySettings>) {
   // Until the user edits, the form follows the stored value.
   const [typed, setTyped] = useState<HistoryForm | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -165,30 +172,47 @@ function ReadyHistory({
   );
 }
 
-function UnreadHistory({
-  theme,
-  target,
-  api,
-  onSaved,
-  answer,
-}: MachineProps & {
-  readonly answer: Exclude<SettingsReadResult<HistorySettings>, { status: "ready" }>;
+function MachineSettings<Values>({
+  queryKey,
+  loadingLabel,
+  resetLabel,
+  warning,
+  Form,
+  ...props
+}: MachineProps<Values> & {
+  readonly queryKey: readonly string[];
+  readonly loadingLabel: string;
+  readonly resetLabel: string;
+  readonly warning: string;
+  readonly Form: ComponentType<FormProps<Values>>;
 }) {
+  const { theme, target, api, onSaved } = props;
+  const { data: answer } = useQuery({
+    queryKey,
+    queryFn: () => api.read(),
+    enabled: target.unavailable === null,
+    staleTime: 0,
+  });
+  if (target.unavailable !== null) {
+    return <SettingsRow label={target.label} hint={target.unavailable} />;
+  }
+  if (!answer) {
+    return (
+      <SettingsRow label={loadingLabel}>
+        <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
+      </SettingsRow>
+    );
+  }
+  if (answer.status === "ready") return <Form {...props} stored={answer.values} />;
+  const message = answer.status === "error" ? "Could not read the setting" : "Stored setting is invalid";
   return (
-    <SettingsRow
-      label={target.label}
-      error={
-        answer.status === "error"
-          ? `Could not read the setting · ${answer.error}`
-          : `Stored setting is invalid · ${answer.error}`
-      }
-    >
+    <SettingsRow label={target.label} error={`${message} · ${answer.error}`}>
       {answer.status === "invalid" ? (
         <ResetInvalid
           theme={theme}
           machine={{ serverId: target.serverId, label: target.label, revision: answer.revision }}
-          label={`Reset history on ${target.label}`}
-          warning={`This puts ${target.label} back to the default of ${DEFAULT_RETENTION_DAYS} days.`}
+          label={resetLabel}
+          warning={warning}
           api={api}
           disabled={false}
           onReset={onSaved}
@@ -198,42 +222,8 @@ function UnreadHistory({
   );
 }
 
-function MachineHistory(props: MachineProps) {
-  const { theme, target, api } = props;
-  const read = useQuery({
-    queryKey: historySettingsKey(target.serverId),
-    queryFn: () => api.read(),
-    enabled: target.unavailable === null,
-    staleTime: 0,
-  });
-  if (target.unavailable !== null) {
-    return <SettingsRow label={target.label} hint={target.unavailable} />;
-  }
-  const answer = read.data;
-  if (answer === undefined) {
-    return (
-      <SettingsRow label={target.label}>
-        <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
-      </SettingsRow>
-    );
-  }
-  return answer.status === "ready" ? (
-    <ReadyHistory {...props} stored={answer.values} />
-  ) : (
-    <UnreadHistory {...props} answer={answer} />
-  );
-}
-
 /** How long each machine keeps usage whose transcripts are gone, and the form to change it. */
-export function HistorySettingsCard({
-  theme,
-  machines,
-  localServerId,
-}: {
-  readonly theme: PluginTheme;
-  readonly machines: readonly HistoryTarget[];
-  readonly localServerId: string;
-}) {
+export function HistorySettingsCard({ theme, machines, localServerId }: SettingsViewProps) {
   const queryClient = useQueryClient();
   const apis = useSettingsApis(
     "history",
@@ -252,7 +242,12 @@ export function HistorySettingsCard({
         <SettingsRow label="No machine here can change its history setting." />
       ) : (
         reachable.map((target) => (
-          <MachineHistory
+          <MachineSettings
+            Form={ReadyHistory}
+            queryKey={historySettingsKey(target.serverId)}
+            loadingLabel={target.label}
+            resetLabel={`Reset history on ${target.label}`}
+            warning={`This puts ${target.label} back to the default of ${DEFAULT_RETENTION_DAYS} days.`}
             key={target.serverId}
             theme={theme}
             target={target}
@@ -331,13 +326,7 @@ function ReadyLimitsSettings({
   api,
   stored,
   onSaved,
-}: {
-  readonly theme: PluginTheme;
-  readonly target: HistoryTarget;
-  readonly api: SettingsApi<LimitsSettings>;
-  readonly stored: LimitsSettings;
-  readonly onSaved: (serverId: string) => void;
-}) {
+}: FormProps<LimitsSettings>) {
   const [busyKey, setBusyKey] = useState<keyof LimitsSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -382,78 +371,7 @@ function ReadyLimitsSettings({
   );
 }
 
-function MachineLimitsSettings({
-  theme,
-  target,
-  api,
-  onSaved,
-}: {
-  readonly theme: PluginTheme;
-  readonly target: HistoryTarget;
-  readonly api: SettingsApi<LimitsSettings>;
-  readonly onSaved: (serverId: string) => void;
-}) {
-  const read = useQuery({
-    queryKey: limitsSettingsKey(target.serverId),
-    queryFn: () => api.read(),
-    enabled: target.unavailable === null,
-    staleTime: 0,
-  });
-  if (target.unavailable !== null) {
-    return <SettingsRow label={target.label} hint={target.unavailable} />;
-  }
-  const answer = read.data;
-  if (answer === undefined) {
-    return (
-      <SettingsRow label="Limits & quota sources">
-        <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
-      </SettingsRow>
-    );
-  }
-  if (answer.status !== "ready") {
-    return (
-      <SettingsRow
-        label={target.label}
-        error={
-          answer.status === "error"
-            ? `Could not read the setting · ${answer.error}`
-            : `Stored setting is invalid · ${answer.error}`
-        }
-      >
-        {answer.status === "invalid" ? (
-          <ResetInvalid
-            theme={theme}
-            machine={{ serverId: target.serverId, label: target.label, revision: answer.revision }}
-            label={`Reset limits settings on ${target.label}`}
-            warning={`This restores the default limits settings (Pi balances ${DEFAULT_LIMITS_SETTINGS.piBalances ? "on" : "off"}, extra probes on).`}
-            api={api}
-            disabled={false}
-            onReset={onSaved}
-          />
-        ) : null}
-      </SettingsRow>
-    );
-  }
-  return (
-    <ReadyLimitsSettings
-      theme={theme}
-      target={target}
-      api={api}
-      stored={answer.values}
-      onSaved={onSaved}
-    />
-  );
-}
-
-export function LimitsSettingsView({
-  theme,
-  machines,
-  localServerId,
-}: {
-  readonly theme: PluginTheme;
-  readonly machines: readonly HistoryTarget[];
-  readonly localServerId: string;
-}) {
+export function LimitsSettingsView({ theme, machines, localServerId }: SettingsViewProps) {
   const queryClient = useQueryClient();
   const apis = useSettingsApis(
     "limits",
@@ -481,7 +399,12 @@ export function LimitsSettingsView({
           <SettingsRow label="No machine here can change limits settings." />
         ) : (
           reachable.map((target) => (
-            <MachineLimitsSettings
+            <MachineSettings
+              Form={ReadyLimitsSettings}
+              queryKey={limitsSettingsKey(target.serverId)}
+              loadingLabel="Limits & quota sources"
+              resetLabel={`Reset limits settings on ${target.label}`}
+              warning={`This restores the default limits settings (Pi balances ${DEFAULT_LIMITS_SETTINGS.piBalances ? "on" : "off"}, extra probes on).`}
               key={target.serverId}
               theme={theme}
               target={target}
