@@ -32,6 +32,7 @@ import {
   updateAntigravityLogins,
   withAntigravityLogins,
 } from "./antigravityLogins.js";
+import { useBreakdownHeights } from "./breakdownLayout.js";
 import { IconButton } from "./IconButton.js";
 import { ChoiceFilter, DimensionMenu, FilterBar, offersModels } from "./FilterBar.js";
 import { HISTORY_INFO, HistorySettingsCard } from "./HistorySettings.js";
@@ -65,16 +66,7 @@ import {
   visibleQuotaProviders,
 } from "./screenFilter.js";
 import type { UsageTab } from "./shortcuts.js";
-import {
-  type HeaderMode,
-  headerIsStacked,
-  modelFilterInBreadcrumb,
-  PAGE_MAX_WIDTH,
-  type PageDensity,
-  pageDensity,
-  pageIsCompact,
-  resolveHeaderMode,
-} from "./responsive.js";
+import { type HeaderMode, modelFilterInBreadcrumb, PAGE_MAX_WIDTH, pageLayout } from "./responsive.js";
 import { LoadingState, PAGE_STATE, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
 import { UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageOverview } from "./UsageOverview.js";
@@ -1043,12 +1035,6 @@ function ScreenDialog({
   );
 }
 
-const PAGE_PADDING: Record<PageDensity, { readonly paddingHorizontal: number; readonly paddingTop: number }> = {
-  compact: { paddingHorizontal: space(4), paddingTop: space(5) },
-  wide: { paddingHorizontal: space(6), paddingTop: space(7) },
-  spacious: { paddingHorizontal: space(8), paddingTop: space(8) },
-};
-
 function limitsCaption(hosts: readonly HostUsage[], label: string): readonly string[] | null {
   return hosts.length > 1 ? [`Limits from ${label}`] : null;
 }
@@ -1142,10 +1128,7 @@ function screenMenus(
 export function UsageScreen({ theme, layout, host, navigation }: PluginScreenProps) {
   const compact = layout.compact;
   const [screenWidth, onScreenLayout, root] = useMeasuredWidth("screen");
-  const headerMode = resolveHeaderMode(screenWidth, compact);
-  const stackedHeader = headerIsStacked(screenWidth, compact);
-  const compactPage = pageIsCompact(screenWidth, compact);
-  const density = pageDensity(screenWidth, compact);
+  const page = pageLayout(screenWidth, compact);
   const { preferences, update } = useUsagePreferences();
   const {
     metric: tab,
@@ -1161,16 +1144,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const range = useMemo(() => preferences.range, [shownRange]);
   const scrollRef = useRef<NativeScrollView>(null);
   const [breakdownPage, setBreakdownPage] = useState(1);
-  const [breakdownMinHeights, setBreakdownMinHeights] = useState<Readonly<Record<string, number>>>(
-    {},
-  );
-  const onBreakdownHeightChange = useCallback((key: string, height: number) => {
-    setBreakdownMinHeights((current) => {
-      const prev = current[key] ?? 0;
-      if (height <= prev) return current;
-      return { ...current, [key]: height };
-    });
-  }, []);
+  const [breakdownMinHeights, onBreakdownHeightChange] = useBreakdownHeights();
   const setTab = useCallback(
     (metric: UsageTab) => {
       if (metric !== tab) {
@@ -1269,7 +1243,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const controls = (
     <ScreenControls
       theme={theme}
-      mode={headerMode}
+      mode={page.headerMode}
       tab={tab}
       range={range}
       customDays={customDays}
@@ -1290,8 +1264,8 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
         >
         <ScreenHeader
           theme={theme}
-          mode={headerMode}
-          stacked={stackedHeader}
+          mode={page.headerMode}
+          stacked={page.stacked}
           filter={filter}
           onFilterChange={setFilter}
           project={menus.project}
@@ -1313,14 +1287,14 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
             style={{
               width: "100%",
               maxWidth: PAGE_MAX_WIDTH,
-              ...PAGE_PADDING[density],
+              ...page.padding,
               paddingBottom: space(12),
             }}
           >
             <ScreenBody
               theme={theme}
               compact={compact}
-              compactPage={compactPage}
+              compactPage={page.compactPage}
               tab={tab}
               visible={visible}
               filter={filter}

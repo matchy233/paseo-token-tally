@@ -1,4 +1,4 @@
-import { space } from "./scale.js";
+import { GAP, space } from "./scale.js";
 
 /** Fits 4 breadcrumb items plus inline segmented controls cleanly, matching T3's header pattern. */
 export const HEADER_WIDE_MIN_WIDTH = 960;
@@ -69,6 +69,22 @@ export function pageDensity(width: number, compact: boolean): PageDensity {
   return width >= PAGE_SPACIOUS_MIN_WIDTH ? "spacious" : "wide";
 }
 
+const PAGE_PADDING: Record<PageDensity, { readonly paddingHorizontal: number; readonly paddingTop: number }> = {
+  compact: { paddingHorizontal: space(4), paddingTop: space(5) },
+  wide: { paddingHorizontal: space(6), paddingTop: space(7) },
+  spacious: { paddingHorizontal: space(8), paddingTop: space(8) },
+};
+
+export function pageLayout(width: number, compact: boolean) {
+  const density = pageDensity(width, compact);
+  return {
+    headerMode: resolveHeaderMode(width, compact),
+    stacked: headerIsStacked(width, compact),
+    compactPage: density === "compact",
+    padding: PAGE_PADDING[density],
+  };
+}
+
 /**
  * When there is no multi-machine filter bar, keep the model menu inside the breadcrumb at every
  * width; narrow screens give the breadcrumb its own full-width row so it never wraps or orphans.
@@ -82,23 +98,30 @@ export function modelFilterInBreadcrumb(
 }
 
 export function overviewLayout(width: number, compact: boolean): OverviewLayout {
-  if (width <= 0) {
-    return {
-      heroSideBySide: !compact,
-      totalsColumns: compact ? 2 : 5,
-      shareBarFullWidth: compact,
-      breakdownSideBySide: !compact,
-      spacious: false,
-    };
-  }
-  const heroSideBySide = width >= HERO_SIDE_BY_SIDE_MIN_WIDTH;
+  const heroSideBySide = width > 0 ? width >= HERO_SIDE_BY_SIDE_MIN_WIDTH : !compact;
+  const fiveColumns = width > 0 ? width >= TOTALS_FIVE_COL_MIN_WIDTH : !compact;
   return {
     heroSideBySide,
-    totalsColumns: width >= TOTALS_FIVE_COL_MIN_WIDTH ? 5 : 2,
+    totalsColumns: fiveColumns ? 5 : 2,
     shareBarFullWidth: !heroSideBySide,
     breakdownSideBySide: !compact && heroSideBySide,
     spacious: width >= OVERVIEW_SPACIOUS_MIN_WIDTH,
   };
+}
+
+const PERIOD_COLUMNS_WIDE = { firstMin: 120, cost: 104, tokens: 80, provider: 104 } as const;
+const PERIOD_COLUMNS_TIGHT = { firstMin: 88, cost: 76, tokens: 64, provider: 76 } as const;
+const PERIOD_TABLE_WIDE_MIN_WIDTH = 560;
+
+export function periodColumns(width: number) {
+  return width > 0 && width < PERIOD_TABLE_WIDE_MIN_WIDTH ? PERIOD_COLUMNS_TIGHT : PERIOD_COLUMNS_WIDE;
+}
+
+const standard = { headline: 288, donut: 248, gap: GAP.panel, heroGap: GAP.panel, totalInset: space(4) } as const;
+const roomy = { headline: 320, donut: 276, gap: GAP.spacious, heroGap: space(9), totalInset: space(6) } as const;
+
+export function overviewDimensions(spacious: boolean) {
+  return spacious ? roomy : standard;
 }
 
 export function tableMode(width: number, compact: boolean): TableMode {

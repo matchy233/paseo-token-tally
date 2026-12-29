@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useCallback, useContext, useState } from "react";
 import { tableColumns, tableMode } from "./responsive.js";
 import { useMeasuredWidth } from "./ui.js";
 
@@ -13,4 +13,12 @@ export function useBreakdownWidth(part: string) {
 export function useTableColumns(compact: boolean) {
   const [width, onLayout, ref] = useBreakdownWidth("table");
   return [tableColumns(tableMode(width, compact)), { ref, onLayout }] as const;
+}
+
+export function useBreakdownHeights() {
+  const [heights, setHeights] = useState<Readonly<Record<string, number>>>({});
+  const record = useCallback((key: string, height: number) => {
+    setHeights((current) => height > (current[key] ?? 0) ? { ...current, [key]: height } : current);
+  }, []);
+  return [heights, record] as const;
 }

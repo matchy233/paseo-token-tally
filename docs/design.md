@@ -57,20 +57,27 @@ Rules that keep the figures honest:
 
 ## Responsive layout (`client/responsive.ts`)
 
-Paseo's sidebar and split panes change the available width independently of the viewport. Measure the screen and overview separately in a layout effect before the first web paint. Keep `onLayout` for subsequent resizes. A cached width can belong to a different pane.
+Paseo's sidebar and split panes change the available width independently of the viewport. `pageLayout` uses the screen width for controls and page padding. `overviewLayout` uses the inner width for columns and `overviewDimensions` supplies the matching gaps and chart widths. Measure both before the first web paint and keep `onLayout` for subsequent resizes. A cached width can belong to a different pane.
 
 | Constant | Width (px) | Behavior at or above threshold |
 | --- | --- | --- |
 | `PAGE_MAX_WIDTH` | `1360` | Maximum centered content width on wide monitors. |
+| `PAGE_SPACIOUS_MIN_WIDTH` | `1200` | Spacious page insets unless the host requests compact density. |
+| `OVERVIEW_SPACIOUS_MIN_WIDTH` | `1120` | More room between panels, a 320px summary column and a 276px donut column. |
 | `HEADER_WIDE_MIN_WIDTH` | `960` | Full segmented header controls on one row. |
 | `HEADER_INLINE_MIN_WIDTH` | `680` | Breadcrumbs share the header row. Period and metric stay in menus until the wide breakpoint. |
-| `HERO_SIDE_BY_SIDE_MIN_WIDTH` | `720` | `UsageChart` and `UsageOverview` sit side-by-side; below this, they stack vertically and breakdown switches to a Table/Chart toggle on compact screens. |
+| `HERO_SIDE_BY_SIDE_MIN_WIDTH` | `720` | Summary and trend chart sit side by side. A non-compact breakdown can also show both columns. |
 | `TOTALS_FIVE_COL_MIN_WIDTH` | `640` | Totals grid renders 5 columns; below this, wraps to 2 columns. |
 | `TABLE_WIDE_MIN_WIDTH` | `600` | Full multi-column breakdown tables. |
+| `PERIOD_TABLE_WIDE_MIN_WIDTH` | `560` | Wider columns for hourly and daily rows. |
 | `TABLE_MEDIUM_MIN_WIDTH` | `440` | Compact multi-column tables; below this, figures stack into a single right column. |
 | `DONUT_HORIZONTAL_MIN_WIDTH` | `400` | Donut ring and legend sit side-by-side when stacked above the table. |
 
-Remeasure the table and donut when the parent switches columns. Keep the same space for both Cost and Tokens legends using their actual wrapped heights at the current width. Empty data has no share bar.
+Remeasure the table and donut when the parent switches columns. Keep the same space for both Cost and Tokens legends using their actual wrapped heights at the current width. Empty data has no share bar. `useBreakdownHeights` retains the largest measured body per layout, width bucket and page size, including when returning from Limits.
+
+### Progressive disclosure
+
+Keep the model filter in the breadcrumb when there is a choice and only one installed machine. With several machines, the second row groups the machine and model filters. Preserve that row's space on Limits. A compact host offers Table and Chart tabs when both are available. Narrow desktop panes can stack both views without hiding either. On touch, the first tap highlights a slice and the second opens details.
 
 ## Design tokens
 

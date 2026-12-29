@@ -35,7 +35,7 @@ import { floatingSurface } from "./surfaces.js";
 import { ActivityBreakdownTable, ActivityKindSummary } from "./ActivityBreakdown.js";
 import type { BreakdownView, ProjectRow } from "./breakdown.js";
 import { BreakdownDonut, type DonutNoun } from "./BreakdownDonut.js";
-import { BreakdownLayout, useBreakdownWidth } from "./breakdownLayout.js";
+import { BreakdownLayout, useBreakdownHeights, useBreakdownWidth } from "./breakdownLayout.js";
 import { ModelBreakdownTable, ProjectTable } from "./BreakdownTables.js";
 import { DaypartEditor } from "./DaypartEditor.js";
 import {
@@ -74,7 +74,7 @@ import { ProjectDialog } from "./ProjectDialog.js";
 import type { ProjectAgentRow } from "./figures.js";
 import { type Comparison, overviewChange, rowChange } from "./comparison.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
-import { overviewLayout, pageIsCompact } from "./responsive.js";
+import { overviewDimensions, overviewLayout, pageIsCompact, periodColumns } from "./responsive.js";
 import { UsageChart } from "./UsageChart.js";
 import type { ChartStyle } from "./chart.js";
 import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
@@ -381,7 +381,7 @@ const Totals = memo(function Totals({
             style={{
               width: columns === 2 ? "50%" : "20%",
               minWidth: 0,
-              paddingRight: spacious ? space(6) : space(4),
+              paddingRight: overviewDimensions(spacious).totalInset,
               gap: GAP.inline,
             }}
           >
@@ -403,10 +403,6 @@ const Totals = memo(function Totals({
     </Section>
   );
 });
-
-const PERIOD_COLUMNS_WIDE = { firstMin: 120, cost: 104, tokens: 80, provider: 104 } as const;
-const PERIOD_COLUMNS_TIGHT = { firstMin: 88, cost: 76, tokens: 64, provider: 76 } as const;
-const PERIOD_TABLE_WIDE_MIN_WIDTH = 560;
 
 function headerCell(
   theme: PluginTheme,
@@ -431,7 +427,7 @@ const PeriodRow = memo(function PeriodRow({
   readonly resolution: UsageResolution;
   readonly windowPeriods: readonly string[];
   readonly providers: readonly Overview["providers"][number]["provider"][];
-  readonly cols: typeof PERIOD_COLUMNS_WIDE | typeof PERIOD_COLUMNS_TIGHT;
+  readonly cols: ReturnType<typeof periodColumns>;
   readonly highlighted: boolean;
   readonly onHoverKeyChange: (key: string, hovered: boolean) => void;
 }) {
@@ -489,10 +485,7 @@ const PeriodTable = memo(function PeriodTable({
   readonly onHoverKeyChange: (key: string, hovered: boolean) => void;
 }) {
   const [tableWidth, onTableLayout, tableRef] = useBreakdownWidth("period");
-  const cols =
-    tableWidth > 0 && tableWidth < PERIOD_TABLE_WIDE_MIN_WIDTH
-      ? PERIOD_COLUMNS_TIGHT
-      : PERIOD_COLUMNS_WIDE;
+  const cols = periodColumns(tableWidth);
   const text = textStyles(theme);
   const rows = useMemo(() => breakdownPeriods(overview.periods), [overview.periods]);
   const pageOptions = periodPageSizes(overview.periods.length);
@@ -576,8 +569,6 @@ const PeriodTable = memo(function PeriodTable({
 
 type CompactDisplay = "table" | "chart";
 
-const DONUT_COLUMN_WIDTH = 248;
-const SPACIOUS_DONUT_COLUMN_WIDTH = 276;
 const MAX_STABLE_BREAKDOWN_HEIGHT = 1600;
 type ContentProps = OverviewProps & {
   readonly view: BreakdownView;
@@ -838,13 +829,14 @@ function BreakdownBody({
   readonly chart: ReactNode;
   readonly table: ReactNode;
 }) {
+  const dimensions = overviewDimensions(spacious);
   const rowLayout = !compact && chart !== null && sideBySide;
   const layout = compact ? "compact" : !rowLayout ? "stack" : spacious ? "spacious" : "side";
   const content = (() => {
     if (compact) return chart && compactDisplay === "chart" ? chart : table;
     const chartStyle = rowLayout
       ? ({
-          width: spacious ? SPACIOUS_DONUT_COLUMN_WIDTH : DONUT_COLUMN_WIDTH,
+          width: dimensions.donut,
           flexShrink: 0,
           alignSelf: "flex-start",
           paddingTop: space(1),
@@ -856,7 +848,7 @@ function BreakdownBody({
           flexGrow: 1,
           flexDirection: rowLayout ? "row" : "column",
           alignItems: "stretch",
-          gap: chart ? (spacious ? GAP.spacious : GAP.panel) : 0,
+          gap: chart ? dimensions.gap : 0,
         }}
       >
         {chart ? (
@@ -906,7 +898,7 @@ const Breakdown = memo(function Breakdown({
   const [projectKey, setProjectKey] = useState<string | null>(null);
   const [activityKind, setActivityKind] = useState<ActivityKindFilter>("all");
   const [activitySortBy, setActivitySortBy] = useState<ActivitySortBy>("calls");
-  const [localHeights, setLocalHeights] = useState<Readonly<Record<string, number>>>({});
+  const [localHeights, recordHeight] = useBreakdownHeights();
   const widthBucket = contentWidth > 0 ? Math.floor(contentWidth / 64) * 64 : 0;
   const heightKey = `${props.compact ? "compact" : sideBySide ? "side" : "stack"}:${widthBucket}:${props.pageSize}`;
   const minBodyHeight = (props.breakdownMinHeights ?? localHeights)[heightKey] ?? 0;
@@ -924,17 +916,9 @@ const Breakdown = memo(function Breakdown({
         Math.ceil(event.nativeEvent.layout.height),
       );
       if (measured <= 0 || measured <= minBodyHeight) return;
-      if (onBreakdownHeightChange) {
-        onBreakdownHeightChange(heightKey, measured);
-        return;
-      }
-      setLocalHeights((current) => {
-        const prev = current[heightKey] ?? 0;
-        if (measured <= prev) return current;
-        return { ...current, [heightKey]: measured };
-      });
+      (onBreakdownHeightChange ?? recordHeight)(heightKey, measured);
     },
-    [heightKey, minBodyHeight, onBreakdownHeightChange],
+    [heightKey, minBodyHeight, onBreakdownHeightChange, recordHeight],
   );
   const toggleProject = useCallback(
     (key: string) => setExpandedProjects((current) => toggleKey(current, key)),
@@ -1200,9 +1184,10 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
   const { theme, compact, overview, metric, resolution } = props;
   const [contentWidth, onContentLayout, contentRef] = useMeasuredWidth("overview");
   const layout = overviewLayout(contentWidth, compact);
+  const dimensions = overviewDimensions(layout.spacious);
   const shareBarStyle = {
     width: layout.shareBarFullWidth ? "100%" : "50%",
-    paddingRight: layout.shareBarFullWidth ? 0 : layout.spacious ? GAP.spacious : GAP.panel,
+    paddingRight: layout.shareBarFullWidth ? 0 : dimensions.gap,
   } as const;
   const dialogCompact = pageIsCompact(contentWidth, compact);
   const text = textStyles(theme);
@@ -1222,17 +1207,17 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
     <View
       ref={contentRef}
       onLayout={onContentLayout}
-      style={{ gap: layout.spacious ? GAP.spacious : GAP.panel }}
+      style={{ gap: dimensions.gap }}
     >
       <View
         style={{
           flexDirection: layout.heroSideBySide ? "row" : "column",
-          gap: layout.spacious ? space(9) : GAP.panel,
+          gap: dimensions.heroGap,
         }}
       >
         <View
           style={{
-            width: layout.heroSideBySide ? (layout.spacious ? 320 : 288) : "100%",
+            width: layout.heroSideBySide ? dimensions.headline : "100%",
             gap: space(5),
           }}
         >
