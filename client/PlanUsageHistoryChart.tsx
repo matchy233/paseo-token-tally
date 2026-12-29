@@ -12,9 +12,8 @@ import {
   barGap,
   chartCanvasSide,
   type ChartStyle,
-  tooltipPlacement,
 } from "./chart.js";
-import { glassStyle, withAlpha } from "./glass.js";
+import { withAlpha } from "./glass.js";
 import { GridLines, ResetLines } from "./HistoryChartGuides.js";
 import { drawsSvgImages } from "./platform.js";
 import { ProviderMark, providerColors } from "./providers.js";
@@ -29,6 +28,7 @@ import {
   resetMarkerIndices,
   resetReasonByBucket,
   resetReasonVisual,
+  slotRemainingPct,
   type QuotaChartGeometry,
   type QuotaSlot,
 } from "./quotaChart.js";
@@ -43,7 +43,7 @@ import { redactText, sensitiveParts } from "./redaction.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HatchFill } from "./SvgIconLeaf.js";
 import { Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
-import { type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
+import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 
 const Y_AXIS_WIDTH = 42;
 const SELECTOR_ROW_HEIGHT = 28;
@@ -220,47 +220,15 @@ const QuotaTooltip = memo(function QuotaTooltip({
   readonly pointer: Pointer;
   readonly plotWidth: number;
 }) {
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
-  const place = tooltipPlacement(
-    pointer,
-    size ?? { width: 0, height: 0 },
-    { width: plotWidth, height: QUOTA_PLOT_HEIGHT },
-  );
-  const pct =
-    slot && slot.kind !== "empty"
-      ? Math.round(slot.remainingPct)
-      : typeof bar.remainingPct === "number" && Number.isFinite(bar.remainingPct)
-        ? Math.round(Math.max(0, Math.min(100, bar.remainingPct)))
-        : null;
+  const pct = slotRemainingPct(bar, slot);
   const isEstimated = slot?.kind === "estimated";
   const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
   return (
-    <View
-      pointerEvents="none"
-      onLayout={(event) => {
-        const { width, height } = event.nativeEvent.layout;
-        setSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
-      }}
-      style={{
-        position: "absolute",
-        zIndex: 10,
-        left: place.left,
-        top: place.top,
-        opacity: size ? 1 : 0,
-        minWidth: Math.min(160, plotWidth),
-        maxWidth: plotWidth,
-        paddingHorizontal: 8,
-        paddingVertical: 8,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: withAlpha(theme.colors.border, 0.5),
-        ...glassStyle(theme.colors.surface0, Platform.OS === "web"),
-        shadowColor: "#000",
-        shadowOpacity: 0.1,
-        shadowRadius: 15,
-        shadowOffset: { width: 0, height: 10 },
-        gap: 4,
-      }}
+    <ChartTooltip
+      theme={theme}
+      pointer={pointer}
+      plot={{ width: plotWidth, height: QUOTA_PLOT_HEIGHT }}
+      variant="plan"
     >
       <Text style={[muted, { ...TEXT["2xs"] }]}>
         {`${formatShortDateTime(bar.bucketStartMs)} – ${formatShortDateTime(bar.bucketEndMs)}`}
@@ -297,7 +265,7 @@ const QuotaTooltip = memo(function QuotaTooltip({
           {resetReasonVisual(resetReason ?? "scheduled", theme).legendLabel}
         </Text>
       ) : null}
-    </View>
+    </ChartTooltip>
   );
 });
 

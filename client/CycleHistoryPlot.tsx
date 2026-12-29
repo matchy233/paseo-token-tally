@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo } from "react";
 import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
-import { barGap, chartCanvasSide, tooltipPlacement } from "./chart.js";
+import { barGap, chartCanvasSide } from "./chart.js";
 import {
   cycleChartSvg,
   cycleSlotIndexAt,
@@ -9,14 +9,14 @@ import {
   type CycleChartGeometry,
 } from "./cycleChart.js";
 import { formatShortTime } from "./format.js";
-import { glassStyle, withAlpha } from "./glass.js";
+import { withAlpha } from "./glass.js";
 import { GridLines } from "./HistoryChartGuides.js";
 import { limitDisplayPercent, type LimitDisplayMode } from "./limits.js";
 import { resetReasonVisual } from "./quotaChart.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
-import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HatchFill } from "./SvgIconLeaf.js";
-import { type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
+import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 
 export const INLINE_PLOT_HEIGHT = 136;
 export const Y_AXIS_WIDTH = 36;
@@ -346,12 +346,6 @@ const CycleTooltip = memo(function CycleTooltip({
   readonly pointer: Pointer;
   readonly plotWidth: number;
 }) {
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
-  const place = tooltipPlacement(
-    pointer,
-    size ?? { width: 0, height: 0 },
-    { width: plotWidth, height: INLINE_PLOT_HEIGHT },
-  );
   const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
   const shownPace = limitDisplayPercent(Math.round(slot.paceRemainingPct), displayMode);
   const shownActual =
@@ -377,32 +371,11 @@ const CycleTooltip = memo(function CycleTooltip({
       : color;
 
   return (
-    <View
-      pointerEvents="none"
-      onLayout={(event) => {
-        const { width, height } = event.nativeEvent.layout;
-        setSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
-      }}
-      style={{
-        position: "absolute",
-        zIndex: 20,
-        left: place.left,
-        top: place.top,
-        opacity: size ? 1 : 0,
-        minWidth: Math.min(168, plotWidth),
-        maxWidth: plotWidth,
-        paddingHorizontal: 8,
-        paddingVertical: 8,
-        borderRadius: RADIUS.lg,
-        borderWidth: 1,
-        borderColor: withAlpha(theme.colors.border, 0.55),
-        ...glassStyle(theme.colors.surface0, Platform.OS === "web"),
-        shadowColor: "#000",
-        shadowOpacity: 0.12,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: 6 },
-        gap: 4,
-      }}
+    <ChartTooltip
+      theme={theme}
+      pointer={pointer}
+      plot={{ width: plotWidth, height: INLINE_PLOT_HEIGHT }}
+      variant="cycle"
     >
       <Text style={[muted, { ...TEXT["2xs"] }]}>
         {formatCycleRange(slot.startMs, slot.endMs, geometry.bounds.durationMs)}
@@ -509,7 +482,7 @@ const CycleTooltip = memo(function CycleTooltip({
       ) : slot.estimated ? (
         <Text style={[muted, { ...TEXT["2xs"] }]}>Estimated · no snapshots in period</Text>
       ) : null}
-    </View>
+    </ChartTooltip>
   );
 });
 

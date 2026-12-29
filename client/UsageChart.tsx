@@ -100,6 +100,55 @@ export interface Pointer {
   readonly y: number;
 }
 
+const TOOLTIP_WIDTH = { usage: 144, plan: 160, window: 164, cycle: 168 };
+
+export function ChartTooltip({
+  theme,
+  pointer,
+  plot,
+  variant,
+  children,
+}: {
+  readonly theme: PluginTheme;
+  readonly pointer: Pointer;
+  readonly plot: { readonly width: number; readonly height: number };
+  readonly variant: keyof typeof TOOLTIP_WIDTH;
+  readonly children: ReactNode;
+}) {
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const place = tooltipPlacement(pointer, size ?? { width: 0, height: 0 }, plot);
+  const inline = variant === "window" || variant === "cycle";
+  return (
+    <View
+      pointerEvents="none"
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setSize((prev) => prev?.width === width && prev.height === height ? prev : { width, height });
+      }}
+      style={{
+        position: "absolute",
+        zIndex: inline ? 20 : 10,
+        ...place,
+        opacity: size ? 1 : 0,
+        minWidth: Math.min(TOOLTIP_WIDTH[variant], plot.width),
+        maxWidth: plot.width,
+        padding: 8,
+        borderRadius: inline ? 8 : 12,
+        borderWidth: 1,
+        borderColor: withAlpha(theme.colors.border, inline ? 0.55 : 0.5),
+        ...glassStyle(theme.colors.surface0, Platform.OS === "web"),
+        shadowColor: "#000",
+        shadowOpacity: inline ? 0.12 : 0.1,
+        shadowRadius: inline ? 12 : 15,
+        shadowOffset: { width: 0, height: inline ? 6 : 10 },
+        gap: variant === "usage" ? 0 : 4,
+      }}
+    >
+      {children}
+    </View>
+  );
+}
+
 /** T3's chart tooltip: frosted, beside the pointer, each series' mark, name and value. */
 const Tooltip = memo(function Tooltip({
   theme,
@@ -116,8 +165,6 @@ const Tooltip = memo(function Tooltip({
   readonly pointer: Pointer;
   readonly plot: { readonly width: number; readonly height: number };
 }) {
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
-  const place = tooltipPlacement(pointer, size ?? { width: 0, height: 0 }, plot);
   const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
   const figure = {
     color: theme.colors.foreground,
@@ -131,33 +178,7 @@ const Tooltip = memo(function Tooltip({
     gap: 12,
   } as const;
   return (
-    <View
-      pointerEvents="none"
-      onLayout={(event) => {
-        const { width, height } = event.nativeEvent.layout;
-        setSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
-      }}
-      style={{
-        position: "absolute",
-        zIndex: 10,
-        left: place.left,
-        top: place.top,
-        // Hidden for the first frame, until its size is known.
-        opacity: size ? 1 : 0,
-        minWidth: Math.min(144, plot.width),
-        maxWidth: plot.width,
-        paddingHorizontal: 8,
-        paddingVertical: 8,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: withAlpha(theme.colors.border, 0.5),
-        ...glassStyle(theme.colors.surface0, Platform.OS === "web"),
-        shadowColor: "#000",
-        shadowOpacity: 0.1,
-        shadowRadius: 15,
-        shadowOffset: { width: 0, height: 10 },
-      }}
-    >
+    <ChartTooltip theme={theme} pointer={pointer} plot={plot} variant="usage">
       <Text style={[muted, { marginBottom: 4 }]}>{label}</Text>
       {series.map((entry) => (
         <View key={entry.key} style={row}>
@@ -186,7 +207,7 @@ const Tooltip = memo(function Tooltip({
           )}
         </Text>
       </View>
-    </View>
+    </ChartTooltip>
   );
 });
 

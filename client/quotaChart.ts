@@ -20,6 +20,14 @@ const RESET_LABEL_WIDTH = 36;
 const MIN_RESET_LABEL_GAP = 48;
 const COMPACT_RESET_PLOT_WIDTH = 400;
 
+export function slotRemainingPct(bar: QuotaBarPoint, slot: QuotaSlot | null | undefined): number | null {
+  if (slot && slot.kind !== "empty") return Math.round(slot.remainingPct);
+  if (typeof bar.remainingPct === "number" && Number.isFinite(bar.remainingPct)) {
+    return Math.round(Math.max(0, Math.min(100, bar.remainingPct)));
+  }
+  return null;
+}
+
 export interface ResetLabelPlacement {
   readonly index: number;
   readonly leftPx?: number;

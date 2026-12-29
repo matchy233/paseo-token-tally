@@ -6,7 +6,7 @@ import type {
   QuotaResetReason,
   QuotaWindowSeries,
 } from "../shared/contracts/quota.js";
-import { barGap, chartCanvasSide, tooltipPlacement } from "./chart.js";
+import { barGap, chartCanvasSide } from "./chart.js";
 import { cycleChartGeometry, multiCycleResetSummaries } from "./cycleChart.js";
 import {
   CHART_BODY_HEIGHT,
@@ -19,7 +19,7 @@ import {
   X_AXIS_HEIGHT,
   Y_AXIS_WIDTH,
 } from "./CycleHistoryPlot.js";
-import { glassStyle, withAlpha } from "./glass.js";
+import { withAlpha } from "./glass.js";
 import { GridLines, ResetLines } from "./HistoryChartGuides.js";
 import {
   limitDisplayPercent,
@@ -40,6 +40,7 @@ import {
   resetMarkerIndices,
   resetReasonByBucket,
   resetReasonVisual,
+  slotRemainingPct,
   type QuotaChartGeometry,
   type QuotaSlot,
 } from "./quotaChart.js";
@@ -47,7 +48,7 @@ import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
 import { useMaskEmails } from "./RedactedText.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
-import { type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
+import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 import {
   accountChipLabel,
   matchWindowHistory,
@@ -79,14 +80,6 @@ interface ActiveAccountLayer {
   readonly series: QuotaWindowSeries;
   readonly color: string;
   readonly geometry: QuotaChartGeometry;
-}
-
-function slotRemainingPct(bar: QuotaBarPoint | undefined, slot: QuotaSlot | undefined): number | null {
-  if (slot && slot.kind !== "empty") return Math.round(slot.remainingPct);
-  if (bar && typeof bar.remainingPct === "number" && Number.isFinite(bar.remainingPct)) {
-    return Math.round(Math.max(0, Math.min(100, bar.remainingPct)));
-  }
-  return null;
 }
 
 const ProfileChips = memo(function ProfileChips({
@@ -243,12 +236,6 @@ const InlineTooltip = memo(function InlineTooltip({
   readonly pointer: Pointer;
   readonly plotWidth: number;
 }) {
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
-  const place = tooltipPlacement(
-    pointer,
-    size ?? { width: 0, height: 0 },
-    { width: plotWidth, height: INLINE_PLOT_HEIGHT },
-  );
   const muted = { color: theme.colors.foregroundMuted, ...TEXT.xs } as const;
   const slot = layer.geometry.slots[index];
   const rawRemaining = slotRemainingPct(bar, slot);
@@ -258,32 +245,11 @@ const InlineTooltip = memo(function InlineTooltip({
   const resetVisual = resetHere ? resetReasonVisual(resetReason ?? "scheduled", theme) : null;
 
   return (
-    <View
-      pointerEvents="none"
-      onLayout={(event) => {
-        const { width, height } = event.nativeEvent.layout;
-        setSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
-      }}
-      style={{
-        position: "absolute",
-        zIndex: 20,
-        left: place.left,
-        top: place.top,
-        opacity: size ? 1 : 0,
-        minWidth: Math.min(164, plotWidth),
-        maxWidth: plotWidth,
-        paddingHorizontal: 8,
-        paddingVertical: 8,
-        borderRadius: RADIUS.lg,
-        borderWidth: 1,
-        borderColor: withAlpha(theme.colors.border, 0.55),
-        ...glassStyle(theme.colors.surface0, Platform.OS === "web"),
-        shadowColor: "#000",
-        shadowOpacity: 0.12,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: 6 },
-        gap: 4,
-      }}
+    <ChartTooltip
+      theme={theme}
+      pointer={pointer}
+      plot={{ width: plotWidth, height: INLINE_PLOT_HEIGHT }}
+      variant="window"
     >
       <Text style={[muted, { ...TEXT["2xs"] }]}>
         {`${formatShortDateTime(bar.bucketStartMs)} – ${formatShortDateTime(bar.bucketEndMs)}`}
@@ -330,7 +296,7 @@ const InlineTooltip = memo(function InlineTooltip({
       {estimated ? (
         <Text style={[muted, { ...TEXT["2xs"] }]}>Estimated · no snapshots in period</Text>
       ) : null}
-    </View>
+    </ChartTooltip>
   );
 });
 
