@@ -187,6 +187,49 @@ describe("createPassiveQuotaSampler", () => {
     sampler.dispose();
   });
 
+  it("ignores a late disconnect from a disabled stream and settings updates after unload", async () => {
+    vi.useFakeTimers();
+    const recorded: QuotaSnapshotInput[] = [];
+    const sampler = createPassiveQuotaSampler({
+      recordSnapshots: (snapshots) => recorded.push(...snapshots),
+      retryBackoffMs: 100,
+    });
+    const listeners = new Set<(message: unknown) => void>();
+    let disconnect: ((error: unknown) => void) | undefined;
+    const host: PassiveQuotaHost = {
+      observeEvents: () => ({
+        subscribe(observer) {
+          disconnect = observer.error;
+          listeners.add(observer.update);
+          return () => listeners.delete(observer.update);
+        },
+        release: async () => {},
+      }),
+    };
+    const publish = () => listeners.forEach((receive) => receive(makeEvent()));
+    try {
+      sampler.attach(host);
+      publish();
+      expect(recorded).toHaveLength(1);
+      sampler.detach();
+      disconnect?.(new Error("connection closed"));
+      await vi.advanceTimersByTimeAsync(200);
+      publish();
+      expect(recorded).toHaveLength(1);
+
+      sampler.attach(host);
+      publish();
+      expect(recorded).toHaveLength(2);
+      sampler.dispose();
+      sampler.attach(host);
+      publish();
+      expect(recorded).toHaveLength(2);
+    } finally {
+      sampler.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("releases failed subscriptions and retries attachment after backoff across throw, ready reject, and stream errors", async () => {
     let clock = 1_000_000;
     const recorded: QuotaSnapshotInput[] = [];
