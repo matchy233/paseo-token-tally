@@ -68,7 +68,8 @@ const ZerosubAccount = z.object({
   auth: z.string().optional(),
 });
 
-// The daemon reads a new instance's settings after it first answers for them.
+// The daemon reads a new instance's settings after it first answers for them. Not
+// `providers.waitForReady`: it also waits for every model catalogue, so one hung provider fails it.
 const SNAPSHOT_ATTEMPTS = 20;
 const SNAPSHOT_RETRY_MS = 100;
 
