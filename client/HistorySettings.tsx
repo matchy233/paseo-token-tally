@@ -24,7 +24,7 @@ import {
   writeResultText,
 } from "./settingsApi.js";
 import { Button, ResetInvalid } from "./SettingsControls.js";
-import { Segmented, singleLineInputStyle } from "./ui.js";
+import { Segmented, type SegmentOption, singleLineInputStyle } from "./ui.js";
 import { useMachineList, usageSummaryKey } from "./useMachineUsage.js";
 import { useSettingsApis } from "./useSettingsApis.js";
 import { useUsagePreferences } from "./useUsagePreferences.js";
@@ -223,6 +223,16 @@ function MachineSettings<Values>({
 }
 
 /** How long each machine keeps usage whose transcripts are gone, and the form to change it. */
+function settingsTargets<Values>(
+  machines: readonly HistoryTarget[],
+  apis: ReadonlyMap<string, SettingsApi<Values>>,
+) {
+  return machines.flatMap((target) => {
+    const api = apis.get(target.serverId);
+    return api ? [{ target, api }] : [];
+  });
+}
+
 export function HistorySettingsCard({ theme, machines, localServerId }: SettingsViewProps) {
   const queryClient = useQueryClient();
   const apis = useSettingsApis(
@@ -235,13 +245,13 @@ export function HistorySettingsCard({ theme, machines, localServerId }: Settings
     void queryClient.invalidateQueries({ queryKey: historySettingsKey(serverId) });
     void queryClient.invalidateQueries({ queryKey: usageSummaryKey(serverId) });
   };
-  const reachable = machines.filter((machine) => apis.has(machine.serverId));
+  const reachable = settingsTargets(machines, apis);
   return (
     <SettingsCard>
       {reachable.length === 0 ? (
         <SettingsRow label="No machine here can change its history setting." />
       ) : (
-        reachable.map((target) => (
+        reachable.map(({ target, api }) => (
           <MachineSettings
             Form={ReadyHistory}
             queryKey={historySettingsKey(target.serverId)}
@@ -251,7 +261,7 @@ export function HistorySettingsCard({ theme, machines, localServerId }: Settings
             key={target.serverId}
             theme={theme}
             target={target}
-            api={apis.get(target.serverId)!}
+            api={api}
             onSaved={reload}
           />
         ))
@@ -264,6 +274,24 @@ const ON_OFF_OPTIONS = [
   { value: "on", label: "On" },
   { value: "off", label: "Off" },
 ] as const;
+
+function ChoiceSetting<Value extends string>({
+  label, hint, error = null, ...control
+}: {
+  readonly theme: PluginTheme;
+  readonly label: string;
+  readonly hint: string;
+  readonly error?: string | null;
+  readonly options: readonly SegmentOption<Value>[];
+  readonly value: Value;
+  readonly onChange: (value: Value) => void;
+}) {
+  return (
+    <SettingsRow label={label} hint={hint} error={error}>
+      <Segmented {...control} label={label} />
+    </SettingsRow>
+  );
+}
 
 interface LimitsToggleSpec {
   readonly key: keyof LimitsSettings;
@@ -343,30 +371,21 @@ function ReadyLimitsSettings({
 
   return (
     <>
-      {LIMITS_TOGGLES.map((item) => {
-        const disabled =
-          busyKey !== null ||
-          (item.key === "passiveCodexScan" && !stored.quotaHistoryEnabled);
-        return (
-          <SettingsRow
-            key={item.key}
-            label={item.label}
-            hint={item.hint}
-            error={item.key === LIMITS_TOGGLES[0]!.key ? error : null}
-          >
-            <Segmented
-              theme={theme}
-              label={item.label}
-              options={ON_OFF_OPTIONS}
-              value={stored[item.key] ? "on" : "off"}
-              onChange={(value) => {
-                if (disabled) return;
-                void toggle(item.key, value === "on");
-              }}
-            />
-          </SettingsRow>
-        );
-      })}
+      {LIMITS_TOGGLES.map(({ key, label, hint }, index) => (
+        <ChoiceSetting
+          key={key}
+          theme={theme}
+          label={label}
+          hint={hint}
+          error={index === 0 ? error : null}
+          options={ON_OFF_OPTIONS}
+          value={stored[key] ? "on" : "off"}
+          onChange={(value) => {
+            if (busyKey !== null || (key === "passiveCodexScan" && !stored.quotaHistoryEnabled)) return;
+            void toggle(key, value === "on");
+          }}
+        />
+      ))}
     </>
   );
 }
@@ -388,7 +407,7 @@ export function LimitsSettingsView({ theme, machines, localServerId }: SettingsV
     void queryClient.resetQueries({ queryKey: ["antigravity-logins"] });
     void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
   };
-  const reachable = machines.filter((machine) => apis.has(machine.serverId));
+  const reachable = settingsTargets(machines, apis);
   return (
     <SettingsSection
       title="Limits & quota sources"
@@ -398,7 +417,7 @@ export function LimitsSettingsView({ theme, machines, localServerId }: SettingsV
         {reachable.length === 0 ? (
           <SettingsRow label="No machine here can change limits settings." />
         ) : (
-          reachable.map((target) => (
+          reachable.map(({ target, api }) => (
             <MachineSettings
               Form={ReadyLimitsSettings}
               queryKey={limitsSettingsKey(target.serverId)}
@@ -408,7 +427,7 @@ export function LimitsSettingsView({ theme, machines, localServerId }: SettingsV
               key={target.serverId}
               theme={theme}
               target={target}
-              api={apis.get(target.serverId)!}
+              api={api}
               onSaved={reload}
             />
           ))
@@ -431,30 +450,22 @@ function DisplaySettingsView({ theme }: { readonly theme: PluginTheme }) {
       info="Device preferences for how limits and account emails are shown in Token Tally."
     >
       <SettingsCard>
-        <SettingsRow
+        <ChoiceSetting
+          theme={theme}
           label="Limit percentage"
           hint="Show plan limits as remaining allowance (% left) or consumed allowance (% used)."
-        >
-          <Segmented
-            theme={theme}
-            label="Limit percentage"
-            options={LIMIT_DISPLAY_OPTIONS}
-            value={preferences.limitDisplayMode}
-            onChange={(limitDisplayMode) => update({ limitDisplayMode })}
-          />
-        </SettingsRow>
-        <SettingsRow
+          options={LIMIT_DISPLAY_OPTIONS}
+          value={preferences.limitDisplayMode}
+          onChange={(limitDisplayMode) => update({ limitDisplayMode })}
+        />
+        <ChoiceSetting
+          theme={theme}
           label="Mask account emails"
           hint="Blur email addresses on Limits cards and hide them in account selectors for screenshots."
-        >
-          <Segmented
-            theme={theme}
-            label="Mask account emails"
-            options={ON_OFF_OPTIONS}
-            value={preferences.maskEmails ? "on" : "off"}
-            onChange={(value) => update({ maskEmails: value === "on" })}
-          />
-        </SettingsRow>
+          options={ON_OFF_OPTIONS}
+          value={preferences.maskEmails ? "on" : "off"}
+          onChange={(value) => update({ maskEmails: value === "on" })}
+        />
       </SettingsCard>
     </SettingsSection>
   );
