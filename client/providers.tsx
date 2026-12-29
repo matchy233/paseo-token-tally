@@ -24,23 +24,7 @@ const PROVIDER_SVG_ICONS: Readonly<Record<QuotaProvider, { readonly svg: string 
   "mistral-vibe": { svg: PROVIDER_GLYPHS["mistral-vibe"] },
 };
 
-/** Codex draws in the theme's ink so it reads in light and dark themes. */
-export function providerColors(theme: PluginTheme): Record<QuotaProvider, string> {
-  return {
-    codex: theme.colors.foreground,
-    claude: "#d97757",
-    grok: theme.colors.foregroundMuted,
-    cursor: "#8b8b8b",
-    opencode: "#5b9bbd",
-    antigravity: "#8c7bd1",
-    pi: "#4d9f8a",
-    muse: "#0866ff",
-    copilot: "#8534f3",
-    omp: "#d646b0",
-    kilo: "#e7af36",
-    "mistral-vibe": "#fa500f",
-  };
-}
+export { providerColors } from "./palette.js";
 
 const ProviderMarkInner = memo(function ProviderMarkInner({
   provider,

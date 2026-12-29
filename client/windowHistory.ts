@@ -7,7 +7,7 @@ import type {
 import type { QuotaProvider } from "../shared/contracts/quota.js";
 import { knownProvider, normalizeQuotaWindowId } from "../shared/contracts/quotaSnapshots.js";
 import type { LimitAccount, LimitPool, LimitPoolWindow } from "./limits.js";
-import { providerColors } from "./providers.js";
+import { EXTRA_ACCOUNT_HUES, providerColors } from "./palette.js";
 import { ensureChartContrast } from "./quotaChart.js";
 import { accountEmail } from "./resetCredits.js";
 
@@ -37,16 +37,6 @@ const RANGE_OPTIONS: readonly HistoryRangeOption[] = [
   { value: 7, label: "7d" },
   { value: 30, label: "30d" },
 ];
-
-/** Multi-account overlay fallback hues that stay distinct alongside provider brand colors. */
-const EXTRA_ACCOUNT_HUES = [
-  "#0D9488", // teal
-  "#2563EB", // blue
-  "#D97706", // amber
-  "#E11D48", // rose
-  "#059669", // emerald
-  "#7C3AED", // violet
-] as const;
 
 export function isShortLimitWindow(window: LimitPoolWindow): boolean {
   if (window.kind === "session") return true;

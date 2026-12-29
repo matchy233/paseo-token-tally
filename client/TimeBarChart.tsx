@@ -4,26 +4,10 @@ import { memo, type ReactNode, useCallback, useRef } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { UsageMetric } from "./aggregate.js";
 import { formatMetric, formatPercent } from "./format.js";
-import { isDarkColor } from "./glass.js";
+import { chartPalette } from "./palette.js";
 import { RADIUS, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import type { RowExtremum } from "./timeBuckets.js";
 import { textStyles } from "./ui.js";
-
-interface ExtremumPalette {
-  readonly bar: string;
-  readonly icon: string;
-  readonly badgeBg: string;
-}
-
-const LIGHT_EXTREMUM: Readonly<Record<"peak" | "lowest", ExtremumPalette>> = {
-  peak: { bar: "#d48806", icon: "#9a5504", badgeBg: "rgba(212, 136, 6, 0.16)" },
-  lowest: { bar: "#178577", icon: "#0d6b61", badgeBg: "rgba(23, 133, 119, 0.15)" },
-};
-
-const DARK_EXTREMUM: Readonly<Record<"peak" | "lowest", ExtremumPalette>> = {
-  peak: { bar: "#eab308", icon: "#fbbf24", badgeBg: "rgba(251, 191, 36, 0.18)" },
-  lowest: { bar: "#2dd4bf", icon: "#5eead4", badgeBg: "rgba(45, 212, 191, 0.18)" },
-};
 
 const POINTER = Platform.OS === "web" ? ({ cursor: "pointer" } as const) : null;
 
@@ -54,13 +38,9 @@ export interface TimeBarChartProps<Id extends string = string> {
   readonly footer?: ReactNode;
 }
 
-function extremumPalette(theme: PluginTheme, extremum: "peak" | "lowest"): ExtremumPalette {
-  return (isDarkColor(theme.colors.surface0) ? DARK_EXTREMUM : LIGHT_EXTREMUM)[extremum];
-}
-
 export function weekdayBarColor(theme: PluginTheme, extremum: RowExtremum): string {
   if (extremum === null) return theme.colors.accent;
-  return extremumPalette(theme, extremum).bar;
+  return chartPalette(theme)[extremum].bar;
 }
 
 function extremumAriaSuffix(extremum: RowExtremum): string {
@@ -77,7 +57,7 @@ function ExtremumBadge({
   readonly extremum: RowExtremum;
 }) {
   if (extremum === null) return null;
-  const palette = extremumPalette(theme, extremum);
+  const palette = chartPalette(theme)[extremum];
   return (
     <View
       style={{

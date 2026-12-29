@@ -14,7 +14,7 @@ import {
   formatDurationMs,
 } from "./activity.js";
 import { formatCount, formatPercent, formatTokens } from "./format.js";
-import { isDarkColor } from "./glass.js";
+import { chartPalette } from "./palette.js";
 import { Pager } from "./Pager.js";
 import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.js";
 import { ProviderMark } from "./providers.js";
@@ -25,22 +25,8 @@ import { HoverRow, Segmented, textStyles } from "./ui.js";
 
 const POINTER = Platform.OS === "web" ? ({ cursor: "pointer" } as const) : null;
 
-const LIGHT_KIND_COLORS: Record<ActivityKind, string> = {
-  tool: "#2563eb",
-  skill: "#9333ea",
-  mcp: "#0d9488",
-  subagent: "#ea580c",
-};
-
-const DARK_KIND_COLORS: Record<ActivityKind, string> = {
-  tool: "#60a5fa",
-  skill: "#c084fc",
-  mcp: "#2dd4bf",
-  subagent: "#fb923c",
-};
-
 export function activityKindColor(theme: PluginTheme, kind: ActivityKind): string {
-  return (isDarkColor(theme.colors.surface0) ? DARK_KIND_COLORS : LIGHT_KIND_COLORS)[kind];
+  return chartPalette(theme).activity[kind];
 }
 
 function KindBadge({ theme, kind }: { readonly theme: PluginTheme; readonly kind: ActivityKind }) {

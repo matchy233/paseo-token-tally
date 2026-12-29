@@ -5,6 +5,7 @@ import {
   type ModelTotals,
   type UsageMetric,
 } from "./aggregate.js";
+import { PROJECT_PALETTE } from "./palette.js";
 import { type ProjectRow, rankRows } from "./breakdown.js";
 import { parseRgb, type Rgb } from "./glass.js";
 
@@ -16,18 +17,6 @@ const FULL_CIRCLE_EPSILON = 1e-4;
 const ACCENT_COLLISION_DISTANCE = 0.14;
 
 const PROVIDER_STEP_WEIGHTS = [1, 0.85, 0.71, 0.58, 0.46, 0.35, 0.25] as const;
-const PROJECT_PALETTE = [
-  "#2a9d8f",
-  "#d97757",
-  "#8c7bd1",
-  "#d49b35",
-  "#c95d84",
-  "#5b9bbd",
-  "#65a34e",
-  "#e06d53",
-  "#4f7cac",
-  "#b5835a",
-] as const;
 
 type Oklab = readonly [number, number, number];
 const EMPTY_KEYS: ReadonlySet<string> = new Set();

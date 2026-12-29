@@ -1,3 +1,4 @@
+import { DAYPART_COLORS } from "./palette.js";
 import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js";
 import { positiveBounds, rowExtremum, type RowExtremum } from "./timeBuckets.js";
 
@@ -25,12 +26,7 @@ export const DAYPART_LABELS: Readonly<Record<DaypartId, string>> = {
   night: "Night",
 };
 
-export const DAYPART_COLORS: Readonly<Record<DaypartId, string>> = {
-  morning: "#e8b22e",
-  afternoon: "#3b9ae1",
-  evening: "#e06c4d",
-  night: "#534fb5",
-};
+export { DAYPART_COLORS };
 
 export interface DaypartRange {
   readonly id: DaypartId;
