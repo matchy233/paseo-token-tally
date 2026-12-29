@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { findSvgIconProblem, type PluginTheme } from "@getpaseo/plugin";
+import { findSvgIconProblem } from "@getpaseo/plugin";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QuotaWindowSeries } from "../shared/quotaHistory.js";
@@ -7,26 +7,11 @@ import { ALL_PROVIDERS } from "./aggregate.js";
 import { chartGeometry, chartSvgs } from "./chart.js";
 import { PlanUsageHistoryChart } from "./PlanUsageHistoryChart.js";
 import { providerUsageToQuotaSnapshots } from "./quotaSnapshots.js";
+import { theme } from "./theme.fixtures.js";
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: () => null,
 }));
-
-const theme: PluginTheme = {
-  colors: {
-    surface0: "#ffffff",
-    surface1: "#f5f5f5",
-    surface2: "#e8e8e8",
-    border: "#d0d0d0",
-    foreground: "#111111",
-    foregroundMuted: "#666666",
-    accent: "#6b4ce6",
-    accentForeground: "#ffffff",
-    statusSuccess: "#15803d",
-    statusWarning: "#b45309",
-    statusDanger: "#b91c1c",
-  },
-};
 
 const now = Date.parse("2026-12-19T12:00:00Z");
 

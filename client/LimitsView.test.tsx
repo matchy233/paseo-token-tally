@@ -1,12 +1,14 @@
 /** @vitest-environment jsdom */
-import type { PluginTheme } from "@getpaseo/plugin";
+import type { ComponentProps } from "react";
+import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ALL_PROVIDERS } from "./aggregate.js";
-import { LimitsView } from "./LimitsView.js";
+import { LimitsView, type QuotaHistoryByDays } from "./LimitsView.js";
 import { RedactionProvider, SensitiveText } from "./RedactedText.js";
 import type { ProviderUsage } from "./usageReports.js";
+import { theme } from "./theme.fixtures.js";
 
 vi.mock("./usageBackend.js", () => ({
   useUsageBackend: () => ({ redeemResetCredit: async () => ({ outcome: "nothingToReset" }) }),
@@ -18,23 +20,116 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   useToast: () => ({ success: () => {}, error: () => {}, info: () => {} }),
 }));
 
-const theme: PluginTheme = {
-  colors: {
-    surface0: "#ffffff",
-    surface1: "#f5f5f5",
-    surface2: "#e8e8e8",
-    border: "#d0d0d0",
-    foreground: "#111111",
-    foregroundMuted: "#666666",
-    accent: "#6b4ce6",
-    accentForeground: "#ffffff",
-    statusSuccess: "#15803d",
-    statusWarning: "#b45309",
-    statusDanger: "#b91c1c",
-  },
-};
-
 const now = Date.parse("2026-12-20T12:00:00Z");
+
+type LimitsOptions = Partial<ComponentProps<typeof LimitsView>> & { masked?: boolean };
+
+function renderLimits(providers: ProviderUsage[], initial: LimitsOptions = {}) {
+  const client = new QueryClient();
+  function view({ masked, ...props }: LimitsOptions) {
+    const limits = (
+      <LimitsView
+        theme={theme}
+        compact={false}
+        providers={providers}
+        credits={{ accounts: [], errors: [] }}
+        logins={[]}
+        visible={ALL_PROVIDERS}
+        now={now}
+        onRedeemed={() => {}}
+        {...props}
+      />
+    );
+    return (
+      <QueryClientProvider client={client}>
+        {masked === undefined ? limits : <RedactionProvider masked={masked}>{limits}</RedactionProvider>}
+      </QueryClientProvider>
+    );
+  }
+  const { rerender } = render(view(initial));
+  return (next: LimitsOptions) => rerender(view({ ...initial, ...next }));
+}
+
+function weeklyAccount(
+  providerId: "claude" | "codex",
+  account: string,
+  usedPct: number,
+  resetsAt: string,
+) {
+  const email = `${account}@example.com`;
+  const sourceLabel = providerId === "claude" ? "Claude" : "Codex";
+  return {
+    providerId,
+    email,
+    displayName: `${sourceLabel} (${email})`,
+    status: "available",
+    planLabel: providerId === "claude" ? "Max 5x" : "Pro",
+    sourceLabel,
+    fetchedAt: "2026-12-20T11:55:00Z",
+    windows: [{
+      id: "weekly",
+      label: "Weekly",
+      usedPct,
+      remainingPct: 100 - usedPct,
+      resetsAt,
+      durationSeconds: 7 * 24 * 3600,
+    }],
+    error: null,
+  } satisfies ProviderUsage & { email: string };
+}
+
+function bucket(start: string | number, remainingPct: number | null): QuotaBarPoint {
+  const bucketStartMs = typeof start === "string" ? Date.parse(start) : start;
+  return {
+    bucketStartMs,
+    bucketEndMs: bucketStartMs + 4 * 3_600_000,
+    remainingPct,
+    minRemainingPct: remainingPct,
+    maxRemainingPct: remainingPct,
+    sampleCount: remainingPct === null ? 0 : 1,
+    hasReset: false,
+    resetReasons: [],
+  };
+}
+
+function weeklySeries(
+  account: ReturnType<typeof weeklyAccount>,
+  bars: QuotaBarPoint[],
+  historyThroughMs: number,
+): QuotaWindowSeries {
+  const window = account.windows[0]!;
+  return {
+    provider: account.providerId,
+    accountKey: account.email,
+    accountLabel: account.email,
+    planLabel: account.planLabel,
+    windowId: account.providerId === "claude" ? "seven_day" : "weekly",
+    windowLabel: window.label,
+    durationSeconds: window.durationSeconds,
+    currentRemainingPct: window.remainingPct,
+    historyThroughMs,
+    mostRecentResetAtMs: null,
+    mostRecentResetReason: null,
+    mostRecentResetObserved: false,
+    nextResetAtMs: Date.parse(window.resetsAt),
+    bars,
+    resets: [],
+  };
+}
+
+function history(
+  series: QuotaWindowSeries[],
+  options: { days?: 7 | 30; bucketHours?: number; passiveScanPending?: boolean; error?: Error } = {},
+): QuotaHistoryByDays {
+  const { days = 7, bucketHours = 4, error = null, passiveScanPending } = options;
+  return {
+    [days]: {
+      loading: false,
+      error,
+      data: { generatedAt: new Date(now).toISOString(), days, bucketHours, series, passiveScanPending },
+    },
+  };
+}
 
 describe("LimitsView balances", () => {
   afterEach(cleanup);
@@ -42,22 +137,7 @@ describe("LimitsView balances", () => {
   it("renders balance-only cards and co-existing windows + balances on pooled cards", () => {
     const providers: ProviderUsage[] = [
       {
-        providerId: "claude",
-        displayName: "Claude (dev@example.com)",
-        status: "available",
-        planLabel: "Max 5x",
-        sourceLabel: "Claude",
-        fetchedAt: "2026-12-20T11:55:00Z",
-        windows: [
-          {
-            id: "weekly",
-            label: "Weekly",
-            usedPct: 40,
-            remainingPct: 60,
-            resetsAt: "2026-12-24T12:00:00Z",
-            durationSeconds: 7 * 24 * 3600,
-          },
-        ],
+        ...weeklyAccount("claude", "dev", 40, "2026-12-24T12:00:00Z"),
         balances: [
           {
             id: "extra_usage",
@@ -92,21 +172,7 @@ describe("LimitsView balances", () => {
       },
     ];
 
-    const queryClient = new QueryClient();
-    render(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    renderLimits(providers);
 
     // Co-existing pool window + structured balance
     expect(screen.getByText("Weekly")).toBeTruthy();
@@ -126,62 +192,12 @@ describe("LimitsView balances", () => {
   it("opens segment popover on bar hover and click, while keeping legend rows static", () => {
     vi.useFakeTimers();
     try {
-      const providers: ProviderUsage[] = [
-        {
-          providerId: "claude",
-          displayName: "Claude (first@example.com)",
-          status: "available",
-          planLabel: "Max 5x",
-          sourceLabel: "Claude",
-          fetchedAt: "2026-12-20T11:55:00Z",
-          windows: [
-            {
-              id: "weekly",
-              label: "Weekly",
-              usedPct: 30,
-              remainingPct: 70,
-              resetsAt: "2026-12-24T12:00:00Z",
-              durationSeconds: 7 * 24 * 3600,
-            },
-          ],
-          error: null,
-        },
-        {
-          providerId: "claude",
-          displayName: "Claude (second@example.com)",
-          status: "available",
-          planLabel: "Max 5x",
-          sourceLabel: "Claude",
-          fetchedAt: "2026-12-20T11:55:00Z",
-          windows: [
-            {
-              id: "weekly",
-              label: "Weekly",
-              usedPct: 50,
-              remainingPct: 50,
-              resetsAt: "2026-12-25T12:00:00Z",
-              durationSeconds: 7 * 24 * 3600,
-            },
-          ],
-          error: null,
-        },
+      const providers = [
+        weeklyAccount("claude", "first", 30, "2026-12-24T12:00:00Z"),
+        weeklyAccount("claude", "second", 50, "2026-12-25T12:00:00Z"),
       ];
 
-      const queryClient = new QueryClient();
-      render(
-        <QueryClientProvider client={queryClient}>
-          <LimitsView
-            theme={theme}
-            compact={false}
-            providers={providers}
-            credits={{ accounts: [], errors: [] }}
-            logins={[]}
-            visible={ALL_PROVIDERS}
-            now={now}
-            onRedeemed={() => {}}
-          />
-        </QueryClientProvider>,
-      );
+      renderLimits(providers);
 
       // Only the 2 progress-bar segments are interactive triggers (never legend rows).
       const segmentButtons = screen.getAllByRole("button", { name: /left/ });
@@ -233,44 +249,11 @@ describe("LimitsView balances", () => {
   });
 
   it("shows projected runs-out text and reveals pace tooltip when interacting with PaceIcon", () => {
-    const providers: ProviderUsage[] = [
-      {
-        providerId: "claude",
-        displayName: "Claude (dev@example.com)",
-        status: "available",
-        planLabel: "Max 5x",
-        sourceLabel: "Claude",
-        fetchedAt: "2026-12-20T11:55:00Z",
-        windows: [
-          {
-            id: "weekly",
-            label: "Weekly",
-            // 1 day elapsed out of 7 days (14.3% elapsed), 50% already used -> runs out in 1d 0h
-            usedPct: 50,
-            remainingPct: 50,
-            resetsAt: "2026-12-26T12:00:00Z",
-            durationSeconds: 7 * 24 * 3600,
-          },
-        ],
-        error: null,
-      },
+    const providers = [
+      weeklyAccount("claude", "dev", 50, "2026-12-26T12:00:00Z"),
     ];
 
-    const queryClient = new QueryClient();
-    render(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    renderLimits(providers);
 
     expect(screen.getByText("Runs out in 1d 0h")).toBeTruthy();
 
@@ -286,135 +269,22 @@ describe("LimitsView balances", () => {
   });
 
   it("toggles per-window Progress | Line | Bar inline history with multi-account profile chips and zero raw email leakage", () => {
-    const providers: ProviderUsage[] = [
-      {
-        providerId: "claude",
-        displayName: "Claude (alpha@example.com)",
-        status: "available",
-        planLabel: "Max 5x",
-        sourceLabel: "Claude",
-        fetchedAt: "2026-12-20T11:55:00Z",
-        windows: [
-          {
-            id: "weekly",
-            label: "Weekly",
-            usedPct: 30,
-            remainingPct: 70,
-            resetsAt: "2026-12-24T12:00:00Z",
-            durationSeconds: 7 * 24 * 3600,
-          },
-        ],
-        error: null,
-      },
-      {
-        providerId: "claude",
-        displayName: "Claude (beta@example.com)",
-        status: "available",
-        planLabel: "Max 5x",
-        sourceLabel: "Claude",
-        fetchedAt: "2026-12-20T11:55:00Z",
-        windows: [
-          {
-            id: "weekly",
-            label: "Weekly",
-            usedPct: 55,
-            remainingPct: 45,
-            resetsAt: "2026-12-25T12:00:00Z",
-            durationSeconds: 7 * 24 * 3600,
-          },
-        ],
-        error: null,
-      },
+    const providers = [
+      weeklyAccount("claude", "alpha", 30, "2026-12-24T12:00:00Z"),
+      weeklyAccount("claude", "beta", 55, "2026-12-25T12:00:00Z"),
     ];
 
     const onRequestHistoryDays = vi.fn();
-    const bars = [
-      {
-        bucketStartMs: Date.parse("2026-12-19T08:00:00Z"),
-        bucketEndMs: Date.parse("2026-12-19T12:00:00Z"),
-        remainingPct: 80,
-        minRemainingPct: 80,
-        maxRemainingPct: 80,
-        sampleCount: 1,
-        hasReset: false,
-        resetReasons: [],
-      },
-      {
-        bucketStartMs: Date.parse("2026-12-19T12:00:00Z"),
-        bucketEndMs: Date.parse("2026-12-19T16:00:00Z"),
-        remainingPct: 70,
-        minRemainingPct: 70,
-        maxRemainingPct: 70,
-        sampleCount: 1,
-        hasReset: false,
-        resetReasons: [],
-      },
-    ];
-
-    const queryClient = new QueryClient();
-    const { rerender } = render(
-      <QueryClientProvider client={queryClient}>
-        <RedactionProvider masked={false}>
-          <LimitsView
-            theme={theme}
-            compact={false}
-            providers={providers}
-            credits={{ accounts: [], errors: [] }}
-            logins={[]}
-            quotaHistoryByDays={{
-              7: {
-                loading: false,
-                data: {
-                  generatedAt: "2026-12-20T12:00:00Z",
-                  days: 7,
-                  bucketHours: 4,
-                  series: [
-                    {
-                      provider: "claude",
-                      accountKey: "alpha@example.com",
-                      accountLabel: "alpha@example.com",
-                      planLabel: "Max 5x",
-                      windowId: "seven_day",
-                      windowLabel: "Weekly",
-                      durationSeconds: 7 * 24 * 3600,
-                      currentRemainingPct: 70,
-                      historyThroughMs: Date.parse("2026-12-19T16:00:00Z"),
-                      mostRecentResetAtMs: null,
-                      mostRecentResetReason: null,
-                      mostRecentResetObserved: false,
-                      nextResetAtMs: Date.parse("2026-12-24T12:00:00Z"),
-                      bars,
-                      resets: [],
-                    },
-                    {
-                      provider: "claude",
-                      accountKey: "beta@example.com",
-                      accountLabel: "beta@example.com",
-                      planLabel: "Max 5x",
-                      windowId: "seven_day",
-                      windowLabel: "Weekly",
-                      durationSeconds: 7 * 24 * 3600,
-                      currentRemainingPct: 45,
-                      historyThroughMs: Date.parse("2026-12-19T16:00:00Z"),
-                      mostRecentResetAtMs: null,
-                      mostRecentResetReason: null,
-                      mostRecentResetObserved: false,
-                      nextResetAtMs: Date.parse("2026-12-25T12:00:00Z"),
-                      bars: bars.map((b) => ({ ...b, remainingPct: 45 })),
-                      resets: [],
-                    },
-                  ],
-                },
-              },
-            }}
-            onRequestHistoryDays={onRequestHistoryDays}
-            visible={ALL_PROVIDERS}
-            now={now}
-            onRedeemed={() => {}}
-          />
-        </RedactionProvider>
-      </QueryClientProvider>,
-    );
+    const bars = [bucket("2026-12-19T08:00:00Z", 80), bucket("2026-12-19T12:00:00Z", 70)];
+    const through = Date.parse("2026-12-19T16:00:00Z");
+    const update = renderLimits(providers, {
+      masked: false,
+      quotaHistoryByDays: history([
+        weeklySeries(providers[0]!, bars, through),
+        weeklySeries(providers[1]!, bars.map((b) => ({ ...b, remainingPct: 45 })), through),
+      ]),
+      onRequestHistoryDays,
+    });
 
     // Switch Weekly card to Line mode -> requests 7d, shows short account labels (no All overlay), and preserves selection across Line/Bar.
     fireEvent.click(screen.getByRole("tab", { name: "Line" }));
@@ -432,69 +302,7 @@ describe("LimitsView balances", () => {
     expect(screen.getByRole("tab", { name: "beta" }).getAttribute("aria-selected")).toBe("true");
 
     // When email masking is enabled, chips fall back to Profile 1 / Profile 2 with zero email leakage.
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <RedactionProvider masked={true}>
-          <LimitsView
-            theme={theme}
-            compact={false}
-            providers={providers}
-            credits={{ accounts: [], errors: [] }}
-            logins={[]}
-            quotaHistoryByDays={{
-              7: {
-                loading: false,
-                data: {
-                  generatedAt: "2026-12-20T12:00:00Z",
-                  days: 7,
-                  bucketHours: 4,
-                  series: [
-                    {
-                      provider: "claude",
-                      accountKey: "alpha@example.com",
-                      accountLabel: "alpha@example.com",
-                      planLabel: "Max 5x",
-                      windowId: "seven_day",
-                      windowLabel: "Weekly",
-                      durationSeconds: 7 * 24 * 3600,
-                      currentRemainingPct: 70,
-                      historyThroughMs: Date.parse("2026-12-19T16:00:00Z"),
-                      mostRecentResetAtMs: null,
-                      mostRecentResetReason: null,
-                      mostRecentResetObserved: false,
-                      nextResetAtMs: Date.parse("2026-12-24T12:00:00Z"),
-                      bars,
-                      resets: [],
-                    },
-                    {
-                      provider: "claude",
-                      accountKey: "beta@example.com",
-                      accountLabel: "beta@example.com",
-                      planLabel: "Max 5x",
-                      windowId: "seven_day",
-                      windowLabel: "Weekly",
-                      durationSeconds: 7 * 24 * 3600,
-                      currentRemainingPct: 45,
-                      historyThroughMs: Date.parse("2026-12-19T16:00:00Z"),
-                      mostRecentResetAtMs: null,
-                      mostRecentResetReason: null,
-                      mostRecentResetObserved: false,
-                      nextResetAtMs: Date.parse("2026-12-25T12:00:00Z"),
-                      bars: bars.map((b) => ({ ...b, remainingPct: 45 })),
-                      resets: [],
-                    },
-                  ],
-                },
-              },
-            }}
-            onRequestHistoryDays={onRequestHistoryDays}
-            visible={ALL_PROVIDERS}
-            now={now}
-            onRedeemed={() => {}}
-          />
-        </RedactionProvider>
-      </QueryClientProvider>,
-    );
+    update({ masked: true });
     expect(screen.getByRole("tab", { name: "Profile 1" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Profile 2" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByText(/alpha@example\.com/)).toBeNull();
@@ -502,29 +310,11 @@ describe("LimitsView balances", () => {
   });
 
   it("renders Reset label only once in compact mode even with many resets", () => {
-    const providers: ProviderUsage[] = [
-      {
-        providerId: "codex",
-        displayName: "Codex (solo@example.com)",
-        status: "available",
-        planLabel: "Pro",
-        sourceLabel: "Codex",
-        fetchedAt: "2026-12-20T11:55:00Z",
-        windows: [
-          {
-            id: "weekly",
-            label: "Weekly",
-            usedPct: 9,
-            remainingPct: 91,
-            resetsAt: "2026-12-26T12:00:00Z",
-            durationSeconds: 7 * 24 * 3600,
-          },
-        ],
-        error: null,
-      },
+    const providers = [
+      weeklyAccount("codex", "solo", 9, "2026-12-26T12:00:00Z"),
     ];
     const base = Date.parse("2026-11-21T00:00:00Z");
-    const bars = Array.from({ length: 12 }, (_, idx) => ({
+    const bars = Array.from({ length: 12 }, (_, idx): QuotaBarPoint => ({
       bucketStartMs: base + idx * 12 * 3_600_000,
       bucketEndMs: base + (idx + 1) * 12 * 3_600_000,
       remainingPct: idx % 3 === 0 ? 100 : 60,
@@ -532,54 +322,15 @@ describe("LimitsView balances", () => {
       maxRemainingPct: idx % 3 === 0 ? 100 : 60,
       sampleCount: 1,
       hasReset: idx > 0 && idx % 3 === 0,
-      resetReasons:
-        idx > 0 && idx % 3 === 0 ? (["scheduled"] as ("scheduled" | "credit_redeemed" | "rebound")[]) : [],
+      resetReasons: idx > 0 && idx % 3 === 0 ? ["scheduled"] : [],
     }));
 
-    const queryClient = new QueryClient();
-    render(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={true}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          quotaHistoryByDays={{
-            7: {
-              loading: false,
-              data: {
-                generatedAt: "2026-12-20T12:00:00Z",
-                days: 7,
-                bucketHours: 12,
-                series: [
-                  {
-                    provider: "codex",
-                    accountKey: "solo@example.com",
-                    accountLabel: "solo@example.com",
-                    planLabel: "Pro",
-                    windowId: "weekly",
-                    windowLabel: "Weekly",
-                    durationSeconds: 7 * 24 * 3600,
-                    currentRemainingPct: 91,
-                    historyThroughMs: base + 12 * 12 * 3_600_000,
-                    mostRecentResetAtMs: null,
-                    mostRecentResetReason: null,
-                    mostRecentResetObserved: false,
-                    nextResetAtMs: Date.parse("2026-12-26T12:00:00Z"),
-                    bars,
-                    resets: [],
-                  },
-                ],
-              },
-            },
-          }}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    renderLimits(providers, {
+      compact: true,
+      quotaHistoryByDays: history([weeklySeries(providers[0]!, bars, base + 12 * 12 * 3_600_000)], {
+        bucketHours: 12,
+      }),
+    });
 
     fireEvent.click(screen.getByRole("tab", { name: "Line" }));
     fireEvent.click(screen.getByRole("tab", { name: "7d" }));
@@ -618,84 +369,15 @@ describe("LimitsView balances", () => {
         toJSON: () => ({}),
       });
     try {
-      const providers: ProviderUsage[] = [
-        {
-          providerId: "codex",
-          displayName: "Codex (solo@example.com)",
-          status: "available",
-          planLabel: "Pro",
-          sourceLabel: "Codex",
-          fetchedAt: "2026-12-20T11:55:00Z",
-          windows: [
-            {
-              id: "weekly",
-              label: "Weekly",
-              usedPct: 86,
-              remainingPct: 14,
-              resetsAt: "2026-12-26T12:00:00Z",
-              durationSeconds: 7 * 24 * 3600,
-            },
-          ],
-          error: null,
-        },
+      const providers = [
+        weeklyAccount("codex", "solo", 86, "2026-12-26T12:00:00Z"),
       ];
       const base = Date.parse("2026-12-19T00:00:00Z");
       const pcts = [95, 62, 31, 14];
-      const bars = pcts.map((pct, idx) => ({
-        bucketStartMs: base + idx * 4 * 3_600_000,
-        bucketEndMs: base + (idx + 1) * 4 * 3_600_000,
-        remainingPct: pct,
-        minRemainingPct: pct,
-        maxRemainingPct: pct,
-        sampleCount: 1,
-        hasReset: false,
-        resetReasons: [],
-      }));
-
-      const queryClient = new QueryClient();
-      render(
-        <QueryClientProvider client={queryClient}>
-          <LimitsView
-            theme={theme}
-            compact={false}
-            providers={providers}
-            credits={{ accounts: [], errors: [] }}
-            logins={[]}
-            quotaHistoryByDays={{
-              7: {
-                loading: false,
-                data: {
-                  generatedAt: "2026-12-20T12:00:00Z",
-                  days: 7,
-                  bucketHours: 4,
-                  series: [
-                    {
-                      provider: "codex",
-                      accountKey: "solo@example.com",
-                      accountLabel: "solo@example.com",
-                      planLabel: "Pro",
-                      windowId: "weekly",
-                      windowLabel: "Weekly",
-                      durationSeconds: 7 * 24 * 3600,
-                      currentRemainingPct: 14,
-                      historyThroughMs: base + 16 * 3_600_000,
-                      mostRecentResetAtMs: null,
-                      mostRecentResetReason: null,
-                      mostRecentResetObserved: false,
-                      nextResetAtMs: Date.parse("2026-12-26T12:00:00Z"),
-                      bars,
-                      resets: [],
-                    },
-                  ],
-                },
-              },
-            }}
-            visible={ALL_PROVIDERS}
-            now={now}
-            onRedeemed={() => {}}
-          />
-        </QueryClientProvider>,
-      );
+      const bars = pcts.map((pct, idx) => bucket(base + idx * 4 * 3_600_000, pct));
+      renderLimits(providers, {
+        quotaHistoryByDays: history([weeklySeries(providers[0]!, bars, base + 16 * 3_600_000)]),
+      });
 
       const triggerResize = async () => {
         await act(async () => {
@@ -777,44 +459,11 @@ describe("LimitsView balances", () => {
   });
 
   it("renders used percentages and elapsed pace when displayMode is used", () => {
-    const providers: ProviderUsage[] = [
-      {
-        providerId: "claude",
-        displayName: "Claude (dev@example.com)",
-        status: "available",
-        planLabel: "Max 5x",
-        sourceLabel: "Claude",
-        fetchedAt: "2026-12-20T11:55:00Z",
-        windows: [
-          {
-            id: "weekly",
-            label: "Weekly",
-            usedPct: 35,
-            remainingPct: 65,
-            resetsAt: "2026-12-25T12:00:00Z",
-            durationSeconds: 7 * 24 * 3600,
-          },
-        ],
-        error: null,
-      },
+    const providers = [
+      weeklyAccount("claude", "dev", 35, "2026-12-25T12:00:00Z"),
     ];
 
-    const queryClient = new QueryClient();
-    render(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          visible={ALL_PROVIDERS}
-          now={now}
-          displayMode="used"
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    renderLimits(providers, { displayMode: "used" });
 
     expect(screen.getByText("35%")).toBeTruthy();
     expect(screen.getByText("used")).toBeTruthy();
@@ -853,22 +502,7 @@ describe("LimitsView balances", () => {
       },
     ];
 
-    const queryClient = new QueryClient();
-    render(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          onRequestHistoryDays={(key) => requested.push(key)}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    renderLimits(providers, { onRequestHistoryDays: (key) => requested.push(key) });
 
     expect(screen.getByText("80%")).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Session view" })).toBeNull();
@@ -890,48 +524,15 @@ describe("LimitsView balances", () => {
   it("holds a loading frame instead of flashing an unfilled cycle chart while history is loading, prefetches on hover without subscribing, and surfaces cycle errors", () => {
     const requested: number[] = [];
     const prefetched: number[] = [];
-    const providers: ProviderUsage[] = [
-      {
-        providerId: "codex",
-        displayName: "Codex (dev@example.com)",
-        status: "available",
-        planLabel: "Pro",
-        sourceLabel: "Codex",
-        fetchedAt: "2026-12-20T11:55:00Z",
-        windows: [
-          {
-            id: "weekly",
-            label: "Weekly",
-            usedPct: 62,
-            remainingPct: 38,
-            resetsAt: "2026-12-24T00:00:00Z",
-            durationSeconds: 7 * 24 * 3600,
-          },
-        ],
-        error: null,
-      },
+    const providers = [
+      weeklyAccount("codex", "dev", 62, "2026-12-24T00:00:00Z"),
     ];
 
-    const queryClient = new QueryClient();
-    const { rerender } = render(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          quotaHistoryByDays={{
-            7: { data: undefined, loading: true, error: null },
-          }}
-          onRequestHistoryDays={(key) => requested.push(key)}
-          onPrefetchHistoryDays={(key) => prefetched.push(key)}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    const update = renderLimits(providers, {
+      quotaHistoryByDays: { 7: { loading: true, error: null } },
+      onRequestHistoryDays: (key) => requested.push(key),
+      onPrefetchHistoryDays: (key) => prefetched.push(key),
+    });
 
     const lineTab = screen.getByRole("tab", { name: "Line" });
     // Hovering Line prefetches cache without subscribing to active invalidations.
@@ -947,270 +548,42 @@ describe("LimitsView balances", () => {
     expect(screen.queryByText(/Pace 50% \(-12%\)/)).toBeNull();
 
     // While Codex passive backfill is pending with no Codex bars yet, hold the loading frame.
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          quotaHistoryByDays={{
-            7: {
-              data: {
-                generatedAt: new Date(now).toISOString(),
-                days: 7,
-                bucketHours: 4,
-                passiveScanPending: true,
-                series: [],
-              },
-              loading: false,
-              error: null,
-            },
-          }}
-          onRequestHistoryDays={(key) => requested.push(key)}
-          onPrefetchHistoryDays={(key) => prefetched.push(key)}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    update({ quotaHistoryByDays: history([], { passiveScanPending: true }) });
     expect(screen.getByTestId("window-history-loading-weekly")).toBeTruthy();
 
     // Even when a single populated current bucket exists alongside empty allocated buckets,
     // keep holding the loading frame while Codex backfill is pending (no observed fill run yet).
-    const singleLiveBucketSeries = [
-      {
-        provider: "codex" as const,
-        accountKey: "dev@example.com",
-        accountLabel: "dev@example.com",
-        planLabel: "Pro",
-        windowId: "weekly",
-        windowLabel: "Weekly",
-        durationSeconds: 7 * 24 * 3600,
-        currentRemainingPct: 38,
-        historyThroughMs: now,
-        mostRecentResetAtMs: null,
-        mostRecentResetReason: null,
-        mostRecentResetObserved: false,
-        nextResetAtMs: Date.parse("2026-12-24T00:00:00Z"),
-        bars: [
-          {
-            bucketStartMs: Date.parse("2026-12-17T08:00:00Z"),
-            bucketEndMs: Date.parse("2026-12-17T12:00:00Z"),
-            remainingPct: null,
-            minRemainingPct: null,
-            maxRemainingPct: null,
-            sampleCount: 0,
-            hasReset: false,
-            resetReasons: [],
-          },
-          {
-            bucketStartMs: now - 4 * 3_600_000,
-            bucketEndMs: now,
-            remainingPct: 38,
-            minRemainingPct: 38,
-            maxRemainingPct: 38,
-            sampleCount: 1,
-            hasReset: false,
-            resetReasons: [],
-          },
-        ],
-        resets: [],
-      },
-    ];
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          quotaHistoryByDays={{
-            7: {
-              data: {
-                generatedAt: new Date(now).toISOString(),
-                days: 7,
-                bucketHours: 4,
-                passiveScanPending: true,
-                series: singleLiveBucketSeries,
-              },
-              loading: false,
-              error: null,
-            },
-          }}
-          onRequestHistoryDays={(key) => requested.push(key)}
-          onPrefetchHistoryDays={(key) => prefetched.push(key)}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    const live = weeklySeries(providers[0]!, [
+      bucket("2026-12-17T08:00:00Z", null),
+      bucket(now - 4 * 3_600_000, 38),
+    ], now);
+    update({ quotaHistoryByDays: history([live], { passiveScanPending: true }) });
     expect(screen.getByTestId("window-history-loading-weekly")).toBeTruthy();
 
     // Once backfill settles with still only that single live bucket, allow live-only fallback.
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          quotaHistoryByDays={{
-            7: {
-              data: {
-                generatedAt: new Date(now).toISOString(),
-                days: 7,
-                bucketHours: 4,
-                series: singleLiveBucketSeries,
-              },
-              loading: false,
-              error: null,
-            },
-          }}
-          onRequestHistoryDays={(key) => requested.push(key)}
-          onPrefetchHistoryDays={(key) => prefetched.push(key)}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    update({ quotaHistoryByDays: history([live]) });
     expect(screen.queryByTestId("window-history-loading-weekly")).toBeNull();
     expect(screen.getByText(/Pace 50% \(-12%\)/)).toBeTruthy();
 
     // Query failure with stale passiveScanPending=true and no populated bars surfaces an error
     // instead of staying stuck in loading or flashing live-only fallback.
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          quotaHistoryByDays={{
-            7: {
-              data: {
-                generatedAt: new Date(now).toISOString(),
-                days: 7,
-                bucketHours: 4,
-                passiveScanPending: true,
-                series: [],
-              },
-              loading: false,
-              error: new Error("DB offline"),
-            },
-          }}
-          onRequestHistoryDays={(key) => requested.push(key)}
-          onPrefetchHistoryDays={(key) => prefetched.push(key)}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    update({
+      quotaHistoryByDays: history([], { passiveScanPending: true, error: new Error("DB offline") }),
+    });
     expect(screen.getByRole("alert").textContent).toContain("Unable to load quota history");
     expect(screen.queryByText(/Pace 50% \(-12%\)/)).toBeNull();
 
     // Once history arrives, the full cycle chart renders immediately.
-    const cycleBars = [
-      {
-        bucketStartMs: Date.parse("2026-12-17T08:00:00Z"),
-        bucketEndMs: Date.parse("2026-12-17T12:00:00Z"),
-        remainingPct: 92,
-        minRemainingPct: 92,
-        maxRemainingPct: 92,
-        sampleCount: 1,
-        hasReset: false,
-        resetReasons: [],
-      },
-      {
-        bucketStartMs: Date.parse("2026-12-19T08:00:00Z"),
-        bucketEndMs: Date.parse("2026-12-19T12:00:00Z"),
-        remainingPct: 64,
-        minRemainingPct: 64,
-        maxRemainingPct: 64,
-        sampleCount: 1,
-        hasReset: false,
-        resetReasons: [],
-      },
-    ];
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          quotaHistoryByDays={{
-            7: {
-              data: {
-                generatedAt: new Date(now).toISOString(),
-                days: 7,
-                bucketHours: 4,
-                series: [
-                  {
-                    provider: "codex",
-                    accountKey: "dev@example.com",
-                    accountLabel: "dev@example.com",
-                    planLabel: "Pro",
-                    windowId: "weekly",
-                    windowLabel: "Weekly",
-                    durationSeconds: 7 * 24 * 3600,
-                    currentRemainingPct: 38,
-                    historyThroughMs: Date.parse("2026-12-19T12:00:00Z"),
-                    mostRecentResetAtMs: null,
-                    mostRecentResetReason: null,
-                    mostRecentResetObserved: false,
-                    nextResetAtMs: Date.parse("2026-12-24T00:00:00Z"),
-                    bars: cycleBars,
-                    resets: [],
-                  },
-                ],
-              },
-              loading: false,
-              error: null,
-            },
-          }}
-          onRequestHistoryDays={(key) => requested.push(key)}
-          onPrefetchHistoryDays={(key) => prefetched.push(key)}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    const cycleBars = [bucket("2026-12-17T08:00:00Z", 92), bucket("2026-12-19T08:00:00Z", 64)];
+    const cycle = weeklySeries(providers[0]!, cycleBars, Date.parse("2026-12-19T12:00:00Z"));
+    update({ quotaHistoryByDays: history([cycle]) });
     expect(screen.queryByTestId("window-history-loading-weekly")).toBeNull();
     expect(screen.getByText(/Pace 50% \(-12%\)/)).toBeTruthy();
   });
 
   it("color-codes scheduled, provider/early, and credit reset lines, labels, and legend in 30d history", () => {
-    const providers: ProviderUsage[] = [
-      {
-        providerId: "codex",
-        displayName: "Codex (solo@example.com)",
-        status: "available",
-        planLabel: "Pro",
-        sourceLabel: "Codex",
-        fetchedAt: "2026-12-20T11:55:00Z",
-        windows: [
-          {
-            id: "weekly",
-            label: "Weekly",
-            usedPct: 11,
-            remainingPct: 89,
-            resetsAt: "2026-12-27T12:00:00Z",
-            durationSeconds: 7 * 24 * 3600,
-          },
-        ],
-        error: null,
-      },
+    const providers = [
+      weeklyAccount("codex", "solo", 11, "2026-12-27T12:00:00Z"),
     ];
     const base = Date.parse("2026-11-20T00:00:00Z");
     const bucketMs = 12 * 3_600_000;
@@ -1238,52 +611,13 @@ describe("LimitsView balances", () => {
         };
       });
 
-    const makeHistory = (mixed: boolean) => ({
-      30: {
-        loading: false,
-        data: {
-          generatedAt: "2026-12-20T12:00:00Z",
-          days: 30,
-          bucketHours: 12,
-          series: [
-            {
-              provider: "codex" as const,
-              accountKey: "solo@example.com",
-              accountLabel: "solo@example.com",
-              planLabel: "Pro",
-              windowId: "weekly",
-              windowLabel: "Weekly",
-              durationSeconds: 7 * 24 * 3600,
-              currentRemainingPct: 89,
-              historyThroughMs: base + 60 * bucketMs,
-              mostRecentResetAtMs: null,
-              mostRecentResetReason: null,
-              mostRecentResetObserved: false,
-              nextResetAtMs: Date.parse("2026-12-27T12:00:00Z"),
-              bars: makeBars(mixed),
-              resets: [],
-            },
-          ],
-        },
-      },
-    });
+    const makeHistory = (mixed: boolean) =>
+      history([weeklySeries(providers[0]!, makeBars(mixed), base + 60 * bucketMs)], {
+        days: 30,
+        bucketHours: 12,
+      });
 
-    const queryClient = new QueryClient();
-    const { rerender } = render(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          quotaHistoryByDays={makeHistory(false)}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    const update = renderLimits(providers, { quotaHistoryByDays: makeHistory(false) });
 
     fireEvent.click(screen.getByRole("tab", { name: "Line" }));
     fireEvent.click(screen.getByRole("tab", { name: "30d" }));
@@ -1291,21 +625,7 @@ describe("LimitsView balances", () => {
     expect(screen.getByTestId("reset-line-scheduled-8")).toBeTruthy();
     expect(screen.queryByTestId("reset-reason-legend")).toBeNull();
 
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <LimitsView
-          theme={theme}
-          compact={false}
-          providers={providers}
-          credits={{ accounts: [], errors: [] }}
-          logins={[]}
-          quotaHistoryByDays={makeHistory(true)}
-          visible={ALL_PROVIDERS}
-          now={now}
-          onRedeemed={() => {}}
-        />
-      </QueryClientProvider>,
-    );
+    update({ quotaHistoryByDays: makeHistory(true) });
 
     const scheduledLine = screen.getByTestId("reset-line-scheduled-8");
     const reboundLine = screen.getByTestId("reset-line-rebound-28");

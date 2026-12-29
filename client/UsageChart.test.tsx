@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { findSvgIconProblem, type PluginTheme } from "@getpaseo/plugin";
+import { findSvgIconProblem } from "@getpaseo/plugin";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PeriodTotals } from "./aggregate.js";
@@ -12,27 +12,12 @@ import {
   SPARSE_POINT_THRESHOLD,
 } from "./chart.js";
 import { UsageChart } from "./UsageChart.js";
+import { theme } from "./theme.fixtures.js";
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: ({ icon }: { icon?: { svg: string } }) =>
     icon ? <span data-testid="plot-svg">{icon.svg}</span> : null,
 }));
-
-const theme: PluginTheme = {
-  colors: {
-    surface0: "#ffffff",
-    surface1: "#f5f5f5",
-    surface2: "#e8e8e8",
-    border: "#d0d0d0",
-    foreground: "#111111",
-    foregroundMuted: "#666666",
-    accent: "#6b4ce6",
-    accentForeground: "#ffffff",
-    statusSuccess: "#15803d",
-    statusWarning: "#b45309",
-    statusDanger: "#b91c1c",
-  },
-};
 
 function makeDayPeriods(days: number): PeriodTotals[] {
   const startMs = Date.UTC(2026, 11, 14);

@@ -1,11 +1,11 @@
 /** @vitest-environment jsdom */
-import type { PluginTheme } from "@getpaseo/plugin";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { forwardRef, useImperativeHandle, type ComponentProps, type ReactNode } from "react";
 import type { TextStyle } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { drawsSvgImages } from "./platform.js";
 import { FilterMenu, SelectMenu, singleLineInputStyle } from "./ui.js";
+import { theme } from "./theme.fixtures.js";
 
 class ReactNativeElement {
   focus(): void {}
@@ -71,22 +71,6 @@ vi.mock("@getpaseo/plugin/client/ui", () => {
   };
   return { Icon: () => null, Modal, ScrollView, TextInput };
 });
-
-const theme: PluginTheme = {
-  colors: {
-    surface0: "#ffffff",
-    surface1: "#f5f5f5",
-    surface2: "#e8e8e8",
-    border: "#d0d0d0",
-    foreground: "#111111",
-    foregroundMuted: "#666666",
-    accent: "#6b4ce6",
-    accentForeground: "#ffffff",
-    statusSuccess: "#15803d",
-    statusWarning: "#b45309",
-    statusDanger: "#b91c1c",
-  },
-};
 
 const originalHTMLElement = globalThis.HTMLElement;
 
