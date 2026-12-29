@@ -1,8 +1,6 @@
-import * as NodePath from "node:path";
-
 import type { AgentInfo } from "../agentDirectory.js";
 import { sanitizeGitRemoteUrl, sanitizeProjectKey } from "./gitRemote.js";
-import type { ProjectInfo } from "./projectRoots.js";
+import { isWithinDirectory, type ProjectInfo } from "./projectRoots.js";
 
 export interface AttributionSession {
   readonly sessionId: string;
@@ -41,17 +39,10 @@ export interface AttributionResult {
   readonly agents: Record<string, AgentAttribution>;
 }
 
-function containsPath(root: string, cwd: string): boolean {
-  const relative = NodePath.relative(root, cwd);
-  return (
-    relative !== ".." && !relative.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(relative)
-  );
-}
-
 function longestProjectRoot(cwd: string, roots: readonly string[]): string | null {
   let longest: string | null = null;
   for (const root of roots) {
-    if (containsPath(root, cwd) && (longest === null || root.length > longest.length)) {
+    if (isWithinDirectory(cwd, root) && (longest === null || root.length > longest.length)) {
       longest = root;
     }
   }

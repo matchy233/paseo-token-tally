@@ -28,9 +28,10 @@ import {
 import { grokDirectories, grokUsageFormat } from "./grok.js";
 import { museDirectories, museUsageFormat } from "./muse.js";
 import { ompDirectories, ompUsageFormat, piDirectories, piUsageFormat } from "./pi.js";
+import { isWithinDirectory } from "./projectRoots.js";
 import type { TranscriptFormat } from "./records.js";
 import type { ScanCache } from "./scanCache.js";
-import { exists, isWithinDirectory, scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
+import { exists, scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
 
 async function realDirectories(dirs: readonly string[]): Promise<string[]> {
   const resolved = await Promise.all(dirs.map((dir) => NodeFS.realpath(dir).catch(() => dir)));
@@ -107,7 +108,7 @@ export async function scanAntigravity(
   return Promise.all(
     dirs.map(async (dir): Promise<ScannedDir> => {
       const unreadPaths = errors.filter(
-        (path) => path === dir || isWithinDirectory(path, dir),
+        (path) => isWithinDirectory(path, dir),
       ).length;
       const found = files
         .filter((file) => file.root === dir)

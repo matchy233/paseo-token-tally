@@ -67,6 +67,13 @@ function repositoryAt(folder: string, fs: ProjectFileSystem): RepositoryRoot | n
   return worktreeRepository(folder, dotGit, fs);
 }
 
+export function isWithinDirectory(filePath: string, dir: string): boolean {
+  const relative = NodePath.relative(dir, filePath);
+  return (
+    relative !== ".." && !relative.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(relative)
+  );
+}
+
 /** Compares resolved paths, ignoring case on macOS and Windows. */
 export function isSamePath(a: string, b: string): boolean {
   const resolvedA = NodePath.resolve(a);

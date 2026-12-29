@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import type { UsageProvider } from "../../shared/contracts/usage.js";
 import { dedupeActivityWithinFile, type ActivityRecord } from "./activity.js";
+import { isWithinDirectory } from "./projectRoots.js";
 import type { TranscriptFormat, UsageRecord } from "./records.js";
 import { dedupeWithinFile, type CachedFile, type ScanCache } from "./scanCache.js";
 import { listTranscriptFiles, readTranscriptRecords, type TranscriptFile } from "./transcripts.js";
@@ -26,13 +27,6 @@ export interface ScannedDir {
   readonly files: readonly ScannedFile[] | null;
   readonly unreadPaths: number;
   readonly storeSessionNames?: readonly string[];
-}
-
-export function isWithinDirectory(filePath: string, dir: string): boolean {
-  const relative = NodePath.relative(dir, filePath);
-  return (
-    relative !== ".." && !relative.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(relative)
-  );
 }
 
 export async function exists(path: string): Promise<boolean> {
