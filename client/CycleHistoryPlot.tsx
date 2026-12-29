@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
 import { barGap, chartCanvasSide, tooltipPlacement } from "./chart.js";
 import {
@@ -9,12 +9,13 @@ import {
   type CycleChartGeometry,
 } from "./cycleChart.js";
 import { glassStyle, withAlpha } from "./glass.js";
+import { GridLines } from "./HistoryChartGuides.js";
 import { limitDisplayPercent, type LimitDisplayMode } from "./limits.js";
 import { resetReasonVisual } from "./quotaChart.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { HatchFill, SvgIconLeaf } from "./SvgIconLeaf.js";
-import { type Pointer, useChartPointer } from "./UsageChart.js";
+import { HatchFill } from "./SvgIconLeaf.js";
+import { type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 
 export const INLINE_PLOT_HEIGHT = 136;
 export const Y_AXIS_WIDTH = 36;
@@ -46,28 +47,6 @@ function formatCycleRange(startMs: number, endMs: number, durationMs: number): s
   }
   return `${formatShortDateTime(startMs)} – ${formatShortDateTime(endMs)}`;
 }
-
-export const GridLines = memo(function GridLines({ theme }: { readonly theme: PluginTheme }) {
-  return (
-    <>
-      {[0, 0.5, 1].map((pos) => (
-        <View
-          key={`grid-${pos}`}
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: pos === 1 ? INLINE_PLOT_HEIGHT - 1 : Math.round(pos * INLINE_PLOT_HEIGHT),
-            height: 1,
-            backgroundColor: theme.colors.border,
-            opacity: pos === 1 ? 0.8 : 0.4,
-          }}
-        />
-      ))}
-    </>
-  );
-});
 
 export const RightYAxis = memo(function RightYAxis({ theme }: { readonly theme: PluginTheme }) {
   return (
@@ -540,34 +519,6 @@ const CycleTooltip = memo(function CycleTooltip({
   );
 });
 
-const CycleLineCanvas = memo(function CycleLineCanvas({
-  svgMarkup,
-  svgSide,
-  color,
-}: {
-  readonly svgMarkup: string | null;
-  readonly svgSide: number;
-  readonly color: string;
-}) {
-  return (
-    <View pointerEvents="none" style={{ flex: 1, overflow: "hidden" }}>
-      {svgMarkup ? (
-        <View
-          style={{
-            position: "absolute",
-            left: 0,
-            top: 0,
-            width: svgSide,
-            height: svgSide,
-          }}
-        >
-          <SvgIconLeaf svg={svgMarkup} size={svgSide} color={color} />
-        </View>
-      ) : null}
-    </View>
-  );
-});
-
 const CycleBarTrack = memo(function CycleBarTrack({
   theme,
   geometry,
@@ -659,21 +610,13 @@ const CyclePlotInteractive = memo(function CyclePlotInteractive({
     plotRef,
     shown: pointer,
     clear: clearPointer,
-    invalidateRect,
+    handleLayout,
     handlers,
-  } = useChartPointer(plotWidth, slotCount, "slots");
+  } = useChartPointer(onPlotLayout, plotWidth, slotCount, "slots");
 
   useEffect(() => {
     clearPointer();
   }, [clearPointer, mode, displayMode, geometry.bounds.startMs, geometry.bounds.endMs]);
-
-  const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      invalidateRect();
-      onPlotLayout(event);
-    },
-    [invalidateRect, onPlotLayout],
-  );
 
   const activeIndex =
     pointer && slotCount > 0
@@ -690,10 +633,10 @@ const CyclePlotInteractive = memo(function CyclePlotInteractive({
       onLayout={handleLayout}
       style={{ flex: 1, position: "relative", overflow: "visible" }}
     >
-      <GridLines theme={theme} />
+      <GridLines theme={theme} height={INLINE_PLOT_HEIGHT} />
 
       {mode === "line" ? (
-        <CycleLineCanvas svgMarkup={svgMarkup} svgSide={svgSide} color={color} />
+        <SvgPlotLayer height={INLINE_PLOT_HEIGHT} svg={svgMarkup} side={svgSide} color={color} />
       ) : (
         <CycleBarTrack
           theme={theme}

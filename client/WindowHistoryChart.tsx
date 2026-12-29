@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
 import type {
   QuotaBarPoint,
@@ -13,7 +13,6 @@ import {
   CHART_GAP,
   CycleHistoryPlot,
   EstimatedBarFill,
-  GridLines,
   INLINE_PLOT_HEIGHT,
   RESET_STRIP_HEIGHT,
   RightYAxis,
@@ -21,6 +20,7 @@ import {
   Y_AXIS_WIDTH,
 } from "./CycleHistoryPlot.js";
 import { glassStyle, withAlpha } from "./glass.js";
+import { GridLines, ResetLines } from "./HistoryChartGuides.js";
 import {
   limitDisplayPercent,
   memberCycleBounds,
@@ -46,9 +46,8 @@ import {
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
 import { useMaskEmails } from "./RedactedText.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { SvgIconLeaf } from "./SvgIconLeaf.js";
 import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
-import { type Pointer, useChartPointer } from "./UsageChart.js";
+import { type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 import {
   accountChipLabel,
   matchWindowHistory,
@@ -178,59 +177,6 @@ const ProfileChips = memo(function ProfileChips({
         );
       })}
     </View>
-  );
-});
-
-const ResetLines = memo(function ResetLines({
-  theme,
-  resetIndices,
-  resetReasons,
-  count,
-  mode,
-  xs,
-  plotWidth,
-}: {
-  readonly theme: PluginTheme;
-  readonly resetIndices: readonly number[];
-  readonly resetReasons: ReadonlyMap<number, QuotaResetReason>;
-  readonly count: number;
-  readonly mode: "line" | "bar";
-  readonly xs: readonly number[];
-  readonly plotWidth: number;
-}) {
-  return (
-    <>
-      {resetIndices.map((idx) => {
-        const px = mode === "line" && plotWidth > 0 ? xs[idx] : undefined;
-        const fraction =
-          mode === "line"
-            ? count <= 1
-              ? 0.5
-              : idx / (count - 1)
-            : count <= 0
-              ? 0
-              : idx / count;
-        const reason = resetReasons.get(idx) ?? "scheduled";
-        const visual = resetReasonVisual(reason, theme);
-        return (
-          <View
-            key={`reset-${idx}`}
-            testID={`reset-line-${reason}-${idx}`}
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              left: px !== undefined ? px - 0.5 : `${Math.min(100, Math.max(0, fraction * 100))}%`,
-              top: -4,
-              bottom: 0,
-              width: 0,
-              borderLeftWidth: 1,
-              borderStyle: "dashed",
-              borderColor: visual.color,
-            }}
-          />
-        );
-      })}
-    </>
   );
 });
 
@@ -388,34 +334,6 @@ const InlineTooltip = memo(function InlineTooltip({
   );
 });
 
-const MultiCycleLineCanvas = memo(function MultiCycleLineCanvas({
-  svgMarkup,
-  svgSide,
-  color,
-}: {
-  readonly svgMarkup: string | null;
-  readonly svgSide: number;
-  readonly color: string;
-}) {
-  return (
-    <View pointerEvents="none" style={{ flex: 1, overflow: "hidden" }}>
-      {svgMarkup ? (
-        <View
-          style={{
-            position: "absolute",
-            left: 0,
-            top: 0,
-            width: svgSide,
-            height: svgSide,
-          }}
-        >
-          <SvgIconLeaf svg={svgMarkup} size={svgSide} color={color} />
-        </View>
-      ) : null}
-    </View>
-  );
-});
-
 const MultiCycleBarColumn = memo(function MultiCycleBarColumn({
   slot,
   displayMode,
@@ -542,9 +460,10 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
     plotRef,
     shown: pointer,
     clear: clearPointer,
-    invalidateRect,
+    handleLayout,
     handlers,
   } = useChartPointer(
+    onPlotLayout,
     plotWidth,
     barCount,
     effectiveMode === "line" ? "points" : "slots",
@@ -554,14 +473,6 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
   useEffect(() => {
     clearPointer();
   }, [clearPointer, range, effectiveMode, resolvedSelection]);
-
-  const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      invalidateRect();
-      onPlotLayout(event);
-    },
-    [invalidateRect, onPlotLayout],
-  );
 
   const activeIndex =
     pointer && barCount > 0 ? Math.min(barCount - 1, Math.max(0, pointer.index)) : null;
@@ -574,8 +485,9 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
       onLayout={handleLayout}
       style={{ flex: 1, position: "relative", overflow: "visible" }}
     >
-      <GridLines theme={theme} />
+      <GridLines theme={theme} height={INLINE_PLOT_HEIGHT} />
       <ResetLines
+        testIDPrefix="reset-line"
         theme={theme}
         resetIndices={resetIndices}
         resetReasons={resetReasons}
@@ -586,9 +498,10 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
       />
 
       {effectiveMode === "line" ? (
-        <MultiCycleLineCanvas
-          svgMarkup={svgMarkup}
-          svgSide={svgSide}
+        <SvgPlotLayer
+          height={INLINE_PLOT_HEIGHT}
+          svg={svgMarkup}
+          side={svgSide}
           color={activeLayer.color}
         />
       ) : (
@@ -674,6 +587,14 @@ const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
   );
 });
 
+const historyMessage = {
+  height: CHART_BODY_HEIGHT,
+  alignItems: "center",
+  justifyContent: "center",
+  paddingHorizontal: 12,
+  gap: 4,
+} as const;
+
 export const WindowHistoryChart = memo(function WindowHistoryChart({
   theme,
   compact = false,
@@ -754,7 +675,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
     [selectedEntry],
   );
 
-  const rawCycleGeometry = useMemo(() => {
+  const cycleGeometry = useMemo(() => {
     if (!isCycleRange || !selectedMember) return null;
     return cycleChartGeometry({
       bars: selectedEntry?.series?.bars ?? [],
@@ -766,18 +687,6 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
       displayMode,
     });
   }, [isCycleRange, selectedMember, selectedEntry, now, plotWidth, displayMode]);
-
-  const hasObservedCycleRun = (rawCycleGeometry?.observedRuns.length ?? 0) > 0;
-  const effectivePassiveScanPending = !error && passiveScanPending;
-  const waitingForCycleBackfill =
-    provider === "codex" && effectivePassiveScanPending && !hasObservedCycleRun;
-  const waitingForMultiCycleBackfill =
-    !isCycleRange && provider === "codex" && effectivePassiveScanPending && !hasPopulatedBars;
-  const waitingForCycleHistory =
-    isCycleRange && ((loading && !hasObservedCycleRun) || waitingForCycleBackfill);
-  const cycleQueryError =
-    isCycleRange && !hasPopulatedBars && !waitingForCycleHistory && Boolean(error);
-  const cycleGeometry = waitingForCycleHistory || cycleQueryError ? null : rawCycleGeometry;
 
   const activeLayer = useMemo<ActiveAccountLayer | null>(() => {
     if (isCycleRange) return null;
@@ -796,6 +705,11 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
       ),
     };
   }, [isCycleRange, selectedEntry, seriesColor, plotWidth, displayMode]);
+
+  const hasHistory = isCycleRange ? (cycleGeometry?.observedRuns.length ?? 0) > 0 : hasPopulatedBars;
+  const backfilling = provider === "codex" && passiveScanPending && !error;
+  const waitingForHistory = (loading || backfilling) && !hasHistory;
+  const historyFailed = error && (isCycleRange ? !hasPopulatedBars : !activeLayer);
 
   const referenceBars = activeLayer?.series.bars ?? [];
   const barCount = referenceBars.length;
@@ -904,148 +818,48 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
         />
       </View>
 
-      {/* Fixed-height plot area across cycle / loading / error / empty / ready states */}
-      {isCycleRange ? (
-        waitingForCycleHistory ? (
-          <View
-            testID={`window-history-loading-${limitWindow.id}`}
-            style={{ height: CHART_BODY_HEIGHT, position: "relative" }}
-          >
-            {/* Keep a zero-cost plot-width probe mounted during loading so layout measurement
-                overlaps the history RPC instead of serializing after data arrives. */}
-            <View
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                height: INLINE_PLOT_HEIGHT,
-                flexDirection: "row",
-              }}
-            >
-              <View onLayout={onPlotLayout} style={{ flex: 1 }} />
-              <View style={{ width: Y_AXIS_WIDTH }} />
-            </View>
-            <View
-              style={{
-                flex: 1,
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 8,
-              }}
-            >
-              <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
-              <Text style={[text.label, { ...TEXT.xs }]}>Loading history…</Text>
-            </View>
-          </View>
-        ) : cycleQueryError ? (
-          <View
-            accessibilityRole="alert"
-            style={{
-              height: CHART_BODY_HEIGHT,
-              alignItems: "center",
-              justifyContent: "center",
-              paddingHorizontal: 12,
-            }}
-          >
-            <Text style={[text.label, { textAlign: "center" }]}>
-              Unable to load quota history for this window.
-            </Text>
-          </View>
-        ) : cycleGeometry ? (
-          <CycleHistoryPlot
-            theme={theme}
-            compact={compact}
-            windowId={limitWindow.id}
-            windowLabel={limitWindow.label}
-            mode={effectiveMode}
-            displayMode={displayMode}
-            color={seriesColor}
-            geometry={cycleGeometry}
-            plotWidth={plotWidth}
-            onPlotLayout={onPlotLayout}
-          />
-        ) : (
-          <View
-            style={{
-              height: CHART_BODY_HEIGHT,
-              alignItems: "center",
-              justifyContent: "center",
-              paddingHorizontal: 12,
-              gap: 4,
-            }}
-          >
-            <Text style={[text.body, { fontWeight: WEIGHT.medium, textAlign: "center" }]}>
-              No active cycle for this account
-            </Text>
-            <Text style={[text.label, { textAlign: "center" }]}>
-              Select another range to view recorded history.
-            </Text>
-          </View>
-        )
-      ) : (loading && !hasPopulatedBars) || waitingForMultiCycleBackfill ? (
+      {waitingForHistory ? (
         <View
-          style={{
-            height: CHART_BODY_HEIGHT,
-            position: "relative",
-          }}
+          testID={isCycleRange ? `window-history-loading-${limitWindow.id}` : undefined}
+          style={{ height: CHART_BODY_HEIGHT, alignItems: "center", justifyContent: "center", gap: 8 }}
         >
+          {/* Measure the plot during the RPC so the first line uses the final axis width. */}
           <View
             pointerEvents="none"
-            style={{
-              position: "absolute",
-              top: 0,
-              left: 0,
-              right: 0,
-              height: INLINE_PLOT_HEIGHT,
-              flexDirection: "row",
-            }}
-          >
-            <View onLayout={onPlotLayout} style={{ flex: 1 }} />
-            <View style={{ width: Y_AXIS_WIDTH }} />
-          </View>
-          <View
-            style={{
-              flex: 1,
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 8,
-            }}
-          >
-            <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
-            <Text style={[text.label, { ...TEXT.xs }]}>Loading history…</Text>
-          </View>
+            onLayout={onPlotLayout}
+            style={{ position: "absolute", top: 0, left: 0, right: Y_AXIS_WIDTH, height: INLINE_PLOT_HEIGHT }}
+          />
+          <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
+          <Text style={text.label}>Loading history…</Text>
         </View>
-      ) : error && !activeLayer ? (
-        <View
-          accessibilityRole="alert"
-          style={{
-            height: CHART_BODY_HEIGHT,
-            alignItems: "center",
-            justifyContent: "center",
-            paddingHorizontal: 12,
-          }}
-        >
+      ) : historyFailed ? (
+        <View accessibilityRole="alert" style={historyMessage}>
           <Text style={[text.label, { textAlign: "center" }]}>
             Unable to load quota history for this window.
           </Text>
         </View>
+      ) : cycleGeometry ? (
+        <CycleHistoryPlot
+          theme={theme}
+          compact={compact}
+          windowId={limitWindow.id}
+          windowLabel={limitWindow.label}
+          mode={effectiveMode}
+          displayMode={displayMode}
+          color={seriesColor}
+          geometry={cycleGeometry}
+          plotWidth={plotWidth}
+          onPlotLayout={onPlotLayout}
+        />
       ) : !activeLayer ? (
-        <View
-          style={{
-            height: CHART_BODY_HEIGHT,
-            alignItems: "center",
-            justifyContent: "center",
-            paddingHorizontal: 12,
-            gap: 4,
-          }}
-        >
+        <View style={historyMessage}>
           <Text style={[text.body, { fontWeight: WEIGHT.medium, textAlign: "center" }]}>
-            No history recorded yet
+            {isCycleRange ? "No active cycle for this account" : "No history recorded yet"}
           </Text>
           <Text style={[text.label, { textAlign: "center" }]}>
-            Snapshots build up automatically as you view Limits or finish turns.
+            {isCycleRange
+              ? "Select another range to view recorded history."
+              : "Snapshots build up automatically as you view Limits or finish turns."}
           </Text>
         </View>
       ) : (

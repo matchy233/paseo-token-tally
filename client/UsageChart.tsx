@@ -190,32 +190,29 @@ const Tooltip = memo(function Tooltip({
   );
 });
 
-const SvgPlotLayer = memo(function SvgPlotLayer({
+export const SvgPlotLayer = memo(function SvgPlotLayer({
   width,
+  height,
   side,
-  svgs,
+  svg,
   color,
 }: {
-  readonly width: number;
+  readonly width?: number;
+  readonly height: number;
   readonly side: number;
-  readonly svgs: readonly string[];
+  readonly svg: string | readonly string[] | null;
   readonly color: string;
 }) {
+  const layers = typeof svg === "string" ? [svg] : svg;
   return (
-    <View pointerEvents="none" style={{ width, height: PLOT_HEIGHT, overflow: "hidden" }}>
-      {/* Absolute and fixed-size so the square canvas is cropped, not shrunk to the plot height. */}
-      {svgs.map((svg, index) => (
-        <View
-          key={index}
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            width: side,
-            height: side,
-          }}
-        >
-          <SvgIconLeaf svg={svg} size={side} color={color} />
+    <View
+      pointerEvents="none"
+      style={{ width, height, flex: width === undefined ? 1 : undefined, overflow: "hidden" }}
+    >
+      {/* Crop the square SVG to the plot without scaling its coordinates. */}
+      {layers?.map((layer, index) => (
+        <View key={index} style={{ position: "absolute", top: 0, left: 0, width: side, height: side }}>
+          <SvgIconLeaf svg={layer} size={side} color={color} />
         </View>
       ))}
     </View>
@@ -534,6 +531,7 @@ function samePointer(a: Pointer | null, b: Pointer | null): boolean {
  * On Native, coalesces `measureInWindow` so at most one measurement is in flight.
  */
 export function useChartPointer(
+  onPlotLayout: (event: LayoutChangeEvent) => void,
   width: number,
   count: number,
   layout: "points" | "slots",
@@ -553,9 +551,10 @@ export function useChartPointer(
   paramsRef.current = { width, count, layout, insetX };
   hoveredRef.current = hovered;
 
-  const invalidateRect = useCallback(() => {
+  const handleLayout = useCallback((event: LayoutChangeEvent) => {
     rectRef.current = null;
-  }, []);
+    onPlotLayout(event);
+  }, [onPlotLayout]);
 
   useEffect(() => {
     rectRef.current = null;
@@ -583,7 +582,7 @@ export function useChartPointer(
 
   useEffect(() => detachScrollListeners, [detachScrollListeners]);
 
-  const clear = useCallback(() => {
+  const clearHover = useCallback(() => {
     hoveringRef.current = false;
     measuringRef.current = false;
     pendingClientRef.current = null;
@@ -591,8 +590,12 @@ export function useChartPointer(
     measureSeqRef.current += 1;
     detachScrollListeners();
     setHovered((prev) => (prev === null ? prev : null));
-    setSelected((prev) => (prev === null ? prev : null));
   }, [detachScrollListeners]);
+
+  const clear = useCallback(() => {
+    clearHover();
+    setSelected(null);
+  }, [clearHover]);
 
   const handlers = useMemo(() => {
     const pointerAt = (x: number, y: number): Pointer | null => {
@@ -647,23 +650,15 @@ export function useChartPointer(
           commitHover(pointerAt(pending.x - left, pending.y - top));
         });
       },
-      onPointerLeave: () => {
-        hoveringRef.current = false;
-        measuringRef.current = false;
-        pendingClientRef.current = null;
-        rectRef.current = null;
-        measureSeqRef.current += 1;
-        detachScrollListeners();
-        setHovered((prev) => (prev === null ? prev : null));
-      },
+      onPointerLeave: clearHover,
     };
-  }, [detachScrollListeners, ensureScrollListeners]);
+  }, [clearHover, ensureScrollListeners]);
 
   return {
     plotRef,
     shown: hovered ?? selected,
     clear,
-    invalidateRect,
+    handleLayout,
     handlers,
   };
 }
@@ -697,10 +692,14 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
   barData,
 }: UsagePlotInteractiveProps) {
   const { periods, theme, resolution } = chartProps;
-  const pointer = useChartPointer(width, periods.length, mode === "bar" ? "slots" : "points");
+  const pointer = useChartPointer(
+    onPlotLayout,
+    width,
+    periods.length,
+    mode === "bar" ? "slots" : "points",
+  );
   const firstPeriod = periods[0];
   const clearPointer = pointer.clear;
-  const invalidateRect = pointer.invalidateRect;
 
   useEffect(() => {
     clearPointer();
@@ -713,14 +712,6 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
     firstPeriod,
     chartProps.resetKey,
   ]);
-
-  const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      invalidateRect();
-      onPlotLayout(event);
-    },
-    [invalidateRect, onPlotLayout],
-  );
 
   const shown = pointer.shown;
   const shownPeriod = shown === null ? undefined : periods[shown.index];
@@ -736,7 +727,7 @@ const UsagePlotInteractive = memo(function UsagePlotInteractive({
         ref={pointer.plotRef}
         accessibilityRole="image"
         accessibilityLabel="Usage chart. Point at or tap a day to see its values."
-        onLayout={handleLayout}
+        onLayout={pointer.handleLayout}
         {...pointer.handlers}
         style={[
           { height: PLOT_HEIGHT },
@@ -850,7 +841,8 @@ export const SeriesChart = memo(function SeriesChart(props: ChartProps) {
       <SvgPlotLayer
         width={width}
         side={lineData.side}
-        svgs={lineData.svgs}
+        height={PLOT_HEIGHT}
+        svg={lineData.svgs}
         color={theme.colors.foreground}
       />
     );

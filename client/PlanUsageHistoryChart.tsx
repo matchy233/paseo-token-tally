@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
 import type {
   QuotaBarPoint,
@@ -15,6 +15,7 @@ import {
   tooltipPlacement,
 } from "./chart.js";
 import { glassStyle, withAlpha } from "./glass.js";
+import { GridLines, ResetLines } from "./HistoryChartGuides.js";
 import { drawsSvgImages } from "./platform.js";
 import { ProviderMark, providerColors } from "./providers.js";
 import {
@@ -40,9 +41,9 @@ import {
 } from "./quotaSnapshots.js";
 import { redactText, sensitiveParts } from "./redaction.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { HatchFill, SvgIconLeaf } from "./SvgIconLeaf.js";
+import { HatchFill } from "./SvgIconLeaf.js";
 import { Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
-import { type Pointer, useChartPointer } from "./UsageChart.js";
+import { type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
 
 const Y_AXIS_WIDTH = 42;
 const SELECTOR_ROW_HEIGHT = 28;
@@ -300,81 +301,6 @@ const QuotaTooltip = memo(function QuotaTooltip({
   );
 });
 
-const GridLines = memo(function GridLines({ theme }: { readonly theme: PluginTheme }) {
-  return (
-    <>
-      {[0, 0.5, 1].map((pos) => (
-        <View
-          key={`grid-${pos}`}
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: pos === 1 ? QUOTA_PLOT_HEIGHT - 1 : Math.round(pos * QUOTA_PLOT_HEIGHT),
-            height: 1,
-            backgroundColor: theme.colors.border,
-            opacity: pos === 1 ? 0.8 : 0.45,
-          }}
-        />
-      ))}
-    </>
-  );
-});
-
-const ResetLines = memo(function ResetLines({
-  theme,
-  resetIndices,
-  resetReasons,
-  count,
-  mode,
-  xs,
-  plotWidth,
-}: {
-  readonly theme: PluginTheme;
-  readonly resetIndices: readonly number[];
-  readonly resetReasons: ReadonlyMap<number, QuotaResetReason>;
-  readonly count: number;
-  readonly mode: ChartStyle;
-  readonly xs: readonly number[];
-  readonly plotWidth: number;
-}) {
-  return (
-    <>
-      {resetIndices.map((idx) => {
-        const px = mode === "line" && plotWidth > 0 ? xs[idx] : undefined;
-        const fraction =
-          mode === "line"
-            ? count <= 1
-              ? 0.5
-              : idx / (count - 1)
-            : count <= 0
-              ? 0
-              : idx / count;
-        const reason = resetReasons.get(idx) ?? "scheduled";
-        const visual = resetReasonVisual(reason, theme);
-        return (
-          <View
-            key={`reset-line-${idx}`}
-            testID={`plan-reset-line-${reason}-${idx}`}
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              left: px !== undefined ? px - 0.5 : `${Math.min(100, Math.max(0, fraction * 100))}%`,
-              top: -4,
-              bottom: 0,
-              width: 0,
-              borderLeftWidth: 1,
-              borderStyle: "dashed",
-              borderColor: visual.color,
-            }}
-          />
-        );
-      })}
-    </>
-  );
-});
-
 const HistoryCardFrame = memo(function HistoryCardFrame({
   theme,
   headerControls,
@@ -442,37 +368,6 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
         }}
       >
         {children}
-      </View>
-    </View>
-  );
-});
-
-const QuotaLineCanvas = memo(function QuotaLineCanvas({
-  plotWidth,
-  side,
-  svg,
-  color,
-}: {
-  readonly plotWidth: number;
-  readonly side: number;
-  readonly svg: string;
-  readonly color: string;
-}) {
-  return (
-    <View
-      pointerEvents="none"
-      style={{ width: plotWidth, height: QUOTA_PLOT_HEIGHT, overflow: "hidden" }}
-    >
-      <View
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          width: side,
-          height: side,
-        }}
-      >
-        <SvgIconLeaf svg={svg} size={side} color={color} />
       </View>
     </View>
   );
@@ -617,25 +512,17 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
   readonly onPlotLayout: (event: LayoutChangeEvent) => void;
 }) {
   const pointer = useChartPointer(
+    onPlotLayout,
     plotWidth,
     bars.length,
     mode === "bar" ? "slots" : "points",
     mode === "line" ? QUOTA_PLOT_INSET_X : 0,
   );
   const clearPointer = pointer.clear;
-  const invalidateRect = pointer.invalidateRect;
 
   useEffect(() => {
     clearPointer();
   }, [clearPointer, activeSeriesKey, days, mode]);
-
-  const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      invalidateRect();
-      onPlotLayout(event);
-    },
-    [invalidateRect, onPlotLayout],
-  );
 
   const shownPointer = pointer.shown;
   const hoveredIndex = shownPointer?.index ?? null;
@@ -669,15 +556,16 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
       ref={pointer.plotRef}
       accessibilityRole="image"
       accessibilityLabel={ariaLabel}
-      onLayout={handleLayout}
+      onLayout={pointer.handleLayout}
       {...pointer.handlers}
       style={[
         { flex: 1, height: QUOTA_PLOT_HEIGHT, position: "relative" },
         Platform.OS === "web" ? { cursor: "auto" } : null,
       ]}
     >
-      <GridLines theme={theme} />
+      <GridLines theme={theme} height={QUOTA_PLOT_HEIGHT} opacity={0.45} />
       <ResetLines
+        testIDPrefix="plan-reset-line"
         theme={theme}
         resetIndices={resetIndices}
         resetReasons={resetReasons}
@@ -689,8 +577,9 @@ const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
 
       {mode === "line" ? (
         svgMarkup && plotWidth > 0 ? (
-          <QuotaLineCanvas
-            plotWidth={plotWidth}
+          <SvgPlotLayer
+            height={QUOTA_PLOT_HEIGHT}
+            width={plotWidth}
             side={svgSide}
             svg={svgMarkup}
             color={seriesColor}
