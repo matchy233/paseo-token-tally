@@ -90,7 +90,7 @@ export function createCodexAccounts(deps: CodexAccountsDeps): ResetCreditReader 
   // Two clients may have listed different workspaces under one email. Bind each choice to
   // its original login without sending local paths or workspace IDs to clients.
   const session = randomUUID();
-  function choiceId(home: string, email: string, accountId: string | null): string {
+  function choiceId(home: string, email: string, accountId: string): string {
     return createHash("sha256").update(JSON.stringify([session, home, email, accountId])).digest("hex");
   }
 
@@ -147,6 +147,10 @@ export function createCodexAccounts(deps: CodexAccountsDeps): ResetCreditReader 
         snapshots.push(...first);
         if (email === null || group.length > 1) {
           notices.push(...withheldNotice(group));
+        } else if (!accountId?.trim()) {
+          if (credits?.availableCount) {
+            notices.push(`Resets for ${email} are unavailable because Codex did not return a workspace ID.`);
+          }
         } else if (credits) {
           const creditId = choiceId(home, email, accountId);
           accounts.push({ ...credits, options: credits.options.map((item) => ({ ...item, creditId })) });

@@ -49,7 +49,7 @@ Token Tally 在 Paseo 中提供一个统一的 **Usage** 页面，用于查看�
   - **Cursor 用量**（可选，仅在本地已登录 Cursor 时触发）：读取本机 `state.vscdb` 或 `~/.config/cursor/auth.json` 中的访问令牌，并仅向 `https://api2.cursor.sh/aiserver.v1.DashboardService` 请求计费事件（禁用 HTTP 重定向）。
   - **Claude 额度与 reset credits** — 打开 **Limits** 页时，daemon 会向 `https://api.anthropic.com` 查询可读取的账号。`claudeExtraLogins` 默认开启，控制是否查询额外账号的额度窗口。可用的 reset credits 始终会查询，只有用户主动点击时才会兑换。在 macOS 上，daemon 跳过 `~/.claude`，对其他 Claude 目录使用 `/usr/bin/security` 读取 Claude Code 的 Keychain 条目。条目不存在或无法读取时，改读 `.credentials.json`。
   - **Antigravity 多账号额度**（默认开启 `antigravityExtraLogins`，仅在 **Limits** 页点击刷新且本机存在个人 `--gemini_dir` profile 时触发）：对每个 profile 执行本机 `agy --gemini_dir=<dir> usage --json` 查询额度窗口。
-  - **Codex reset credits**（默认开启 `codexResetCredits`，仅在打开 **Limits** 页且本机安装了 `codex` CLI 时触发）：每个 CLI 登录目录分别运行本机 `codex app-server`。用户确认兑换后，插件再次核对邮箱、目录和可用的工作区 ID。目录读取不全或邮箱无法唯一匹配时，插件拒绝兑换。插件不直接读取 Codex 凭据。
+  - **Codex reset credits**（默认开启 `codexResetCredits`，仅在打开 **Limits** 页且本机安装了 `codex` CLI 时触发）：每个 CLI 登录目录分别运行本机 `codex app-server`。用户确认兑换后，插件再次核对邮箱、目录和工作区 ID。缺少工作区 ID、目录读取不全或邮箱无法唯一匹配时，插件拒绝兑换。插件不直接读取 Codex 凭据。
   - **Pi API-key 余额**（需手动开启 `piBalances`，默认关闭）：使用 `~/.pi/agent/auth.json` 中的明文 key 通过 Paseo usage source 接口请求 `https://api.deepseek.com/user/balance`、`https://api.moonshot.cn/v1/users/me/balance` 或 `https://api.moonshot.ai/v1/users/me/balance`（禁用 HTTP 重定向）。
   - **侧边栏底部轮询**：每 60 秒调用一次 Paseo 宿主接口 `usage.list()`（不强制刷新）更新底部额度条，不直接请求外部服务商接口（额外的 Claude / Antigravity 账号卡片仅复用 Usage 页面最近一次拉取结果）。
 - **无遥测上报**：不会向任何第三方发送 prompt 文本、工具输出或会话内容。

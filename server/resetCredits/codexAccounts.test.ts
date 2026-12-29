@@ -152,9 +152,20 @@ describe("Codex reset credits across logins", () => {
     expect(snapshotted).toEqual(["a@example.com:1", "codex-local:1"]);
   });
 
+  it.each([undefined, "  "])("keeps quota history but cannot spend without a workspace ID (%s)", async (accountId) => {
+    const { accounts, consumed, snapshotted } = setup({
+      default: { email: "a@example.com", accountId, credits: 1 },
+    });
+    const { result, redeem } = await listCredits(accounts);
+    expect(result).toMatchObject({ accounts: [], notices: [expect.stringContaining("workspace ID")] });
+    expect(snapshotted).toEqual(["a@example.com:1"]);
+    await expect(redeem("a@example.com")).rejects.toThrow();
+    expect(consumed()).toHaveLength(0);
+  });
+
   it("keeps the readable logins when one home fails, without naming paths", async () => {
     const { accounts, logged, dir } = setup({
-      default: { email: "a@example.com", credits: 1 },
+      default: { email: "a@example.com", accountId: "acct-a", credits: 1 },
       broken: { email: "b@example.com", fails: "account/read" },
       stale: { email: "c@example.com", fails: "account/rateLimits/read" },
     });
@@ -206,7 +217,7 @@ describe("Codex reset credits across logins", () => {
     ],
     [
       "a consume the server rejects",
-      { default: { email: "a@example.com", credits: 1, fails: "account/rateLimitResetCredit/consume" } },
+      { default: { email: "a@example.com", accountId: "acct-a", credits: 1, fails: "account/rateLimitResetCredit/consume" } },
       "a@example.com",
       "could not redeem",
     ],
