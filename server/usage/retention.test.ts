@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import contribute from "../../index.server.js";
 import { HISTORY_SETTINGS_ID } from "../../shared/historySettings.js";
-import { LIMITS_SETTINGS_ID } from "../../shared/limitsSettings.js";
+import { DEFAULT_LIMITS_SETTINGS, LIMITS_SETTINGS_ID, type LimitsSettings } from "../../shared/limitsSettings.js";
 import { getQuotaHistory } from "../../shared/quotaHistory.js";
 import { QuotaHistoryStore } from "../quota/historyStore.js";
 import { defaultQuotaHistoryDbPath } from "../quota/service.js";
@@ -54,8 +54,11 @@ describe("retainSinceMs", () => {
   });
 });
 
+type LimitsRead = { status: "ready"; values: LimitsSettings } | { status: "invalid"; error: string };
+
 interface FakeServerHarness {
   readonly server: PluginServerContext;
+  readonly emitLimits: (state: LimitsRead) => void;
   readonly emitHistory: (state: HistorySettingsRead) => void;
   readonly callGetQuotaHistory: (input?: Record<string, unknown>) => Promise<unknown>;
 }
@@ -63,8 +66,10 @@ interface FakeServerHarness {
 function createFakeServer(options: {
   readonly dataDir: string;
   readonly readHistory: () => Promise<HistorySettingsRead>;
+  readonly readLimits?: () => Promise<LimitsRead>;
 }): FakeServerHarness {
   let historyListener: ((state: HistorySettingsRead) => void) | null = null;
+  let limitsListener: ((state: LimitsRead) => void) | null = null;
   const rpcHandlers = new Map<string, (input: unknown, ctx: unknown) => unknown>();
 
   const server = {
@@ -83,18 +88,13 @@ function createFakeServer(options: {
       }
       if (def.id === LIMITS_SETTINGS_ID) {
         return {
-          read: async () => ({
-            status: "ready" as const,
-            values: {
-              piBalances: false,
-              claudeExtraLogins: true,
-              antigravityExtraLogins: true,
-              codexResetCredits: true,
-              quotaHistoryEnabled: true,
-              passiveCodexScan: true,
-            },
-          }),
-          subscribe: () => () => {},
+          read: options.readLimits ?? (async () => ({ status: "ready", values: DEFAULT_LIMITS_SETTINGS })),
+          subscribe(listener: (state: LimitsRead) => void) {
+            limitsListener = listener;
+            return () => {
+              limitsListener = null;
+            };
+          },
         };
       }
       return {
@@ -116,6 +116,9 @@ function createFakeServer(options: {
 
   return {
     server,
+    emitLimits(state) {
+      limitsListener?.(state);
+    },
     emitHistory(state) {
       historyListener?.(state);
     },
@@ -152,6 +155,37 @@ function seedOldSnapshot(dbPath: string, capturedAtMs: number): void {
 }
 
 describe("index.server.ts retention fail-safe", () => {
+  it("keeps history off until limits settings can be read, including after an opt-out", async () => {
+    const dataDir = await makeTempDir();
+    const previous = process.env.PASEO_HOME;
+    process.env.PASEO_HOME = dataDir;
+    try {
+      seedOldSnapshot(defaultQuotaHistoryDbPath(process.env, dataDir), Date.now() - 60_000);
+      const harness = createFakeServer({
+        dataDir,
+        readHistory: async () => ({ status: "ready", values: { retentionDays: null } }),
+        readLimits: async () => { throw new Error("unreadable"); },
+      });
+      const dispose = contribute(harness.server);
+      try {
+        const values = { ...DEFAULT_LIMITS_SETTINGS, passiveCodexScan: false };
+        expect(await harness.callGetQuotaHistory()).toMatchObject({ series: [] });
+        harness.emitLimits({ status: "ready", values: { ...values, quotaHistoryEnabled: false } });
+        harness.emitLimits({ status: "invalid", error: "broken limits.json" });
+        expect(await harness.callGetQuotaHistory()).toMatchObject({ series: [] });
+        harness.emitLimits({ status: "ready", values });
+        expect(await harness.callGetQuotaHistory()).toMatchObject({
+          series: [{ accountKey: "acct@example.com" }],
+        });
+      } finally {
+        dispose();
+      }
+    } finally {
+      if (previous === undefined) delete process.env.PASEO_HOME;
+      else process.env.PASEO_HOME = previous;
+    }
+  });
+
   it("preserves >90d SQLite quota history when history settings are invalid, slow-unlimited, or turn invalid later", async () => {
     const tempHome = await makeTempDir();
     const paseoHomeDir = NodePath.join(tempHome, ".paseo");

@@ -125,5 +125,6 @@ Token Tally defines three host-scoped settings (`scope: "host"`, `version: 1`) a
 
 ### Preference migration and fault tolerance
 
+- An absent `limits` file uses the schema defaults. If the host cannot read or validate it, quota history and optional account queries stay off until valid settings arrive.
 - Every field in `UsagePreferencesSchema` carries its own `.catch(...)` fallback, so a single unrecognized or corrupt field never resets unrelated preferences.
 - `migratePreferences` upgrades `usage-page` from version 1 (which stored *kept* filter values) to version 2 (which stores *hidden* filter values, inverting `filter.providers` against `PROVIDER_ORDER` and resetting dynamic lists to show all).
