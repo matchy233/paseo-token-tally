@@ -195,22 +195,21 @@ function mergeAttributedActivityBuckets(
         buckets.set(key, { ...entry, project, agent, namespace, serverId });
         continue;
       }
-      const durationMs = sumOptional(prior.durationMs, entry.durationMs);
-      const durationCount = sumOptional(prior.durationCount, entry.durationCount);
-      const estInputTokens = sumOptional(prior.estInputTokens, entry.estInputTokens);
-      const estOutputTokens = sumOptional(prior.estOutputTokens, entry.estOutputTokens);
-      buckets.set(key, {
-        ...prior,
-        calls: prior.calls + entry.calls,
-        errors: prior.errors + entry.errors,
-        ...(durationMs === undefined ? {} : { durationMs }),
-        ...(durationCount === undefined ? {} : { durationCount }),
-        ...(estInputTokens === undefined ? {} : { estInputTokens }),
-        ...(estOutputTokens === undefined ? {} : { estOutputTokens }),
-      });
+      buckets.set(key, { ...prior, ...sumActivityFigures(prior, entry) });
     }
   }
   return hasAny ? [...buckets.values()] : undefined;
+}
+
+export function sumActivityFigures(prior: ActivityBucket, entry: ActivityBucket) {
+  return {
+    calls: prior.calls + entry.calls,
+    errors: prior.errors + entry.errors,
+    ...optionalFigure("durationMs", sumOptional(prior.durationMs, entry.durationMs)),
+    ...optionalFigure("durationCount", sumOptional(prior.durationCount, entry.durationCount)),
+    ...optionalFigure("estInputTokens", sumOptional(prior.estInputTokens, entry.estInputTokens)),
+    ...optionalFigure("estOutputTokens", sumOptional(prior.estOutputTokens, entry.estOutputTokens)),
+  };
 }
 
 function sumOptional(left: number | undefined, right: number | undefined): number | undefined {

@@ -1,6 +1,6 @@
 import type { ActivityBucket } from "../shared/activity.js";
 import type { ProviderSource, UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
-import { PROVIDER_ORDER, sumBucketFigures } from "./aggregate.js";
+import { PROVIDER_ORDER, sumActivityFigures, sumBucketFigures } from "./aggregate.js";
 import { type HostContribution, type SkippedProvider, withoutCopies } from "./copies.js";
 
 export type HostState = "ok" | "loading" | "offline" | "not-installed" | "incompatible" | "failed";
@@ -59,31 +59,7 @@ function addActivityBucket(buckets: Map<string, ActivityBucket>, entry: Activity
     buckets.set(key, entry);
     return;
   }
-  const durationMs =
-    prior.durationMs === undefined && entry.durationMs === undefined
-      ? undefined
-      : (prior.durationMs ?? 0) + (entry.durationMs ?? 0);
-  const durationCount =
-    prior.durationCount === undefined && entry.durationCount === undefined
-      ? undefined
-      : (prior.durationCount ?? 0) + (entry.durationCount ?? 0);
-  const estInputTokens =
-    prior.estInputTokens === undefined && entry.estInputTokens === undefined
-      ? undefined
-      : (prior.estInputTokens ?? 0) + (entry.estInputTokens ?? 0);
-  const estOutputTokens =
-    prior.estOutputTokens === undefined && entry.estOutputTokens === undefined
-      ? undefined
-      : (prior.estOutputTokens ?? 0) + (entry.estOutputTokens ?? 0);
-  buckets.set(key, {
-    ...prior,
-    calls: prior.calls + entry.calls,
-    errors: prior.errors + entry.errors,
-    ...(durationMs === undefined ? {} : { durationMs }),
-    ...(durationCount === undefined ? {} : { durationCount }),
-    ...(estInputTokens === undefined ? {} : { estInputTokens }),
-    ...(estOutputTokens === undefined ? {} : { estOutputTokens }),
-  });
+  buckets.set(key, { ...prior, ...sumActivityFigures(prior, entry) });
 }
 
 function addSource(
