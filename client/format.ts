@@ -82,6 +82,13 @@ export function formatDayRange({ start, end }: DayRange, today: string): string 
   return `${clear || years === 0 ? formatDayShort(start) : formatDayLong(start)} – ${last}`;
 }
 
+export function formatShortTime(timestampMs: number): string {
+  return new Date(timestampMs).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 /** `YYYY-MM-DDTHH` → `3 PM`. */
 export function formatHourShort(bucket: string): string {
   const hour = Number(bucket.slice(11, 13));

@@ -8,6 +8,7 @@ import {
   type CycleBarSlot,
   type CycleChartGeometry,
 } from "./cycleChart.js";
+import { formatShortTime } from "./format.js";
 import { glassStyle, withAlpha } from "./glass.js";
 import { GridLines } from "./HistoryChartGuides.js";
 import { limitDisplayPercent, type LimitDisplayMode } from "./limits.js";
@@ -27,13 +28,6 @@ export const CHART_BODY_HEIGHT =
 
 const SHORT_CYCLE_AXIS_MS = 24 * 60 * 60 * 1000;
 const PACE_WARNING_DELTA_PCT = 5;
-
-export function formatShortTime(timestampMs: number): string {
-  return new Date(timestampMs).toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
 
 function formatCycleTick(timestampMs: number, durationMs: number): string {
   return durationMs <= SHORT_CYCLE_AXIS_MS

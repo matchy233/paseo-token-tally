@@ -48,6 +48,7 @@ import { glassStyle, withAlpha } from "./glass.js";
 import { formatBalanceSummary, formatDuration, formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { formatShortTime } from "./format.js";
 import { Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 import { WindowHistoryChart } from "./WindowHistoryChart.js";
 import {
@@ -1387,13 +1388,6 @@ function latestFetchedAt(providers: readonly ProviderUsage[]): number | null {
   return latest;
 }
 
-function formatReadAt(timestampMs: number): string {
-  return new Date(timestampMs).toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
 function normalizeNotices(notices: readonly string[], hasPageReadTime: boolean): readonly string[] {
   if (!hasPageReadTime) return notices;
   const seen = new Set<string>();
@@ -1493,7 +1487,7 @@ export const LimitsView = memo(function LimitsView({
               { minHeight: TEXT.xs.lineHeight, fontVariant: TABULAR },
             ]}
           >
-            {`Read at ${formatReadAt(readAt)}`}
+            {`Read at ${formatShortTime(readAt)}`}
           </Text>
         ) : null}
         {model.empty ? (

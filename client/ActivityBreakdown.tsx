@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { memo, useMemo, useState } from "react";
-import { Platform, Pressable, Text, type TextStyle, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import type { ActivityKind } from "../shared/activity.js";
 import {
   ACTIVITY_KIND_LABELS,
@@ -18,6 +18,7 @@ import { isDarkColor } from "./glass.js";
 import { Pager } from "./Pager.js";
 import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.js";
 import { ProviderMark } from "./providers.js";
+import { BreakdownHeader, figureStyle, ShareLine } from "./BreakdownCells.js";
 import { useTableColumns } from "./breakdownLayout.js";
 import { RADIUS, TABULAR, TEXT, WEIGHT } from "./scale.js";
 import { HoverRow, Segmented, textStyles } from "./ui.js";
@@ -42,17 +43,6 @@ export function activityKindColor(theme: PluginTheme, kind: ActivityKind): strin
   return (isDarkColor(theme.colors.surface0) ? DARK_KIND_COLORS : LIGHT_KIND_COLORS)[kind];
 }
 
-function figureStyle(theme: PluginTheme, width: number, strong = false): TextStyle {
-  return {
-    ...textStyles(theme).body,
-    width,
-    flexShrink: 0,
-    textAlign: "right",
-    color: strong ? theme.colors.foreground : theme.colors.foregroundMuted,
-    fontVariant: TABULAR,
-  };
-}
-
 function KindBadge({ theme, kind }: { readonly theme: PluginTheme; readonly kind: ActivityKind }) {
   const accent = activityKindColor(theme, kind);
   return (
@@ -74,31 +64,6 @@ function KindBadge({ theme, kind }: { readonly theme: PluginTheme; readonly kind
       <Text style={[textStyles(theme).label, { ...TEXT["2xs"] }]}>
         {ACTIVITY_KIND_SINGULAR[kind]}
       </Text>
-    </View>
-  );
-}
-
-function ShareLine({
-  value,
-  peak,
-  color,
-}: {
-  readonly value: number;
-  readonly peak: number;
-  readonly color: string;
-}) {
-  if (value <= 0 || peak <= 0) return null;
-  return (
-    <View aria-hidden style={{ marginTop: 8, height: 2, maxWidth: 192, width: "100%" }}>
-      <View
-        style={{
-          height: 2,
-          borderRadius: 1,
-          minWidth: 8,
-          width: `${(value / peak) * 100}%`,
-          backgroundColor: color,
-        }}
-      />
     </View>
   );
 }
@@ -318,14 +283,6 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
   const pageSize = paging?.pageSize ?? DEFAULT_PAGE_SIZE;
   const slice = useMemo(() => paginate(rows, page, pageSize), [rows, page, pageSize]);
 
-  const headerCell = (width: number | undefined, align: "left" | "right"): TextStyle => ({
-    ...text.label,
-    width,
-    flexShrink: width === undefined ? 1 : 0,
-    textAlign: align,
-    paddingVertical: 8,
-  });
-
   return (
     <View {...tableProps} style={{ gap: 12, flexGrow: 1 }}>
       <View
@@ -361,37 +318,23 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
       </View>
 
       <View style={{ flexGrow: 1 }}>
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            borderBottomWidth: 1,
-            borderBottomColor: theme.colors.border,
-            paddingHorizontal: 8,
-          }}
-        >
-          <Text style={headerCell(columns.index, "left")}>#</Text>
-          <Text style={{ ...headerCell(undefined, "left"), flex: 1, minWidth: 0 }}>
-            {kindFilter === "all" ? "Tool / Skill" : ACTIVITY_KIND_LABELS[kindFilter]}
-          </Text>
-          {columns.mode === "narrow" ? (
-            <Text style={headerCell(columns.figure, "right")}>
-              {effectiveSortBy === "tokens" ? "~Tokens" : "Calls"}
-            </Text>
-          ) : columns.mode === "medium" ? (
-            <>
-              <Text style={headerCell(MEDIUM_CALLS_WIDTH, "right")}>Calls</Text>
-              <Text style={headerCell(MEDIUM_TOKENS_WIDTH, "right")}>~Tokens</Text>
-            </>
-          ) : (
-            <>
-              <Text style={headerCell(WIDE_CALLS_WIDTH, "right")}>Calls</Text>
-              <Text style={headerCell(WIDE_TOKENS_WIDTH, "right")}>~Tokens</Text>
-              <Text style={headerCell(WIDE_SHARE_WIDTH, "right")}>Share</Text>
-              <Text style={headerCell(WIDE_ERRORS_WIDTH, "right")}>Errors</Text>
-            </>
-          )}
-        </View>
+        <BreakdownHeader
+          theme={theme}
+          columns={columns}
+          name={kindFilter === "all" ? "Tool / Skill" : ACTIVITY_KIND_LABELS[kindFilter]}
+          figures={
+            columns.mode === "narrow"
+              ? [[effectiveSortBy === "tokens" ? "~Tokens" : "Calls", columns.figure]]
+              : columns.mode === "medium"
+                ? [["Calls", MEDIUM_CALLS_WIDTH], ["~Tokens", MEDIUM_TOKENS_WIDTH]]
+                : [
+                    ["Calls", WIDE_CALLS_WIDTH],
+                    ["~Tokens", WIDE_TOKENS_WIDTH],
+                    ["Share", WIDE_SHARE_WIDTH],
+                    ["Errors", WIDE_ERRORS_WIDTH],
+                  ]
+          }
+        />
 
         {!summary.available ? (
           <Text style={[text.muted, { textAlign: "center", paddingVertical: 24 }]}>
@@ -459,7 +402,9 @@ export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
                       {detail}
                     </Text>
                   ) : null}
-                  <ShareLine value={barValue} peak={peak} color={color} />
+                  {barValue > 0 && peak > 0 ? (
+                    <ShareLine value={barValue} peak={peak} color={color} />
+                  ) : null}
                 </View>
 
                 {columns.mode === "narrow" ? (

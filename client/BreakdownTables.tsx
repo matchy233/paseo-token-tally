@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
-import { Pressable, Text, type TextStyle, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { metricValue, modelKey, type ModelTotals, sortModels, type UsageMetric } from "./aggregate.js";
 import {
   type BreakdownAmount,
@@ -14,6 +14,7 @@ import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js
 import { Pager } from "./Pager.js";
 import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.js";
 import { ProviderMark, providerColors } from "./providers.js";
+import { BreakdownHeader, figureStyle, ShareLine } from "./BreakdownCells.js";
 import { useTableColumns } from "./breakdownLayout.js";
 import type { TableColumns } from "./responsive.js";
 import { ICON, roles, TABULAR, TEXT } from "./scale.js";
@@ -53,17 +54,6 @@ const countLabel = (count: number, one: string, many: string) =>
 
 function detailLine(parts: readonly (string | null)[]): string {
   return parts.filter(Boolean).join(" · ");
-}
-
-function figureStyle(theme: PluginTheme, width: number, strong = false): TextStyle {
-  return {
-    ...textStyles(theme).body,
-    width,
-    flexShrink: 0,
-    textAlign: "right",
-    color: strong ? theme.colors.foreground : theme.colors.foregroundMuted,
-    fontVariant: TABULAR,
-  };
 }
 
 function NarrowFigures({
@@ -167,64 +157,22 @@ const TableHeader = memo(function TableHeader({
   readonly name: string;
   readonly interactive?: boolean;
 }) {
-  const cell = (width: number | undefined, align: "left" | "right"): TextStyle => ({
-    ...textStyles(theme).label,
-    width,
-    flexShrink: width === undefined ? 1 : 0,
-    textAlign: align,
-    paddingVertical: 8,
-  });
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        borderBottomWidth: 1,
-        borderBottomColor: theme.colors.border,
-        paddingHorizontal: 8,
-      }}
-    >
-      <Text style={cell(columns.index, "left")}>#</Text>
-      <Text style={{ ...cell(undefined, "left"), flex: 1, minWidth: 0 }}>{name}</Text>
-      {columns.mode === "narrow" ? (
-        <Text style={cell(columns.figure, "right")}>{metric === "tokens" ? "Tokens" : "Cost"}</Text>
-      ) : (
-        <>
-          <Text style={cell(columns.cost, "right")}>Cost</Text>
-          {columns.mode === "wide" ? <Text style={cell(columns.share, "right")}>Share</Text> : null}
-          <Text style={cell(columns.tokens, "right")}>Tokens</Text>
-        </>
-      )}
-      {interactive ? <View aria-hidden style={{ width: columns.cue, flexShrink: 0 }} /> : null}
-    </View>
+    <BreakdownHeader
+      theme={theme}
+      columns={columns}
+      name={name}
+      interactive={interactive}
+      figures={
+        columns.mode === "narrow"
+          ? [[metric === "tokens" ? "Tokens" : "Cost", columns.figure]]
+          : columns.mode === "medium"
+            ? [["Cost", columns.cost], ["Tokens", columns.tokens]]
+            : [["Cost", columns.cost], ["Share", columns.share], ["Tokens", columns.tokens]]
+      }
+    />
   );
 });
-
-function ShareLine({
-  value,
-  peak,
-  color,
-}: {
-  readonly value: number;
-  readonly peak: number;
-  readonly color: string;
-}) {
-  return (
-    <View aria-hidden style={{ marginTop: 8, height: 2, maxWidth: 192, width: "100%" }}>
-      {value > 0 && peak > 0 ? (
-        <View
-          style={{
-            height: 2,
-            borderRadius: 1,
-            minWidth: 8,
-            width: `${(value / peak) * 100}%`,
-            backgroundColor: color,
-          }}
-        />
-      ) : null}
-    </View>
-  );
-}
 
 function MachineChip({ theme, label }: { readonly theme: PluginTheme; readonly label: string }) {
   return (
