@@ -792,6 +792,11 @@ describe("QuotaHistoryStore & service", () => {
       expect(codex?.resets.map((r) => r.reason)).toEqual(["scheduled", "rebound"]);
       expect(claude?.resets.map((r) => r.reason)).toEqual(["rebound"]);
       expect(ag?.resets.map((r) => r.reason)).toEqual(["scheduled", "rebound"]);
+      for (const provider of ["codex", "claude", "antigravity"] as const) {
+        expect(store.queryHistory({ nowMs, days: 30, provider }).series).toEqual(
+          history.series.filter((series) => series.provider === provider),
+        );
+      }
     } finally {
       store.close();
     }

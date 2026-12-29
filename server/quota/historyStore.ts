@@ -174,14 +174,60 @@ interface CachedStatements {
   readonly pruneResets: NodeStatementSync;
   readonly pruneCredits: NodeStatementSync;
   readonly selectWindowIdsForAccount: NodeStatementSync;
-  readonly rangeSnapshotsAll: NodeStatementSync;
-  readonly rangeSnapshotsProvider: NodeStatementSync;
-  readonly latestSnapshotsAll: NodeStatementSync;
-  readonly latestSnapshotsProvider: NodeStatementSync;
-  readonly rangeResetsAll: NodeStatementSync;
-  readonly rangeResetsProvider: NodeStatementSync;
-  readonly latestResetsAll: NodeStatementSync;
-  readonly latestResetsProvider: NodeStatementSync;
+  readonly allHistory: ReturnType<typeof prepareHistory>;
+  readonly providerHistory: ReturnType<typeof prepareHistory>;
+}
+
+function prepareHistory(db: NodeDatabaseSync, forProvider: boolean) {
+  const filter = forProvider ? "provider = ? AND " : "";
+  const where = forProvider ? "WHERE provider = ?" : "";
+  return {
+    rangeSnapshots: db.prepare(`
+      SELECT provider, account_key, window_id,
+             captured_at_ms, remaining_pct
+      FROM quota_snapshots
+      WHERE ${filter}captured_at_ms >= ? AND captured_at_ms <= ?
+      ORDER BY provider ASC, account_key ASC, window_id ASC, captured_at_ms ASC
+    `),
+    latestSnapshots: db.prepare(`
+      SELECT provider, account_key, window_id,
+             account_label, plan_label, window_label, duration_seconds,
+             captured_at_ms, remaining_pct, resets_at_ms
+      FROM (
+        SELECT provider, account_key, window_id,
+               account_label, plan_label, window_label, duration_seconds,
+               captured_at_ms, remaining_pct, resets_at_ms,
+               ROW_NUMBER() OVER (
+                 PARTITION BY provider, account_key, window_id
+                 ORDER BY captured_at_ms DESC
+               ) AS rn
+        FROM quota_snapshots
+        ${where}
+      )
+      WHERE rn = 1
+    `),
+    rangeResets: db.prepare(`
+      SELECT provider, account_key, window_id, detected_at_ms,
+             previous_resets_at_ms, new_resets_at_ms,
+             before_remaining_pct, after_remaining_pct, reason
+      FROM quota_resets
+      WHERE ${filter}detected_at_ms >= ? AND detected_at_ms <= ?
+      ORDER BY provider ASC, account_key ASC, window_id ASC, detected_at_ms ASC
+    `),
+    latestResets: db.prepare(`
+      SELECT provider, account_key, window_id, detected_at_ms, reason
+      FROM (
+        SELECT provider, account_key, window_id, detected_at_ms, reason,
+               ROW_NUMBER() OVER (
+                 PARTITION BY provider, account_key, window_id
+                 ORDER BY detected_at_ms DESC
+               ) AS rn
+        FROM quota_resets
+        ${where}
+      )
+      WHERE rn = 1
+    `),
+  };
 }
 
 export class QuotaHistoryStore {
@@ -344,94 +390,8 @@ export class QuotaHistoryStore {
         SELECT DISTINCT window_id FROM quota_snapshots
         WHERE provider = ? AND account_key = ?
       `),
-      rangeSnapshotsAll: this.db.prepare(`
-        SELECT provider, account_key, window_id,
-               captured_at_ms, remaining_pct
-        FROM quota_snapshots
-        WHERE captured_at_ms >= ? AND captured_at_ms <= ?
-        ORDER BY provider ASC, account_key ASC, window_id ASC, captured_at_ms ASC
-      `),
-      rangeSnapshotsProvider: this.db.prepare(`
-        SELECT provider, account_key, window_id,
-               captured_at_ms, remaining_pct
-        FROM quota_snapshots
-        WHERE provider = ? AND captured_at_ms >= ? AND captured_at_ms <= ?
-        ORDER BY provider ASC, account_key ASC, window_id ASC, captured_at_ms ASC
-      `),
-      latestSnapshotsAll: this.db.prepare(`
-        SELECT provider, account_key, window_id,
-               account_label, plan_label, window_label, duration_seconds,
-               captured_at_ms, remaining_pct, resets_at_ms
-        FROM (
-          SELECT provider, account_key, window_id,
-                 account_label, plan_label, window_label, duration_seconds,
-                 captured_at_ms, remaining_pct, resets_at_ms,
-                 ROW_NUMBER() OVER (
-                   PARTITION BY provider, account_key, window_id
-                   ORDER BY captured_at_ms DESC
-                 ) AS rn
-          FROM quota_snapshots
-        )
-        WHERE rn = 1
-      `),
-      latestSnapshotsProvider: this.db.prepare(`
-        SELECT provider, account_key, window_id,
-               account_label, plan_label, window_label, duration_seconds,
-               captured_at_ms, remaining_pct, resets_at_ms
-        FROM (
-          SELECT provider, account_key, window_id,
-                 account_label, plan_label, window_label, duration_seconds,
-                 captured_at_ms, remaining_pct, resets_at_ms,
-                 ROW_NUMBER() OVER (
-                   PARTITION BY provider, account_key, window_id
-                   ORDER BY captured_at_ms DESC
-                 ) AS rn
-          FROM quota_snapshots
-          WHERE provider = ?
-        )
-        WHERE rn = 1
-      `),
-      rangeResetsAll: this.db.prepare(`
-        SELECT provider, account_key, window_id, detected_at_ms,
-               previous_resets_at_ms, new_resets_at_ms,
-               before_remaining_pct, after_remaining_pct, reason
-        FROM quota_resets
-        WHERE detected_at_ms >= ? AND detected_at_ms <= ?
-        ORDER BY provider ASC, account_key ASC, window_id ASC, detected_at_ms ASC
-      `),
-      rangeResetsProvider: this.db.prepare(`
-        SELECT provider, account_key, window_id, detected_at_ms,
-               previous_resets_at_ms, new_resets_at_ms,
-               before_remaining_pct, after_remaining_pct, reason
-        FROM quota_resets
-        WHERE provider = ? AND detected_at_ms >= ? AND detected_at_ms <= ?
-        ORDER BY provider ASC, account_key ASC, window_id ASC, detected_at_ms ASC
-      `),
-      latestResetsAll: this.db.prepare(`
-        SELECT provider, account_key, window_id, detected_at_ms, reason
-        FROM (
-          SELECT provider, account_key, window_id, detected_at_ms, reason,
-                 ROW_NUMBER() OVER (
-                   PARTITION BY provider, account_key, window_id
-                   ORDER BY detected_at_ms DESC
-                 ) AS rn
-          FROM quota_resets
-        )
-        WHERE rn = 1
-      `),
-      latestResetsProvider: this.db.prepare(`
-        SELECT provider, account_key, window_id, detected_at_ms, reason
-        FROM (
-          SELECT provider, account_key, window_id, detected_at_ms, reason,
-                 ROW_NUMBER() OVER (
-                   PARTITION BY provider, account_key, window_id
-                   ORDER BY detected_at_ms DESC
-                 ) AS rn
-          FROM quota_resets
-          WHERE provider = ?
-        )
-        WHERE rn = 1
-      `),
+      allHistory: prepareHistory(this.db, false),
+      providerHistory: prepareHistory(this.db, true),
     };
   }
 
@@ -1214,11 +1174,9 @@ export class QuotaHistoryStore {
     const bucketCount = Math.max(1, Math.ceil((days * DAY_MS) / bucketMs));
     const startMs = endMs - bucketCount * bucketMs;
 
-    const rangeRows = (
-      options.provider
-        ? this.stmts.rangeSnapshotsProvider.all(options.provider, startMs, endMs)
-        : this.stmts.rangeSnapshotsAll.all(startMs, endMs)
-    ) as unknown as Array<{
+    const queries = options.provider ? this.stmts.providerHistory : this.stmts.allHistory;
+    const providers = options.provider ? [options.provider] : [];
+    const rangeRows = queries.rangeSnapshots.all(...providers, startMs, endMs) as unknown as Array<{
       provider: QuotaProvider;
       account_key: string;
       window_id: string;
@@ -1261,22 +1219,14 @@ export class QuotaHistoryStore {
       });
     }
 
-    const latestRows = (
-      options.provider
-        ? this.stmts.latestSnapshotsProvider.all(options.provider)
-        : this.stmts.latestSnapshotsAll.all()
-    ) as unknown as Array<Record<string, unknown>>;
+    const latestRows = queries.latestSnapshots.all(...providers);
     const latestByKey = new Map<string, Record<string, unknown>>();
     for (const row of latestRows) {
       const key = `${String(row["provider"])}\0${String(row["account_key"])}\0${String(row["window_id"])}`;
       latestByKey.set(key, row);
     }
 
-    const rangeResetRows = (
-      options.provider
-        ? this.stmts.rangeResetsProvider.all(options.provider, startMs, endMs)
-        : this.stmts.rangeResetsAll.all(startMs, endMs)
-    ) as unknown as Array<Record<string, unknown>>;
+    const rangeResetRows = queries.rangeResets.all(...providers, startMs, endMs);
     const resetsByKey = new Map<string, QuotaResetEvent[]>();
     for (const row of rangeResetRows) {
       const provider = row["provider"] as QuotaProvider;
@@ -1305,11 +1255,7 @@ export class QuotaHistoryStore {
       });
     }
 
-    const latestResetRows = (
-      options.provider
-        ? this.stmts.latestResetsProvider.all(options.provider)
-        : this.stmts.latestResetsAll.all()
-    ) as unknown as Array<{
+    const latestResetRows = queries.latestResets.all(...providers) as unknown as Array<{
       provider: string;
       account_key: string;
       window_id: string;
