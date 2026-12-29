@@ -70,6 +70,8 @@ Paseo's sidebar and split panes change the available width independently of the 
 | `TABLE_MEDIUM_MIN_WIDTH` | `440` | Compact multi-column tables; below this, figures stack into a single right column. |
 | `DONUT_HORIZONTAL_MIN_WIDTH` | `400` | Donut ring and legend sit side-by-side when stacked above the table. |
 
+Remeasure the table and donut when the parent switches columns. Keep the same space for both Cost and Tokens legends using their actual wrapped heights at the current width. Empty data has no share bar.
+
 Use multiples of 4px for gaps, margins and padding. Keep labels and icons close (4px), separate related controls by 8px and use 12–24px between groups and sections. Font metrics, borders and data coordinates have independent scales.
 
 ## Design tokens and surfaces

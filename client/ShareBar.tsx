@@ -8,20 +8,24 @@ import { formatPercent } from "./format.js";
 import { TABULAR } from "./scale.js";
 import { Section, textStyles } from "./ui.js";
 
+interface ShareValues {
+  readonly segments: readonly ShareSegment[];
+  readonly format: (value: number) => string;
+}
+
 export const ShareBar = memo(function ShareBar({
   theme,
   title,
   segments,
   format,
   aside,
-}: {
+  alternate,
+}: ShareValues & {
   readonly theme: PluginTheme;
   readonly title: string;
-  readonly segments: readonly ShareSegment[];
-  readonly format: (value: number) => string;
+  readonly alternate?: ShareValues;
   readonly aside?: ReactNode;
 }) {
-  const text = textStyles(theme);
   const visible = useMemo(() => segments.filter((segment) => segment.value > 0), [segments]);
   const total = useMemo(
     () => visible.reduce((sum, segment) => sum + segment.value, 0),
@@ -50,11 +54,50 @@ export const ShareBar = memo(function ShareBar({
           />
         ))}
       </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 16, rowGap: 4 }}>
-        {visible.map((segment) => (
+      <View style={{ flexDirection: "row" }}>
+        <Legend theme={theme} segments={visible} format={format} total={total} />
+        {alternate ? (
+          <Legend
+            theme={theme}
+            segments={alternate.segments.filter((segment) => segment.value > 0)}
+            format={alternate.format}
+          />
+        ) : null}
+      </View>
+    </Section>
+  );
+});
+
+function Legend({
+  theme,
+  segments,
+  format,
+  total,
+}: ShareValues & { readonly theme: PluginTheme; readonly total?: number }) {
+  const text = textStyles(theme);
+  const measuring = total === undefined;
+  // Let the taller legend determine the row height at the current pane width and font size.
+  return (
+    <View
+      aria-hidden={measuring}
+      pointerEvents={measuring ? "none" : "auto"}
+      style={{
+        width: "100%",
+        flexDirection: "row",
+        flexWrap: "wrap",
+        columnGap: 16,
+        rowGap: 4,
+        ...(measuring ? { right: "100%", opacity: 0 } : {}),
+      }}
+    >
+      {segments.map((segment) => {
+        const value = format(segment.value);
+        return (
           <View
             key={segment.label}
-            accessibilityLabel={`${segment.label} ${format(segment.value)}, ${formatPercent(segment.value / total)}`}
+            accessibilityLabel={
+              measuring ? undefined : `${segment.label} ${value}, ${formatPercent(segment.value / total)}`
+            }
             style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
           >
             <View
@@ -68,11 +111,11 @@ export const ShareBar = memo(function ShareBar({
             />
             <Text style={text.label}>{segment.label}</Text>
             <Text style={[text.label, { color: theme.colors.foreground, fontVariant: TABULAR }]}>
-              {format(segment.value)}
+              {value}
             </Text>
           </View>
-        ))}
-      </View>
-    </Section>
+        );
+      })}
+    </View>
   );
-});
+}

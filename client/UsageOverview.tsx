@@ -1217,14 +1217,12 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
     () => overview.providers.map((entry) => entry.provider),
     [overview.providers],
   );
-  const shareSegments = useMemo(
-    () =>
-      overview.totalTokens > 0
-        ? metric === "tokens"
-          ? tokenTypeSegments(overview)
-          : costTypeSegments(overview)
-        : [],
-    [metric, overview],
+  const shares = useMemo(
+    () => ({
+      cost: { segments: costTypeSegments(overview), format: formatUsd },
+      tokens: { segments: tokenTypeSegments(overview), format: formatTokens },
+    }),
+    [overview],
   );
   return (
     <View
@@ -1329,18 +1327,18 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
             <ShareBar
               theme={theme}
               title={metric === "tokens" ? "Tokens by type" : "Cost by type"}
-              segments={shareSegments}
-              format={metric === "tokens" ? formatTokens : formatUsd}
+              {...shares[metric]}
+              alternate={metric === "tokens" ? shares.cost : shares.tokens}
             />
           </View>
           {hasSpeedCost(overview.speedCost) ? (
-            metric === "cost" ? (
-              <View style={shareBarStyle}>
-                <SpeedCostBar theme={theme} cost={overview.speedCost} />
-              </View>
-            ) : layout.shareBarFullWidth ? (
-              <View aria-hidden style={[shareBarStyle, { minHeight: 64 }]} />
-            ) : null
+            <View
+              aria-hidden={metric === "tokens"}
+              pointerEvents={metric === "tokens" ? "none" : "auto"}
+              style={[shareBarStyle, metric === "tokens" && { opacity: 0 }]}
+            >
+              <SpeedCostBar theme={theme} cost={overview.speedCost} />
+            </View>
           ) : null}
         </View>
       ) : null}
