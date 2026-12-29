@@ -67,10 +67,10 @@ Paseo's sidebar and split panes change the available width independently of the 
 | `HEADER_WIDE_MIN_WIDTH` | `960` | Full segmented header controls on one row. |
 | `HEADER_INLINE_MIN_WIDTH` | `680` | Breadcrumbs share the header row. Period and metric stay in menus until the wide breakpoint. |
 | `HERO_SIDE_BY_SIDE_MIN_WIDTH` | `720` | Summary and trend chart sit side by side. A non-compact breakdown can also show both columns. |
-| `TOTALS_FIVE_COL_MIN_WIDTH` | `640` | Totals grid renders 5 columns; below this, wraps to 2 columns. |
+| `TOTALS_FIVE_COL_MIN_WIDTH` | `640` | Totals grid renders 5 columns. Smaller panes use 2 columns. |
 | `TABLE_WIDE_MIN_WIDTH` | `600` | Full multi-column breakdown tables. |
 | `PERIOD_TABLE_WIDE_MIN_WIDTH` | `560` | Wider columns for hourly and daily rows. |
-| `TABLE_MEDIUM_MIN_WIDTH` | `440` | Compact multi-column tables; below this, figures stack into a single right column. |
+| `TABLE_MEDIUM_MIN_WIDTH` | `440` | Compact multi-column tables. Below this width, figures stack in one column. |
 | `DONUT_HORIZONTAL_MIN_WIDTH` | `400` | Donut ring and legend sit side-by-side when stacked above the table. |
 
 Remeasure the table and donut when the parent switches columns. Keep the same space for both Cost and Tokens legends using their actual wrapped heights at the current width. Empty data has no share bar. `useBreakdownHeights` retains the largest measured body per layout, width bucket and page size, including when returning from Limits.
@@ -81,7 +81,7 @@ Keep the model filter in the breadcrumb when there is a choice and only one inst
 
 ## Design tokens
 
-Use the [Material 3 token model](https://m3.material.io/foundations/design-tokens/overview) with Paseo's theme. Choose a role by what the element does. Two roles may resolve to the same color in today's theme.
+Use the [Material 3 token model](https://m3.material.io/foundations/design-tokens/overview) with Paseo's theme. Choose a [color role](https://m3.material.io/styles/color/roles) by what the element does. Two roles may resolve to the same color in today's theme.
 
 ### Color
 
@@ -113,6 +113,22 @@ Keep gaps, margins and padding on a 4px grid. Choose a gap by the relationship b
 | `GAP.spacious` | 32 | Panels with extra room |
 
 `DELAY_MS` controls the grace period for leaving a quota popover (150ms), the pending indicator for stale data (300ms) and the sidebar tooltip (500ms). Cancel pending work when its trigger disappears. Keep layout changes synchronous. Reserve space for feedback so a spinner or wrapped legend cannot move adjacent controls.
+
+### Shared components
+
+| Task | Reuse | Keep stable |
+| --- | --- | --- |
+| Group a heading and controls | [`Section`](../client/ui.tsx) | Put actions in `aside` so they wrap with the heading. |
+| Show a card, menu or tooltip | [`cardSurface`, `menuSurface`, `floatingSurface`](../client/surfaces.ts) | Choose the surface by purpose. Radius, border, shadow and the web glass fallback belong together. |
+| Offer an icon action | [`IconButton`](../client/IconButton.tsx) | Name the action. A spinner keeps the icon slot and an omitted action leaves an inert spacer. |
+| Filter or edit a setting | [`ChoiceFilter`](../client/FilterBar.tsx), [`ChoiceSetting`](../client/HistorySettings.tsx) | Filters share selection rules. Settings keep the label, hint and error together and save to the selected scope. |
+| Show temporary feedback | [`useTooltipTrigger`, `useDelayedFlag`, `LoadingState`](../client/ui.tsx) | Keep a pinned tooltip open on pointer exit. Cancel delayed feedback on exit or unmount. Reserve the plot height while loading. |
+| Display a breakdown | [`BreakdownHeader`, `figureStyle`](../client/BreakdownCells.tsx) | Use the row widths for headings. Keep numeric columns right-aligned. Period tables scroll horizontally. |
+| Plot quota history | [`HistoryPlotFrame`, `historyPlotHeight`](../client/HistoryChartGuides.tsx) | Use the same plot dimensions for the reset strip, axes and loading state. Build the legend from visible reset reasons. |
+
+### Checking layout changes
+
+Open Usage with the sidebar visible. From the first measurable frame, track Refresh, the chart, the donut and its legend, and the model name itself. A badge can change the row's contents. Compare the same text node across frames. At the top of the page switch Cost → Tokens → Cost before hovering rows that may scroll into view. Allow 0px movement of the Breakdown heading across both switches. Check its width and height too. See the [browser scenarios](testing.md#e2e-spec-coverage).
 
 ## Keyboard shortcuts and privacy
 
