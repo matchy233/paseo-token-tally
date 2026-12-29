@@ -139,23 +139,29 @@ function expandTilde(path: string, home: string): string {
 }
 
 /**
- * The directory each configured instance launches its CLI with, by Paseo 0.23's precedence: the
- * instance's own env, then its folder setting, then the env it inherits from what it extends. A
- * folder setting is not inherited.
+ * What decides an instance's directory, by Paseo 0.23's precedence: its own env, then its folder
+ * setting, then the env it inherits from what it extends. A folder setting is not inherited.
  */
+function launchChoice(family: CliFamily, chain: readonly Provider[], provider: Provider) {
+  const own = envValue(provider, family.variable)?.trim();
+  const inherited = chain
+    .map((ancestor) => envValue(ancestor, family.variable))
+    .find((value) => value !== undefined)
+    ?.trim();
+  const credentialSource = provider.instanceSettings?.credentialSource ?? "cli_login";
+  return {
+    setting: own ? undefined : provider.instanceSettings?.[family.settingKey],
+    env: own || inherited,
+    cliLogin: credentialSource === "cli_login",
+  };
+}
+
+/** The directory each configured instance launches its CLI with. */
 async function instanceHomes(family: CliFamily, source: HomeSource): Promise<AccountHome[]> {
   const providers = await configuredProviders(source.paseo);
   const instances = [...providers].flatMap(([id, provider]) => {
     const chain = lineage(providers, id, family);
-    if (!chain) return [];
-    const own = envValue(provider, family.variable)?.trim();
-    const setting = own ? undefined : provider.instanceSettings?.[family.settingKey];
-    const inherited = chain
-      .map((ancestor) => envValue(ancestor, family.variable))
-      .find((value) => value !== undefined)
-      ?.trim();
-    const credentialSource = provider.instanceSettings?.credentialSource ?? "cli_login";
-    return [{ id, setting, env: own || inherited, cliLogin: credentialSource === "cli_login" }];
+    return chain ? [{ id, ...launchChoice(family, chain, provider) }] : [];
   });
   const managed = await managedDirectories(
     source.paseo,
