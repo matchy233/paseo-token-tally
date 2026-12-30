@@ -1,9 +1,9 @@
 import { z } from "zod";
 
 import type { ClaudeLimitWindow, ClaudeLoginLimits } from "../../shared/contracts/claudeLimits.js";
+import { mapLimit } from "../files.js";
 import {
   CLAUDE_LOGIN_CONCURRENCY,
-  mapWithConcurrency,
   type ClaudeLogin,
   type ClaudeUsage,
   type ClaudeUsageReader,
@@ -48,9 +48,7 @@ type Body = Readonly<Record<string, unknown>>;
 function unscopedWindows(body: Body): ClaudeLimitWindow[] {
   return UNSCOPED.flatMap(({ field, ...window }) => {
     const read = Window.safeParse(body[field]).data;
-    return read
-      ? [{ ...window, usedPct: read.utilization, resetsAt: read.resets_at ?? null }]
-      : [];
+    return read ? [{ ...window, usedPct: read.utilization, resetsAt: read.resets_at ?? null }] : [];
   });
 }
 
@@ -169,7 +167,7 @@ export async function readClaudeLimits(
 ): Promise<ClaudeLoginLimits[]> {
   const windows = usage.platform === "win32";
   // One unreadable home must not hide the other accounts.
-  const read = await mapWithConcurrency(logins, CLAUDE_LOGIN_CONCURRENCY, async (login) => {
+  const read = await mapLimit(logins, CLAUDE_LOGIN_CONCURRENCY, async (login) => {
     const answer = await usage.read(login).catch(() => undefined);
     return loginLimits(answer, login.shownDir, windows);
   });

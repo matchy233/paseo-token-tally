@@ -1,7 +1,8 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { asObject, nonEmptyString } from "./json.js";
+import { writeFileAtomically } from "./files.js";
+import { asObject, nonEmptyString, parseObject } from "./json.js";
 
 export interface AgentInfo {
   readonly id: string;
@@ -70,13 +71,7 @@ const PLUGIN_PERSISTENCE_PREFIX = "plugin:";
 
 function unwrapSessionId(raw: string): string {
   if (!raw.startsWith(PLUGIN_PERSISTENCE_PREFIX)) return raw;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw.slice(PLUGIN_PERSISTENCE_PREFIX.length));
-  } catch {
-    return raw;
-  }
-  const data = asObject(asObject(parsed)?.["data"]);
+  const data = asObject(parseObject(raw.slice(PLUGIN_PERSISTENCE_PREFIX.length))?.["data"]);
   return nonEmptyString(data?.["sessionId"]) ?? raw;
 }
 
@@ -104,14 +99,12 @@ const lastSavedTextByFile = new Map<string, string>();
 async function saveDirectory(file: string, directory: Map<string, AgentInfo>): Promise<void> {
   const text = JSON.stringify({ version: SAVED_VERSION, entries: [...directory] });
   if (lastSavedTextByFile.get(file) === text) return;
-  const temporary = `${file}.${process.pid}.tmp`;
   try {
     await NodeFS.mkdir(NodePath.dirname(file), { recursive: true });
-    await NodeFS.writeFile(temporary, text);
-    await NodeFS.rename(temporary, file);
+    await writeFileAtomically(file, text);
     lastSavedTextByFile.set(file, text);
   } catch {
-    await NodeFS.rm(temporary, { force: true }).catch(() => undefined);
+    // The next listing writes it again.
   }
 }
 
@@ -135,17 +128,10 @@ function savedAgent(value: unknown): AgentInfo | null {
 }
 
 async function readSavedDirectory(file: string): Promise<Map<string, AgentInfo>> {
-  const directory = new Map<string, AgentInfo>();
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(await NodeFS.readFile(file, "utf8"));
-  } catch {
-    return directory;
-  }
-  const saved = asObject(parsed);
+  const saved = await NodeFS.readFile(file, "utf8").then(parseObject, () => null);
   const entries = saved?.["version"] === SAVED_VERSION ? saved["entries"] : undefined;
-  if (!Array.isArray(entries)) return directory;
-  for (const entry of entries) {
+  const directory = new Map<string, AgentInfo>();
+  for (const entry of Array.isArray(entries) ? entries : []) {
     if (!Array.isArray(entry)) continue;
     const sessionId = nonEmptyString(entry[0]);
     const agent = savedAgent(entry[1]);

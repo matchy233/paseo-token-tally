@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 
+import { errorCode, realPath } from "./files.js";
 import { paseoHome } from "./paseoHome.js";
 
 /** The parts of the plugin's Paseo API that name the configured providers and their folders. */
@@ -50,61 +51,43 @@ export interface DiscoveredHomes {
   readonly complete: boolean;
 }
 
+const Text = z.string().optional();
+const Group = z.record(z.string(), z.unknown());
 const DirectorySetting = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("managed") }),
   z.object({ mode: z.literal("custom"), path: z.string().trim().min(1) }),
 ]);
-const InstanceSettings = z.object({
-  configDir: DirectorySetting.optional().catch(undefined),
-  codexHome: DirectorySetting.optional().catch(undefined),
-  credentialSource: z.string().optional().catch(undefined),
+const Instance = z.object({
+  extends: Text,
+  env: z.unknown().optional(),
+  instanceSettings: z.unknown().optional(),
 });
-const Providers = z.record(z.string(), z.unknown());
-const Provider = z.object({
-  extends: z.string().optional(),
-  env: z.record(z.string(), z.unknown()).optional().catch(undefined),
-  instanceSettings: InstanceSettings.optional().catch(undefined),
-});
-type Provider = z.infer<typeof Provider> & { readonly raw: unknown };
-
-/** The fields that can move a provider's directory, rejecting what `Provider` reads as absent. */
-const launchFields = (family: CliFamily) =>
-  z.object({
-    env: z.object({ [family.variable]: z.string().optional() }).optional(),
-    instanceSettings: z
-      .object({
-        [family.settingKey]: DirectorySetting.optional(),
-        credentialSource: z.string().optional(),
-      })
-      .optional(),
-  });
 
 const ZerosubState = z.object({ version: z.literal(1), accounts: z.array(z.unknown()) });
 const ZerosubEntry = z.object({ family: z.string() });
 // A null home is the CLI's own login, which the default directory covers.
-const ZerosubAccount = z.object({
-  home: z.string().min(1).nullable(),
-  auth: z.string().optional(),
-});
+const ZerosubAccount = z.object({ home: z.string().min(1).nullable(), auth: Text });
 
 // The daemon reads a new instance's settings after it first answers for them. Not
 // `providers.waitForReady`: it also waits for every model catalogue, so one hung provider fails it.
 const SNAPSHOT_ATTEMPTS = 20;
 const SNAPSHOT_RETRY_MS = 100;
 
-async function configuredProviders(
+/** The configured providers that `schema` reads, by ID. `complete` is false when there may be more. */
+export async function configuredProviders<T>(
   paseo: ProviderConfigClient | undefined,
-): Promise<{ providers: ReadonlyMap<string, Provider>; complete: boolean }> {
-  const providers = new Map<string, Provider>();
+  schema: z.ZodType<T>,
+): Promise<{ providers: ReadonlyMap<string, T>; complete: boolean }> {
+  const providers = new Map<string, T>();
   try {
     const response = await paseo?.config?.get();
     if (!response) return { providers, complete: false };
     const { providers: configured = {} } = response.config;
-    const record = Providers.safeParse(configured);
+    const record = Group.safeParse(configured);
     let complete = record.success;
     for (const [id, raw] of Object.entries(record.data ?? {})) {
-      const provider = Provider.safeParse(raw);
-      if (provider.success) providers.set(id, { ...provider.data, raw });
+      const provider = schema.safeParse(raw);
+      if (provider.success) providers.set(id, provider.data);
       else complete = false;
     }
     return { providers, complete };
@@ -112,6 +95,47 @@ async function configuredProviders(
     // A daemon that does not hand out its config still has the default and ZeroSub homes.
     return { providers, complete: false };
   }
+}
+
+/** The IDs from `id` up its `extends` chain. */
+export function lineage(
+  providers: ReadonlyMap<string, { readonly extends?: string | undefined }>,
+  id: string,
+): string[] {
+  const chain = new Set<string>();
+  for (let at: string | undefined = id; at !== undefined && !chain.has(at);) {
+    chain.add(at);
+    at = providers.get(at)?.extends;
+  }
+  return [...chain];
+}
+
+/**
+ * ZeroSub's managed accounts. Its state file is an internal format: when it is absent or changed,
+ * everything else goes on without it.
+ */
+export async function zerosubAccounts({ environment, home }: HomeSource) {
+  const path = NodePath.join(paseoHome(environment, home), "zerosub", "state.json");
+  try {
+    const { accounts } = ZerosubState.parse(JSON.parse(await NodeFS.readFile(path, "utf8")));
+    return { accounts, complete: true };
+  } catch (error) {
+    return { accounts: [], complete: errorCode(error) === "ENOENT" };
+  }
+}
+
+/** The first of the entries that name the same real directory, merged with the later ones. */
+export async function distinctDirectories<T extends { readonly dir: string }>(
+  entries: readonly T[],
+  merge = (first: T, _later: T) => first,
+): Promise<T[]> {
+  const targets = await Promise.all(entries.map(({ dir }) => realPath(dir)));
+  const found = new Map<string, T>();
+  for (const [index, entry] of entries.entries()) {
+    const first = found.get(targets[index]!);
+    found.set(targets[index]!, first ? merge(first, entry) : entry);
+  }
+  return [...found.values()];
 }
 
 async function managedDirectories(
@@ -134,61 +158,52 @@ async function managedDirectories(
   }
 }
 
-/** The provider and its `extends` ancestors, when the chain ends at the family's built-in. */
-function lineage(
-  providers: ReadonlyMap<string, Provider>,
-  id: string,
-  family: CliFamily,
-): Provider[] | null {
-  const seen = new Set<string>();
-  const chain: Provider[] = [];
-  for (let at: string | undefined = id; at !== undefined && !seen.has(at); ) {
-    seen.add(at);
-    const provider = providers.get(at);
-    if (provider) chain.push(provider);
-    if (at === family.provider) return chain;
-    at = provider?.extends;
-  }
-  return null;
-}
-
-function envValue(provider: Provider | undefined, variable: string): string | undefined {
-  const value = provider?.env?.[variable];
-  return typeof value === "string" ? value : undefined;
-}
-
 function expandTilde(path: string, home: string): string {
   if (path === "~") return home;
   return path.startsWith("~/") ? NodePath.join(home, path.slice(2)) : path;
 }
 
-/**
- * What decides an instance's directory, by Paseo 0.23's precedence: its own env, then its folder
- * setting, then the env it inherits from what it extends. A folder setting is not inherited.
- */
-function launchChoice(family: CliFamily, chain: readonly Provider[], provider: Provider) {
-  const own = envValue(provider, family.variable)?.trim();
-  const inherited = chain
-    .map((ancestor) => envValue(ancestor, family.variable))
-    .find((value) => value !== undefined)
-    ?.trim();
-  const credentialSource = provider.instanceSettings?.credentialSource ?? "cli_login";
-  return {
-    setting: own ? undefined : provider.instanceSettings?.[family.settingKey],
-    env: own || inherited,
-    cliLogin: credentialSource === "cli_login",
+/** The fields that can move an instance's directory. One that cannot be read counts as absent. */
+function launchFields(family: CliFamily, { env, instanceSettings }: z.infer<typeof Instance>) {
+  let readable = true;
+  const read = <T>(schema: z.ZodType<T>, value: unknown): T | undefined => {
+    const { success, data } = schema.optional().safeParse(value);
+    readable &&= success;
+    return data;
   };
+  const settings = read(Group, instanceSettings);
+  const fields = {
+    env: read(Text, read(Group, env)?.[family.variable]),
+    setting: read(DirectorySetting, settings?.[family.settingKey]),
+    cliLogin: (read(Text, settings?.["credentialSource"]) ?? "cli_login") === "cli_login",
+  };
+  return { ...fields, readable };
 }
 
-/** The directory each configured instance launches its CLI with. */
+/**
+ * The directory each configured instance launches its CLI with, by Paseo 0.23's precedence: its own
+ * env, then its folder setting, then the env it inherits from what it extends. A folder setting is
+ * not inherited.
+ */
 async function instanceHomes(family: CliFamily, source: HomeSource): Promise<DiscoveredHomes> {
-  const configured = await configuredProviders(source.paseo);
-  const LaunchFields = launchFields(family);
-  const instances = [...configured.providers].flatMap(([id, provider]) => {
-    const chain = lineage(configured.providers, id, family);
-    if (!chain) return [];
-    const readable = chain.every(({ raw }) => LaunchFields.safeParse(raw).success);
-    return [{ id, readable, ...launchChoice(family, chain, provider) }];
+  const { providers, complete } = await configuredProviders(source.paseo, Instance);
+  const fields = new Map([...providers].map(([id, raw]) => [id, launchFields(family, raw)]));
+  const instances = [...fields].flatMap(([id, { env, setting, cliLogin }]) => {
+    const ids = lineage(providers, id);
+    if (!ids.includes(family.provider)) return [];
+    const chain = ids
+      .slice(0, ids.indexOf(family.provider) + 1)
+      .flatMap((ancestor) => fields.get(ancestor) ?? []);
+    const inherited = chain.find((ancestor) => ancestor.env !== undefined)?.env?.trim();
+    return [
+      {
+        id,
+        cliLogin,
+        env: inherited,
+        setting: env?.trim() ? undefined : setting,
+        readable: chain.every((ancestor) => ancestor.readable),
+      },
+    ];
   });
   const managed = await managedDirectories(
     source.paseo,
@@ -196,19 +211,15 @@ async function instanceHomes(family: CliFamily, source: HomeSource): Promise<Dis
   );
   const userHome = source.environment["HOME"]?.trim() || source.home;
   const homes = instances.flatMap(({ id, setting, env, cliLogin }) => {
-    const dir =
-      setting === undefined
-        ? env
-        : setting.mode === "custom"
-          ? expandTilde(setting.path, userHome)
-          : managed.get(id);
+    const custom = setting?.mode === "custom" ? expandTilde(setting.path, userHome) : undefined;
+    const dir = setting === undefined ? env : (custom ?? managed.get(id));
     return dir ? [{ dir, cliLogin, label: id }] : [];
   });
   return {
     homes,
     // Where an API key instance points does not matter to anyone's CLI sign-in.
     complete:
-      configured.complete &&
+      complete &&
       instances.every(
         ({ id, readable, setting, cliLogin }) =>
           !cliLogin || (readable && (setting?.mode !== "managed" || managed.has(id))),
@@ -217,28 +228,16 @@ async function instanceHomes(family: CliFamily, source: HomeSource): Promise<Dis
 }
 
 async function zerosubHomes(family: CliFamily, source: HomeSource): Promise<DiscoveredHomes> {
-  const path = NodePath.join(paseoHome(source.environment, source.home), "zerosub", "state.json");
-  const homes: AccountHome[] = [];
-  try {
-    const { accounts } = ZerosubState.parse(JSON.parse(await NodeFS.readFile(path, "utf8")));
-    let complete = true;
-    for (const entry of accounts) {
-      const owner = ZerosubEntry.safeParse(entry).data?.family;
-      if (owner === undefined) complete = false;
-      if (owner !== family.provider) continue;
-      const account = ZerosubAccount.safeParse(entry).data;
-      if (!account) {
-        complete = false;
-      } else if (account.home !== null) {
-        const { home: dir, auth } = account;
-        homes.push({ dir, cliLogin: auth !== "api", label: NodePath.basename(dir) });
-      }
-    }
-    return { homes, complete };
-  } catch (error) {
-    // The file is ZeroSub's internal format: absent or changed, stats go on without it.
-    return { homes, complete: (error as NodeJS.ErrnoException).code === "ENOENT" };
-  }
+  let { accounts, complete } = await zerosubAccounts(source);
+  const homes = accounts.flatMap((entry) => {
+    const owner = ZerosubEntry.safeParse(entry).data?.family;
+    const account = ZerosubAccount.safeParse(entry).data;
+    if (owner === undefined || (owner === family.provider && !account)) complete = false;
+    if (owner !== family.provider || !account?.home) return [];
+    const { home: dir, auth } = account;
+    return [{ dir, cliLogin: auth !== "api", label: NodePath.basename(dir) }];
+  });
+  return { homes, complete };
 }
 
 /**
@@ -260,20 +259,11 @@ export async function discoverAccountHomes(
     ...instances.homes,
     ...zerosub.homes,
   ].map((entry) => ({ ...entry, dir: NodePath.resolve(entry.dir) }));
-  const targets = await Promise.all(
-    homes.map(({ dir }) => NodeFS.realpath(dir).catch(() => dir)),
-  );
   return {
-    homes: homes.flatMap((entry, index) =>
-      targets.indexOf(targets[index]!) === index
-        ? [{ ...entry, cliLogin: homes.some((other, at) => other.cliLogin && targets[at] === targets[index]) }]
-        : [],
-    ),
+    homes: await distinctDirectories(homes, (first, later) => ({
+      ...first,
+      cliLogin: first.cliLogin || later.cliLogin,
+    })),
     complete: instances.complete && zerosub.complete,
   };
-}
-
-/** Best effort, for history and limits: whatever `discoverAccountHomes` could read. */
-export async function accountHomes(family: CliFamily, source: HomeSource): Promise<AccountHome[]> {
-  return (await discoverAccountHomes(family, source)).homes;
 }

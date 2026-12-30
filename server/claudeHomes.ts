@@ -1,7 +1,7 @@
 // Which Claude config directories this daemon's agents use.
 import {
-  accountHomes,
   type CliFamily,
+  discoverAccountHomes,
   type HomeSource,
   type ProviderConfigClient,
 } from "./instanceHomes.js";
@@ -17,7 +17,7 @@ const CLAUDE: CliFamily = {
 
 /** Every Claude config directory with history to count, the default first. */
 export async function claudeHistoryHomes(source: HomeSource): Promise<string[]> {
-  return (await accountHomes(CLAUDE, source)).map(({ dir }) => dir);
+  return (await discoverAccountHomes(CLAUDE, source)).homes.map(({ dir }) => dir);
 }
 
 /**
@@ -25,7 +25,6 @@ export async function claudeHistoryHomes(source: HomeSource): Promise<string[]> 
  * that only API key or token accounts select is left out.
  */
 export async function claudeHomes(source: HomeSource): Promise<string[]> {
-  return (await accountHomes(CLAUDE, source)).flatMap(({ dir, cliLogin }) =>
-    cliLogin ? [dir] : [],
-  );
+  const { homes } = await discoverAccountHomes(CLAUDE, source);
+  return homes.flatMap(({ dir, cliLogin }) => (cliLogin ? [dir] : []));
 }

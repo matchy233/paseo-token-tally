@@ -10,6 +10,8 @@ import {
   type ResetCreditOption,
   type ResetCreditOutcome,
 } from "../../shared/contracts/resetCredits.js";
+import { mapLimit } from "../files.js";
+import { parseObject } from "../json.js";
 
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
@@ -98,18 +100,14 @@ type ResetKind = keyof typeof RESET_KINDS;
 
 const DECLARED_KINDS: readonly unknown[] = ["session", "weekly", "full"];
 
-/** Only the 5-hour limit is a 5-hour reset, only others a weekly one, both (or neither) a full one. */
-function kindFromClears(clears: readonly unknown[]): ResetKind {
+function grantKind(grant: Grant): ResetKind {
+  if (grant.gives_back_weekly) return "fable";
+  if (DECLARED_KINDS.includes(grant.type)) return grant.type as ResetKind;
+  const clears = grant.clears ?? [];
   const session = clears.includes("five_hour");
   const other = clears.some((limit) => limit !== "five_hour");
   if (session === other) return "full";
   return session ? "session" : "weekly";
-}
-
-function grantKind(grant: Grant): ResetKind {
-  if (grant.gives_back_weekly) return "fable";
-  if (DECLARED_KINDS.includes(grant.type)) return grant.type as ResetKind;
-  return kindFromClears(grant.clears ?? []);
 }
 
 /** A complete, real, future timestamp: "2027-02-30" rolls over in Date.parse, so check the day. */
@@ -124,51 +122,35 @@ function isLive(grant: Grant, nowMs: number): boolean {
   return grant.ends_at == null || isFutureTimestamp(grant.ends_at, nowMs);
 }
 
-function option(kind: ResetKind, grants: readonly Grant[]): ResetCreditOption {
-  const target = grants[0]!;
-  return {
-    creditId: target.id,
-    ...RESET_KINDS[kind],
-    availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
-    ...(target.ends_at ? { expiresAt: new Date(target.ends_at).toISOString() } : {}),
-  };
-}
+const creditsLeft = (grants: readonly Grant[]) =>
+  grants.reduce((sum, grant) => sum + grant.resets_left, 0);
 
 /** Claude's `cedar_ember` block as the resets left per kind; undefined when the account has none. */
 export function claudeResetCredits(
   block: unknown,
   nowMs: number,
 ): Pick<AccountResetCredits, "availableCount" | "options"> | undefined {
-  const parsed = CedarEmber.safeParse(block);
-  if (!parsed.success || !parsed.data.eligible) return undefined;
-  const live = liveGrants(parsed.data.grants ?? [], nowMs);
+  const { data } = CedarEmber.safeParse(block);
+  if (!data?.eligible) return undefined;
+  const live = (data.grants ?? [])
+    .flatMap((entry) => Grant.safeParse(entry).data ?? [])
+    .filter((grant) => isLive(grant, nowMs));
   // Claude redeems through its next grant; without a usable one nothing can be redeemed.
-  if (!live.some((grant) => grant.id === parsed.data.next_grant_id))
+  if (!live.some((grant) => grant.id === data.next_grant_id))
     return { availableCount: 0, options: [] };
-  return {
-    availableCount: live.reduce((sum, grant) => sum + grant.resets_left, 0),
-    options: optionsByKind(live),
-  };
-}
-
-function liveGrants(raw: readonly unknown[], nowMs: number): Grant[] {
-  return raw.flatMap((entry) => {
-    const grant = Grant.safeParse(entry);
-    return grant.success && isLive(grant.data, nowMs) ? [grant.data] : [];
+  // One option per kind of reset, in Claude Code's order, redeeming that kind's first grant.
+  const options = (Object.keys(RESET_KINDS) as ResetKind[]).flatMap((kind) => {
+    const grants = live.filter((grant) => grant.resets_left > 0 && grantKind(grant) === kind);
+    const [target] = grants;
+    if (!target) return [];
+    return {
+      creditId: target.id,
+      ...RESET_KINDS[kind],
+      availableCount: creditsLeft(grants),
+      ...(target.ends_at ? { expiresAt: new Date(target.ends_at).toISOString() } : {}),
+    };
   });
-}
-
-/** One option per kind of reset, in Claude Code's order, redeeming that kind's first grant. */
-function optionsByKind(live: readonly Grant[]): ResetCreditOption[] {
-  const byKind = new Map<ResetKind, Grant[]>();
-  for (const grant of live.filter((candidate) => candidate.resets_left > 0)) {
-    const kind = grantKind(grant);
-    byKind.set(kind, [...(byKind.get(kind) ?? []), grant]);
-  }
-  return (Object.keys(RESET_KINDS) as ResetKind[]).flatMap((kind) => {
-    const grants = byKind.get(kind);
-    return grants ? [option(kind, grants)] : [];
-  });
+  return { availableCount: creditsLeft(live), options };
 }
 
 export interface ClaudeLogin {
@@ -224,12 +206,7 @@ function keychainService(configDir: string): string {
 
 async function keychainCredentials(deps: ClaudeDeps, configDir: string) {
   const text = await deps.readKeychain(keychainService(configDir));
-  if (text === null) return undefined;
-  try {
-    return Credentials.parse(JSON.parse(text));
-  } catch {
-    return undefined;
-  }
+  return Credentials.safeParse(parseObject(text ?? "")).data;
 }
 
 /**
@@ -297,19 +274,16 @@ async function requestUsage(deps: ClaudeDeps, token: string): Promise<UsageAnswe
   return { body, fetchedAt: new Date(deps.now()).toISOString() };
 }
 
-function normalizeOrgSubscriptionType(organizationType: string | null | undefined): string | null {
-  const raw = organizationType?.trim().toLowerCase();
-  if (!raw) return null;
-  const stripped = raw.replace(/^claude_/, "");
-  return stripped.length > 0 ? stripped : null;
-}
-
 async function accountProfile(deps: ClaudeDeps, login: ClaudeLogin) {
   const account = (await readJson(deps, AccountConfig, login.accountConfigPath))?.oauthAccount;
   return {
     email: account?.emailAddress?.trim() || null,
     organization: account?.organizationUuid?.trim() || null,
-    organizationType: normalizeOrgSubscriptionType(account?.organizationType),
+    organizationType:
+      account?.organizationType
+        ?.trim()
+        .toLowerCase()
+        .replace(/^claude_/, "") || null,
     rateLimitTier:
       account?.userRateLimitTier?.trim() || account?.organizationRateLimitTier?.trim() || null,
   };
@@ -339,24 +313,6 @@ async function requestKeepingLast(
     const failure = error instanceof Error ? error : new Error(String(error));
     return { ...account, failure, answer: await answerOf(last) };
   }
-}
-
-export async function mapWithConcurrency<Input, Output>(
-  items: readonly Input[],
-  limit: number,
-  worker: (item: Input, index: number) => Promise<Output>,
-): Promise<Output[]> {
-  if (items.length === 0) return [];
-  const results = new Array<Output>(items.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await worker(items[index]!, index);
-    }
-  });
-  await Promise.all(workers);
-  return results;
 }
 
 interface CachedClaudeUsage {
@@ -457,11 +413,9 @@ async function loginCredits(
   try {
     const read = await usage.read(login);
     if (!read) return {};
-    const error =
-      read.failure instanceof Error ? { error: failed(read.failure) } : ({} as const);
+    const error = read.failure instanceof Error ? { error: failed(read.failure) } : ({} as const);
     const source = read.answer && answerSources.get(read.answer);
-    const credits =
-      read.answer && claudeResetCredits(read.answer.body.cedar_ember, usage.now());
+    const credits = read.answer && claudeResetCredits(read.answer.body.cedar_ember, usage.now());
     if (!source || !credits) return error;
     const current = read.failure === null;
     return { ...error, found: { login, email: read.email, source, current, credits } };
@@ -496,7 +450,7 @@ export async function readClaudeAccountsWithErrors(
   usage: ClaudeUsageReader,
   log: (message: string) => void = console.warn,
 ) {
-  const results = await mapWithConcurrency(logins, CLAUDE_LOGIN_CONCURRENCY, (login) =>
+  const results = await mapLimit(logins, CLAUDE_LOGIN_CONCURRENCY, (login) =>
     loginCredits(login, usage, log),
   );
   const accounts: AccountResetCredits[] = [];
@@ -520,16 +474,6 @@ export async function readClaudeAccountsWithErrors(
     if (listed && key !== undefined) listings.set(key, listed);
   }
   return { accounts, errors, notices, listings };
-}
-
-/** Each login's banked resets, one entry per account: two directories signed in as one account count once. */
-export async function readClaudeAccounts(
-  logins: readonly ClaudeLogin[],
-  usage: ClaudeUsageReader,
-): Promise<AccountResetCredits[]> {
-  const { accounts, errors } = await readClaudeAccountsWithErrors(logins, usage);
-  if (accounts.length === 0 && errors.length > 0) throw new Error(errors[0]);
-  return accounts;
 }
 
 const CLAIM_OUTCOMES: Partial<Record<string, ResetCreditOutcome>> = {
@@ -556,11 +500,9 @@ function claimOutcome(result: string): ResetCreditOutcome {
 
 async function claimLogin(login: ClaudeLogin, deps: ClaudeDeps) {
   const signedIn = await oauthLogin(deps, login);
-  const account = (await readJson(deps, AccountConfig, login.accountConfigPath))?.oauthAccount;
-  const organization = account?.organizationUuid?.trim();
+  const { email, organization } = await accountProfile(deps, login);
   if (!signedIn || signedIn.expiredAt !== null || !organization)
     throw new ClaudeError(FAILURES.signedOut);
-  const email = account?.emailAddress?.trim() || null;
   return { token: signedIn.token, organization, email };
 }
 
@@ -587,9 +529,8 @@ export async function redeemClaudeResetCredit(
       !sameEmail(email, listed.email))
   )
     throw new ClaudeError(FAILURES.loginChanged);
-  const response = await deps.fetch(
-    `${API_BASE}/api/organizations/${encodeURIComponent(organization)}/reset_rate_limits`,
-    {
+  const response = await deps
+    .fetch(`${API_BASE}/api/organizations/${encodeURIComponent(organization)}/reset_rate_limits`, {
       method: "POST",
       headers: { ...(await claudeHeaders(deps, token)), "content-type": "application/json" },
       body: JSON.stringify({
@@ -598,11 +539,11 @@ export async function redeemClaudeResetCredit(
         request_id: input.requestId,
       }),
       signal: timeoutSignal(CLAIM_TIMEOUT_MS),
-    },
-  ).catch(() => {
-    // The claim may have reached Claude.
-    throw new ClaudeError(FAILURES.unconfirmed);
-  });
+    })
+    .catch(() => {
+      // The claim may have reached Claude.
+      throw new ClaudeError(FAILURES.unconfirmed);
+    });
   const failure = claimFailure(response);
   if (failure) throw new ClaudeError(FAILURES[failure]);
   const body = ClaimResponse.safeParse(await response.json().catch(() => null));
@@ -623,7 +564,8 @@ export async function redeemListedClaudeResetCredit(
   deps: ClaudeDeps,
   input: { readonly email: string | null; readonly requestId: string },
 ): Promise<ResetCreditOutcome> {
-  if (!card || !sameEmail(card.listed.email, input.email)) throw new ClaudeError(FAILURES.notListed);
+  if (!card || !sameEmail(card.listed.email, input.email))
+    throw new ClaudeError(FAILURES.notListed);
   const { listed, grantId } = card;
   if (!logins.some((login) => login.configDir === listed.login.configDir))
     throw new ClaudeError(FAILURES.loginChanged);

@@ -11,6 +11,8 @@ import { createCodexAccounts } from "./codexAccounts.js";
 import { antigravityHomes } from "../antigravityHomes.js";
 import { claudeHomes, type ProviderConfigClient } from "../claudeHomes.js";
 import { codexHomes, codexRedemptionHomes } from "../codexHomes.js";
+import { errorCode } from "../files.js";
+import type { HomeSource } from "../instanceHomes.js";
 import {
   ANTIGRAVITY_USAGE_TIMEOUT_MS,
   antigravityUsageEnv,
@@ -36,7 +38,7 @@ async function readText(path: string): Promise<string | null> {
   try {
     return await NodeFS.readFile(path, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if (errorCode(error) === "ENOENT") return null;
     throw error;
   }
 }
@@ -83,19 +85,12 @@ export async function openCodex(home: string): Promise<CodexRpc> {
   }
 }
 
-function codexSource(paseo: ProviderConfigClient | undefined) {
-  return { environment: process.env, home: NodeOS.homedir(), paseo };
-}
-
 /** Looked up on every call, so a home configured after the daemon started is found. */
-async function currentClaudeLogins(paseo: ProviderConfigClient | undefined) {
-  const home = NodeOS.homedir();
-  return claudeLogins(home, await claudeHomes({ environment: process.env, home, paseo }));
-}
-
-async function currentAntigravityHomes(paseo: ProviderConfigClient | undefined) {
-  return antigravityHomes({ environment: process.env, home: NodeOS.homedir(), paseo });
-}
+const machine = (paseo: ProviderConfigClient | undefined): HomeSource => ({
+  environment: process.env,
+  home: NodeOS.homedir(),
+  paseo,
+});
 
 async function runAntigravityUsage(geminiDir: string): Promise<string> {
   const { command, shell } = windowlessLaunch("agy", process.platform);
@@ -120,19 +115,15 @@ export function createDaemonAccountServices(options?: {
       readKeychain,
       fetch: (url, init) => fetch(url, init),
     },
-    currentClaudeLogins,
+    async (paseo) => claudeLogins(NodeOS.homedir(), await claudeHomes(machine(paseo))),
   );
   const antigravityLimits = createAntigravityLimitsReader(
-    {
-      now: Date.now,
-      readText,
-      runUsage: runAntigravityUsage,
-    },
-    currentAntigravityHomes,
+    { now: Date.now, readText, runUsage: runAntigravityUsage },
+    (paseo) => antigravityHomes(machine(paseo)),
   );
   const codex = createCodexAccounts({
-    homes: (paseo) => codexHomes(codexSource(paseo)),
-    redemptionHomes: (paseo) => codexRedemptionHomes(codexSource(paseo)),
+    homes: (paseo) => codexHomes(machine(paseo)),
+    redemptionHomes: (paseo) => codexRedemptionHomes(machine(paseo)),
     open: openCodex,
     now: Date.now,
     log: (message) => console.warn(message),

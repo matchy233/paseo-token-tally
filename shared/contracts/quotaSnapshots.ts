@@ -20,9 +20,8 @@ export function knownProvider(providerId: string): QuotaProvider | null {
   if (id === "pi" || id === "token-tally-pi") return "pi";
   if (id === "omp" || id === "token-tally-omp" || id === "oh-my-pi") return "omp";
   return (
-    PROVIDER_MARKERS.find(([, markers]) =>
-      markers.some((marker) => id.includes(marker)),
-    )?.[0] ?? null
+    PROVIDER_MARKERS.find(([, markers]) => markers.some((marker) => id.includes(marker)))?.[0] ??
+    null
   );
 }
 
@@ -133,134 +132,91 @@ function parsePositiveTimestampMs(value: string | null | undefined): number | nu
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
-function resolveAccountIdentity(provider: QuotaProvider, displayName: string): {
-  accountKey: string;
-  accountLabel: string;
-} {
-  const email = extractEmail(displayName);
-  const trimmedName = displayName.trim();
-  const accountKey = email || trimmedName.toLowerCase() || provider;
-  const accountLabel = email || trimmedName || provider;
-  return { accountKey, accountLabel };
-}
+const clampPercent = (value: number) => Math.max(0, Math.min(100, value));
 
-function windowsToQuotaSnapshots(args: {
-  readonly provider: QuotaProvider;
-  readonly accountKey: string;
-  readonly accountLabel: string;
-  readonly planLabel: string | null;
-  readonly capturedAtMs: number;
-  readonly windows: readonly QuotaProviderWindowLike[];
-}): QuotaSnapshotInput[] {
-  const snapshots: QuotaSnapshotInput[] = [];
-  for (const win of args.windows) {
-    const used =
-      win.usedPct ??
-      (win.remainingPct == null ? null : Math.max(0, Math.min(100, 100 - win.remainingPct)));
-    if (used === null || !Number.isFinite(used)) continue;
-    const clampedUsed = Math.max(0, Math.min(100, used));
-    const remaining =
-      win.remainingPct != null && Number.isFinite(win.remainingPct)
-        ? Math.max(0, Math.min(100, win.remainingPct))
-        : Math.max(0, Math.min(100, 100 - clampedUsed));
-    const resetsAtMs = parsePositiveTimestampMs(win.resetsAt);
-    snapshots.push({
-      provider: args.provider,
-      accountKey: args.accountKey,
-      accountLabel: args.accountLabel,
-      planLabel: args.planLabel,
-      windowId: normalizeQuotaWindowId(args.provider, win.id),
-      windowLabel: win.label,
-      durationSeconds:
-        win.durationSeconds != null && win.durationSeconds > 0
-          ? Math.round(win.durationSeconds)
-          : null,
-      capturedAtMs: args.capturedAtMs,
-      usedPct: clampedUsed,
-      remainingPct: remaining,
-      resetsAtMs,
-      source: "paseo",
-    });
-  }
-  return snapshots;
+/** Readings of one account. The first usable date counts; an undated reading is never dated now. */
+function accountSnapshots(
+  providerId: string,
+  accountName: string,
+  planLabel: string | null | undefined,
+  dates: readonly (string | null | undefined)[],
+  windows: readonly QuotaProviderWindowLike[],
+): QuotaSnapshotInput[] {
+  const provider = knownProvider(providerId);
+  const capturedAtMs = dates.map(parsePositiveTimestampMs).find((at) => at !== null);
+  if (provider === null || capturedAtMs === undefined) return [];
+  const accountLabel = extractEmail(accountName) || accountName.trim() || provider;
+  return windows.flatMap((window): QuotaSnapshotInput[] => {
+    const { remainingPct, durationSeconds } = window;
+    const used = window.usedPct ?? (remainingPct == null ? null : clampPercent(100 - remainingPct));
+    if (used === null || !Number.isFinite(used)) return [];
+    const usedPct = clampPercent(used);
+    return [
+      {
+        provider,
+        accountKey: accountLabel.toLowerCase(),
+        accountLabel,
+        planLabel: planLabel ?? null,
+        windowId: normalizeQuotaWindowId(provider, window.id),
+        windowLabel: window.label,
+        durationSeconds:
+          durationSeconds != null && durationSeconds > 0 ? Math.round(durationSeconds) : null,
+        capturedAtMs,
+        usedPct,
+        remainingPct:
+          remainingPct != null && Number.isFinite(remainingPct)
+            ? clampPercent(remainingPct)
+            : 100 - usedPct,
+        resetsAtMs: parsePositiveTimestampMs(window.resetsAt),
+        source: "paseo",
+      },
+    ];
+  });
 }
 
 /**
  * Converts a single pushed Paseo `UsageReportEntry` (from `status.usage_report_changed`)
  * into normalized quota snapshots. Strictly skips unavailable/stale entries and entries
- * lacking a trustworthy per-report timestamp — never synthesizes `Date.now()`.
+ * lacking a trustworthy per-report timestamp.
  */
 export function usageReportToQuotaSnapshots(rawReport: unknown): QuotaSnapshotInput[] {
-  const parsed = UsageReportEntrySchema.safeParse(rawReport);
-  if (!parsed.success) return [];
-  const entry = parsed.data;
-  if (entry.stale === true) return [];
-  if (entry.report.status !== "available") return [];
-
-  const provider = knownProvider(entry.sourceId);
-  if (provider === null) return [];
-
-  const hasDeferredRefresh = entry.refreshDeferred !== undefined && entry.refreshDeferred !== null;
-  const capturedAtMs =
-    parsePositiveTimestampMs(entry.report.observedAt) ??
-    parsePositiveTimestampMs(entry.successfulAt) ??
-    (hasDeferredRefresh ? null : parsePositiveTimestampMs(entry.fetchedAt));
-  if (capturedAtMs === null) return [];
-
-  const account = usageAccount({ ...entry, accountLabel: entry.account?.label });
-  const { accountKey, accountLabel } = resolveAccountIdentity(provider, account.name);
-
-  return windowsToQuotaSnapshots({
-    provider,
-    accountKey,
-    accountLabel,
-    planLabel: entry.report.planLabel ?? null,
-    capturedAtMs,
-    windows: entry.report.windows,
-  });
+  const { data: entry } = UsageReportEntrySchema.safeParse(rawReport);
+  if (!entry || entry.stale || entry.report.status !== "available") return [];
+  const { observedAt, planLabel, windows } = entry.report;
+  return accountSnapshots(
+    entry.sourceId,
+    usageAccount({ ...entry, accountLabel: entry.account?.label }).name,
+    planLabel,
+    // A deferred refresh was fetched without a new reading.
+    [observedAt, entry.successfulAt, entry.refreshDeferred == null ? entry.fetchedAt : null],
+    windows,
+  );
 }
 
 /** Parses a `status.usage_report_changed` outbound event into normalized quota snapshots. */
 export function parseUsageReportChangedEvent(message: unknown): QuotaSnapshotInput[] {
-  const parsed = UsageReportChangedEventSchema.safeParse(message);
-  if (!parsed.success) return [];
-  return usageReportToQuotaSnapshots(parsed.data.payload.report);
+  const { data } = UsageReportChangedEventSchema.safeParse(message);
+  return data ? usageReportToQuotaSnapshots(data.payload.report) : [];
 }
 
 /**
  * Converts the limit cards' accounts into quota history snapshots, keyed like
- * `usageReportToQuotaSnapshots`: stale and undated readings are skipped, never dated now.
+ * `usageReportToQuotaSnapshots`: stale and undated readings are skipped.
  */
 export function providerUsageToQuotaSnapshots(
   providers: readonly QuotaProviderUsageLike[],
 ): QuotaSnapshotInput[] {
-  const snapshots: QuotaSnapshotInput[] = [];
-  for (const usage of providers) {
-    if (usage.status !== "available" || usage.stale === true) continue;
-    const provider = knownProvider(usage.providerId);
-    if (provider === null) continue;
-    const capturedAtMs =
-      parsePositiveTimestampMs(usage.observedAt) ??
-      parsePositiveTimestampMs(usage.successfulAt) ??
-      parsePositiveTimestampMs(usage.fetchedAt);
-    if (capturedAtMs === null) continue;
-    const { accountKey, accountLabel } = resolveAccountIdentity(
-      provider,
-      usage.accountName ?? usage.displayName,
+  return providers
+    .filter((usage) => usage.status === "available" && usage.stale !== true)
+    .flatMap((usage) =>
+      accountSnapshots(
+        usage.providerId,
+        usage.accountName ?? usage.displayName,
+        usage.planLabel,
+        [usage.observedAt, usage.successfulAt, usage.fetchedAt],
+        usage.windows,
+      ),
     );
-
-    snapshots.push(
-      ...windowsToQuotaSnapshots({
-        provider,
-        accountKey,
-        accountLabel,
-        planLabel: usage.planLabel ?? null,
-        capturedAtMs,
-        windows: usage.windows,
-      }),
-    );
-  }
-  return snapshots;
 }
 
 const PROVIDER_PRIORITY: readonly QuotaProvider[] = [
@@ -279,27 +235,26 @@ const PROVIDER_PRIORITY: readonly QuotaProvider[] = [
 ];
 
 function seriesPriority(entry: QuotaWindowSeries): number {
-  const providerRank = PROVIDER_PRIORITY.indexOf(entry.provider);
-  const pScore = providerRank < 0 ? 50 : providerRank;
   // Prefer weekly / longer windows first since they best match the 30-day drawdown chart.
   const isWeekly =
     entry.windowId.includes("week") ||
     entry.windowId.includes("seven_day") ||
     (entry.durationSeconds ?? 0) >= 6 * 24 * 3600;
-  return pScore * 10 + (isWeekly ? 0 : 1);
+  return PROVIDER_PRIORITY.indexOf(entry.provider) * 10 + (isWeekly ? 0 : 1);
 }
 
 export function sortQuotaSeries(
   series: readonly QuotaWindowSeries[],
   visible?: ReadonlySet<QuotaProvider>,
 ): QuotaWindowSeries[] {
-  const filtered = visible ? series.filter((entry) => visible.has(entry.provider)) : [...series];
-  return [...filtered].sort(
-    (a, b) =>
-      seriesPriority(a) - seriesPriority(b) ||
-      a.accountLabel.localeCompare(b.accountLabel) ||
-      a.windowLabel.localeCompare(b.windowLabel),
-  );
+  return series
+    .filter((entry) => !visible || visible.has(entry.provider))
+    .sort(
+      (a, b) =>
+        seriesPriority(a) - seriesPriority(b) ||
+        a.accountLabel.localeCompare(b.accountLabel) ||
+        a.windowLabel.localeCompare(b.windowLabel),
+    );
 }
 
 export function quotaSeriesKey(
@@ -308,33 +263,31 @@ export function quotaSeriesKey(
   return `${entry.provider}:${entry.accountKey}:${entry.windowId}`;
 }
 
+const SHORT_DATE = { month: "short", day: "numeric" } as const;
+
 export function formatShortDateTime(ms: number): string {
   return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
+    ...SHORT_DATE,
     hour: "numeric",
     minute: "2-digit",
-  }).format(new Date(ms));
+  }).format(ms);
 }
 
 export function formatShortDate(ms: number): string {
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-  }).format(new Date(ms));
+  return new Intl.DateTimeFormat(undefined, SHORT_DATE).format(ms);
 }
 
 export function formatRelativeTime(targetMs: number, nowMs: number): string {
-  const diffMs = targetMs - nowMs;
-  const absMin = Math.round(Math.abs(diffMs) / 60_000);
-  if (absMin < 1) return diffMs >= 0 ? "in <1m" : "just now";
-  const days = Math.floor(absMin / (60 * 24));
-  const hours = Math.floor((absMin % (60 * 24)) / 60);
-  const mins = absMin % 60;
-  const parts: string[] = [];
-  if (days > 0) parts.push(`${days}d`);
-  if (hours > 0) parts.push(`${hours}h`);
-  if (days === 0 && mins > 0) parts.push(`${mins}m`);
-  const span = parts.join(" ") || "1m";
-  return diffMs >= 0 ? `in ${span}` : `${span} ago`;
+  const ahead = targetMs >= nowMs;
+  const minutes = Math.round(Math.abs(targetMs - nowMs) / 60_000);
+  if (minutes < 1) return ahead ? "in <1m" : "just now";
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor(minutes / 60) % 24;
+  const span = [
+    days > 0 && `${days}d`,
+    hours > 0 && `${hours}h`,
+    days === 0 && minutes % 60 > 0 && `${minutes % 60}m`,
+  ];
+  const text = span.filter(Boolean).join(" ");
+  return ahead ? `in ${text}` : `${text} ago`;
 }

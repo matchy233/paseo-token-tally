@@ -1,12 +1,12 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
 import type { Fields } from "./json.js";
 
 export type Sqlite = Pick<typeof import("node:sqlite"), "DatabaseSync">;
 export type Database = DatabaseSync;
 
-export const rowsOf = (db: Database, sql: string, ...parameters: unknown[]): Fields[] =>
-  db.prepare(sql).all(...parameters) as Fields[];
+export const rowsOf = (db: Database, sql: string, ...parameters: SQLInputValue[]): Fields[] =>
+  db.prepare(sql).all(...parameters);
 
 export function withDatabase<T>(sqlite: Sqlite, path: string, read: (db: Database) => T): T {
   const db = new sqlite.DatabaseSync(path, { readOnly: true });

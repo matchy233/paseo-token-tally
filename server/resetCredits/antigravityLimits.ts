@@ -7,13 +7,18 @@ import type {
 } from "../../shared/contracts/antigravityLimits.js";
 import type { AntigravityHome } from "../antigravityHomes.js";
 import type { ProviderConfigClient } from "../claudeHomes.js";
+import { parseObject } from "../json.js";
 
 const FRESH_MS = 5 * 60_000;
 const ERROR_RETRY_MS = 30_000;
 const OVERALL_DEADLINE_MS = 60_000;
 export const ANTIGRAVITY_USAGE_TIMEOUT_MS = 30_000;
-const SESSION_SECONDS = 5 * 60 * 60;
-const WEEK_SECONDS = 7 * 24 * 60 * 60;
+const WEEKLY = { label: "Weekly", durationSeconds: 7 * 24 * 60 * 60, inName: /weekly/i };
+const SESSION = { label: "5h", durationSeconds: 5 * 60 * 60, inName: /five\s*hour|5[\s-]*h/i };
+const GROUP_LABELS = new Map([
+  ["gemini models", "Gemini"],
+  ["claude and gpt models", "Claude and GPT"],
+]);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
 
 export const ANTIGRAVITY_AUTH_ENV_KEYS = [
@@ -71,113 +76,78 @@ const UsageCommandJson = z.object({
 
 /** Extracts a consumer OAuth email from `antigravity-oauth-token`, or null for non-consumer files. */
 export function parseAntigravityTokenEmail(raw: string): string | null {
-  try {
-    const parsed = OAuthTokenFile.safeParse(JSON.parse(raw)).data;
-    if (!parsed || parsed.auth_method !== "consumer") return null;
-    const email = parsed.id_token_email?.trim().toLowerCase() ?? "";
-    return EMAIL_PATTERN.test(email) ? email : null;
-  } catch {
-    return null;
-  }
+  const token = OAuthTokenFile.safeParse(parseObject(raw)).data;
+  const email = token?.id_token_email?.trim().toLowerCase() ?? "";
+  return token?.auth_method === "consumer" && EMAIL_PATTERN.test(email) ? email : null;
 }
 
-function normalizeGroupLabel(name: string): string {
-  const trimmed = name.trim();
-  const lower = trimmed.toLowerCase();
-  if (lower === "gemini models") return "Gemini";
-  if (lower === "claude and gpt models") return "Claude and GPT";
-  return trimmed;
-}
+const groupLabel = (name: string): string =>
+  GROUP_LABELS.get(name.trim().toLowerCase()) ?? name.trim();
 
-function normalizePeriod(
-  windowKind: string | undefined,
-  bucketId: string,
-  bucketName: string | undefined,
-): { readonly label: string; readonly durationSeconds: number } {
-  const w = windowKind?.trim().toLowerCase() ?? "";
-  const idLower = bucketId.toLowerCase();
-  if (w === "weekly" || idLower.endsWith("-weekly") || /weekly/i.test(bucketName ?? "")) {
-    return { label: "Weekly", durationSeconds: WEEK_SECONDS };
-  }
-  if (w === "5h" || idLower.endsWith("-5h") || /five\s*hour|5[\s-]*h/i.test(bucketName ?? "")) {
-    return { label: "5h", durationSeconds: SESSION_SECONDS };
-  }
-  return {
-    label: windowKind?.trim() || bucketName?.trim() || bucketId,
-    durationSeconds: SESSION_SECONDS,
-  };
+const percent = (hundredths: number): number =>
+  Math.max(0, Math.min(100, Math.round(hundredths) / 100));
+
+function bucketPeriod({ id, name = "", window = "" }: z.infer<typeof UsageBucket>) {
+  const known = [WEEKLY, SESSION].find(({ label, inName }) => {
+    const kind = label.toLowerCase();
+    return (
+      window.trim().toLowerCase() === kind ||
+      id.toLowerCase().endsWith(`-${kind}`) ||
+      inName.test(name)
+    );
+  });
+  return known ?? { ...SESSION, label: window.trim() || name.trim() || id };
 }
 
 function validResetTime(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && parsed > 0 ? new Date(parsed).toISOString() : null;
+  const time = Date.parse(value ?? "");
+  return time > 0 ? new Date(time).toISOString() : null;
 }
 
-function fallbackBucketId(groupLabel: string, period: "Weekly" | "5h"): string {
-  const suffix = period === "Weekly" ? "weekly" : "5h";
-  const lower = groupLabel.toLowerCase();
-  if (lower === "gemini") return `gemini-${suffix}`;
-  if (lower.includes("claude") && lower.includes("gpt")) return `3p-${suffix}`;
-  const slug = lower.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "quota";
-  return `${slug}-${suffix}`;
+function fallbackBucketId(label: string, period: string): string {
+  const name = label.toLowerCase();
+  const isShared = name.includes("claude") && name.includes("gpt");
+  const slug = isShared ? "3p" : name.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return `${slug || "quota"}-${period.toLowerCase()}`;
+}
+
+/** One line of the tab-separated `response`: group, period, percent left and reset time. */
+function windowFromLine(line: string): AntigravityLimitWindow[] {
+  const [group, period = "", left = "", reset] = line.trim().split("\t");
+  const kind = /^(Weekly|Five Hour) Limit Remaining$/i.exec(period.trim())?.[1];
+  const remaining = Number(/^(\d{1,3}(?:\.\d+)?)%$/.exec(left.trim())?.[1] ?? NaN);
+  if (!group || !kind || !(remaining <= 100)) return [];
+  const { label, durationSeconds } = kind.toLowerCase() === "weekly" ? WEEKLY : SESSION;
+  return [
+    {
+      id: fallbackBucketId(groupLabel(group), label),
+      label: `${groupLabel(group)} · ${label}`,
+      usedPct: percent((100 - remaining) * 100),
+      resetsAt: validResetTime(reset),
+      durationSeconds,
+    },
+  ];
 }
 
 /** Parses `agy usage --json` stdout into limit windows matching Paseo's Antigravity usage source. */
 export function parseAntigravityUsageJson(stdout: string): AntigravityLimitWindow[] {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(stdout.trim());
-  } catch {
-    return [];
-  }
-  const parsed = UsageCommandJson.safeParse(raw).data;
-  if (!parsed) return [];
-
-  const groups = parsed.command?.data?.groups;
-  if (groups && groups.length > 0) {
-    const windows: AntigravityLimitWindow[] = [];
-    for (const group of groups) {
-      const groupLabel = normalizeGroupLabel(group.name);
-      for (const bucket of group.buckets ?? []) {
-        const clampedRemaining = Math.max(0, Math.min(1, bucket.remaining_fraction));
-        const usedPct = Math.max(0, Math.min(100, Math.round((1 - clampedRemaining) * 10_000) / 100));
-        const period = normalizePeriod(bucket.window, bucket.id, bucket.name);
-        windows.push({
-          id: bucket.id,
-          label: `${groupLabel} · ${period.label}`,
-          usedPct,
-          resetsAt: validResetTime(bucket.reset_time),
-          durationSeconds: period.durationSeconds,
-        });
-      }
-    }
-    if (windows.length > 0) return windows;
-  }
-
-  // Fallback for older agy builds that populate only the TSV `response` string.
-  if (!parsed.response) return [];
-  const fallback: AntigravityLimitWindow[] = [];
-  for (const line of parsed.response.split(/\r?\n/)) {
-    const [rawGroup, rawPeriod, rawRemaining, rawReset] = line.trim().split("\t");
-    if (!rawGroup || !rawPeriod || !rawRemaining) continue;
-    const periodMatch = /^(Weekly|Five Hour) Limit Remaining$/i.exec(rawPeriod.trim());
-    const pctMatch = /^(\d{1,3}(?:\.\d+)?)%$/.exec(rawRemaining.trim());
-    if (!periodMatch || !pctMatch) continue;
-    const remainingPct = Number(pctMatch[1]);
-    if (!Number.isFinite(remainingPct) || remainingPct < 0 || remainingPct > 100) continue;
-    const groupLabel = normalizeGroupLabel(rawGroup);
-    const isWeekly = periodMatch[1]!.toLowerCase() === "weekly";
-    const periodLabel = isWeekly ? "Weekly" : "5h";
-    fallback.push({
-      id: fallbackBucketId(groupLabel, periodLabel),
-      label: `${groupLabel} · ${periodLabel}`,
-      usedPct: Math.max(0, Math.min(100, Math.round((100 - remainingPct) * 100) / 100)),
-      resetsAt: validResetTime(rawReset),
-      durationSeconds: isWeekly ? WEEK_SECONDS : SESSION_SECONDS,
-    });
-  }
-  return fallback;
+  const usage = UsageCommandJson.safeParse(parseObject(stdout.trim())).data;
+  const windows = (usage?.command?.data?.groups ?? []).flatMap(({ name, buckets = [] }) =>
+    buckets.map((bucket) => {
+      const { label, durationSeconds } = bucketPeriod(bucket);
+      return {
+        id: bucket.id,
+        label: `${groupLabel(name)} · ${label}`,
+        usedPct: percent((1 - bucket.remaining_fraction) * 10_000),
+        resetsAt: validResetTime(bucket.reset_time),
+        durationSeconds,
+      };
+    }),
+  );
+  // Older agy builds fill only the text `response`.
+  return windows.length > 0
+    ? windows
+    : (usage?.response ?? "").split(/\r?\n/).flatMap(windowFromLine);
 }
 
 export interface AntigravityLimitsDeps {
@@ -206,172 +176,99 @@ const ExecErrorFields = z.object({
   stderr: z.string().optional(),
 });
 
-function firstNonEmptyLine(value: string | undefined): string | null {
-  if (!value) return null;
-  for (const line of value.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (trimmed) return trimmed;
-  }
-  return null;
-}
-
-function rawErrorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message.trim();
-  return typeof err === "string" ? err.trim() : "";
-}
-
 export function formatAntigravityUsageError(
   err: unknown,
   timeoutMs: number = ANTIGRAVITY_USAGE_TIMEOUT_MS,
 ): string {
-  const fields = ExecErrorFields.safeParse(err).data ?? {};
-  if (fields.killed === true || fields.code === "ETIMEDOUT") {
+  const { killed, code, stderr = "" } = ExecErrorFields.safeParse(err).data ?? {};
+  if (killed || code === "ETIMEDOUT") {
     return `Antigravity usage command timed out after ${Math.round(timeoutMs / 1000)}s.`;
   }
-  if (fields.code === "ENOENT") {
-    return "Antigravity CLI (agy) was not found in PATH.";
-  }
-  const stderrLine = firstNonEmptyLine(fields.stderr);
+  if (code === "ENOENT") return "Antigravity CLI (agy) was not found in PATH.";
+  const [stderrLine] = stderr.split(/\r?\n/).flatMap((line) => line.trim() || []);
   if (stderrLine) return stderrLine;
-  const raw = rawErrorMessage(err);
-  if (raw && !raw.startsWith("Command failed:")) return raw;
-  return "Antigravity usage command failed.";
+  const message = (err instanceof Error ? err.message : typeof err === "string" ? err : "").trim();
+  return message && !message.startsWith("Command failed:")
+    ? message
+    : "Antigravity usage command failed.";
 }
 
-async function isPersonalOAuthDir(deps: AntigravityLimitsDeps, geminiDir: string): Promise<boolean> {
+async function isPersonalOAuthDir(
+  deps: AntigravityLimitsDeps,
+  geminiDir: string,
+): Promise<boolean> {
   const raw = await deps
     .readText(NodePath.join(geminiDir, "antigravity-cli", "settings.json"))
     .catch(() => null);
-  if (raw === null) return true;
-  try {
-    const settings = CliSettingsFile.safeParse(JSON.parse(raw)).data;
-    if (!settings) return true;
-    if (settings.modelProvider) return false;
-    if (settings.auth?.type && settings.auth.type !== "oauth-personal") return false;
-    return true;
-  } catch {
-    return true;
-  }
+  const settings = CliSettingsFile.safeParse(parseObject(raw ?? "")).data;
+  return (
+    !settings?.modelProvider && (settings?.auth?.type || "oauth-personal") === "oauth-personal"
+  );
 }
 
-async function readDirEmail(deps: AntigravityLimitsDeps, geminiDir: string): Promise<string | null> {
+async function readDirEmail(
+  deps: AntigravityLimitsDeps,
+  geminiDir: string,
+): Promise<string | null> {
   if (!(await isPersonalOAuthDir(deps, geminiDir))) return null;
-  const raw = await deps
-    .readText(NodePath.join(geminiDir, "antigravity-cli", "antigravity-oauth-token"))
-    .catch(() => null);
-  return raw === null ? null : parseAntigravityTokenEmail(raw);
-}
-
-interface CachedReading {
-  readonly checkedAt: number;
-  readonly email: string;
-  readonly windows: readonly AntigravityLimitWindow[];
-  readonly fetchedAt: string | null;
-  readonly error: string | null;
+  const token = NodePath.join(geminiDir, "antigravity-cli", "antigravity-oauth-token");
+  return parseAntigravityTokenEmail((await deps.readText(token)) ?? "");
 }
 
 export function createAntigravityLimitsReader(
   deps: AntigravityLimitsDeps,
   homes: (paseo?: ProviderConfigClient) => Promise<readonly AntigravityHome[]>,
 ) {
-  const cache = new Map<string, CachedReading>();
-  const inflight = new Map<string, Promise<AntigravityLoginLimits | null>>();
+  const readings = new Map<string, { checkedAt: number; limits: AntigravityLoginLimits }>();
+  const inflight = new Map<string, Promise<AntigravityLoginLimits>>();
   // Reader-wide queue so overlapping RPCs with different home orders still run one `agy` probe at a time.
-  let probeTail: Promise<void> = Promise.resolve();
+  let lastProbe: Promise<unknown> = Promise.resolve();
 
-  function enqueueProbe<T>(run: () => Promise<T>): Promise<T> {
-    const result = probeTail.then(run);
-    probeTail = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
-  }
-
-  function cachedResult(
-    home: AntigravityHome,
-    email: string,
-    existing: CachedReading,
-  ): AntigravityLoginLimits {
-    return {
-      email,
-      isDefault: home.isDefault,
-      planLabel: null,
-      windows: [...existing.windows],
-      fetchedAt: existing.fetchedAt,
-      error: existing.error,
-    };
+  /** The current windows, or the last good ones with the reason. */
+  async function probe(geminiDir: string, last: AntigravityLoginLimits) {
+    const answer = lastProbe.then(() => deps.runUsage(geminiDir));
+    lastProbe = answer.catch(() => undefined);
+    let limits: AntigravityLoginLimits;
+    try {
+      const windows = parseAntigravityUsageJson(await answer);
+      if (windows.length === 0) throw new Error("Antigravity returned no quota windows.");
+      limits = { ...last, windows, fetchedAt: new Date(deps.now()).toISOString(), error: null };
+    } catch (error) {
+      limits = { ...last, error: formatAntigravityUsageError(error) };
+    }
+    readings.set(geminiDir, { checkedAt: deps.now(), limits });
+    inflight.delete(geminiDir);
+    return limits;
   }
 
   async function readOne(
-    home: AntigravityHome,
+    { geminiDir, isDefault }: AntigravityHome,
     deadlineMs: number,
     target: string | null | undefined,
   ): Promise<AntigravityLoginLimits | null> {
-    if (target === null && !home.isDefault) return null;
-    const email = await readDirEmail(deps, home.geminiDir);
+    if (target === null && !isDefault) return null;
+    const email = await readDirEmail(deps, geminiDir);
     if (!email || (typeof target === "string" && email !== target.toLowerCase())) return null;
 
-    const existing = cache.get(home.geminiDir);
-    const sameEmailExisting = existing && existing.email === email ? existing : undefined;
-    const ttlMs = sameEmailExisting?.error ? ERROR_RETRY_MS : FRESH_MS;
-    if (sameEmailExisting && deps.now() - sameEmailExisting.checkedAt < ttlMs) {
-      return cachedResult(home, email, sameEmailExisting);
-    }
+    const saved = readings.get(geminiDir);
+    const known = saved?.limits.email === email ? saved : undefined;
+    const unread = { email, planLabel: null, windows: [], fetchedAt: null, error: null };
+    const last = { ...(known?.limits ?? unread), isDefault };
+    const ttlMs = last.error ? ERROR_RETRY_MS : FRESH_MS;
+    if (known && deps.now() - known.checkedAt < ttlMs) return last;
 
-    const active = inflight.get(home.geminiDir);
+    // No await between this lookup and the `set`, so concurrent reads share one probe.
+    const active = inflight.get(geminiDir);
     if (active) {
-      const result = await active;
-      return result?.email === email ? result : null;
+      const limits = await active;
+      return limits.email === email ? limits : null;
     }
-
     if (deps.now() >= deadlineMs) {
-      if (sameEmailExisting) return cachedResult(home, email, sameEmailExisting);
-      return {
-        email,
-        isDefault: home.isDefault,
-        planLabel: null,
-        windows: [],
-        fetchedAt: null,
-        error: "Antigravity quota refresh timed out waiting for earlier accounts.",
-      };
+      const error = "Antigravity quota refresh timed out waiting for earlier accounts.";
+      return known ? last : { ...last, error };
     }
-
-    const task = (async (): Promise<AntigravityLoginLimits | null> => {
-      const prev = sameEmailExisting;
-      try {
-        const stdout = await enqueueProbe(() => deps.runUsage(home.geminiDir));
-        const windows = parseAntigravityUsageJson(stdout);
-        if (windows.length === 0) {
-          throw new Error("Antigravity returned no quota windows.");
-        }
-        const fetchedAt = new Date(deps.now()).toISOString();
-        const entry: CachedReading = {
-          checkedAt: deps.now(),
-          email,
-          windows,
-          fetchedAt,
-          error: null,
-        };
-        cache.set(home.geminiDir, entry);
-        return cachedResult(home, email, entry);
-      } catch (err) {
-        const message = formatAntigravityUsageError(err);
-        const entry: CachedReading = {
-          checkedAt: deps.now(),
-          email,
-          windows: prev?.windows ?? [],
-          fetchedAt: prev?.fetchedAt ?? null,
-          error: message,
-        };
-        cache.set(home.geminiDir, entry);
-        return cachedResult(home, email, entry);
-      } finally {
-        inflight.delete(home.geminiDir);
-      }
-    })();
-
-    inflight.set(home.geminiDir, task);
+    const task = probe(geminiDir, last);
+    inflight.set(geminiDir, task);
     return task;
   }
 
@@ -380,23 +277,18 @@ export function createAntigravityLimitsReader(
     target?: string | null,
   ): Promise<{ accounts: AntigravityLoginLimits[] }> => {
     const deadlineMs = deps.now() + (deps.overallDeadlineMs ?? OVERALL_DEADLINE_MS);
-    const discovered = await homes(paseo);
     const byEmail = new Map<string, AntigravityLoginLimits>();
-    for (const home of discovered) {
+    for (const home of await homes(paseo)) {
       const entry = await readOne(home, deadlineMs, target).catch(() => null);
       if (!entry) continue;
       if (target !== undefined) return { accounts: [entry] };
-      const key = entry.email.toLowerCase();
-      const kept = byEmail.get(key);
-      if (!kept) {
-        byEmail.set(key, entry);
-        continue;
-      }
-      const isDefault = Boolean(kept.isDefault || entry.isDefault);
-      const newer =
+      const kept = byEmail.get(entry.email);
+      const isNewer =
+        !kept ||
         (entry.fetchedAt ?? "") > (kept.fetchedAt ?? "") ||
         (entry.windows.length > 0 && kept.windows.length === 0);
-      byEmail.set(key, { ...(newer ? entry : kept), isDefault });
+      const isDefault = Boolean(kept?.isDefault || entry.isDefault);
+      byEmail.set(entry.email, { ...(isNewer ? entry : kept), isDefault });
     }
     return { accounts: [...byEmail.values()] };
   };

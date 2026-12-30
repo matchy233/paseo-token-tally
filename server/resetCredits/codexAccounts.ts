@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs/promises";
 import type { AccountResetCredits } from "../../shared/contracts/resetCredits.js";
 import type { QuotaSnapshotInput } from "../../shared/contracts/quota.js";
 import type { ProviderConfigClient } from "../claudeHomes.js";
+import { errorCode } from "../files.js";
 import {
   CodexRefusal,
   readCodexAccount,
@@ -59,7 +60,7 @@ async function existing(homes: readonly string[]): Promise<string[]> {
     homes.map((home) =>
       NodeFS.stat(home).then(
         () => home,
-        (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? null : home),
+        (error: unknown) => (errorCode(error) === "ENOENT" ? null : home),
       ),
     ),
   );
@@ -91,7 +92,9 @@ export function createCodexAccounts(deps: CodexAccountsDeps): ResetCreditReader 
   // its original login without sending local paths or workspace IDs to clients.
   const session = randomUUID();
   function choiceId(home: string, email: string, accountId: string): string {
-    return createHash("sha256").update(JSON.stringify([session, home, email, accountId])).digest("hex");
+    return createHash("sha256")
+      .update(JSON.stringify([session, home, email, accountId]))
+      .digest("hex");
   }
 
   /** The one home signed in as `email`; refuses whenever that cannot be proven. */
@@ -149,11 +152,16 @@ export function createCodexAccounts(deps: CodexAccountsDeps): ResetCreditReader 
           notices.push(...withheldNotice(group));
         } else if (!accountId?.trim()) {
           if (credits?.availableCount) {
-            notices.push(`Resets for ${email} are unavailable because Codex did not return a workspace ID.`);
+            notices.push(
+              `Resets for ${email} are unavailable because Codex did not return a workspace ID.`,
+            );
           }
         } else if (credits) {
           const creditId = choiceId(home, email, accountId);
-          accounts.push({ ...credits, options: credits.options.map((item) => ({ ...item, creditId })) });
+          accounts.push({
+            ...credits,
+            options: credits.options.map((item) => ({ ...item, creditId })),
+          });
         }
       }
       if (snapshots.length > 0) deps.onQuotaSnapshots?.(snapshots);
@@ -162,7 +170,8 @@ export function createCodexAccounts(deps: CodexAccountsDeps): ResetCreditReader 
 
     async use(email, creditId, requestId, paseo) {
       const wanted = email?.trim().toLowerCase();
-      if (!wanted) throw new CodexRefusal("This Codex login has no email, so it cannot be matched.");
+      if (!wanted)
+        throw new CodexRefusal("This Codex login has no email, so it cannot be matched.");
       try {
         const home = await homeSignedInAs(wanted, paseo);
         return await redeemCodexResetCredit(() => deps.open(home), requestId, {
