@@ -1,75 +1,59 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { memo, useEffect, useMemo, useState } from "react";
-import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
-import type {
-  QuotaBarPoint,
-  QuotaResetReason,
-  QuotaWindowSeries,
-} from "../shared/contracts/quota.js";
-import { barGap, chartCanvasSide } from "./chart.js";
-import { cycleChartGeometry, multiCycleResetSummaries } from "./cycleChart.js";
-import { CycleHistoryPlot, EstimatedBarFill } from "./CycleHistoryPlot.js";
-import { withAlpha } from "./glass.js";
-import { GridLines, HistoryPlotFrame, historyPlotHeight, ResetLines, WINDOW_PLOT } from "./HistoryChartGuides.js";
+import { memo, useMemo, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import type { QuotaWindowSeries } from "../shared/contracts/quota.js";
+import type { ChartStyle } from "./chart.js";
+import { cycleChartGeometry } from "./cycleChart.js";
+import { CycleHistoryPlot } from "./CycleHistoryPlot.js";
+import { historyPlotHeight, QuotaPlot, useQuotaPlot, WINDOW_LOOK as LOOK } from "./HistoryPlot.js";
 import {
-  limitDisplayPercent,
-  memberCycleBounds,
   type LimitDisplayMode,
   type LimitPool,
   type LimitPoolWindow,
+  memberCycleBounds,
 } from "./limits.js";
-import { drawsSvgImages } from "./platform.js";
 import { knownProvider, providerColors } from "./providers.js";
-import {
-  ensureChartContrast,
-  QUOTA_PLOT_INSET_X,
-  quotaChartGeometry,
-  quotaChartSvg,
-  resetLabelPlacements,
-  resetMarkerIndices,
-  resetReasonByBucket,
-  resetReasonVisual,
-  slotRemainingPct,
-  type QuotaChartGeometry,
-  type QuotaSlot,
-} from "./quotaChart.js";
+import { ensureChartContrast } from "./quotaChart.js";
+import { finitePct } from "./quotaPlot.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
 import { useMaskEmails } from "./RedactedText.js";
-import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { CENTERED_STATE, LoadingState, Segmented, textStyles, useMeasuredWidth } from "./ui.js";
-import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
+import { GAP, RADIUS, roles, space } from "./scale.js";
+import { figures, font, row, spread } from "./style.js";
+import { CENTERED_STATE, LoadingState, Segmented, useMeasuredWidth } from "./ui.js";
 import {
   accountChipLabel,
-  matchWindowHistory,
-  windowHistoryRangeOptions,
   type MatchedAccountHistory,
+  matchWindowHistory,
   type WindowHistoryRange,
+  windowHistoryRangeOptions,
 } from "./windowHistory.js";
 
-export interface WindowHistoryChartProps {
+interface WindowHistoryChartProps {
   readonly theme: PluginTheme;
-  readonly compact?: boolean;
+  readonly compact: boolean;
   readonly pool: LimitPool;
   readonly window: LimitPoolWindow;
   readonly now: number;
-  readonly mode: "line" | "bar";
-  readonly displayMode?: LimitDisplayMode;
+  readonly mode: ChartStyle;
+  readonly displayMode: LimitDisplayMode;
   readonly range: WindowHistoryRange;
-  readonly hasActiveCycle?: boolean;
+  readonly hasActiveCycle: boolean;
   readonly onRangeChange: (range: WindowHistoryRange) => void;
   readonly series: readonly QuotaWindowSeries[];
-  readonly codexAccountCount?: number | null | undefined;
+  readonly codexAccountCount: number | null | undefined;
   readonly loading: boolean;
-  readonly passiveScanPending?: boolean;
-  readonly error?: unknown;
+  readonly passiveScanPending: boolean;
+  readonly error: unknown;
 }
 
-interface ActiveAccountLayer {
-  readonly matched: MatchedAccountHistory;
-  readonly series: QuotaWindowSeries;
-  readonly color: string;
-  readonly geometry: QuotaChartGeometry;
-}
+const PLOT_HEIGHT = historyPlotHeight(LOOK);
+const MESSAGE = {
+  ...CENTERED_STATE,
+  height: PLOT_HEIGHT,
+  paddingHorizontal: space(3),
+  gap: GAP.inline,
+} as const;
+const CENTERED = { textAlign: "center" } as const;
 
 const ProfileChips = memo(function ProfileChips({
   theme,
@@ -81,57 +65,48 @@ const ProfileChips = memo(function ProfileChips({
   readonly theme: PluginTheme;
   readonly accounts: readonly MatchedAccountHistory[];
   readonly color: string;
-  readonly selected: number;
-  readonly onSelect: (next: number) => void;
+  readonly selected: number | undefined;
+  readonly onSelect: (profileNumber: number) => void;
 }) {
   const role = roles(theme);
   const maskEmails = useMaskEmails();
-  const allAccounts = useMemo(() => accounts.map((entry) => entry.account), [accounts]);
+  const everyone = accounts.map(({ account }) => account);
   return (
     <View
       accessibilityRole="tablist"
       aria-label="Account history filter"
-      style={{
-        flexDirection: "row",
+      style={row(GAP.inline, {
         flexWrap: "wrap",
-        alignItems: "center",
         padding: space(1),
         borderRadius: RADIUS.md,
         backgroundColor: role.track,
-        gap: GAP.inline,
         flexShrink: 1,
         minWidth: 0,
-      }}
+      })}
     >
       {accounts.map((entry) => {
-        const active = selected === entry.profileNumber;
-        const hasData = entry.series !== null && entry.series.bars.length > 0;
-        const label = accountChipLabel(entry, allAccounts, maskEmails);
+        const { account, profileNumber, series } = entry;
+        const active = selected === profileNumber;
+        const label = accountChipLabel(entry, everyone, maskEmails);
         return (
           <Pressable
-            key={entry.account.key}
+            key={account.key}
             accessibilityRole="tab"
             accessibilityLabel={label}
             aria-selected={active}
             accessibilityState={{ selected: active }}
-            onPress={() => onSelect(entry.profileNumber)}
-            style={[
-              {
-                flexDirection: "row",
-                alignItems: "center",
-                gap: GAP.inline,
-                paddingHorizontal: space(2),
-                paddingVertical: space(1),
-                minHeight: 22,
-                maxWidth: 160,
-                borderRadius: RADIUS.sm,
-                borderWidth: 1,
-                borderColor: active ? role.border : "transparent",
-                backgroundColor: active ? role.background : "transparent",
-              },
-              Platform.OS === "web" ? { cursor: "pointer" } : null,
-              !hasData && !active ? { opacity: 0.5 } : null,
-            ]}
+            onPress={() => onSelect(profileNumber)}
+            style={row(GAP.inline, {
+              paddingHorizontal: space(2),
+              paddingVertical: space(1),
+              minHeight: 22,
+              maxWidth: 160,
+              borderRadius: RADIUS.sm,
+              borderWidth: 1,
+              borderColor: active ? role.border : "transparent",
+              backgroundColor: active ? role.background : "transparent",
+              opacity: active || series?.bars.length ? 1 : 0.5,
+            })}
           >
             <View
               style={{
@@ -146,13 +121,12 @@ const ProfileChips = memo(function ProfileChips({
             <Text
               numberOfLines={1}
               ellipsizeMode="tail"
-              style={{
-                color: active ? role.foreground : role.muted,
-                ...TEXT["2xs"],
-                fontWeight: active ? WEIGHT.semibold : WEIGHT.medium,
-                fontVariant: TABULAR,
-                flexShrink: 1,
-              }}
+              style={figures(
+                active ? role.foreground : role.muted,
+                "2xs",
+                active ? "semibold" : "medium",
+                { flexShrink: 1 },
+              )}
             >
               {label}
             </Text>
@@ -163,651 +137,198 @@ const ProfileChips = memo(function ProfileChips({
   );
 });
 
-const InlineTooltip = memo(function InlineTooltip({
-  theme,
-  layer,
-  displayMode,
-  index,
-  bar,
-  resetReason,
-  resetSummary,
-  pointer,
-  plotWidth,
-}: {
-  readonly theme: PluginTheme;
-  readonly layer: ActiveAccountLayer;
-  readonly displayMode: LimitDisplayMode;
-  readonly index: number;
-  readonly bar: QuotaBarPoint;
-  readonly resetReason?: QuotaResetReason;
-  readonly resetSummary?: string;
-  readonly pointer: Pointer;
-  readonly plotWidth: number;
-}) {
-  const role = roles(theme);
-  const muted = { color: role.muted, ...TEXT.xs } as const;
-  const slot = layer.geometry.slots[index];
-  const rawRemaining = slotRemainingPct(bar, slot);
-  const pct = rawRemaining === null ? null : limitDisplayPercent(rawRemaining, displayMode);
-  const estimated = slot?.kind === "estimated";
-  const resetHere = bar.hasReset || resetReason !== undefined;
-  const resetVisual = resetHere ? resetReasonVisual(resetReason ?? "scheduled", theme) : null;
-
-  return (
-    <ChartTooltip
-      theme={theme}
-      pointer={pointer}
-      plot={{ width: plotWidth, height: INLINE_PLOT_HEIGHT }}
-      variant="window"
-    >
-      <Text style={[muted, { ...TEXT["2xs"] }]}>
-        {`${formatShortDateTime(bar.bucketStartMs)} – ${formatShortDateTime(bar.bucketEndMs)}`}
-      </Text>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: GAP.related,
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
-          <View
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: RADIUS.sm,
-              backgroundColor: estimated ? role.background : layer.color,
-              borderWidth: estimated ? 1.5 : 0,
-              borderColor: layer.color,
-            }}
-          />
-          <Text style={muted}>{displayMode === "used" ? "Used" : "Remaining"}</Text>
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
-          {resetVisual ? (
-            <Text style={{ color: resetVisual.color, ...TEXT["2xs"], fontWeight: WEIGHT.medium }}>
-              {resetSummary ? `${resetVisual.shortLabel} · ${resetSummary}` : resetVisual.shortLabel}
-            </Text>
-          ) : null}
-          <Text
-            style={{
-              color: role.foreground,
-              ...TEXT.xs,
-              fontWeight: WEIGHT.semibold,
-              fontVariant: TABULAR,
-            }}
-          >
-            {pct === null ? "—" : estimated ? `~${pct}%` : `${pct}%`}
-          </Text>
-        </View>
-      </View>
-      {estimated ? (
-        <Text style={[muted, { ...TEXT["2xs"] }]}>Estimated · no snapshots in period</Text>
-      ) : null}
-    </ChartTooltip>
-  );
-});
-
-const MultiCycleBarColumn = memo(function MultiCycleBarColumn({
-  slot,
-  displayMode,
-  color,
-  slotWidth,
-  dimmed,
-  hovered,
-}: {
-  readonly slot: QuotaSlot;
-  readonly displayMode: LimitDisplayMode;
-  readonly color: string;
-  readonly slotWidth: number;
-  readonly dimmed: boolean;
-  readonly hovered: boolean;
-}) {
-  if (slot.kind === "empty") {
-    return <View style={{ flex: 1, height: "100%" }} />;
-  }
-  const shownPct = limitDisplayPercent(slot.remainingPct, displayMode);
-  const heightPx = Math.max(4, Math.round((shownPct / 100) * INLINE_PLOT_HEIGHT));
-  return (
-    <View
-      style={{
-        flex: 1,
-        height: "100%",
-        justifyContent: "flex-end",
-        opacity: dimmed ? 0.55 : 1,
-      }}
-    >
-      {slot.kind === "estimated" ? (
-        <EstimatedBarFill color={color} height={heightPx} width={slotWidth} />
-      ) : (
-        <View
-          style={{
-            width: "100%",
-            height: heightPx,
-            borderTopLeftRadius: 3,
-            borderTopRightRadius: 3,
-            backgroundColor: color,
-            opacity: hovered ? 1 : 0.85,
-          }}
-        />
-      )}
-    </View>
-  );
-});
-
-const MultiCycleBarTrack = memo(function MultiCycleBarTrack({
-  slots,
-  displayMode,
-  color,
-  plotWidth,
-  activeIndex,
-}: {
-  readonly slots: readonly QuotaSlot[];
-  readonly displayMode: LimitDisplayMode;
-  readonly color: string;
-  readonly plotWidth: number;
-  readonly activeIndex: number | null;
-}) {
-  const barCount = slots.length;
-  const slotWidth = Math.max(4, Math.ceil((plotWidth || 240) / Math.max(1, barCount)));
-  return (
-    <View
-      pointerEvents="none"
-      style={{
-        flex: 1,
-        flexDirection: "row",
-        alignItems: "flex-end",
-        gap: barGap(plotWidth, barCount),
-      }}
-    >
-      {slots.map((slot, idx) => (
-        <MultiCycleBarColumn
-          key={`bar-${idx}`}
-          slot={slot}
-          displayMode={displayMode}
-          color={color}
-          slotWidth={slotWidth}
-          dimmed={activeIndex !== null && activeIndex !== idx}
-          hovered={activeIndex === idx}
-        />
-      ))}
-    </View>
-  );
-});
-
-const MultiCyclePlotInteractive = memo(function MultiCyclePlotInteractive({
-  theme,
-  windowId,
-  windowLabel,
-  effectiveMode,
-  displayMode,
-  range,
-  resolvedSelection,
-  activeLayer,
-  resetIndices,
-  resetReasons,
-  resetSummaries,
-  svgMarkup,
-  svgSide,
-  plotWidth,
-  onPlotLayout,
-}: {
-  readonly theme: PluginTheme;
-  readonly windowId: string;
-  readonly windowLabel: string;
-  readonly effectiveMode: "line" | "bar";
-  readonly displayMode: LimitDisplayMode;
-  readonly range: WindowHistoryRange;
-  readonly resolvedSelection: number;
-  readonly activeLayer: ActiveAccountLayer;
-  readonly resetIndices: readonly number[];
-  readonly resetReasons: ReadonlyMap<number, QuotaResetReason>;
-  readonly resetSummaries: ReadonlyMap<number, string>;
-  readonly svgMarkup: string | null;
-  readonly svgSide: number;
-  readonly plotWidth: number;
-  readonly onPlotLayout: (event: LayoutChangeEvent) => void;
-}) {
-  const role = roles(theme);
-  const referenceBars = activeLayer.series.bars;
-  const barCount = referenceBars.length;
-  const {
-    plotRef,
-    shown: pointer,
-    clear: clearPointer,
-    handleLayout,
-    handlers,
-  } = useChartPointer(
-    onPlotLayout,
-    plotWidth,
-    barCount,
-    effectiveMode === "line" ? "points" : "slots",
-    effectiveMode === "line" ? QUOTA_PLOT_INSET_X : 0,
-  );
-
-  useEffect(() => {
-    clearPointer();
-  }, [clearPointer, range, effectiveMode, resolvedSelection]);
-
-  const activeIndex =
-    pointer && barCount > 0 ? Math.min(barCount - 1, Math.max(0, pointer.index)) : null;
-  const referenceHoveredBar = activeIndex !== null ? referenceBars[activeIndex] ?? null : null;
-
-  return (
-    <View
-      ref={plotRef}
-      testID={`window-history-plot-${windowId}`}
-      onLayout={handleLayout}
-      style={{ flex: 1, position: "relative", overflow: "visible" }}
-    >
-      <GridLines theme={theme} height={INLINE_PLOT_HEIGHT} />
-      <ResetLines
-        testIDPrefix="reset-line"
-        theme={theme}
-        resetIndices={resetIndices}
-        resetReasons={resetReasons}
-        count={barCount}
-        mode={effectiveMode}
-        xs={activeLayer.geometry.xs}
-        plotWidth={plotWidth}
-      />
-
-      {effectiveMode === "line" ? (
-        <SvgPlotLayer
-          height={INLINE_PLOT_HEIGHT}
-          svg={svgMarkup}
-          side={svgSide}
-          color={activeLayer.color}
-        />
-      ) : (
-        <MultiCycleBarTrack
-          slots={activeLayer.geometry.slots}
-          displayMode={displayMode}
-          color={activeLayer.color}
-          plotWidth={plotWidth}
-          activeIndex={activeIndex}
-        />
-      )}
-
-      {/* Hover crosshair + active dot in Line mode */}
-      {effectiveMode === "line" && activeIndex !== null && plotWidth > 0 ? (
-        <>
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              left: (activeLayer.geometry.xs[activeIndex] ?? 0) - 0.5,
-              width: 1,
-              backgroundColor: withAlpha(role.muted, 0.45),
-            }}
-          />
-          {(() => {
-            const slot = activeLayer.geometry.slots[activeIndex];
-            if (!slot || slot.kind === "empty") return null;
-            const estimated = slot.kind === "estimated";
-            return (
-              <View
-                pointerEvents="none"
-                style={{
-                  position: "absolute",
-                  left: slot.x - 4,
-                  top: slot.y - 4,
-                  width: 8,
-                  height: 8,
-                  borderRadius: RADIUS.sm,
-                  backgroundColor: estimated ? role.background : activeLayer.color,
-                  borderWidth: 2,
-                  borderColor: estimated ? activeLayer.color : role.background,
-                }}
-              />
-            );
-          })()}
-        </>
-      ) : null}
-
-      {/* Full-area interactive pointer target */}
-      <Pressable
-        accessibilityRole="image"
-        accessibilityLabel={`${windowLabel} quota history chart`}
-        style={[
-          {
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: 0,
-            bottom: 0,
-          },
-          Platform.OS === "web" ? { cursor: "auto" } : null,
-        ]}
-        {...handlers}
-      />
-
-      {/* Floating tooltip */}
-      {pointer && activeIndex !== null && referenceHoveredBar && plotWidth > 0 ? (
-        <InlineTooltip
-          theme={theme}
-          layer={activeLayer}
-          displayMode={displayMode}
-          index={activeIndex}
-          bar={referenceHoveredBar}
-          resetReason={resetReasons.get(activeIndex)}
-          resetSummary={resetSummaries.get(activeIndex)}
-          pointer={pointer}
-          plotWidth={plotWidth}
-        />
-      ) : null}
-    </View>
-  );
-});
-
-const { height: INLINE_PLOT_HEIGHT, axis: Y_AXIS_WIDTH } = WINDOW_PLOT;
-const CHART_BODY_HEIGHT = historyPlotHeight(WINDOW_PLOT);
-
-const historyMessage = {
-  ...CENTERED_STATE,
-  height: CHART_BODY_HEIGHT,
-  paddingHorizontal: space(3),
-  gap: GAP.inline,
-} as const;
-
 export const WindowHistoryChart = memo(function WindowHistoryChart({
   theme,
-  compact = false,
+  compact,
   pool,
   window: limitWindow,
   now,
   mode,
-  displayMode = "remaining",
+  displayMode,
   range,
-  hasActiveCycle = false,
+  hasActiveCycle,
   onRangeChange,
   series,
   codexAccountCount,
   loading,
-  passiveScanPending = false,
+  passiveScanPending,
   error,
 }: WindowHistoryChartProps) {
   const role = roles(theme);
   const provider = knownProvider(pool.driver);
-  const rangeOptions = useMemo(
-    () => windowHistoryRangeOptions(hasActiveCycle),
-    [hasActiveCycle],
-  );
+  const isCycle = range === "cycle";
+  const [selected, setSelected] = useState<number | null>(null);
+  const [width, onLayout] = useMeasuredWidth(`window-history:${pool.driver}:${limitWindow.id}`);
   const matched = useMemo(
     () => matchWindowHistory(pool, limitWindow, series, codexAccountCount),
     [pool, limitWindow, series, codexAccountCount],
   );
-  const seriesColor = useMemo(() => {
-    const raw = provider ? providerColors(theme)[provider] : role.foreground;
-    return ensureChartContrast(raw, role.background, role.foreground);
-  }, [provider, theme]);
-  const isMultiAccount = matched.length > 1;
-  const effectiveMode: "line" | "bar" = !drawsSvgImages || mode === "bar" ? "bar" : "line";
-  const isCycleRange = range === "cycle";
+  const color = useMemo(
+    () =>
+      ensureChartContrast(
+        provider ? providerColors(theme)[provider] : role.foreground,
+        role.background,
+        role.foreground,
+      ),
+    [provider, theme],
+  );
+  const options = useMemo(
+    () =>
+      windowHistoryRangeOptions(hasActiveCycle).map(({ value, label }) => ({
+        value: String(value),
+        label,
+      })),
+    [hasActiveCycle],
+  );
 
-  const [selectedProfile, setSelectedProfile] = useState<number | null>(null);
-  const [plotWidth, onPlotLayout] = useMeasuredWidth(`window-history:${pool.driver}:${limitWindow.id}`);
+  const memberOf = ({ account }: MatchedAccountHistory) =>
+    limitWindow.members.find((member) => member.account.key === account.key);
+  const hasData = (entry: MatchedAccountHistory) => (entry.series?.bars.length ?? 0) > 0;
+  const cycles = (entry: MatchedAccountHistory) => {
+    const member = memberOf(entry);
+    return member !== undefined && memberCycleBounds(member.window, now) !== null;
+  };
+  const cycling = isCycle ? matched.filter(cycles) : [];
+  const entry =
+    matched.find(({ profileNumber }) => profileNumber === selected) ??
+    cycling.find(hasData) ??
+    cycling[0] ??
+    matched.find(hasData) ??
+    matched[0];
+  const history = entry?.series ?? null;
+  const member = isCycle && entry ? memberOf(entry) : undefined;
+  const cycle = useMemo(
+    () =>
+      member
+        ? cycleChartGeometry({
+            bars: history?.bars ?? [],
+            resets: history?.resets ?? [],
+            member,
+            nowMs: now,
+            width,
+            height: LOOK.height,
+            displayMode,
+          })
+        : null,
+    [member, history, now, width, displayMode],
+  );
+  const plotted = isCycle || !history?.bars.length ? null : history;
+  const data = useQuotaPlot(plotted, LOOK, width, mode, color, compact, displayMode);
 
-  const memberByAccountKey = useMemo(() => {
-    const map = new Map(limitWindow.members.map((m) => [m.account.key, m]));
-    return map;
-  }, [limitWindow.members]);
+  const recorded = history?.bars.some((bar) => finitePct(bar.remainingPct) !== null) ?? false;
+  const hasHistory = isCycle ? (cycle?.observedRuns.length ?? 0) > 0 : recorded;
+  const waiting =
+    !hasHistory && (loading || (provider === "codex" && passiveScanPending && !error));
+  const failed = error && (isCycle ? !recorded : !plotted);
 
-  const defaultProfile = useMemo(() => {
-    const hasData = (entry: MatchedAccountHistory) =>
-      entry.series !== null && entry.series.bars.length > 0;
-    const hasCycle = (entry: MatchedAccountHistory) => {
-      const m = memberByAccountKey.get(entry.account.key);
-      return m ? memberCycleBounds(m.window, now) !== null : false;
-    };
-    if (isCycleRange) {
+  const through = isCycle ? history?.historyThroughMs : plotted?.historyThroughMs;
+  const throughText =
+    typeof through === "number" && Number.isFinite(through)
+      ? `Through ${formatShortDateTime(through)}`
+      : isCycle
+        ? "Current cycle"
+        : "";
+
+  const plot = () => {
+    if (waiting) {
       return (
-        matched.find((entry) => hasData(entry) && hasCycle(entry))?.profileNumber ??
-        matched.find(hasCycle)?.profileNumber ??
-        matched.find(hasData)?.profileNumber ??
-        matched[0]?.profileNumber ??
-        1
-      );
-    }
-    return matched.find(hasData)?.profileNumber ?? matched[0]?.profileNumber ?? 1;
-  }, [matched, memberByAccountKey, now, isCycleRange]);
-
-  const resolvedSelection: number =
-    selectedProfile !== null && matched.some((entry) => entry.profileNumber === selectedProfile)
-      ? selectedProfile
-      : defaultProfile;
-
-  const selectedEntry = useMemo(
-    () => matched.find((item) => item.profileNumber === resolvedSelection) ?? null,
-    [matched, resolvedSelection],
-  );
-  const selectedMember = selectedEntry ? memberByAccountKey.get(selectedEntry.account.key) ?? null : null;
-
-  const hasPopulatedBars = useMemo(
-    () =>
-      (selectedEntry?.series?.bars ?? []).some(
-        (bar) => typeof bar.remainingPct === "number" && Number.isFinite(bar.remainingPct),
-      ),
-    [selectedEntry],
-  );
-
-  const cycleGeometry = useMemo(() => {
-    if (!isCycleRange || !selectedMember) return null;
-    return cycleChartGeometry({
-      bars: selectedEntry?.series?.bars ?? [],
-      resets: selectedEntry?.series?.resets ?? [],
-      member: selectedMember,
-      nowMs: now,
-      width: plotWidth,
-      height: INLINE_PLOT_HEIGHT,
-      displayMode,
-    });
-  }, [isCycleRange, selectedMember, selectedEntry, now, plotWidth, displayMode]);
-
-  const activeLayer = useMemo<ActiveAccountLayer | null>(() => {
-    if (isCycleRange) return null;
-    if (!selectedEntry?.series || selectedEntry.series.bars.length === 0) return null;
-    return {
-      matched: selectedEntry,
-      series: selectedEntry.series,
-      color: seriesColor,
-      geometry: quotaChartGeometry(
-        selectedEntry.series.bars,
-        selectedEntry.series.resets,
-        plotWidth,
-        INLINE_PLOT_HEIGHT,
-        selectedEntry.series.nextResetAtMs,
-        displayMode,
-      ),
-    };
-  }, [isCycleRange, selectedEntry, seriesColor, plotWidth, displayMode]);
-
-  const hasHistory = isCycleRange ? (cycleGeometry?.observedRuns.length ?? 0) > 0 : hasPopulatedBars;
-  const backfilling = provider === "codex" && passiveScanPending && !error;
-  const waitingForHistory = (loading || backfilling) && !hasHistory;
-  const historyFailed = error && (isCycleRange ? !hasPopulatedBars : !activeLayer);
-
-  const referenceBars = activeLayer?.series.bars ?? [];
-  const barCount = referenceBars.length;
-
-  const resetIndices = useMemo(() => {
-    if (!activeLayer) return [];
-    return resetMarkerIndices(activeLayer.series.bars, activeLayer.series.resets);
-  }, [activeLayer]);
-
-  const resetReasons = useMemo(() => {
-    if (!activeLayer) return new Map<number, QuotaResetReason>();
-    return resetReasonByBucket(activeLayer.series.bars, activeLayer.series.resets);
-  }, [activeLayer]);
-
-
-  const resetLabels = useMemo(
-    () =>
-      resetLabelPlacements({
-        resetIndices,
-        count: barCount,
-        mode: effectiveMode,
-        xs: activeLayer?.geometry.xs ?? [],
-        plotWidth,
-        compact,
-      }),
-    [resetIndices, barCount, effectiveMode, activeLayer, plotWidth, compact],
-  );
-
-  const resetSummaries = useMemo(() => {
-    if (!activeLayer) return new Map<number, string>();
-    return multiCycleResetSummaries(
-      activeLayer.series.bars,
-      activeLayer.series.resets,
-      displayMode,
-    );
-  }, [activeLayer, displayMode]);
-
-  const svgMarkup = useMemo(() => {
-    if (effectiveMode !== "line" || plotWidth <= 0 || !activeLayer) return null;
-    return quotaChartSvg(activeLayer.geometry, activeLayer.color);
-  }, [effectiveMode, plotWidth, activeLayer]);
-
-  const svgSide = Math.max(1, chartCanvasSide({ width: plotWidth, height: INLINE_PLOT_HEIGHT }));
-
-  const text = textStyles(theme);
-  const firstBar = referenceBars[0];
-  const midBar = barCount > 2 ? referenceBars[Math.floor(barCount / 2)] : undefined;
-
-  const rangeSegments = useMemo(
-    () => rangeOptions.map((opt) => ({ value: String(opt.value), label: opt.label })),
-    [rangeOptions],
-  );
-
-  const historyThroughText = useMemo(() => {
-    if (isCycleRange) {
-      const ms = selectedEntry?.series?.historyThroughMs;
-      return typeof ms === "number" && Number.isFinite(ms)
-        ? `Through ${formatShortDateTime(ms)}`
-        : "Current cycle";
-    }
-    const ms = activeLayer?.series.historyThroughMs;
-    if (typeof ms !== "number" || !Number.isFinite(ms)) return null;
-    return `Through ${formatShortDateTime(ms)}`;
-  }, [isCycleRange, selectedEntry, activeLayer]);
-
-  return (
-    <View style={{ gap: GAP.related, minWidth: 0 }}>
-      {/* Compact inline toolbar: account profile chips (left) + range selector (right) */}
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: GAP.related,
-          minHeight: 26,
-        }}
-      >
-        {isMultiAccount ? (
-          <ProfileChips
-            theme={theme}
-            accounts={matched}
-            color={seriesColor}
-            selected={resolvedSelection}
-            onSelect={setSelectedProfile}
-          />
-        ) : (
-          <Text numberOfLines={1} style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>
-            {historyThroughText ?? ""}
-          </Text>
-        )}
-        <Segmented
-          theme={theme}
-          label={`${limitWindow.label} history range`}
-          options={rangeSegments}
-          value={String(range)}
-          onChange={(next) => {
-            if (next === "cycle") {
-              onRangeChange("cycle");
-              return;
-            }
-            const parsed = Number(next);
-            if (parsed === 7 || parsed === 30) onRangeChange(parsed);
-          }}
-        />
-      </View>
-
-      {waitingForHistory ? (
         <LoadingState
           theme={theme}
           label="Loading history…"
-          height={CHART_BODY_HEIGHT}
-          testID={isCycleRange ? `window-history-loading-${limitWindow.id}` : undefined}
+          height={PLOT_HEIGHT}
+          testID={isCycle ? `window-history-loading-${limitWindow.id}` : undefined}
         >
           {/* Measure the plot during the RPC so the first line uses the final axis width. */}
           <View
             pointerEvents="none"
-            onLayout={onPlotLayout}
-            style={{ position: "absolute", top: 0, left: 0, right: Y_AXIS_WIDTH, height: INLINE_PLOT_HEIGHT }}
+            onLayout={onLayout}
+            style={{ position: "absolute", top: 0, left: 0, right: LOOK.axis, height: LOOK.height }}
           />
         </LoadingState>
-      ) : historyFailed ? (
-        <View accessibilityRole="alert" style={historyMessage}>
-          <Text style={[text.label, { textAlign: "center" }]}>
+      );
+    }
+    if (failed) {
+      return (
+        <View accessibilityRole="alert" style={MESSAGE}>
+          <Text style={font(role.muted, "xs", undefined, CENTERED)}>
             Unable to load quota history for this window.
           </Text>
         </View>
-      ) : cycleGeometry ? (
+      );
+    }
+    if (cycle) {
+      return (
         <CycleHistoryPlot
           theme={theme}
           compact={compact}
           windowId={limitWindow.id}
           windowLabel={limitWindow.label}
-          mode={effectiveMode}
+          mode={mode}
           displayMode={displayMode}
-          color={seriesColor}
-          geometry={cycleGeometry}
-          plotWidth={plotWidth}
-          onPlotLayout={onPlotLayout}
+          color={color}
+          geometry={cycle}
+          plotWidth={width}
+          onPlotLayout={onLayout}
         />
-      ) : !activeLayer ? (
-        <View style={historyMessage}>
-          <Text style={[text.body, { fontWeight: WEIGHT.medium, textAlign: "center" }]}>
-            {isCycleRange ? "No active cycle for this account" : "No history recorded yet"}
-          </Text>
-          <Text style={[text.label, { textAlign: "center" }]}>
-            {isCycleRange
-              ? "Select another range to view recorded history."
-              : "Snapshots build up automatically as you view Limits or finish turns."}
-          </Text>
-        </View>
-      ) : (
-        <HistoryPlotFrame
+      );
+    }
+    if (data) {
+      const { bars } = data;
+      const middle = bars.length > 2 ? bars[Math.floor(bars.length / 2)] : undefined;
+      return (
+        <QuotaPlot
           theme={theme}
-          labels={resetLabels}
-          reasons={resetReasons}
-          windowLabels={{ width: plotWidth, compact, summaries: resetSummaries }}
-          first={firstBar ? formatShortDate(firstBar.bucketStartMs) : ""}
-          middle={midBar ? formatShortDate(midBar.bucketStartMs) : ""}
-        >
-          <MultiCyclePlotInteractive
+          data={data}
+          label={`${limitWindow.label} quota history chart`}
+          testID={`window-history-plot-${limitWindow.id}`}
+          dates={[
+            formatShortDate(bars[0]!.bucketStartMs),
+            middle ? formatShortDate(middle.bucketStartMs) : "",
+          ]}
+          resetKey={[range, mode, entry?.profileNumber].join(" ")}
+          onLayout={onLayout}
+        />
+      );
+    }
+    return (
+      <View style={MESSAGE}>
+        <Text style={font(role.foreground, "sm", "medium", CENTERED)}>
+          {isCycle ? "No active cycle for this account" : "No history recorded yet"}
+        </Text>
+        <Text style={font(role.muted, "xs", undefined, CENTERED)}>
+          {isCycle
+            ? "Select another range to view recorded history."
+            : "Snapshots build up automatically as you view Limits or finish turns."}
+        </Text>
+      </View>
+    );
+  };
+
+  return (
+    <View style={{ gap: GAP.related, minWidth: 0 }}>
+      <View style={spread(GAP.related, { flexWrap: "wrap", minHeight: 26 })}>
+        {matched.length > 1 ? (
+          <ProfileChips
             theme={theme}
-            windowId={limitWindow.id}
-            windowLabel={limitWindow.label}
-            effectiveMode={effectiveMode}
-            displayMode={displayMode}
-            range={range}
-            resolvedSelection={resolvedSelection}
-            activeLayer={activeLayer}
-            resetIndices={resetIndices}
-            resetReasons={resetReasons}
-            resetSummaries={resetSummaries}
-            svgMarkup={svgMarkup}
-            svgSide={svgSide}
-            plotWidth={plotWidth}
-            onPlotLayout={onPlotLayout}
+            accounts={matched}
+            color={color}
+            selected={entry?.profileNumber}
+            onSelect={setSelected}
           />
-        </HistoryPlotFrame>
-      )}
+        ) : (
+          <Text numberOfLines={1} style={figures(role.muted, "2xs")}>
+            {throughText}
+          </Text>
+        )}
+        <Segmented
+          theme={theme}
+          label={`${limitWindow.label} history range`}
+          options={options}
+          value={String(range)}
+          onChange={(next) => onRangeChange(next === "cycle" ? next : next === "7" ? 7 : 30)}
+        />
+      </View>
+      {plot()}
     </View>
   );
 });

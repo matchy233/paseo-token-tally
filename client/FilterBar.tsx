@@ -14,7 +14,8 @@ import {
   showValue,
 } from "./screenFilter.js";
 import { GAP } from "./scale.js";
-import { FilterMenu, type FilterOption, type MenuAction } from "./ui.js";
+import { row } from "./style.js";
+import { FilterMenu, type FilterOption, type MenuAction } from "./menu.js";
 
 interface FilterProps {
   readonly theme: PluginTheme;
@@ -25,7 +26,13 @@ interface FilterProps {
 type Choice = FilterChoice & Pick<FilterOption, "detail" | "leading">;
 
 export function ChoiceFilter({
-  theme, filter, onChange, dimension, choices, labelOf, ...menu
+  theme,
+  filter,
+  onChange,
+  dimension,
+  choices,
+  labelOf,
+  ...menu
 }: FilterProps & {
   readonly dimension: FilterDimension;
   readonly choices: readonly Choice[];
@@ -35,7 +42,8 @@ export function ChoiceFilter({
 }) {
   const values = choices.map((choice) => choice.value);
   const all = allShown(filter, dimension, values);
-  const label = labelOf ?? ((_, value) => choices.find((choice) => choice.value === value)?.label ?? value);
+  const label =
+    labelOf ?? ((_, value) => choices.find((choice) => choice.value === value)?.label ?? value);
   return (
     <FilterMenu
       {...menu}
@@ -65,7 +73,9 @@ type Labelled = Pick<MergedUsageSummary, "buckets" | "projects">;
 const NOTHING_YET: Labelled = { buckets: [], projects: {} };
 
 export function DimensionMenu({
-  dimension, summary, ...props
+  dimension,
+  summary,
+  ...props
 }: FilterProps & {
   readonly dimension: "models" | "projects";
   readonly summary: Labelled | undefined;
@@ -89,7 +99,9 @@ export function offersModels(summary: Labelled | undefined, filter: ScreenFilter
 
 /** The row under the breadcrumb: the machine menu, and optionally the model menu. */
 export function FilterBar({
-  machines, showModels = true, ...menu
+  machines,
+  showModels = true,
+  ...menu
 }: FilterProps & {
   readonly machines: ReactNode;
   readonly summary: Labelled | undefined;
@@ -99,7 +111,7 @@ export function FilterBar({
   const models = showModels && offersModels(menu.summary, menu.filter);
   if (!machines && !models) return null;
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: GAP.group }}>
+    <View style={row(GAP.group, { flexWrap: "wrap" })}>
       {machines}
       {models ? <DimensionMenu {...menu} dimension="models" /> : null}
     </View>

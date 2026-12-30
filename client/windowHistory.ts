@@ -1,4 +1,3 @@
-import type { PluginTheme } from "@getpaseo/plugin";
 import type {
   QuotaBarPoint,
   QuotaResetEvent,
@@ -6,10 +5,7 @@ import type {
 } from "../shared/contracts/quota.js";
 import type { QuotaProvider } from "../shared/contracts/quota.js";
 import { knownProvider, normalizeQuotaWindowId } from "../shared/contracts/quotaSnapshots.js";
-import { roles } from "./scale.js";
 import type { LimitAccount, LimitPool, LimitPoolWindow } from "./limits.js";
-import { EXTRA_ACCOUNT_HUES, providerColors } from "./palette.js";
-import { ensureChartContrast } from "./quotaChart.js";
 import { accountEmail } from "./resetCredits.js";
 
 export type QuotaHistoryDays = 7 | 30;
@@ -53,29 +49,6 @@ export function windowHistoryRangeOptions(hasActiveCycle: boolean): readonly His
 
 export function historyDaysForRange(range: WindowHistoryRange): QuotaHistoryDays {
   return range === "cycle" ? 7 : range;
-}
-
-/** Returns contrast-checked harmonious line colors for 1..N accounts in a window card. */
-export function accountLineColors(
-  provider: QuotaProvider | null,
-  count: number,
-  theme: PluginTheme,
-): readonly string[] {
-  const role = roles(theme);
-  if (count <= 0) return [];
-  const primaryRaw = provider ? providerColors(theme)[provider] : role.foreground;
-  const primary = ensureChartContrast(primaryRaw, role.background, role.foreground);
-  if (count === 1) return [primary];
-
-  const extras = EXTRA_ACCOUNT_HUES.filter(
-    (hex) => hex.toLowerCase() !== primaryRaw.toLowerCase(),
-  );
-  const colors: string[] = [primary];
-  for (let i = 1; i < count; i += 1) {
-    const raw = extras[(i - 1) % extras.length]!;
-    colors.push(ensureChartContrast(raw, role.background, role.foreground));
-  }
-  return colors;
 }
 
 function isCodexScopedSeries(series: QuotaWindowSeries): boolean {

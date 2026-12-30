@@ -19,12 +19,11 @@ import { sessionsKnown } from "./breakdown.js";
 import { NO_FILTER } from "./screenFilter.js";
 import { UsagePreferencesSchema } from "./usagePreferences.js";
 import { limitAccounts } from "./limitAccounts.js";
-import { hatchSvg, hatchWidthPercent, paceMark } from "./limitBar.js";
+import { hatchTemplateSvg, hatchWidthPercent, paceMark } from "./limitBar.js";
 import { limitsModel, poolBarLayout } from "./limitCards.js";
 import {
   collectLimitPools,
   elapsedShare,
-  paceOf,
   remainingPercent,
   resetCountdown,
   type LimitAccount,
@@ -34,6 +33,7 @@ import {
 } from "./limits.js";
 import {
   contrastRatio,
+  ensureChartContrast,
   presentResetReasons,
   quotaChartGeometry,
   quotaChartSvg,
@@ -42,12 +42,12 @@ import {
   resetReasonByBucket,
   resetReasonVisual,
 } from "./quotaChart.js";
+import { providerColors } from "./providers.js";
 import { redactedPlaceholder, sensitiveParts } from "./redaction.js";
 import { accountEmail, withResetCredits } from "./resetCredits.js";
 import type { ProviderUsage } from "./usageReports.js";
 import {
   accountChipLabel,
-  accountLineColors,
   matchWindowHistory,
   mergePassiveCodexBackfill,
 } from "./windowHistory.js";
@@ -494,8 +494,6 @@ describe("pace, projections, bar geometry, and window history matching", () => {
       resetsAt: "2026-09-03T14:00:00.000Z",
     };
     expect(elapsedShare(win, NOW)).toBeCloseTo(0.6);
-    expect(paceOf(win, NOW)).toBe("ahead");
-    expect(paceOf({ ...win, usedPercent: 62 }, NOW)).toBe("on");
     expect(remainingPercent({ usedPercent: 33.6 })).toBe(66);
     expect(resetCountdown({ resetsAt: "2026-09-03T12:01:00.000Z" }, NOW)).toEqual({
       kind: "in",
@@ -516,11 +514,14 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     };
     const [row] = collectLimitPools([acct], NOW)[0]!.windows;
     expect(row?.runsOutInMs).toBe(60 * 60_000);
+    expect(row?.pace).toBe("ahead");
+    const even = { ...acct, windows: [{ ...win, usedPercent: 62 }] };
+    expect(collectLimitPools([even], NOW)[0]!.windows[0]?.pace).toBe("on");
 
     expect(paceMark(40, 200)).toEqual({ at: 80, gapStart: 77, gapEnd: 83 });
     expect(paceMark(50, 5)).toBeNull();
     expect(hatchWidthPercent(31, 69, true)).toBe(69);
-    expect(findSvgIconProblem(hatchSvg(1024, 32, "#d97757"))).toBeNull();
+    expect(findSvgIconProblem(hatchTemplateSvg(1024, 32))).toBeNull();
 
     const makeMember = (idx: number): LimitAccount => ({
       ...acct,
@@ -625,11 +626,10 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     expect(merged.planLabel).toBe("Pro 100");
     expect(merged.resets).toHaveLength(1);
 
-    for (const theme of [LIGHT_THEME, DARK_THEME]) {
-      const colors = accountLineColors("claude", 3, theme);
-      expect(new Set(colors).size).toBe(3);
-      for (const color of colors) {
-        expect(contrastRatio(color, theme.colors.surface0) ?? 0).toBeGreaterThanOrEqual(3);
+    for (const { colors, ...theme } of [LIGHT_THEME, DARK_THEME]) {
+      for (const raw of Object.values(providerColors({ ...theme, colors }))) {
+        const line = ensureChartContrast(raw, colors.surface0, colors.foreground);
+        expect(contrastRatio(line, colors.surface0) ?? 0).toBeGreaterThanOrEqual(3);
       }
     }
   });

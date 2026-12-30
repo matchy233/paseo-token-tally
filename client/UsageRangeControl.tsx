@@ -5,7 +5,8 @@ import { DateRangePicker } from "./DateRangePicker.js";
 import { webDocument, webElement } from "./dom.js";
 import { formatDayRange } from "./format.js";
 import { space } from "./scale.js";
-import { PopupSurface, Segmented, SelectMenu, usePopup } from "./ui.js";
+import { popupAnchor, PopupSurface, SelectMenu, usePopup } from "./menu.js";
+import { Segmented } from "./ui.js";
 import {
   addDays,
   type DayRange,
@@ -33,7 +34,6 @@ function DaysPopup({
   readonly onApply: (days: DayRange) => void;
   readonly onClose: () => void;
 }) {
-  const surfaceRef = useRef<View>(null);
   const opener = useRef(webElement(webDocument()?.activeElement));
   useEffect(() => {
     const page = webDocument();
@@ -49,7 +49,6 @@ function DaysPopup({
       role="dialog"
       align="end"
       minWidth={space(8) * 7 + space(6)}
-      surfaceRef={surfaceRef}
       onClose={onClose}
     >
       <DateRangePicker
@@ -87,7 +86,7 @@ export function UsageRangeControl({
   const custom = typeof value !== "string";
   const Options = compact ? SelectMenu : Segmented;
   return (
-    <View ref={containerRef} style={{ zIndex: open ? 60 : undefined, flexShrink: 1, minWidth: 0 }}>
+    <View ref={containerRef} style={popupAnchor(open)}>
       <Options<PresetRange | "custom">
         theme={theme}
         label={LABEL}
@@ -98,11 +97,11 @@ export function UsageRangeControl({
         value={custom ? "custom" : value}
         onChange={(next) => {
           if (next === "custom") {
-            setOpen((wasOpen) => !wasOpen);
-            return;
+            setOpen(!open);
+          } else {
+            close();
+            onChange(next);
           }
-          setOpen(false);
-          onChange(next);
         }}
       />
       {open ? (
@@ -111,7 +110,7 @@ export function UsageRangeControl({
           value={custom ? value : (remembered ?? rangeDays(value, now, timeZone))}
           today={today}
           onApply={(days) => {
-            setOpen(false);
+            close();
             onChange(days);
           }}
           onClose={close}

@@ -67,7 +67,8 @@ import {
 } from "./screenFilter.js";
 import type { UsageTab } from "./shortcuts.js";
 import { type HeaderMode, modelFilterInBreadcrumb, PAGE_MAX_WIDTH, pageLayout } from "./responsive.js";
-import { LoadingState, PAGE_STATE, Segmented, SelectMenu, textStyles, useDelayedFlag, useMeasuredWidth } from "./ui.js";
+import { SelectMenu } from "./menu.js";
+import { LoadingState, PAGE_STATE, Segmented, textStyles, useDelayedFlag, useMeasuredWidth } from "./ui.js";
 import { UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { UsageRangeControl } from "./UsageRangeControl.js";

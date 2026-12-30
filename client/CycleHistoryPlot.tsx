@@ -1,219 +1,147 @@
+// The current cycle of one account against an even pace, and where the average rate of use leads.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { memo, useEffect, useMemo } from "react";
-import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
-import { barGap, chartCanvasSide } from "./chart.js";
+import { memo, useMemo } from "react";
+import { type LayoutChangeEvent, Text, View } from "react-native";
+import type { ChartStyle } from "./chart.js";
 import {
-  cycleChartSvg,
-  cycleSlotIndexAt,
   type CycleBarSlot,
   type CycleChartGeometry,
+  cycleChartSvg,
+  cycleSlotIndexAt,
+  PACE_WARNING_DELTA_PCT,
 } from "./cycleChart.js";
 import { formatShortTime } from "./format.js";
 import { withAlpha } from "./glass.js";
-import { GridLines, RightYAxis, WINDOW_PLOT, X_AXIS_HEIGHT } from "./HistoryChartGuides.js";
-import { limitDisplayPercent, type LimitDisplayMode } from "./limits.js";
+import {
+  BAR_COLUMN,
+  type BarState,
+  BarTrack,
+  DashedBar,
+  EstimateDot,
+  EstimateNote,
+  GridLines,
+  PlotFrame,
+  SolidBar,
+  WINDOW_LOOK as LOOK,
+} from "./HistoryPlot.js";
+import { type LimitDisplayMode, limitDisplayPercent } from "./limits.js";
+import {
+  ChartTooltip,
+  PlotArea,
+  SvgPlotLayer,
+  TooltipRow,
+  UprightLine,
+  useChartPointer,
+} from "./plot.js";
 import { resetReasonVisual } from "./quotaChart.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
-import { GAP, RADIUS, roles, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { HatchFill } from "./SvgIconLeaf.js";
-import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
+import { GAP, RADIUS, roles } from "./scale.js";
+import { figures, font, row, spread } from "./style.js";
 
-const { height: INLINE_PLOT_HEIGHT, axis: Y_AXIS_WIDTH, gap: CHART_GAP, strip: RESET_STRIP_HEIGHT } = WINDOW_PLOT;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const signed = (pct: number) => `${pct > 0 ? "+" : ""}${pct}%`;
+const tenth = (value: number) => Math.round(value * 10) / 10;
+const barHeight = (pct: number, least: number) =>
+  Math.max(least, Math.round((pct / 100) * LOOK.height));
 
-const SHORT_CYCLE_AXIS_MS = 24 * 60 * 60 * 1000;
-const PACE_WARNING_DELTA_PCT = 5;
-
-function formatCycleTick(timestampMs: number, durationMs: number): string {
-  return durationMs <= SHORT_CYCLE_AXIS_MS
-    ? formatShortTime(timestampMs)
-    : formatShortDate(timestampMs);
-}
-
-function formatCycleRange(startMs: number, endMs: number, durationMs: number): string {
-  if (durationMs <= SHORT_CYCLE_AXIS_MS) {
-    return `${formatShortTime(startMs)} – ${formatShortTime(endMs)}`;
-  }
-  return `${formatShortDateTime(startMs)} – ${formatShortDateTime(endMs)}`;
-}
-
-export const EstimatedBarFill = memo(function EstimatedBarFill({
-  color,
-  height,
-  width = 24,
-  sideBorder = false,
-}: {
+interface CyclePlotProps {
+  readonly theme: PluginTheme;
+  readonly windowId: string;
+  readonly windowLabel: string;
+  readonly mode: ChartStyle;
+  readonly displayMode: LimitDisplayMode;
   readonly color: string;
-  readonly height: number;
-  readonly width?: number;
-  readonly sideBorder?: boolean;
-}) {
-  const safeHeight = Math.max(4, height);
-  return (
-    <View
-      style={{
-        width: "100%",
-        height: safeHeight,
-        borderTopLeftRadius: 3,
-        borderTopRightRadius: 3,
-        borderWidth: sideBorder ? 1 : 0,
-        borderBottomWidth: 0,
-        borderTopWidth: 1.5,
-        borderStyle: "dashed",
-        borderColor: withAlpha(color, sideBorder ? 0.34 : 0.7),
-        borderTopColor: withAlpha(color, 0.7),
-        backgroundColor: withAlpha(color, 0.06),
-        overflow: "hidden",
-      }}
-    >
-      <HatchFill color={color} width={width} height={safeHeight} opacity={0.28} />
-    </View>
-  );
-});
-
-function FutureForecastBar({
-  color,
-  shownPct,
-  hovered,
-}: {
-  readonly color: string;
-  readonly shownPct: number;
-  readonly hovered: boolean;
-}) {
-  if (shownPct <= 0) {
-    return (
-      <View
-        style={{
-          width: "100%",
-          height: 3,
-          borderRadius: 1.5,
-          backgroundColor: withAlpha(color, hovered ? 0.7 : 0.45),
-        }}
-      />
-    );
-  }
-  const heightPx = Math.max(4, Math.round((shownPct / 100) * INLINE_PLOT_HEIGHT));
-  return (
-    <View
-      style={{
-        width: "100%",
-        height: heightPx,
-        borderTopLeftRadius: 3,
-        borderTopRightRadius: 3,
-        borderWidth: 1,
-        borderBottomWidth: 0,
-        borderTopWidth: 1.5,
-        borderStyle: "dashed",
-        borderColor: withAlpha(color, hovered ? 0.62 : 0.32),
-        borderTopColor: withAlpha(color, hovered ? 0.88 : 0.6),
-        backgroundColor: withAlpha(color, hovered ? 0.14 : 0.05),
-      }}
-    />
-  );
+  readonly geometry: CycleChartGeometry;
+  readonly plotWidth: number;
+  readonly onPlotLayout: (event: LayoutChangeEvent) => void;
 }
 
-const CycleBarColumn = memo(function CycleBarColumn({
+const CycleBar = memo(function CycleBar({
   theme,
-  slot,
   displayMode,
   color,
   forecastColor,
-  slotWidth,
+  slot,
+  width,
   dimmed,
   hovered,
-}: {
-  readonly theme: PluginTheme;
-  readonly slot: CycleBarSlot;
-  readonly displayMode: LimitDisplayMode;
-  readonly color: string;
-  readonly forecastColor: string;
-  readonly slotWidth: number;
-  readonly dimmed: boolean;
-  readonly hovered: boolean;
-}) {
+}: BarState<CycleBarSlot> &
+  Pick<CyclePlotProps, "theme" | "displayMode" | "color"> & { readonly forecastColor: string }) {
   const role = roles(theme);
+  const { isFuture, remainingPct, projectedRemainingPct } = slot;
   const barColor = slot.aheadOfPace ? role.warning : color;
-  const shownPct =
-    !slot.isFuture && slot.remainingPct !== null
-      ? limitDisplayPercent(slot.remainingPct, displayMode)
-      : null;
-  const projectedShown =
-    slot.isFuture && slot.projectedRemainingPct !== null
-      ? limitDisplayPercent(slot.projectedRemainingPct, displayMode)
-      : null;
-  const paceShown = limitDisplayPercent(slot.paceRemainingPct, displayMode);
-  const paceHeightPx =
-    paceShown > 0 ? Math.max(2, Math.round((paceShown / 100) * INLINE_PLOT_HEIGHT)) : 0;
-  const actualHeightPx =
-    shownPct !== null ? Math.max(4, Math.round((shownPct / 100) * INLINE_PLOT_HEIGHT)) : 0;
-  const showSolidPaceNotch =
-    shownPct !== null &&
-    !slot.estimated &&
-    paceHeightPx >= 4 &&
-    actualHeightPx > paceHeightPx + 2;
-
+  const pace = limitDisplayPercent(slot.paceRemainingPct, displayMode);
+  const paceHeight = pace > 0 ? barHeight(pace, 2) : 0;
+  const height =
+    remainingPct === null ? 0 : barHeight(limitDisplayPercent(remainingPct, displayMode), 4);
+  const forecast =
+    projectedRemainingPct === null ? null : limitDisplayPercent(projectedRemainingPct, displayMode);
+  const sides = { borderWidth: 1, borderTopWidth: 1.5, borderBottomWidth: 0 };
   return (
-    <View
-      style={{
-        flex: 1,
-        height: "100%",
-        position: "relative",
-        justifyContent: "flex-end",
-        opacity: dimmed ? 0.55 : 1,
-      }}
-    >
-      {paceHeightPx > 0 ? (
+    <View style={{ ...BAR_COLUMN, opacity: dimmed ? LOOK.dimmed : 1 }}>
+      {paceHeight > 0 ? (
         <View
-          pointerEvents="none"
           style={{
             position: "absolute",
             left: 0,
             right: 0,
             bottom: 0,
-            height: paceHeightPx,
+            height: paceHeight,
             borderTopLeftRadius: RADIUS.xs,
             borderTopRightRadius: RADIUS.xs,
             borderTopWidth: 1.5,
-            borderTopColor: withAlpha(role.muted, slot.isFuture ? 0.48 : 0.62),
-            backgroundColor: withAlpha(role.foreground, slot.isFuture ? 0.12 : 0.14),
+            borderTopColor: withAlpha(role.muted, isFuture ? 0.48 : 0.62),
+            backgroundColor: withAlpha(role.foreground, isFuture ? 0.12 : 0.14),
           }}
         />
       ) : null}
-      {shownPct !== null ? (
-        <View style={{ width: "100%", zIndex: 1 }}>
-          {slot.estimated ? (
-            <EstimatedBarFill color={barColor} height={actualHeightPx} width={slotWidth} sideBorder />
-          ) : (
-            <View
-              style={{
-                width: "100%",
-                height: actualHeightPx,
-                borderTopLeftRadius: 3,
-                borderTopRightRadius: 3,
-                backgroundColor: barColor,
-                opacity: hovered ? 0.96 : 0.82,
-              }}
-            />
-          )}
-        </View>
-      ) : projectedShown !== null ? (
-        <View style={{ width: "100%", zIndex: 1 }}>
-          <FutureForecastBar
-            color={forecastColor}
-            shownPct={projectedShown}
-            hovered={hovered}
-          />
-        </View>
+      {height > 0 && slot.estimated ? (
+        <DashedBar
+          color={barColor}
+          height={height}
+          width={width}
+          fill={0.06}
+          hatch={0.28}
+          edges={{
+            ...sides,
+            borderColor: withAlpha(barColor, 0.34),
+            borderTopColor: withAlpha(barColor, 0.7),
+          }}
+        />
       ) : null}
-      {showSolidPaceNotch ? (
+      {height > 0 && !slot.estimated ? (
+        <SolidBar color={barColor} height={height} opacity={hovered ? 0.96 : 0.82} />
+      ) : null}
+      {forecast !== null && forecast > 0 ? (
+        <DashedBar
+          color={forecastColor}
+          height={barHeight(forecast, 4)}
+          width={width}
+          fill={hovered ? 0.14 : 0.05}
+          edges={{
+            ...sides,
+            borderColor: withAlpha(forecastColor, hovered ? 0.62 : 0.32),
+            borderTopColor: withAlpha(forecastColor, hovered ? 0.88 : 0.6),
+          }}
+        />
+      ) : null}
+      {forecast === 0 ? (
         <View
-          pointerEvents="none"
+          style={{
+            height: 3,
+            borderRadius: 1.5,
+            backgroundColor: withAlpha(forecastColor, hovered ? 0.7 : 0.45),
+          }}
+        />
+      ) : null}
+      {!slot.estimated && paceHeight >= 4 && height > paceHeight + 2 ? (
+        <View
           style={{
             position: "absolute",
             left: 0,
             right: 0,
-            bottom: paceHeightPx - 1,
+            bottom: paceHeight - 1,
             height: 1.5,
-            zIndex: 2,
             backgroundColor: withAlpha(role.background, 0.88),
           }}
         />
@@ -222,554 +150,230 @@ const CycleBarColumn = memo(function CycleBarColumn({
   );
 });
 
-const CycleStatusStrip = memo(function CycleStatusStrip({
+const CycleValues = memo(function CycleValues({
   theme,
-  compact,
-  geometry,
   displayMode,
-}: {
-  readonly theme: PluginTheme;
-  readonly compact: boolean;
-  readonly geometry: CycleChartGeometry;
-  readonly displayMode: LimitDisplayMode;
-}) {
-  const role = roles(theme);
-  const shownPace = limitDisplayPercent(geometry.paceNowRemainingPct, displayMode);
-  const signedDelta =
-    displayMode === "used" ? geometry.aheadOfPacePct : -geometry.aheadOfPacePct;
-  const aheadWarn = geometry.aheadOfPacePct > PACE_WARNING_DELTA_PCT;
-  const paceSummary =
-    Math.abs(geometry.aheadOfPacePct) > PACE_WARNING_DELTA_PCT
-      ? `Pace ${shownPace}% (${signedDelta > 0 ? "+" : ""}${signedDelta}%)`
-      : `On pace (${shownPace}%)`;
-
-  let projectionLabel: string | null = null;
-  let projectionWarn = false;
-  if (geometry.projection?.kind === "runs_out") {
-    projectionWarn = true;
-    const at = formatCycleTick(geometry.projection.atMs, geometry.bounds.durationMs);
-    projectionLabel = compact ? `✕ ${at}` : `Runs out ${at}`;
-  } else if (geometry.projection?.kind === "headroom") {
-    const pct = limitDisplayPercent(geometry.projection.projectedRemainingPct, displayMode);
-    const word = displayMode === "used" ? "used" : "left";
-    projectionLabel = compact ? `~${pct}% at reset` : `~${pct}% ${word} at reset`;
-  }
-
-  return (
-    <View style={{ flexDirection: "row", height: RESET_STRIP_HEIGHT }}>
-      <View
-        style={{
-          flex: 1,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: GAP.related,
-          minWidth: 0,
-        }}
-      >
-        <Text
-          numberOfLines={1}
-          style={{
-            color: aheadWarn ? role.warning : role.muted,
-            ...TEXT["2xs"],
-            fontWeight: aheadWarn ? WEIGHT.semibold : WEIGHT.medium,
-            fontVariant: TABULAR,
-            flexShrink: 1,
-          }}
-        >
-          {paceSummary}
-        </Text>
-        {projectionLabel ? (
-          <Text
-            numberOfLines={1}
-            style={{
-              color: projectionWarn ? role.warning : role.muted,
-              ...TEXT["2xs"],
-              fontWeight: projectionWarn ? WEIGHT.semibold : WEIGHT.medium,
-              fontVariant: TABULAR,
-              flexShrink: 0,
-            }}
-          >
-            {projectionLabel}
-          </Text>
-        ) : null}
-      </View>
-      <View style={{ width: Y_AXIS_WIDTH }} />
-    </View>
-  );
-});
-
-const CycleTooltip = memo(function CycleTooltip({
-  theme,
   color,
-  geometry,
-  displayMode,
+  geometry: { bounds, projection },
   slot,
-  pointer,
-  plotWidth,
-}: {
-  readonly theme: PluginTheme;
-  readonly color: string;
-  readonly geometry: CycleChartGeometry;
-  readonly displayMode: LimitDisplayMode;
+}: Pick<CyclePlotProps, "theme" | "displayMode" | "color" | "geometry"> & {
   readonly slot: CycleBarSlot;
-  readonly pointer: Pointer;
-  readonly plotWidth: number;
 }) {
   const role = roles(theme);
-  const muted = { color: role.muted, ...TEXT.xs } as const;
-  const shownPace = limitDisplayPercent(Math.round(slot.paceRemainingPct), displayMode);
-  const shownActual =
-    !slot.isFuture && slot.remainingPct !== null
-      ? limitDisplayPercent(Math.round(slot.remainingPct), displayMode)
-      : null;
-  const shownProjected =
-    slot.isFuture && slot.projectedRemainingPct !== null
-      ? limitDisplayPercent(Math.round(slot.projectedRemainingPct), displayMode)
-      : null;
-  const delta =
-    shownActual !== null
-      ? shownActual - shownPace
-      : shownProjected !== null
-        ? shownProjected - shownPace
-        : null;
-  const dotColor = slot.isFuture
-    ? geometry.projection?.kind === "runs_out"
-      ? role.warning
-      : color
-    : slot.aheadOfPace
-      ? role.warning
-      : color;
-
+  const { isFuture, estimated, resetReason } = slot;
+  const used = displayMode === "used";
+  const percentOf = (pct: number) => limitDisplayPercent(Math.round(pct), displayMode);
+  const value = isFuture ? slot.projectedRemainingPct : slot.remainingPct;
+  const shown = value === null ? null : percentOf(value);
+  const pace = percentOf(slot.paceRemainingPct);
+  const delta = shown === null ? 0 : shown - pace;
+  const warns = isFuture ? projection?.kind === "runs_out" : slot.aheadOfPace;
+  const uncertain = isFuture || estimated;
+  const formatTime = bounds.durationMs <= DAY_MS ? formatShortTime : formatShortDateTime;
+  const reset = resetReason && resetReasonVisual(resetReason, theme);
+  const observedLabel = used ? "Used" : "Remaining";
+  const projectedLabel = used ? "Projected used" : "Projected left";
   return (
-    <ChartTooltip
-      theme={theme}
-      pointer={pointer}
-      plot={{ width: plotWidth, height: INLINE_PLOT_HEIGHT }}
-      variant="cycle"
-    >
-      <Text style={[muted, { ...TEXT["2xs"] }]}>
-        {formatCycleRange(slot.startMs, slot.endMs, geometry.bounds.durationMs)}
+    <>
+      <Text style={font(role.muted, "2xs")}>
+        {`${formatTime(slot.startMs)} – ${formatTime(slot.endMs)}`}
       </Text>
-      {!slot.isFuture || shownProjected !== null ? (
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: GAP.related,
-          }}
+      {isFuture && shown === null ? null : (
+        <TooltipRow
+          theme={theme}
+          mark={
+            <EstimateDot theme={theme} color={warns ? role.warning : color} estimated={uncertain} />
+          }
+          label={isFuture ? projectedLabel : observedLabel}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
-            <View
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: RADIUS.sm,
-                backgroundColor: slot.isFuture || slot.estimated ? role.background : dotColor,
-                borderWidth: slot.isFuture || slot.estimated ? 1.5 : 0,
-                borderColor: dotColor,
-              }}
-            />
-            <Text style={muted}>
-              {slot.isFuture
-                ? displayMode === "used"
-                  ? "Projected used"
-                  : "Projected left"
-                : displayMode === "used"
-                  ? "Used"
-                  : "Remaining"}
-            </Text>
-          </View>
-          <Text
-            style={{
-              color: role.foreground,
-              ...TEXT.xs,
-              fontWeight: WEIGHT.semibold,
-              fontVariant: TABULAR,
-            }}
-          >
-            {slot.isFuture
-              ? `~${shownProjected}%`
-              : shownActual === null
-                ? "—"
-                : slot.estimated
-                  ? `~${shownActual}%`
-                  : `${shownActual}%`}
+          <Text style={figures(role.foreground, "xs", "semibold")}>
+            {shown === null ? "—" : `${uncertain ? "~" : ""}${shown}%`}
           </Text>
-        </View>
-      ) : null}
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: GAP.related,
-        }}
-      >
-        <Text style={muted}>Pace</Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
-          <Text
-            style={{
-              color: role.foreground,
-              ...TEXT.xs,
-              fontWeight: WEIGHT.medium,
-              fontVariant: TABULAR,
-            }}
-          >
-            {`${shownPace}%`}
-          </Text>
-          {delta !== null && Math.abs(delta) > PACE_WARNING_DELTA_PCT ? (
-            <Text
-              style={{
-                color: (slot.isFuture ? geometry.projection?.kind === "runs_out" : slot.aheadOfPace)
-                  ? role.warning
-                  : role.muted,
-                ...TEXT["2xs"],
-                fontWeight: WEIGHT.semibold,
-                fontVariant: TABULAR,
-              }}
-            >
-              {`${delta > 0 ? "+" : ""}${delta}%`}
+        </TooltipRow>
+      )}
+      <TooltipRow theme={theme} label="Pace">
+        <View style={row(GAP.inline)}>
+          <Text style={figures(role.foreground, "xs", "medium")}>{`${pace}%`}</Text>
+          {Math.abs(delta) > PACE_WARNING_DELTA_PCT ? (
+            <Text style={figures(warns ? role.warning : role.muted, "2xs", "semibold")}>
+              {signed(delta)}
             </Text>
           ) : null}
         </View>
-      </View>
-      {slot.hasReset && slot.resetReason ? (
-        <Text
-          style={{
-            color: resetReasonVisual(slot.resetReason, theme).color,
-            ...TEXT["2xs"],
-            fontWeight: WEIGHT.medium,
-          }}
-        >
-          {resetReasonVisual(slot.resetReason, theme).legendLabel}
+      </TooltipRow>
+      {reset ? <Text style={font(reset.color, "2xs", "medium")}>{reset.legendLabel}</Text> : null}
+      {estimated ? <EstimateNote theme={theme} /> : null}
+      {isFuture ? (
+        <Text style={font(role.muted, "2xs")}>
+          {shown === null ? "Upcoming in current cycle" : "Projected at current pace"}
         </Text>
       ) : null}
-      {slot.isFuture ? (
-        <Text style={[muted, { ...TEXT["2xs"] }]}>
-          {shownProjected !== null ? "Projected at current pace" : "Upcoming in current cycle"}
-        </Text>
-      ) : slot.estimated ? (
-        <Text style={[muted, { ...TEXT["2xs"] }]}>Estimated · no snapshots in period</Text>
-      ) : null}
-    </ChartTooltip>
+    </>
   );
 });
 
-const CycleBarTrack = memo(function CycleBarTrack({
+const CycleBars = memo(function CycleBars({
   theme,
-  geometry,
   displayMode,
   color,
+  geometry: { slots, nowX, projection },
   plotWidth,
-  activeIndex,
-}: {
-  readonly theme: PluginTheme;
-  readonly geometry: CycleChartGeometry;
-  readonly displayMode: LimitDisplayMode;
-  readonly color: string;
-  readonly plotWidth: number;
-  readonly activeIndex: number | null;
-}) {
-  const role = roles(theme);
-  const slotCount = geometry.slots.length;
-  const forecastColor =
-    geometry.projection?.kind === "runs_out" ? role.warning : color;
-  const slotWidth = Math.max(4, Math.ceil((plotWidth || 240) / Math.max(1, slotCount)));
+  active,
+}: CyclePlotProps & { readonly active: number | null }) {
+  const { foreground, warning } = roles(theme);
+  const forecastColor = projection?.kind === "runs_out" ? warning : color;
   return (
-    <View style={{ flex: 1, position: "relative" }}>
-      <View
-        pointerEvents="none"
-        style={{
-          flex: 1,
-          flexDirection: "row",
-          alignItems: "flex-end",
-          gap: barGap(plotWidth, slotCount),
-        }}
-      >
-        {geometry.slots.map((slot) => (
-          <CycleBarColumn
-            key={`cycle-bar-${slot.index}`}
+    <>
+      <BarTrack width={plotWidth} slots={slots} active={active}>
+        {(bar) => (
+          <CycleBar
+            {...bar}
             theme={theme}
-            slot={slot}
             displayMode={displayMode}
             color={color}
             forecastColor={forecastColor}
-            slotWidth={slotWidth}
-            dimmed={activeIndex !== null && activeIndex !== slot.index}
-            hovered={activeIndex === slot.index}
           />
-        ))}
-      </View>
-      {plotWidth > 0 ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: Math.round(geometry.nowX * 10) / 10 - 0.5,
-            top: 0,
-            bottom: 0,
-            width: 1,
-            backgroundColor: withAlpha(role.foreground, 0.35),
-          }}
-        />
-      ) : null}
-    </View>
+        )}
+      </BarTrack>
+      {plotWidth > 0 ? <UprightLine x={tenth(nowX)} color={withAlpha(foreground, 0.35)} /> : null}
+    </>
   );
 });
 
-const CyclePlotInteractive = memo(function CyclePlotInteractive({
-  theme,
-  windowId,
-  windowLabel,
-  mode,
-  displayMode,
-  color,
-  geometry,
-  plotWidth,
-  onPlotLayout,
-  svgMarkup,
-  svgSide,
-}: {
-  readonly theme: PluginTheme;
-  readonly windowId: string;
-  readonly windowLabel: string;
-  readonly mode: "line" | "bar";
-  readonly displayMode: LimitDisplayMode;
-  readonly color: string;
-  readonly geometry: CycleChartGeometry;
-  readonly plotWidth: number;
-  readonly onPlotLayout: (event: LayoutChangeEvent) => void;
-  readonly svgMarkup: string | null;
-  readonly svgSide: number;
-}) {
-  const slotCount = geometry.slots.length;
-  const {
-    plotRef,
-    shown: pointer,
-    clear: clearPointer,
-    handleLayout,
-    handlers,
-  } = useChartPointer(onPlotLayout, plotWidth, slotCount, "slots");
-
-  useEffect(() => {
-    clearPointer();
-  }, [clearPointer, mode, displayMode, geometry.bounds.startMs, geometry.bounds.endMs]);
-
-  const activeIndex =
-    pointer && slotCount > 0
-      ? mode === "line"
-        ? cycleSlotIndexAt(pointer.x, geometry)
-        : Math.min(slotCount - 1, Math.max(0, pointer.index))
-      : null;
-  const activeSlot = activeIndex !== null ? geometry.slots[activeIndex] ?? null : null;
-
+/** Only this part renders again while the pointer moves. */
+const CyclePlotBody = memo(function CyclePlotBody(props: CyclePlotProps) {
+  const { theme, windowId, mode, displayMode, color, geometry, plotWidth } = props;
+  const { bounds, slots } = geometry;
+  const role = roles(theme);
+  const line = mode === "line";
+  const pointer = useChartPointer({
+    width: plotWidth,
+    count: slots.length,
+    layout: "slots",
+    resetKey: [mode, displayMode, bounds.startMs, bounds.endMs].join(" "),
+    onLayout: props.onPlotLayout,
+  });
+  const { shown } = pointer;
+  const active = shown && (line ? cycleSlotIndexAt(shown.x, geometry) : shown.index);
+  const slot = active === null ? undefined : slots[active];
+  const svgs = useMemo(
+    () =>
+      line && plotWidth > 0
+        ? [
+            cycleChartSvg(geometry, {
+              series: color,
+              foreground: role.foreground,
+              warning: role.warning,
+              surface: role.background,
+              bonus: role.success,
+              credit: role.accent,
+            }),
+          ]
+        : [],
+    [line, plotWidth, geometry, color, theme],
+  );
   return (
-    <View
-      ref={plotRef}
+    <PlotArea
+      pointer={pointer}
+      label={`${props.windowLabel} current cycle pace chart`}
       testID={`window-history-plot-${windowId}`}
-      onLayout={handleLayout}
-      style={{ flex: 1, position: "relative", overflow: "visible" }}
-    >
-      <GridLines theme={theme} height={INLINE_PLOT_HEIGHT} />
-
-      {mode === "line" ? (
-        <SvgPlotLayer height={INLINE_PLOT_HEIGHT} svg={svgMarkup} side={svgSide} color={color} />
-      ) : (
-        <CycleBarTrack
-          theme={theme}
-          geometry={geometry}
-          displayMode={displayMode}
-          color={color}
-          plotWidth={plotWidth}
-          activeIndex={activeIndex}
-        />
-      )}
-
-      {mode === "line" && activeSlot && plotWidth > 0 ? (
-        <View
-          pointerEvents="none"
-          testID={`cycle-hover-guide-${windowId}`}
-          style={{
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            left: Math.round(activeSlot.x * 10) / 10 - 0.5,
-            width: 1,
-            backgroundColor: withAlpha(roles(theme).muted, 0.45),
-          }}
-        />
-      ) : null}
-
-      <Pressable
-        accessibilityRole="image"
-        accessibilityLabel={`${windowLabel} current cycle pace chart`}
-        style={[
-          {
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: 0,
-            bottom: 0,
-          },
-          Platform.OS === "web" ? { cursor: "auto" } : null,
-        ]}
-        {...handlers}
-      />
-
-      {pointer && activeSlot && plotWidth > 0 ? (
-        <CycleTooltip
-          theme={theme}
-          color={color}
-          geometry={geometry}
-          displayMode={displayMode}
-          slot={activeSlot}
-          pointer={pointer}
-          plotWidth={plotWidth}
-        />
-      ) : null}
-    </View>
-  );
-});
-
-const CycleXAxis = memo(function CycleXAxis({
-  theme,
-  startMs,
-  endMs,
-  durationMs,
-  nowX,
-  plotWidth,
-}: {
-  readonly theme: PluginTheme;
-  readonly startMs: number;
-  readonly endMs: number;
-  readonly durationMs: number;
-  readonly nowX: number;
-  readonly plotWidth: number;
-}) {
-  const role = roles(theme);
-  const nowFrac = plotWidth > 0 ? nowX / plotWidth : 0;
-  const showFloatingNowTick = plotWidth >= 140 && nowFrac > 0.22 && nowFrac < 0.78;
-  return (
-    <View style={{ flexDirection: "row", height: X_AXIS_HEIGHT }}>
-      <View
-        style={{
-          flex: 1,
-          position: "relative",
-          flexDirection: "row",
-          justifyContent: "space-between",
-        }}
-      >
-        <Text style={{ color: role.muted, ...TEXT["2xs"], fontVariant: TABULAR }}>
-          {formatCycleTick(startMs, durationMs)}
-        </Text>
-        {showFloatingNowTick ? (
-          <Text
-            style={{
-              position: "absolute",
-              left: Math.max(0, nowX - 12),
-              color: role.foreground,
-              ...TEXT["2xs"],
-              fontWeight: WEIGHT.medium,
-            }}
+      style={{ flex: 1 }}
+      tooltip={
+        shown && slot && plotWidth > 0 ? (
+          <ChartTooltip
+            theme={theme}
+            pointer={shown}
+            plot={{ width: plotWidth, height: LOOK.height }}
+            variant="cycle"
           >
-            Now
-          </Text>
-        ) : null}
-        <Text style={{ color: role.muted, ...TEXT["2xs"], fontVariant: TABULAR }}>
-          {`↻ ${formatCycleTick(endMs, durationMs)}`}
-        </Text>
-      </View>
-      <View style={{ width: Y_AXIS_WIDTH }} />
-    </View>
+            <CycleValues
+              theme={theme}
+              displayMode={displayMode}
+              color={color}
+              geometry={geometry}
+              slot={slot}
+            />
+          </ChartTooltip>
+        ) : null
+      }
+    >
+      <GridLines theme={theme} look={LOOK} />
+      {line ? (
+        <SvgPlotLayer width={plotWidth} height={LOOK.height} svgs={svgs} color={color} />
+      ) : (
+        <CycleBars {...props} active={active} />
+      )}
+      {line && slot && plotWidth > 0 ? (
+        <UprightLine
+          testID={`cycle-hover-guide-${windowId}`}
+          x={tenth(slot.x)}
+          color={withAlpha(role.muted, 0.45)}
+        />
+      ) : null}
+    </PlotArea>
   );
 });
 
-export interface CycleHistoryPlotProps {
-  readonly theme: PluginTheme;
-  readonly compact: boolean;
-  readonly windowId: string;
-  readonly windowLabel: string;
-  readonly mode: "line" | "bar";
-  readonly displayMode: LimitDisplayMode;
-  readonly color: string;
-  readonly geometry: CycleChartGeometry;
-  readonly plotWidth: number;
-  readonly onPlotLayout: (event: LayoutChangeEvent) => void;
-}
-
-export const CycleHistoryPlot = memo(function CycleHistoryPlot({
-  theme,
-  compact,
-  windowId,
-  windowLabel,
-  mode,
-  displayMode,
-  color,
-  geometry,
-  plotWidth,
-  onPlotLayout,
-}: CycleHistoryPlotProps) {
+export const CycleHistoryPlot = memo(function CycleHistoryPlot(
+  props: CyclePlotProps & { readonly compact: boolean },
+) {
+  const { theme, compact, displayMode, geometry, plotWidth } = props;
+  const { bounds, projection, nowX, aheadOfPacePct } = geometry;
   const role = roles(theme);
-  const svgMarkup = useMemo(() => {
-    if (mode !== "line" || plotWidth <= 0) return null;
-    return cycleChartSvg(geometry, {
-      series: color,
-      foreground: role.foreground,
-      warning: role.warning,
-      surface: role.background,
-      bonus: role.success,
-      credit: role.accent,
+  const used = displayMode === "used";
+  const pace = limitDisplayPercent(geometry.paceNowRemainingPct, displayMode);
+  const formatTick = bounds.durationMs <= DAY_MS ? formatShortTime : formatShortDate;
+  const statusText = (warns: boolean, flexShrink: number) =>
+    figures(warns ? role.warning : role.muted, "2xs", warns ? "semibold" : "medium", {
+      flexShrink,
     });
-  }, [
-    mode,
-    plotWidth,
-    geometry,
-    color,
-    role.foreground,
-    role.warning,
-    role.background,
-    role.success,
-    role.accent,
-  ]);
-
-  const svgSide = Math.max(1, chartCanvasSide({ width: plotWidth, height: INLINE_PLOT_HEIGHT }));
-
+  const outlook = () => {
+    if (projection?.kind === "runs_out") {
+      return `${compact ? "✕" : "Runs out"} ${formatTick(projection.atMs)}`;
+    }
+    if (!projection) return "";
+    const pct = limitDisplayPercent(projection.projectedRemainingPct, displayMode);
+    const word = used ? "used " : "left ";
+    return `~${pct}% ${compact ? "" : word}at reset`;
+  };
+  const nowShare = nowX / plotWidth;
+  const tick = figures(role.muted, "2xs");
   return (
-    <View style={{ gap: CHART_GAP }}>
-      <CycleStatusStrip
-        theme={theme}
-        compact={compact}
-        geometry={geometry}
-        displayMode={displayMode}
-      />
-
-      <View style={{ flexDirection: "row", alignItems: "stretch", height: INLINE_PLOT_HEIGHT }}>
-        <CyclePlotInteractive
-          theme={theme}
-          windowId={windowId}
-          windowLabel={windowLabel}
-          mode={mode}
-          displayMode={displayMode}
-          color={color}
-          geometry={geometry}
-          plotWidth={plotWidth}
-          onPlotLayout={onPlotLayout}
-          svgMarkup={svgMarkup}
-          svgSide={svgSide}
-        />
-        <RightYAxis theme={theme} width={Y_AXIS_WIDTH} />
-      </View>
-
-      <CycleXAxis
-        theme={theme}
-        startMs={geometry.bounds.startMs}
-        endMs={geometry.bounds.endMs}
-        durationMs={geometry.bounds.durationMs}
-        nowX={geometry.nowX}
-        plotWidth={plotWidth}
-      />
-    </View>
+    <PlotFrame
+      theme={theme}
+      look={LOOK}
+      strip={
+        <View style={spread(GAP.related, { flex: 1 })}>
+          <Text numberOfLines={1} style={statusText(aheadOfPacePct > PACE_WARNING_DELTA_PCT, 1)}>
+            {Math.abs(aheadOfPacePct) > PACE_WARNING_DELTA_PCT
+              ? `Pace ${pace}% (${signed(used ? aheadOfPacePct : -aheadOfPacePct)})`
+              : `On pace (${pace}%)`}
+          </Text>
+          {projection ? (
+            <Text numberOfLines={1} style={statusText(projection.kind === "runs_out", 0)}>
+              {outlook()}
+            </Text>
+          ) : null}
+        </View>
+      }
+      ticks={
+        <>
+          <Text style={tick}>{formatTick(bounds.startMs)}</Text>
+          {plotWidth >= 140 && nowShare > 0.22 && nowShare < 0.78 ? (
+            <Text
+              style={font(role.foreground, "2xs", "medium", {
+                position: "absolute",
+                left: nowX - 12,
+              })}
+            >
+              Now
+            </Text>
+          ) : null}
+          <Text style={tick}>{`↻ ${formatTick(bounds.endMs)}`}</Text>
+        </>
+      }
+    >
+      <CyclePlotBody {...props} />
+    </PlotFrame>
   );
 });

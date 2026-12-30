@@ -1,11 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { webElement } from "./dom.js";
 import { formatDayLong, formatDayRange, formatMonth } from "./format.js";
-import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { Button, textStyles } from "./ui.js";
+import { IconButton } from "./IconButton.js";
+import { GAP, RADIUS, roles, space } from "./scale.js";
+import { figures, spread } from "./style.js";
+import { Button, CENTERED_STATE, textStyles } from "./ui.js";
 import { periodWeekday, WEEKDAY_ORDER } from "./weekday.js";
 import { addDays, type DayRange, daysOf } from "./window.js";
 
@@ -40,51 +41,11 @@ function monthCells(month: string): readonly (string | null)[] {
 const between = (one: string, other: string): DayRange =>
   one <= other ? { start: one, end: other } : { start: other, end: one };
 
-function MonthButton({
-  theme,
-  direction,
-  disabled,
-  onPress,
-}: {
-  readonly theme: PluginTheme;
-  readonly direction: "previous" | "next";
-  readonly disabled: boolean;
-  readonly onPress: () => void;
-}) {
-  const [hovered, setHovered] = useState(false);
-  const role = roles(theme);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={direction === "previous" ? "Previous month" : "Next month"}
-      disabled={disabled}
-      onPress={onPress}
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
-      hitSlop={4}
-      style={{
-        width: space(7),
-        height: space(7),
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: RADIUS.md,
-        backgroundColor: hovered && !disabled ? role.highlight : "transparent",
-        opacity: disabled ? 0.4 : 1,
-      }}
-    >
-      <Icon
-        name={direction === "previous" ? "ChevronLeft" : "ChevronRight"}
-        size={ICON["4"]}
-        color={role.muted}
-      />
-    </Pressable>
-  );
-}
-
 function DayCell({
   theme,
   day,
   shown,
+  hovered,
   disabled,
   tabbable,
   onPress,
@@ -93,12 +54,12 @@ function DayCell({
   readonly theme: PluginTheme;
   readonly day: string;
   readonly shown: DayRange;
+  readonly hovered: boolean;
   readonly disabled: boolean;
   readonly tabbable: boolean;
   readonly onPress: () => void;
   readonly onHoverChange: (hovered: boolean) => void;
 }) {
-  const [hovered, setHovered] = useState(false);
   const role = roles(theme);
   const isEnd = day === shown.start || day === shown.end;
   const inside = day >= shown.start && day <= shown.end;
@@ -110,35 +71,19 @@ function DayCell({
       disabled={disabled}
       tabIndex={tabbable ? 0 : -1}
       onPress={onPress}
-      onHoverIn={() => {
-        setHovered(true);
-        onHoverChange(true);
-      }}
-      onHoverOut={() => {
-        setHovered(false);
-        onHoverChange(false);
-      }}
+      onHoverIn={() => onHoverChange(true)}
+      onHoverOut={() => onHoverChange(false)}
       style={{
+        ...CENTERED_STATE,
         flex: 1,
         height: CELL_HEIGHT,
-        alignItems: "center",
-        justifyContent: "center",
         borderRadius: isEnd || !inside ? RADIUS.md : 0,
-        backgroundColor: isEnd
-          ? role.accent
-          : inside || (hovered && !disabled)
-            ? role.highlight
-            : "transparent",
+        backgroundColor: isEnd ? role.accent : inside || hovered ? role.highlight : "transparent",
         opacity: disabled ? 0.4 : 1,
       }}
     >
       <Text
-        style={{
-          ...TEXT.xs,
-          fontVariant: TABULAR,
-          fontWeight: isEnd ? WEIGHT.medium : WEIGHT.normal,
-          color: isEnd ? role.onAccent : role.foreground,
-        }}
+        style={figures(isEnd ? role.onAccent : role.foreground, "xs", isEnd ? "medium" : "normal")}
       >
         {Number(day.slice(8))}
       </Text>
@@ -206,24 +151,25 @@ export function DateRangePicker({
     setAnchor(anchor === null ? day : null);
   };
 
+  const turnButton = (months: 1 | -1) => (
+    <IconButton
+      theme={theme}
+      variant="month"
+      icon={months < 0 ? "ChevronLeft" : "ChevronRight"}
+      label={months < 0 ? "Previous month" : "Next month"}
+      disabled={months < 0 ? month <= monthOf(min) : month >= monthOf(max)}
+      onPress={() => setCursor(clamp(`${addMonths(month, months)}-01`))}
+    />
+  );
+
   return (
     <View style={{ padding: space(2), gap: GAP.related }}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-        <MonthButton
-          theme={theme}
-          direction="previous"
-          disabled={month <= monthOf(min)}
-          onPress={() => setCursor(clamp(`${addMonths(month, -1)}-01`))}
-        />
+      <View style={spread(0)}>
+        {turnButton(-1)}
         <Text accessibilityLiveRegion="polite" style={text.sectionTitle}>
           {formatMonth(month)}
         </Text>
-        <MonthButton
-          theme={theme}
-          direction="next"
-          disabled={month >= monthOf(max)}
-          onPress={() => setCursor(clamp(`${addMonths(month, 1)}-01`))}
-        />
+        {turnButton(1)}
       </View>
       <View>
         <View aria-hidden style={{ flexDirection: "row", paddingBottom: space(1) }}>
@@ -236,26 +182,29 @@ export function DateRangePicker({
         <View ref={gridRef} role="group" aria-label={formatMonth(month)}>
           {Array.from({ length: CELL_COUNT / 7 }, (_, week) => (
             <View key={week} style={{ flexDirection: "row" }}>
-              {cells.slice(week * 7, week * 7 + 7).map((day, index) =>
-                day === null ? (
-                  <View key={index} style={{ flex: 1, height: CELL_HEIGHT }} />
-                ) : (
-                  <DayCell
-                    key={day}
-                    theme={theme}
-                    day={day}
-                    shown={shown}
-                    disabled={day < min || day > max}
-                    tabbable={day === cursor}
-                    onPress={() => pick(day)}
-                    onHoverChange={(hovered) =>
-                      setHoveredDay((current) =>
-                        hovered ? day : current === day ? null : current,
-                      )
-                    }
-                  />
-                ),
-              )}
+              {cells
+                .slice(week * 7, week * 7 + 7)
+                .map((day, index) =>
+                  day === null ? (
+                    <View key={index} style={{ flex: 1, height: CELL_HEIGHT }} />
+                  ) : (
+                    <DayCell
+                      key={day}
+                      theme={theme}
+                      day={day}
+                      shown={shown}
+                      hovered={day === hoveredDay}
+                      disabled={day < min || day > max}
+                      tabbable={day === cursor}
+                      onPress={() => pick(day)}
+                      onHoverChange={(hovered) =>
+                        setHoveredDay((current) =>
+                          hovered ? day : current === day ? null : current,
+                        )
+                      }
+                    />
+                  ),
+                )}
             </View>
           ))}
         </View>

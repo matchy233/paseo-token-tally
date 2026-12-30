@@ -1,15 +1,13 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, type ReactNode, useCallback, useRef } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import type { UsageMetric } from "./aggregate.js";
 import { formatMetric, formatPercent } from "./format.js";
 import { chartPalette } from "./palette.js";
-import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space } from "./scale.js";
+import { figures, font, row as rowStyle, spread } from "./style.js";
 import type { RowExtremum } from "./timeBuckets.js";
-import { textStyles } from "./ui.js";
-
-const POINTER = Platform.OS === "web" ? ({ cursor: "pointer" } as const) : null;
 
 export interface TimeBarRow<Id extends string = string> {
   readonly id: Id;
@@ -39,14 +37,7 @@ export interface TimeBarChartProps<Id extends string = string> {
 }
 
 export function weekdayBarColor(theme: PluginTheme, extremum: RowExtremum): string {
-  if (extremum === null) return roles(theme).accent;
-  return chartPalette(theme)[extremum].bar;
-}
-
-function extremumAriaSuffix(extremum: RowExtremum): string {
-  if (extremum === "peak") return ", highest";
-  if (extremum === "lowest") return ", lowest";
-  return "";
+  return extremum === null ? roles(theme).accent : chartPalette(theme)[extremum].bar;
 }
 
 function ExtremumBadge({
@@ -57,288 +48,25 @@ function ExtremumBadge({
   readonly extremum: RowExtremum;
 }) {
   if (extremum === null) return null;
-  const palette = chartPalette(theme)[extremum];
+  const { badgeBg, icon } = chartPalette(theme)[extremum];
   return (
     <View
       style={{
         width: 18,
         height: 18,
         borderRadius: RADIUS.full,
-        backgroundColor: palette.badgeBg,
+        backgroundColor: badgeBg,
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
       }}
     >
-      <Icon
-        name={extremum === "peak" ? "Crown" : "ArrowDown"}
-        size={ICON["3"]}
-        color={palette.icon}
-      />
+      <Icon name={extremum === "peak" ? "Crown" : "ArrowDown"} size={ICON["3"]} color={icon} />
     </View>
   );
 }
 
-function BarTrack({
-  theme,
-  ratio,
-  color,
-  positive,
-  flex,
-}: {
-  readonly theme: PluginTheme;
-  readonly ratio: number;
-  readonly color: string;
-  readonly positive: boolean;
-  readonly flex: boolean;
-}) {
-  return (
-    <View
-      aria-hidden
-      style={{
-        ...(flex ? { flex: 1, minWidth: 0 } : { width: "100%" }),
-        height: 8,
-        borderRadius: RADIUS.sm,
-        backgroundColor: roles(theme).track,
-        overflow: "hidden",
-      }}
-    >
-      {positive ? (
-        <View
-          style={{
-            height: "100%",
-            width: `${ratio * 100}%`,
-            minWidth: 4,
-            borderRadius: RADIUS.sm,
-            backgroundColor: color,
-          }}
-        />
-      ) : null}
-    </View>
-  );
-}
-
-const ROW_LAYOUT_STYLE = {
-  inline: {
-    flexDirection: "row" as const,
-    alignItems: "center" as const,
-    gap: GAP.related,
-    paddingVertical: space(1),
-  },
-  stacked: {
-    flexDirection: "column" as const,
-    alignItems: "stretch" as const,
-    gap: GAP.inline,
-    paddingVertical: space(2),
-  },
-} as const;
-
-function rowContainerStyle(
-  theme: PluginTheme,
-  layout: "inline" | "stacked",
-  compact: boolean,
-  highlighted: boolean,
-  dimmed: boolean,
-  interactive: boolean,
-) {
-  return [
-    {
-      ...ROW_LAYOUT_STYLE[layout],
-      minHeight: compact ? 36 : 28,
-      paddingHorizontal: space(1),
-      borderRadius: RADIUS.sm,
-      backgroundColor: highlighted ? roles(theme).hover : "transparent",
-      opacity: dimmed || !interactive ? 0.45 : 1,
-    },
-    interactive ? POINTER : null,
-  ];
-}
-
-function ValueReadout({
-  theme,
-  metric,
-  value,
-  share,
-  interactive,
-}: {
-  readonly theme: PluginTheme;
-  readonly metric: UsageMetric;
-  readonly value: number;
-  readonly share: number;
-  readonly interactive: boolean;
-}) {
-  const role = roles(theme);
-  const text = textStyles(theme);
-  return (
-    <>
-      <Text
-        style={[
-          text.label,
-          {
-            color: interactive ? role.foreground : role.muted,
-            fontWeight: interactive ? WEIGHT.medium : WEIGHT.normal,
-            fontVariant: TABULAR,
-            minWidth: 52,
-            textAlign: "right",
-            flexShrink: 0,
-          },
-        ]}
-      >
-        {formatMetric(metric, value)}
-      </Text>
-      <Text
-        style={[
-          text.label,
-          {
-            color: role.muted,
-            fontVariant: TABULAR,
-            minWidth: 36,
-            textAlign: "right",
-            flexShrink: 0,
-            ...TEXT["2xs"],
-          },
-        ]}
-      >
-        {formatPercent(share)}
-      </Text>
-    </>
-  );
-}
-
-function InlineBarContent<Id extends string>({
-  theme,
-  metric,
-  row,
-  interactive,
-  emphasized,
-}: {
-  readonly theme: PluginTheme;
-  readonly metric: UsageMetric;
-  readonly row: TimeBarRow<Id>;
-  readonly interactive: boolean;
-  readonly emphasized: boolean;
-}) {
-  const role = roles(theme);
-  const text = textStyles(theme);
-  return (
-    <>
-      <View
-        style={{
-          width: 48,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: GAP.inline,
-          flexShrink: 0,
-        }}
-      >
-        <Text
-          numberOfLines={1}
-          style={[
-            text.label,
-            {
-              color: emphasized ? role.foreground : role.muted,
-              fontWeight: emphasized ? WEIGHT.medium : WEIGHT.normal,
-            },
-          ]}
-        >
-          {row.label}
-        </Text>
-        <ExtremumBadge theme={theme} extremum={row.extremum} />
-      </View>
-      <BarTrack theme={theme} ratio={row.ratio} color={row.barColor} positive={interactive} flex />
-      <ValueReadout
-        theme={theme}
-        metric={metric}
-        value={row.value}
-        share={row.share}
-        interactive={interactive}
-      />
-    </>
-  );
-}
-
-function StackedBarContent<Id extends string>({
-  theme,
-  metric,
-  row,
-  interactive,
-  emphasized,
-}: {
-  readonly theme: PluginTheme;
-  readonly metric: UsageMetric;
-  readonly row: TimeBarRow<Id>;
-  readonly interactive: boolean;
-  readonly emphasized: boolean;
-}) {
-  const role = roles(theme);
-  const text = textStyles(theme);
-  return (
-    <>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: GAP.related,
-        }}
-      >
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: GAP.inline,
-            flexShrink: 1,
-            minWidth: 0,
-          }}
-        >
-          <Text
-            numberOfLines={1}
-            style={[
-              text.label,
-              {
-                color: interactive ? role.foreground : role.muted,
-                fontWeight: emphasized ? WEIGHT.medium : WEIGHT.normal,
-                flexShrink: 1,
-              },
-            ]}
-          >
-            {row.label}
-            {row.sublabel ? (
-              <Text
-                style={{
-                  color: role.muted,
-                  ...TEXT["2xs"],
-                  fontWeight: WEIGHT.normal,
-                  fontVariant: TABULAR,
-                }}
-              >
-                {` ${row.sublabel}`}
-              </Text>
-            ) : null}
-          </Text>
-          <ExtremumBadge theme={theme} extremum={row.extremum} />
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline, flexShrink: 0 }}>
-          <ValueReadout
-            theme={theme}
-            metric={metric}
-            value={row.value}
-            share={row.share}
-            interactive={interactive}
-          />
-        </View>
-      </View>
-      <BarTrack
-        theme={theme}
-        ratio={row.ratio}
-        color={row.barColor}
-        positive={interactive}
-        flex={false}
-      />
-    </>
-  );
-}
+const ARIA_NOTE = { peak: ", highest", lowest: ", lowest" };
 
 function TimeBarRowViewInner<Id extends string>({
   theme,
@@ -350,59 +78,134 @@ function TimeBarRowViewInner<Id extends string>({
   dimmed,
   onActiveChange,
   onClearActive,
-}: {
-  readonly theme: PluginTheme;
-  readonly metric: UsageMetric;
+}: Pick<TimeBarChartProps<Id>, "theme" | "metric" | "layout" | "onActiveChange"> & {
   readonly row: TimeBarRow<Id>;
-  readonly layout: "inline" | "stacked";
   readonly compact: boolean;
   readonly highlighted: boolean;
   readonly dimmed: boolean;
-  readonly onActiveChange: (id: Id | null) => void;
   readonly onClearActive: (id: Id) => void;
 }) {
   // Snapshot highlight state on press-in because touch fires focus before click on web.
   const highlightedBeforePress = useRef<boolean | null>(null);
-  const interactive = row.value > 0;
-  const activate = () => onActiveChange(row.id);
-  const clear = () => onClearActive(row.id);
-  const emphasized = highlighted || row.extremum === "peak";
-  const handlePress = () => {
-    const wasHighlighted = highlightedBeforePress.current ?? highlighted;
-    highlightedBeforePress.current = null;
-    onActiveChange(wasHighlighted ? null : row.id);
-  };
+  const { foreground, muted, hover, track } = roles(theme);
+  const { id, value, extremum } = row;
+  const inline = layout === "inline";
+  const interactive = value > 0;
+  const emphasized = highlighted || extremum === "peak";
+  const amount = formatMetric(metric, value);
+  const share = formatPercent(row.share);
+  const activate = interactive ? () => onActiveChange(id) : undefined;
+  const clear = () => onClearActive(id);
+
+  const name = (
+    <>
+      <Text
+        numberOfLines={1}
+        style={font(
+          (inline ? emphasized : interactive) ? foreground : muted,
+          "xs",
+          emphasized ? "medium" : "normal",
+          inline ? undefined : { flexShrink: 1 },
+        )}
+      >
+        {row.label}
+        {!inline && row.sublabel ? (
+          <Text style={figures(muted, "2xs", "normal")}>{` ${row.sublabel}`}</Text>
+        ) : null}
+      </Text>
+      <ExtremumBadge theme={theme} extremum={extremum} />
+    </>
+  );
+  const readout = (
+    <>
+      <Text
+        style={figures(interactive ? foreground : muted, "xs", interactive ? "medium" : "normal", {
+          minWidth: 52,
+          textAlign: "right",
+          flexShrink: 0,
+        })}
+      >
+        {amount}
+      </Text>
+      <Text
+        style={figures(muted, "2xs", undefined, {
+          minWidth: 36,
+          textAlign: "right",
+          flexShrink: 0,
+        })}
+      >
+        {share}
+      </Text>
+    </>
+  );
+  const bar = (
+    <View
+      aria-hidden
+      style={{
+        ...(inline ? { flex: 1, minWidth: 0 } : { width: "100%" }),
+        height: 8,
+        borderRadius: RADIUS.sm,
+        backgroundColor: track,
+        overflow: "hidden",
+      }}
+    >
+      {interactive ? (
+        <View
+          style={{
+            height: "100%",
+            width: `${row.ratio * 100}%`,
+            minWidth: 4,
+            borderRadius: RADIUS.sm,
+            backgroundColor: row.barColor,
+          }}
+        />
+      ) : null}
+    </View>
+  );
   return (
     <Pressable
       role="listitem"
-      aria-label={`${row.fullLabel}, ${formatPercent(row.share)}, ${formatMetric(metric, row.value)}${extremumAriaSuffix(row.extremum)}`}
+      aria-label={`${row.fullLabel}, ${share}, ${amount}${extremum ? ARIA_NOTE[extremum] : ""}`}
       disabled={!interactive}
       onPressIn={() => {
         highlightedBeforePress.current = highlighted;
       }}
-      onPress={handlePress}
-      onHoverIn={interactive ? activate : undefined}
+      onPress={() => {
+        const wasHighlighted = highlightedBeforePress.current ?? highlighted;
+        highlightedBeforePress.current = null;
+        onActiveChange(wasHighlighted ? null : id);
+      }}
+      onHoverIn={activate}
       onHoverOut={clear}
-      onFocus={interactive ? activate : undefined}
+      onFocus={activate}
       onBlur={clear}
-      style={rowContainerStyle(theme, layout, compact, highlighted, dimmed, interactive)}
+      style={[
+        inline
+          ? rowStyle(GAP.related, { paddingVertical: space(1) })
+          : { gap: GAP.inline, paddingVertical: space(2) },
+        {
+          minHeight: compact ? 36 : 28,
+          paddingHorizontal: space(1),
+          borderRadius: RADIUS.sm,
+          backgroundColor: highlighted ? hover : "transparent",
+          opacity: dimmed || !interactive ? 0.45 : 1,
+        },
+      ]}
     >
-      {layout === "inline" ? (
-        <InlineBarContent
-          theme={theme}
-          metric={metric}
-          row={row}
-          interactive={interactive}
-          emphasized={emphasized}
-        />
+      {inline ? (
+        <>
+          <View style={spread(GAP.inline, { width: 48, flexShrink: 0 })}>{name}</View>
+          {bar}
+          {readout}
+        </>
       ) : (
-        <StackedBarContent
-          theme={theme}
-          metric={metric}
-          row={row}
-          interactive={interactive}
-          emphasized={emphasized}
-        />
+        <>
+          <View style={spread(GAP.related)}>
+            <View style={rowStyle(GAP.inline, { flexShrink: 1, minWidth: 0 })}>{name}</View>
+            <View style={rowStyle(GAP.inline, { flexShrink: 0 })}>{readout}</View>
+          </View>
+          {bar}
+        </>
       )}
     </Pressable>
   );
@@ -424,48 +227,30 @@ function TimeBarChartInner<Id extends string>({
   onClearActive,
   footer,
 }: TimeBarChartProps<Id>) {
-  const defaultClearActive = useCallback(() => onActiveChange(null), [onActiveChange]);
-  const clearActive = onClearActive ?? defaultClearActive;
+  const clearAny = useCallback(() => onActiveChange(null), [onActiveChange]);
   if (rows.length === 0 || total <= 0) return null;
-  const text = textStyles(theme);
+  const role = roles(theme);
   return (
     <View style={{ gap: GAP.related }}>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          paddingHorizontal: space(1),
-        }}
-      >
-        <Text style={text.label}>{title}</Text>
-        <Text
-          style={[
-            text.label,
-            { color: roles(theme).foreground, fontWeight: WEIGHT.medium, fontVariant: TABULAR },
-          ]}
-        >
-          {formatMetric(metric, total)}
-        </Text>
+      <View style={spread(0, { paddingHorizontal: space(1) })}>
+        <Text style={font(role.muted, "xs")}>{title}</Text>
+        <Text style={figures(role.foreground, "xs", "medium")}>{formatMetric(metric, total)}</Text>
       </View>
       <View role="list" aria-label={listLabel} style={{ gap: GAP.inline }}>
-        {rows.map((row) => {
-          const highlighted = activeId === row.id;
-          return (
-            <TimeBarRowView
-              key={row.id}
-              theme={theme}
-              metric={metric}
-              row={row}
-              layout={layout}
-              compact={compact}
-              highlighted={highlighted}
-              dimmed={activeId !== null && !highlighted}
-              onActiveChange={onActiveChange}
-              onClearActive={clearActive}
-            />
-          );
-        })}
+        {rows.map((row) => (
+          <TimeBarRowView
+            key={row.id}
+            theme={theme}
+            metric={metric}
+            row={row}
+            layout={layout}
+            compact={compact}
+            highlighted={activeId === row.id}
+            dimmed={activeId !== null && activeId !== row.id}
+            onActiveChange={onActiveChange}
+            onClearActive={onClearActive ?? clearAny}
+          />
+        ))}
       </View>
       {footer}
     </View>

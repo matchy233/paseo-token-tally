@@ -1,37 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { memo, useEffect, useMemo, useState } from "react";
-import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
-import type {
-  QuotaBarPoint,
-  QuotaResetReason,
-  QuotaWindowSeries,
-} from "../shared/contracts/quota.js";
-import type { QuotaProvider } from "../shared/contracts/quota.js";
-import { CARD_PADDING, cardSurface } from "./surfaces.js";
+import { memo, type ReactNode, useMemo, useState } from "react";
+import { Text, View } from "react-native";
+import type { QuotaProvider, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import { PROVIDER_LABELS } from "./aggregate.js";
-import {
-  barGap,
-  chartCanvasSide,
-  type ChartStyle,
-} from "./chart.js";
-import { withAlpha } from "./glass.js";
-import { GridLines, HistoryPlotFrame, historyPlotHeight, PLAN_PLOT, ResetLines } from "./HistoryChartGuides.js";
-import { drawsSvgImages } from "./platform.js";
+import type { ChartStyle } from "./chart.js";
+import { historyPlotHeight, PLAN_LOOK, QuotaPlot, useQuotaPlot } from "./HistoryPlot.js";
 import { ProviderMark, providerColors } from "./providers.js";
-import {
-  ensureChartContrast,
-  QUOTA_PLOT_HEIGHT,
-  QUOTA_PLOT_INSET_X,
-  quotaChartGeometry,
-  quotaChartSvg,
-  resetLabelPlacements,
-  resetMarkerIndices,
-  resetReasonByBucket,
-  resetReasonVisual,
-  slotRemainingPct,
-  type QuotaChartGeometry,
-  type QuotaSlot,
-} from "./quotaChart.js";
+import { ensureChartContrast } from "./quotaChart.js";
 import {
   formatRelativeTime,
   formatShortDate,
@@ -40,17 +15,26 @@ import {
   sortQuotaSeries,
 } from "./quotaSnapshots.js";
 import { redactText, sensitiveParts } from "./redaction.js";
-import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { HatchFill } from "./SvgIconLeaf.js";
-import { CENTERED_STATE, Segmented, SelectMenu, textStyles, useMeasuredWidth } from "./ui.js";
-import { ChartTooltip, type Pointer, SvgPlotLayer, useChartPointer } from "./UsageChart.js";
+import { GAP, RADIUS, roles, space } from "./scale.js";
+import { figures, font, row } from "./style.js";
+import { CARD_PADDING, cardSurface } from "./surfaces.js";
+import { SelectMenu } from "./menu.js";
+import { CENTERED_STATE, Segmented, textStyles, useMeasuredWidth } from "./ui.js";
 
-const SELECTOR_ROW_HEIGHT = 28;
+const DAY_MS = 86_400_000;
 const HEADLINE_ROW_MIN_HEIGHT = 58;
-const INNER_PANEL_GAP = GAP.section;
 const INNER_PANEL_MIN_HEIGHT =
-  CARD_PADDING * 2 + HEADLINE_ROW_MIN_HEIGHT + INNER_PANEL_GAP + historyPlotHeight(PLAN_PLOT);
+  CARD_PADDING * 2 + HEADLINE_ROW_MIN_HEIGHT + GAP.section + historyPlotHeight(PLAN_LOOK);
 const CARD_MIN_HEIGHT = 438;
+
+const STYLE_OPTIONS = [
+  { value: "line", label: "Line" },
+  { value: "bar", label: "Bar" },
+] as const;
+const DAY_OPTIONS = [
+  { value: "7", label: "7d" },
+  { value: "30", label: "30d" },
+] as const;
 
 export interface PlanUsageHistoryChartProps {
   readonly theme: PluginTheme;
@@ -68,17 +52,46 @@ export interface PlanUsageHistoryChartProps {
   readonly accountProfiles?: ReadonlyMap<string, number>;
 }
 
-function resetReasonSuffix(
-  reason: QuotaWindowSeries["mostRecentResetReason"],
-  observed: boolean,
-): string {
-  if (!observed) return " (est.)";
-  if (reason === "credit_redeemed") return " · credit";
-  if (reason === "rebound") return " · bonus";
-  return "";
+/**
+ * Names every series by provider, account and window. Accounts named by an email read "Profile N",
+ * with the number their limit card has, else the lowest one still free.
+ */
+function seriesLabels(
+  ordered: readonly QuotaWindowSeries[],
+  known: ReadonlyMap<string, number> = new Map(),
+): string[] {
+  const numbers = new Map<string, number>();
+  const taken = new Set([...known].map(([key, number]) => `${key.split("\0")[0]}\0${number}`));
+  const numberOf = ({ provider, accountKey }: QuotaWindowSeries, label: string, email: string) => {
+    const ids = [accountKey.trim(), label, email].map(
+      (name) => `${provider}\0${name.toLowerCase()}`,
+    );
+    let number = numbers.get(ids[0]!) ?? ids.map((id) => known.get(id)).find(Boolean);
+    for (let free = 1; number === undefined; free += 1) {
+      if (!taken.has(`${provider}\0${free}`)) number = free;
+    }
+    taken.add(`${provider}\0${number}`);
+    numbers.set(ids[0]!, number);
+    return number;
+  };
+  const accounts = ordered.map((entry) => {
+    const label = entry.accountLabel.trim();
+    const email = sensitiveParts(label).find(({ sensitive }) => sensitive)?.text;
+    if (email) return `Profile ${numberOf(entry, label, email)}`;
+    return label.toLowerCase() === entry.provider ? "" : label;
+  });
+  return ordered.map(({ provider, windowId, windowLabel }, index) => {
+    const alike = ordered.filter(
+      (other) => other.provider === provider && other.windowId === windowId,
+    );
+    const account = alike.length > 1 ? accounts[index] : "";
+    return [PROVIDER_LABELS[provider], account, redactText(windowLabel)]
+      .filter(Boolean)
+      .join(" · ");
+  });
 }
 
-const ResetMetaBadge = memo(function ResetMetaBadge({
+const ResetMetaBadge = ({
   theme,
   label,
   primary,
@@ -87,15 +100,13 @@ const ResetMetaBadge = memo(function ResetMetaBadge({
   readonly theme: PluginTheme;
   readonly label: string;
   readonly primary: string;
-  readonly secondary?: string;
-}) {
+  readonly secondary?: string | undefined;
+}) => {
   const role = roles(theme);
-  const text = textStyles(theme);
   return (
     <View
       style={{
-        paddingHorizontal: space(2),
-        paddingVertical: space(2),
+        padding: space(2),
         borderRadius: RADIUS.md,
         borderWidth: 1,
         borderColor: role.border,
@@ -103,185 +114,184 @@ const ResetMetaBadge = memo(function ResetMetaBadge({
         gap: GAP.inline,
       }}
     >
-      <Text style={[text.label, { ...TEXT["2xs"] }]}>{label}</Text>
-      <Text style={[text.body, { fontWeight: WEIGHT.medium, fontVariant: TABULAR }]}>{primary}</Text>
-      {secondary ? (
-        <Text style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>{secondary}</Text>
-      ) : null}
+      <Text style={font(role.muted, "2xs")}>{label}</Text>
+      <Text style={figures(role.foreground, "sm", "medium")}>{primary}</Text>
+      {secondary ? <Text style={figures(role.muted, "2xs")}>{secondary}</Text> : null}
     </View>
   );
-});
+};
 
-function hasSensitiveText(text: string): boolean {
-  return sensitiveParts(text).some((part) => part.sensitive);
-}
-
-/** Assigns a stable 1-based Profile number to every email-labeled account per provider. */
-function buildProfileNumbers(
-  ordered: readonly QuotaWindowSeries[],
-  accountProfiles?: ReadonlyMap<string, number>,
-): ReadonlyMap<string, number> {
-  const assigned = new Map<string, number>();
-  const usedByProvider = new Map<string, Set<number>>();
-
-  const markUsed = (provider: string, num: number) => {
-    let used = usedByProvider.get(provider);
-    if (!used) {
-      used = new Set();
-      usedByProvider.set(provider, used);
-    }
-    used.add(num);
-  };
-
-  if (accountProfiles) {
-    for (const [key, num] of accountProfiles) {
-      const sep = key.indexOf("\0");
-      if (sep > 0) markUsed(key.slice(0, sep), num);
-    }
-  }
-
-  for (const entry of ordered) {
-    const label = entry.accountLabel.trim();
-    if (!label || !hasSensitiveText(label)) continue;
-    const accountId = `${entry.provider}\0${entry.accountKey.trim().toLowerCase()}`;
-    if (assigned.has(accountId)) continue;
-
-    const emailPart = sensitiveParts(label)
-      .find((part) => part.sensitive)
-      ?.text.toLowerCase();
-    const fromPool =
-      accountProfiles?.get(accountId) ??
-      accountProfiles?.get(`${entry.provider}\0${label.toLowerCase()}`) ??
-      (emailPart ? accountProfiles?.get(`${entry.provider}\0${emailPart}`) : undefined);
-
-    if (fromPool !== undefined) {
-      assigned.set(accountId, fromPool);
-      markUsed(entry.provider, fromPool);
-      continue;
-    }
-
-    const used = usedByProvider.get(entry.provider);
-    let next = 1;
-    while (used?.has(next)) next += 1;
-    assigned.set(accountId, next);
-    markUsed(entry.provider, next);
-  }
-
-  return assigned;
-}
-
-/** Non-PII series label matching Limits card badges (`Provider · Profile N · Window`). */
-function formatSeriesLabel(
-  entry: QuotaWindowSeries,
-  duplicateWindows: ReadonlySet<string>,
-  profileNumbers: ReadonlyMap<string, number>,
-): string {
-  const groupKey = `${entry.provider}\0${entry.windowId}`;
-  const label = entry.accountLabel.trim();
-  let accountPart = "";
-  if (duplicateWindows.has(groupKey) && label && label.toLowerCase() !== entry.provider) {
-    if (hasSensitiveText(label)) {
-      const num = profileNumbers.get(`${entry.provider}\0${entry.accountKey.trim().toLowerCase()}`);
-      accountPart = num !== undefined ? `Profile ${num}` : "Profile";
-    } else {
-      accountPart = label;
-    }
-  }
-  return [PROVIDER_LABELS[entry.provider], accountPart, redactText(entry.windowLabel)]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-const QuotaTooltip = memo(function QuotaTooltip({
+/** The share left, when the allowance was and will be reset, and the plot. */
+function PlanHeadline({
   theme,
-  bar,
-  slot,
-  color,
-  resetReason,
-  pointer,
-  plotWidth,
-}: {
-  readonly theme: PluginTheme;
-  readonly bar: QuotaBarPoint;
-  readonly slot: QuotaSlot | null;
-  readonly color: string;
-  readonly resetReason?: QuotaResetReason;
-  readonly pointer: Pointer;
-  readonly plotWidth: number;
-}) {
-  const role = roles(theme);
-  const pct = slotRemainingPct(bar, slot);
-  const isEstimated = slot?.kind === "estimated";
-  const muted = { color: role.muted, ...TEXT.xs } as const;
-  return (
-    <ChartTooltip
-      theme={theme}
-      pointer={pointer}
-      plot={{ width: plotWidth, height: QUOTA_PLOT_HEIGHT }}
-      variant="plan"
-    >
-      <Text style={[muted, { ...TEXT["2xs"] }]}>
-        {`${formatShortDateTime(bar.bucketStartMs)} – ${formatShortDateTime(bar.bucketEndMs)}`}
-      </Text>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: GAP.group }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
-          <View
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: RADIUS.sm,
-              backgroundColor: isEstimated ? role.background : color,
-              borderWidth: isEstimated ? 1.5 : 0,
-              borderColor: color,
-            }}
-          />
-          <Text style={muted}>Remaining</Text>
-        </View>
-        <Text style={{ color: role.foreground, ...TEXT.xs, fontWeight: WEIGHT.semibold, fontVariant: TABULAR }}>
-          {pct === null ? "No data" : isEstimated ? `~${pct}%` : `${pct}%`}
-        </Text>
-      </View>
-      {isEstimated ? (
-        <Text style={[muted, { ...TEXT["2xs"] }]}>Estimated · no snapshots in period</Text>
-      ) : null}
-      {bar.hasReset || resetReason !== undefined ? (
-        <Text
-          style={{
-            color: resetReasonVisual(resetReason ?? "scheduled", theme).color,
-            ...TEXT["2xs"],
-            fontWeight: WEIGHT.medium,
-          }}
-        >
-          {resetReasonVisual(resetReason ?? "scheduled", theme).legendLabel}
-        </Text>
-      ) : null}
-    </ChartTooltip>
-  );
-});
-
-const HistoryCardFrame = memo(function HistoryCardFrame({
-  theme,
-  headerControls,
-  selector,
-  children,
-}: {
-  readonly theme: PluginTheme;
-  readonly headerControls: React.ReactNode;
-  readonly selector?: React.ReactNode;
-  readonly children: React.ReactNode;
+  compact,
+  series,
+  label,
+  now,
+}: Pick<PlanUsageHistoryChartProps, "theme" | "compact" | "now"> & {
+  readonly series: QuotaWindowSeries;
+  readonly label: string;
 }) {
   const role = roles(theme);
   const text = textStyles(theme);
+  const { currentRemainingPct, historyThroughMs, mostRecentResetAtMs, nextResetAtMs } = series;
+  const reasonNote = { scheduled: "", credit_redeemed: " · credit", rebound: " · bonus" };
+  const resetNote = series.mostRecentResetObserved
+    ? reasonNote[series.mostRecentResetReason ?? "scheduled"]
+    : " (est.)";
+  return (
+    <View
+      style={{
+        minHeight: HEADLINE_ROW_MIN_HEIGHT,
+        flexDirection: compact ? "column" : "row",
+        alignItems: "flex-start",
+        justifyContent: "space-between",
+        gap: GAP.group,
+      }}
+    >
+      <View style={{ gap: GAP.inline }}>
+        <View style={row(GAP.related, { alignItems: "baseline", flexWrap: "wrap" })}>
+          <Text style={figures(role.foreground, "4xl", "semibold")}>
+            {currentRemainingPct === null ? "—" : `${Math.round(currentRemainingPct)}%`}
+          </Text>
+          <Text style={text.label}>
+            {`${label}${series.planLabel ? ` (${redactText(series.planLabel)})` : ""}`}
+          </Text>
+        </View>
+        <Text style={text.label}>
+          {historyThroughMs === null
+            ? "No snapshots yet"
+            : `History through ${formatShortDateTime(historyThroughMs)}`}
+        </Text>
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: GAP.related }}>
+        <ResetMetaBadge
+          theme={theme}
+          label="Most recent reset"
+          primary={
+            mostRecentResetAtMs === null
+              ? "Not observed yet"
+              : formatShortDateTime(mostRecentResetAtMs)
+          }
+          secondary={
+            mostRecentResetAtMs === null
+              ? undefined
+              : `${formatRelativeTime(mostRecentResetAtMs, now)}${resetNote}`
+          }
+        />
+        {nextResetAtMs !== null && nextResetAtMs > now ? (
+          <ResetMetaBadge
+            theme={theme}
+            label="Next reset"
+            primary={formatRelativeTime(nextResetAtMs, now)}
+            secondary={formatShortDateTime(nextResetAtMs)}
+          />
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
+  theme,
+  compact,
+  series,
+  visible,
+  days,
+  onDaysChange,
+  chartStyle,
+  onChartStyleChange,
+  now,
+  loading = false,
+  error,
+  accountProfiles,
+}: PlanUsageHistoryChartProps) {
+  const role = roles(theme);
+  const text = textStyles(theme);
+  const [ownStyle, setOwnStyle] = useState<ChartStyle>("line");
+  const mode = chartStyle ?? ownStyle;
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [width, onLayout] = useMeasuredWidth("quota-history-chart");
+  const options = useMemo(() => {
+    const ordered = sortQuotaSeries(series, visible);
+    const labels = seriesLabels(ordered, accountProfiles);
+    return ordered.map((entry, index) => ({
+      entry,
+      value: quotaSeriesKey(entry),
+      label: labels[index]!,
+      leading: <ProviderMark provider={entry.provider} size={13} theme={theme} />,
+    }));
+  }, [series, visible, accountProfiles, theme]);
+  const active = options.find(({ value }) => value === selectedKey) ?? options[0];
+  const color = useMemo(
+    () =>
+      active
+        ? ensureChartContrast(
+            providerColors(theme)[active.entry.provider],
+            role.background,
+            role.foreground,
+          )
+        : role.foreground,
+    [active?.entry.provider, theme],
+  );
+  const data = useQuotaPlot(active?.entry ?? null, PLAN_LOOK, width, mode, color, compact);
+
+  let content: ReactNode;
+  if (active && data) {
+    const { bars } = active.entry;
+    const dateAt = (index: number, daysAgo: number) =>
+      formatShortDate(bars[index]?.bucketStartMs ?? now - daysAgo * DAY_MS);
+    content = (
+      <>
+        <PlanHeadline
+          theme={theme}
+          compact={compact}
+          series={active.entry}
+          label={active.label}
+          now={now}
+        />
+        <QuotaPlot
+          theme={theme}
+          data={data}
+          label={redactText(
+            `Plan usage history chart for ${active.label}. Point at or tap to inspect values.`,
+          )}
+          dates={[dateAt(0, days), dateAt(Math.floor(bars.length / 2), days / 2)]}
+          resetKey={[active.value, days, mode].join(" ")}
+          onLayout={onLayout}
+        />
+      </>
+    );
+  } else {
+    const message = error instanceof Error ? error.message : error ? String(error) : "";
+    const failed = !loading && message !== "";
+    content = (
+      <View
+        testID="quota-history-state-viewport"
+        style={{ ...CENTERED_STATE, flex: 1, minHeight: PLAN_LOOK.height }}
+      >
+        <Text
+          accessibilityRole={failed ? "alert" : undefined}
+          style={[
+            font(failed ? role.destructive : role.muted, "xs"),
+            !loading && { textAlign: "center" },
+          ]}
+        >
+          {loading
+            ? "Loading plan usage history…"
+            : failed
+              ? `Unable to load plan usage history: ${redactText(message)}`
+              : "Quota history records automatically as agents run and when Limits is opened."}
+        </Text>
+      </View>
+    );
+  }
+
   return (
     <View
       testID="quota-history-card"
-      style={{
-        minHeight: CARD_MIN_HEIGHT,
-        ...cardSurface(role, "outer"),
-        gap: GAP.section,
-      }}
+      style={{ minHeight: CARD_MIN_HEIGHT, ...cardSurface(role, "outer"), gap: GAP.section }}
     >
-      {/* Card Header */}
       <View
         style={{
           flexDirection: "row",
@@ -293,598 +303,53 @@ const HistoryCardFrame = memo(function HistoryCardFrame({
         }}
       >
         <View style={{ gap: GAP.inline, flexShrink: 1 }}>
-          <Text style={{ color: role.foreground, ...TEXT.base, fontWeight: WEIGHT.semibold }}>
-            Recent plan usage
-          </Text>
+          <Text style={font(role.foreground, "base", "semibold")}>Recent plan usage</Text>
           <Text style={text.label}>How your activity draws down your allowance</Text>
         </View>
-        {headerControls}
+        <View style={row(GAP.related, { flexShrink: 0 })}>
+          <Segmented
+            theme={theme}
+            label="Quota chart style"
+            value={mode}
+            onChange={onChartStyleChange ?? setOwnStyle}
+            options={STYLE_OPTIONS}
+          />
+          {onDaysChange ? (
+            <Segmented
+              theme={theme}
+              label="Quota history window"
+              value={days === 7 ? "7" : "30"}
+              onChange={(next) => onDaysChange(next === "7" ? 7 : 30)}
+              options={DAY_OPTIONS}
+            />
+          ) : null}
+        </View>
       </View>
-
-      {/* Series Selector row (always reserved so state transitions never shift layout) */}
-      <View
-        testID="quota-history-selector-row"
-        style={{ flexDirection: "row", alignItems: "center", minHeight: SELECTOR_ROW_HEIGHT, zIndex: 35 }}
-      >
-        {selector ?? null}
+      {/* The selector and panel keep their height in every state, so nothing jumps. */}
+      <View testID="quota-history-selector-row" style={row(0, { minHeight: 28, zIndex: 35 })}>
+        {active ? (
+          <SelectMenu
+            theme={theme}
+            label="Quota series"
+            options={options}
+            value={active.value}
+            onChange={setSelectedKey}
+            align="start"
+            outline
+            menuMinWidth={240}
+          />
+        ) : null}
       </View>
-
-      {/* Inner surface0 chart panel (shared height across loading/empty/error/ready) */}
       <View
         testID="quota-history-panel"
         style={{
           minHeight: INNER_PANEL_MIN_HEIGHT,
           ...cardSurface(role, "inner"),
-          gap: INNER_PANEL_GAP,
+          gap: GAP.section,
         }}
       >
-        {children}
+        {content}
       </View>
     </View>
-  );
-});
-
-const QuotaBarColumn = memo(function QuotaBarColumn({
-  slot,
-  seriesColor,
-  barSlotWidth,
-  dimmed,
-}: {
-  readonly slot: QuotaSlot | undefined;
-  readonly seriesColor: string;
-  readonly barSlotWidth: number;
-  readonly dimmed: boolean;
-}) {
-  const pct = slot && slot.kind !== "empty" ? slot.remainingPct : null;
-  const isEstimated = slot?.kind === "estimated";
-  const barHeight =
-    pct === null
-      ? 0
-      : pct <= 0
-        ? isEstimated
-          ? 3
-          : 2
-        : Math.max(isEstimated ? 4 : 3, Math.round((pct / 100) * QUOTA_PLOT_HEIGHT));
-
-  return (
-    <View
-      style={{
-        flex: 1,
-        height: QUOTA_PLOT_HEIGHT,
-        justifyContent: "flex-end",
-        alignItems: "center",
-      }}
-    >
-      {pct !== null ? (
-        isEstimated ? (
-          <View
-            testID="quota-estimated-bar"
-            style={{
-              width: "100%",
-              height: barHeight,
-              borderTopLeftRadius: 3,
-              borderTopRightRadius: 3,
-              overflow: "hidden",
-              borderWidth: 1,
-              borderStyle: "dashed",
-              borderColor: withAlpha(seriesColor, 0.7),
-              backgroundColor: withAlpha(seriesColor, 0.08),
-              opacity: dimmed ? 0.5 : 1,
-            }}
-          >
-            {barHeight >= 4 ? (
-              <HatchFill color={seriesColor} width={barSlotWidth} height={barHeight} opacity={0.25} />
-            ) : null}
-          </View>
-        ) : (
-          <View
-            style={{
-              width: "100%",
-              height: barHeight,
-              borderTopLeftRadius: 3,
-              borderTopRightRadius: 3,
-              backgroundColor: seriesColor,
-              opacity: dimmed ? 0.5 : 1,
-            }}
-          />
-        )
-      ) : null}
-    </View>
-  );
-});
-
-const QuotaBarTrack = memo(function QuotaBarTrack({
-  bars,
-  slots,
-  seriesColor,
-  plotWidth,
-  hoveredIndex,
-}: {
-  readonly bars: readonly QuotaBarPoint[];
-  readonly slots: readonly QuotaSlot[];
-  readonly seriesColor: string;
-  readonly plotWidth: number;
-  readonly hoveredIndex: number | null;
-}) {
-  const barSlotWidth = Math.max(6, Math.ceil((plotWidth || 320) / Math.max(1, bars.length)));
-  return (
-    <View
-      pointerEvents="none"
-      style={{
-        flex: 1,
-        height: QUOTA_PLOT_HEIGHT,
-        flexDirection: "row",
-        alignItems: "flex-end",
-        gap: barGap(plotWidth, bars.length),
-      }}
-    >
-      {bars.map((bar, index) => (
-        <QuotaBarColumn
-          key={bar.bucketStartMs}
-          slot={slots[index]}
-          seriesColor={seriesColor}
-          barSlotWidth={barSlotWidth}
-          dimmed={hoveredIndex !== null && hoveredIndex !== index}
-        />
-      ))}
-    </View>
-  );
-});
-
-const QuotaPlotInteractive = memo(function QuotaPlotInteractive({
-  theme,
-  activeLabel,
-  activeSeriesKey,
-  days,
-  mode,
-  bars,
-  geometry,
-  resetIndices,
-  resetReasons,
-  seriesColor,
-  svgMarkup,
-  svgSide,
-  plotWidth,
-  onPlotLayout,
-}: {
-  readonly theme: PluginTheme;
-  readonly activeLabel: string;
-  readonly activeSeriesKey: string;
-  readonly days: 7 | 30;
-  readonly mode: ChartStyle;
-  readonly bars: readonly QuotaBarPoint[];
-  readonly geometry: QuotaChartGeometry;
-  readonly resetIndices: readonly number[];
-  readonly resetReasons: ReadonlyMap<number, QuotaResetReason>;
-  readonly seriesColor: string;
-  readonly svgMarkup: string | null;
-  readonly svgSide: number;
-  readonly plotWidth: number;
-  readonly onPlotLayout: (event: LayoutChangeEvent) => void;
-}) {
-  const role = roles(theme);
-  const pointer = useChartPointer(
-    onPlotLayout,
-    plotWidth,
-    bars.length,
-    mode === "bar" ? "slots" : "points",
-    mode === "line" ? QUOTA_PLOT_INSET_X : 0,
-  );
-  const clearPointer = pointer.clear;
-
-  useEffect(() => {
-    clearPointer();
-  }, [clearPointer, activeSeriesKey, days, mode]);
-
-  const shownPointer = pointer.shown;
-  const hoveredIndex = shownPointer?.index ?? null;
-  const hoveredBar =
-    hoveredIndex !== null && hoveredIndex >= 0 && hoveredIndex < bars.length
-      ? bars[hoveredIndex]!
-      : null;
-  const hoveredX =
-    hoveredIndex === null || bars.length === 0
-      ? 0
-      : mode === "line"
-        ? geometry.xs[hoveredIndex] ?? 0
-        : (plotWidth / bars.length) * hoveredIndex + plotWidth / bars.length / 2;
-  const hoveredSlot =
-    hoveredIndex !== null && hoveredIndex >= 0 && hoveredIndex < geometry.slots.length
-      ? geometry.slots[hoveredIndex]!
-      : null;
-  const hoveredY = hoveredSlot && hoveredSlot.kind !== "empty" ? hoveredSlot.y : null;
-  const hoveredEstimated = hoveredSlot?.kind === "estimated";
-
-  const ariaLabel = useMemo(
-    () =>
-      redactText(
-        `Plan usage history chart for ${activeLabel}. Point at or tap to inspect values.`,
-      ),
-    [activeLabel],
-  );
-
-  return (
-    <Pressable
-      ref={pointer.plotRef}
-      accessibilityRole="image"
-      accessibilityLabel={ariaLabel}
-      onLayout={pointer.handleLayout}
-      {...pointer.handlers}
-      style={[
-        { flex: 1, height: QUOTA_PLOT_HEIGHT, position: "relative" },
-        Platform.OS === "web" ? { cursor: "auto" } : null,
-      ]}
-    >
-      <GridLines theme={theme} height={QUOTA_PLOT_HEIGHT} opacity={0.45} />
-      <ResetLines
-        testIDPrefix="plan-reset-line"
-        theme={theme}
-        resetIndices={resetIndices}
-        resetReasons={resetReasons}
-        count={bars.length}
-        mode={mode}
-        xs={geometry.xs}
-        plotWidth={plotWidth}
-      />
-
-      {mode === "line" ? (
-        svgMarkup && plotWidth > 0 ? (
-          <SvgPlotLayer
-            height={QUOTA_PLOT_HEIGHT}
-            width={plotWidth}
-            side={svgSide}
-            svg={svgMarkup}
-            color={seriesColor}
-          />
-        ) : null
-      ) : (
-        <QuotaBarTrack
-          bars={bars}
-          slots={geometry.slots}
-          seriesColor={seriesColor}
-          plotWidth={plotWidth}
-          hoveredIndex={hoveredIndex}
-        />
-      )}
-
-      {shownPointer && hoveredBar && plotWidth > 0 ? (
-        <>
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              left: hoveredX - 0.5,
-              top: 0,
-              bottom: 0,
-              width: 1,
-              backgroundColor: role.muted,
-            }}
-          />
-          {mode === "line" && hoveredY !== null ? (
-            <View
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                left: hoveredX - 4,
-                top: hoveredY - 4,
-                width: 8,
-                height: 8,
-                borderRadius: RADIUS.sm,
-                backgroundColor: hoveredEstimated ? role.background : seriesColor,
-                borderWidth: hoveredEstimated ? 2 : 1.5,
-                borderColor: hoveredEstimated ? seriesColor : role.background,
-              }}
-            />
-          ) : null}
-          <QuotaTooltip
-            theme={theme}
-            bar={hoveredBar}
-            slot={hoveredSlot}
-            color={seriesColor}
-            resetReason={hoveredIndex !== null ? resetReasons.get(hoveredIndex) : undefined}
-            pointer={shownPointer}
-            plotWidth={plotWidth}
-          />
-        </>
-      ) : null}
-    </Pressable>
-  );
-});
-
-export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
-  theme,
-  compact,
-  series,
-  visible,
-  days,
-  onDaysChange,
-  chartStyle: controlledChartStyle,
-  onChartStyleChange,
-  now,
-  loading = false,
-  error,
-  accountProfiles,
-}: PlanUsageHistoryChartProps) {
-  const role = roles(theme);
-  const [localChartStyle, setLocalChartStyle] = useState<ChartStyle>("line");
-  const requestedStyle = controlledChartStyle ?? localChartStyle;
-  const setChartStyle = onChartStyleChange ?? setLocalChartStyle;
-  const mode: ChartStyle = !drawsSvgImages || requestedStyle === "bar" ? "bar" : "line";
-
-  const ordered = useMemo(() => sortQuotaSeries(series, visible), [series, visible]);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [plotWidth, onPlotLayout] = useMeasuredWidth("quota-history-chart");
-
-  const duplicateWindows = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const entry of ordered) {
-      const key = `${entry.provider}\0${entry.windowId}`;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    const dups = new Set<string>();
-    for (const [key, count] of counts) {
-      if (count > 1) dups.add(key);
-    }
-    return dups;
-  }, [ordered]);
-
-  const profileNumbers = useMemo(
-    () => buildProfileNumbers(ordered, accountProfiles),
-    [ordered, accountProfiles],
-  );
-
-  const active = useMemo(() => {
-    if (ordered.length === 0) return null;
-    if (selectedKey !== null) {
-      const found = ordered.find((entry) => quotaSeriesKey(entry) === selectedKey);
-      if (found) return found;
-    }
-    return ordered[0]!;
-  }, [ordered, selectedKey]);
-
-  const bars = active?.bars ?? [];
-  const activeSeriesKey = active ? quotaSeriesKey(active) : null;
-
-  const text = textStyles(theme);
-
-  const headerControls = useMemo(
-    () => (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related, flexShrink: 0 }}>
-        {drawsSvgImages ? (
-          <Segmented
-            theme={theme}
-            label="Quota chart style"
-            value={mode}
-            onChange={setChartStyle}
-            options={[
-              { value: "line" as const, label: "Line" },
-              { value: "bar" as const, label: "Bar" },
-            ]}
-          />
-        ) : null}
-        {onDaysChange ? (
-          <Segmented
-            theme={theme}
-            label="Quota history window"
-            value={String(days) as "7" | "30"}
-            onChange={(next) => onDaysChange(next === "7" ? 7 : 30)}
-            options={[
-              { value: "7" as const, label: "7d" },
-              { value: "30" as const, label: "30d" },
-            ]}
-          />
-        ) : null}
-      </View>
-    ),
-    [theme, mode, setChartStyle, onDaysChange, days],
-  );
-
-  const seriesColor = useMemo(() => {
-    if (!active) return role.foreground;
-    return ensureChartContrast(
-      providerColors(theme)[active.provider],
-      role.background,
-      role.foreground,
-      3,
-    );
-  }, [active, theme]);
-
-  const geometry = useMemo(() => {
-    if (!active) return null;
-    return quotaChartGeometry(
-      bars,
-      active.resets,
-      plotWidth,
-      QUOTA_PLOT_HEIGHT,
-      active.nextResetAtMs,
-    );
-  }, [active, bars, plotWidth]);
-
-  const resetIndices = useMemo(
-    () => (active ? resetMarkerIndices(bars, active.resets) : []),
-    [active, bars],
-  );
-
-  const resetReasons = useMemo(
-    () => (active ? resetReasonByBucket(bars, active.resets) : new Map<number, QuotaResetReason>()),
-    [active, bars],
-  );
-
-
-  const resetLabels = useMemo(
-    () =>
-      geometry
-        ? resetLabelPlacements({
-            resetIndices,
-            count: bars.length,
-            mode,
-            xs: geometry.xs,
-            plotWidth,
-            compact,
-          })
-        : [],
-    [geometry, resetIndices, bars.length, mode, plotWidth, compact],
-  );
-
-  const svgMarkup = useMemo(() => {
-    if (mode !== "line" || plotWidth <= 0 || !geometry) return null;
-    return quotaChartSvg(geometry, seriesColor);
-  }, [mode, plotWidth, geometry, seriesColor]);
-
-  const seriesOptions = useMemo(
-    () =>
-      ordered.map((entry) => {
-        const key = quotaSeriesKey(entry);
-        return {
-          value: key,
-          label: formatSeriesLabel(entry, duplicateWindows, profileNumbers),
-          leading: <ProviderMark provider={entry.provider} size={13} theme={theme} />,
-        };
-      }),
-    [ordered, duplicateWindows, profileNumbers, theme],
-  );
-
-  if (active === null || geometry === null || activeSeriesKey === null) {
-    const rawError = error instanceof Error ? error.message : error ? String(error) : null;
-    const errorMessage = rawError ? redactText(rawError) : null;
-    return (
-      <HistoryCardFrame theme={theme} headerControls={headerControls}>
-        <View
-          testID="quota-history-state-viewport"
-          style={{ ...CENTERED_STATE, flex: 1, minHeight: QUOTA_PLOT_HEIGHT }}
-        >
-          {loading ? (
-            <Text style={text.label}>Loading plan usage history…</Text>
-          ) : errorMessage ? (
-            <Text
-              accessibilityRole="alert"
-              style={[text.label, { color: role.destructive, textAlign: "center" }]}
-            >
-              Unable to load plan usage history: {errorMessage}
-            </Text>
-          ) : (
-            <Text style={[text.label, { textAlign: "center" }]}>
-              Quota history records automatically as agents run and when Limits is opened.
-            </Text>
-          )}
-        </View>
-      </HistoryCardFrame>
-    );
-  }
-
-  const activeLabel = formatSeriesLabel(active, duplicateWindows, profileNumbers);
-  const safePlanLabel = active.planLabel ? redactText(active.planLabel) : null;
-  const firstStartMs = bars[0]?.bucketStartMs ?? now - days * 86_400_000;
-  const midStartMs =
-    bars[Math.floor(bars.length / 2)]?.bucketStartMs ?? now - (days / 2) * 86_400_000;
-  const headlinePct =
-    active.currentRemainingPct !== null ? Math.round(active.currentRemainingPct) : null;
-  const headlineSub =
-    active.historyThroughMs !== null
-      ? `History through ${formatShortDateTime(active.historyThroughMs)}`
-      : "No snapshots yet";
-  const hasFutureNextReset = active.nextResetAtMs !== null && active.nextResetAtMs > now;
-  const svgSide = Math.max(1, chartCanvasSide(geometry));
-
-  return (
-    <HistoryCardFrame
-      theme={theme}
-      headerControls={headerControls}
-      selector={
-        <SelectMenu
-          theme={theme}
-          label="Quota series"
-          options={seriesOptions}
-          value={activeSeriesKey}
-          onChange={setSelectedKey}
-          align="start"
-          outline
-          menuMinWidth={240}
-        />
-      }
-    >
-      {/* Static Headline % + Reset Badges (never mutated on hover) */}
-      <View
-        style={{
-          minHeight: HEADLINE_ROW_MIN_HEIGHT,
-          flexDirection: compact ? "column" : "row",
-          alignItems: "flex-start",
-          justifyContent: "space-between",
-          gap: GAP.group,
-        }}
-      >
-        <View style={{ gap: GAP.inline }}>
-          <View style={{ flexDirection: "row", alignItems: "baseline", gap: GAP.related, flexWrap: "wrap" }}>
-            <Text
-              style={{
-                color: role.foreground,
-                ...TEXT["4xl"],
-                fontWeight: WEIGHT.semibold,
-                fontVariant: TABULAR,
-              }}
-            >
-              {headlinePct === null ? "—" : `${headlinePct}%`}
-            </Text>
-            <Text style={text.label}>
-              {`${activeLabel}${safePlanLabel ? ` (${safePlanLabel})` : ""}`}
-            </Text>
-          </View>
-          <Text style={text.label}>{headlineSub}</Text>
-        </View>
-
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: GAP.related }}>
-          <ResetMetaBadge
-            theme={theme}
-            label="Most recent reset"
-            primary={
-              active.mostRecentResetAtMs !== null
-                ? formatShortDateTime(active.mostRecentResetAtMs)
-                : "Not observed yet"
-            }
-            secondary={
-              active.mostRecentResetAtMs !== null
-                ? `${formatRelativeTime(active.mostRecentResetAtMs, now)}${resetReasonSuffix(
-                    active.mostRecentResetReason,
-                    active.mostRecentResetObserved,
-                  )}`
-                : undefined
-            }
-          />
-          {hasFutureNextReset ? (
-            <ResetMetaBadge
-              theme={theme}
-              label="Next reset"
-              primary={formatRelativeTime(active.nextResetAtMs!, now)}
-              secondary={formatShortDateTime(active.nextResetAtMs!)}
-            />
-          ) : null}
-        </View>
-      </View>
-
-      <HistoryPlotFrame
-        theme={theme}
-        labels={resetLabels}
-        reasons={resetReasons}
-        first={formatShortDate(firstStartMs)}
-        middle={formatShortDate(midStartMs)}
-      >
-        <QuotaPlotInteractive
-          theme={theme}
-          activeLabel={activeLabel}
-          activeSeriesKey={activeSeriesKey}
-          days={days}
-          mode={mode}
-          bars={bars}
-          geometry={geometry}
-          resetIndices={resetIndices}
-          resetReasons={resetReasons}
-          seriesColor={seriesColor}
-          svgMarkup={svgMarkup}
-          svgSide={svgSide}
-          plotWidth={plotWidth}
-          onPlotLayout={onPlotLayout}
-        />
-      </HistoryPlotFrame>
-    </HistoryCardFrame>
   );
 });

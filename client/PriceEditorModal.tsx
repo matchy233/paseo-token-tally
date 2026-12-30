@@ -32,7 +32,8 @@ import {
 import { GAP, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
 import { writeResultText } from "./settingsApi.js";
 import { Button, ResetInvalid } from "./SettingsControls.js";
-import { FilterMenu } from "./ui.js";
+import { FilterMenu } from "./menu.js";
+import {  } from "./ui.js";
 import { usageSummaryKey } from "./useMachineUsage.js";
 import { useSettingsApis } from "./useSettingsApis.js";
 

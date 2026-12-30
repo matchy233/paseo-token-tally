@@ -494,12 +494,6 @@ export function elapsedShare(window: Clock, now: number): number | null {
   return Math.max(0, Math.min(1, (length - (resetsAt - now)) / length));
 }
 
-/** Bars show quota remaining, so even pace tracks time remaining. */
-export function paceRemainingPercent(window: Clock, now: number): number | null {
-  const elapsed = elapsedShare(window, now);
-  return elapsed === null ? null : Math.round((1 - elapsed) * 100);
-}
-
 /** Even pace position on the 0–100% bar in either remaining or used display mode. */
 export function paceDisplayPercent(
   window: Clock,
@@ -509,14 +503,6 @@ export function paceDisplayPercent(
   const elapsed = elapsedShare(window, now);
   if (elapsed === null) return null;
   return Math.round((mode === "used" ? elapsed : 1 - elapsed) * 100);
-}
-
-export function paceOf(
-  window: Clock & Pick<LimitWindow, "usedPercent">,
-  now: number,
-): LimitPace | null {
-  const elapsed = elapsedShare(window, now);
-  return elapsed === null ? null : paceOfShares(window.usedPercent, elapsed);
 }
 
 function paceOfShares(usedPercent: number, elapsed: number): LimitPace {

@@ -35,10 +35,6 @@ export const PROJECT_PALETTE = [
   steel, "#65a34e", "#e06d53", "#4f7cac", "#b5835a",
 ] as const;
 
-export const EXTRA_ACCOUNT_HUES = [
-  teal.toUpperCase(), blue.toUpperCase(), "#D97706", "#E11D48", "#059669", "#7C3AED",
-] as const;
-
 export const DAYPART_COLORS: Readonly<Record<DaypartId, string>> = {
   morning: "#e8b22e",
   afternoon: "#3b9ae1",

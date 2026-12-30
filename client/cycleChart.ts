@@ -1,79 +1,51 @@
-// Pure geometry and SVG renderer for single-cycle burndown/burn-up charts (with Pace diagonal,
-// runs-out/headroom projection, and per-bar Pace ticks) plus multi-cycle Pace sawtooth overlays.
-import type { QuotaBarPoint, QuotaResetEvent, QuotaResetReason } from "../shared/contracts/quota.js";
-import { chartCanvasSide, compactCoord } from "./chart.js";
+// Geometry and SVG of the current quota cycle: what was left over time against an even pace, and
+// where the average rate of use leads. Also the notes that say how past cycles ended.
+import type {
+  QuotaBarPoint,
+  QuotaResetEvent,
+  QuotaResetReason,
+} from "../shared/contracts/quota.js";
 import {
+  chartCanvasSide,
+  linePathOf,
+  type Point,
+  ROUND_ENDS,
+  type Size,
+  svgArea,
+  svgCanvas,
+  svgDot,
+  svgLine,
+} from "./chart.js";
+import {
+  type CycleBounds,
+  type LimitDisplayMode,
   limitDisplayPercent,
+  type LimitPoolMember,
   memberCycleBounds,
   memberProjectedRemainingAtReset,
   memberRunsOutInMs,
   remainingPercent,
-  type CycleBounds,
-  type LimitDisplayMode,
-  type LimitPoolMember,
 } from "./limits.js";
-import {
-  areaPathOf,
-  linePathOf,
-  QUOTA_PLOT_BOTTOM,
-  QUOTA_PLOT_INSET_X,
-  QUOTA_PLOT_TOP,
-  svgCoord,
-} from "./quotaChart.js";
+import { areaPathOf, finitePct, namedReasons, plotFrame, strongestReason } from "./quotaPlot.js";
 
-const MINUTE_MS = 60 * 1000;
+const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
 const SHORT_CYCLE_MAX_MS = 12 * HOUR_MS;
-const SHORT_GAP_THRESHOLD_MS = 35 * MINUTE_MS;
-const LONG_GAP_THRESHOLD_MS = 6.5 * HOUR_MS;
-const PACE_WARNING_DELTA_PCT = 5;
+export const PACE_WARNING_DELTA_PCT = 5;
 
-export interface CyclePoint {
+interface Sample {
   readonly timeMs: number;
-  readonly x: number;
-  readonly y: number;
   readonly remainingPct: number;
 }
 
-export interface CycleLineRun {
-  readonly points: readonly CyclePoint[];
-  readonly linePath: string;
-  readonly areaPath: string;
+export interface CycleProjection {
+  readonly kind: "runs_out" | "headroom";
+  readonly end: Point;
+  /** When the allowance runs out, else when it resets. */
+  readonly atMs: number;
+  readonly projectedRemainingPct: number;
 }
-
-export interface CycleGapSegment {
-  readonly from: CyclePoint;
-  readonly to: CyclePoint;
-  readonly linePath: string;
-}
-
-export interface CycleReboundMarker {
-  readonly x: number;
-  readonly y: number;
-  readonly timeMs: number;
-  readonly reason: QuotaResetEvent["reason"];
-}
-
-export type CycleProjection =
-  | {
-      readonly kind: "runs_out";
-      readonly x0: number;
-      readonly y0: number;
-      readonly x1: number;
-      readonly y1: number;
-      readonly atMs: number;
-      readonly runsOutInMs: number;
-      readonly linePath: string;
-    }
-  | {
-      readonly kind: "headroom";
-      readonly x0: number;
-      readonly y0: number;
-      readonly x1: number;
-      readonly y1: number;
-      readonly projectedRemainingPct: number;
-      readonly linePath: string;
-    };
 
 export interface CycleBarSlot {
   readonly index: number;
@@ -86,28 +58,20 @@ export interface CycleBarSlot {
   readonly estimated: boolean;
   readonly paceRemainingPct: number;
   readonly aheadOfPace: boolean;
-  readonly hasReset: boolean;
   readonly resetReason: QuotaResetReason | null;
 }
 
-export interface CycleChartGeometry {
+export interface CycleChartGeometry extends Size, ReturnType<typeof observedCurves> {
   readonly bounds: CycleBounds;
-  readonly nowMs: number;
-  readonly width: number;
-  readonly height: number;
-  readonly displayMode: LimitDisplayMode;
+  readonly insetX: number;
+  readonly drawableWidth: number;
   readonly nowX: number;
   readonly nowY: number;
   readonly paceNowY: number;
-  readonly liveRemainingPct: number;
   readonly paceNowRemainingPct: number;
   /** Positive means ahead of pace (burning faster than even pace); negative means headroom. */
   readonly aheadOfPacePct: number;
   readonly paceLinePath: string;
-  readonly observedRuns: readonly CycleLineRun[];
-  readonly gapSegments: readonly CycleGapSegment[];
-  readonly isolatedPoints: readonly CyclePoint[];
-  readonly reboundMarkers: readonly CycleReboundMarker[];
   readonly projection: CycleProjection | null;
   readonly slots: readonly CycleBarSlot[];
 }
@@ -121,346 +85,187 @@ export interface CycleSvgColors {
   readonly credit?: string;
 }
 
-function clampPct(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(100, value));
-}
+const clampPct = (value: number) => finitePct(value) ?? 0;
+const clampShare = (value: number) => Math.max(0, Math.min(1, value));
 
-function coord(x: number, y: number): string {
-  return svgCoord({ x, y });
-}
+const paceRemainingAt = (timeMs: number, { endMs, durationMs }: CycleBounds) =>
+  clampPct(((endMs - timeMs) / durationMs) * 100);
 
-function paceRemainingAt(timeMs: number, bounds: CycleBounds): number {
-  const clamped = Math.max(bounds.startMs, Math.min(bounds.endMs, timeMs));
-  const remainingFraction = (bounds.endMs - clamped) / bounds.durationMs;
-  return clampPct(remainingFraction * 100);
-}
-
-function chooseSlotDurationMs(durationMs: number): number {
+function slotDuration(durationMs: number): number {
   if (durationMs <= 6 * HOUR_MS) return 10 * MINUTE_MS;
   if (durationMs <= SHORT_CYCLE_MAX_MS) return 20 * MINUTE_MS;
-  if (durationMs <= 2 * 24 * HOUR_MS) return HOUR_MS;
-  if (durationMs <= 10 * 24 * HOUR_MS) return 4 * HOUR_MS;
-  return 12 * HOUR_MS;
+  if (durationMs <= 2 * DAY_MS) return HOUR_MS;
+  return durationMs <= 10 * DAY_MS ? 4 * HOUR_MS : 12 * HOUR_MS;
 }
 
-interface RawSample {
-  readonly timeMs: number;
-  readonly remainingPct: number;
-}
-
-function collectCycleSamples(
+function cycleSamples(
   bars: readonly QuotaBarPoint[],
   bounds: CycleBounds,
   nowMs: number,
-  liveRemainingPct: number,
-): RawSample[] {
-  const samples: RawSample[] = [];
-  for (const bar of bars) {
-    if (typeof bar.remainingPct !== "number" || !Number.isFinite(bar.remainingPct)) continue;
-    if (bar.bucketEndMs <= bounds.startMs || bar.bucketStartMs > nowMs) continue;
-    // Plot at bucket end (clamped to now) because each bucket stores its last snapshot.
-    const timeMs = Math.max(bounds.startMs, Math.min(bar.bucketEndMs, nowMs));
-    const remainingPct = clampPct(bar.remainingPct);
-    const prev = samples[samples.length - 1];
-    if (prev && Math.abs(prev.timeMs - timeMs) < 1000) {
-      samples[samples.length - 1] = { timeMs, remainingPct };
-    } else {
-      samples.push({ timeMs, remainingPct });
-    }
+  live: number,
+): readonly Sample[] {
+  const samples: Sample[] = [];
+  const add = (timeMs: number, remainingPct: number) => {
+    const last = samples.at(-1);
+    if (last && timeMs - last.timeMs < 1000) samples.pop();
+    samples.push({ timeMs, remainingPct });
+  };
+  for (const { bucketStartMs, bucketEndMs, remainingPct } of bars) {
+    const pct = finitePct(remainingPct);
+    if (pct === null || bucketEndMs <= bounds.startMs || bucketStartMs > nowMs) continue;
+    // A bucket stores its last snapshot, so its value belongs to its end.
+    add(Math.max(bounds.startMs, Math.min(bucketEndMs, nowMs)), pct);
   }
-
-  const last = samples[samples.length - 1];
-  if (!last || nowMs - last.timeMs >= 1000) {
-    samples.push({ timeMs: nowMs, remainingPct: liveRemainingPct });
-  } else {
-    samples[samples.length - 1] = { timeMs: nowMs, remainingPct: liveRemainingPct };
-  }
+  add(nowMs, live);
   return samples;
 }
 
-function findMidCycleRebounds(
-  resets: readonly QuotaResetEvent[],
-  bounds: CycleBounds,
-  nowMs: number,
-): readonly QuotaResetEvent[] {
-  return resets.filter(
-    (event) =>
-      event.detectedAtMs > bounds.startMs + MINUTE_MS &&
-      event.detectedAtMs <= nowMs &&
-      (event.reason === "credit_redeemed" || event.reason === "rebound"),
-  );
+/** The observed line, cut where nothing was recorded for a while, with a step up at each rebound. */
+function observedCurves(
+  samples: readonly Sample[],
+  rebounds: readonly QuotaResetEvent[],
+  gapMs: number,
+  toPoint: (sample: Sample) => Point,
+  baselineY: number,
+) {
+  const observedRuns: { readonly linePath: string; readonly areaPath: string }[] = [];
+  const gapSegments: string[] = [];
+  const isolatedPoints: Point[] = [];
+  const reboundMarkers: (Point & { readonly reason: QuotaResetReason })[] = [];
+  let run: Sample[] = [];
+  const endRun = () => {
+    const points = run.map(toPoint);
+    if (points.length === 1) isolatedPoints.push(points[0]!);
+    else
+      observedRuns.push({ linePath: linePathOf(points), areaPath: areaPathOf(points, baselineY) });
+    run = [];
+  };
+  for (const sample of samples) {
+    let before = run.at(-1);
+    const from = before?.timeMs ?? Infinity;
+    const rebound = rebounds.find(
+      ({ detectedAtMs }) => detectedAtMs > from && detectedAtMs <= sample.timeMs,
+    );
+    if (before && rebound) {
+      const timeMs = rebound.detectedAtMs;
+      run.push({ ...before, timeMs });
+      before = { ...sample, timeMs };
+      run.push(before);
+      reboundMarkers.push({ ...toPoint(before), reason: rebound.reason });
+    }
+    if (before && sample.timeMs - before.timeMs > gapMs) {
+      endRun();
+      gapSegments.push(linePathOf([toPoint(before), toPoint(sample)]));
+    }
+    run.push(sample);
+  }
+  endRun();
+  return { observedRuns, gapSegments, isolatedPoints, reboundMarkers };
 }
 
-function splitObservedCurves(
-  samples: readonly RawSample[],
-  rebounds: readonly QuotaResetEvent[],
-  gapThresholdMs: number,
-  toX: (ms: number) => number,
-  toY: (remainingPct: number) => number,
-  baselineY: number,
-): {
-  readonly observedRuns: readonly CycleLineRun[];
-  readonly gapSegments: readonly CycleGapSegment[];
-  readonly isolatedPoints: readonly CyclePoint[];
-  readonly reboundMarkers: readonly CycleReboundMarker[];
-} {
-  const observedRuns: CycleLineRun[] = [];
-  const gapSegments: CycleGapSegment[] = [];
-  const isolatedPoints: CyclePoint[] = [];
-  const reboundMarkers: CycleReboundMarker[] = [];
-
-  const toPoint = (s: RawSample): CyclePoint => ({
-    timeMs: s.timeMs,
-    x: toX(s.timeMs),
-    y: toY(s.remainingPct),
-    remainingPct: s.remainingPct,
-  });
-
-  let current: CyclePoint[] = [];
-  const flush = () => {
-    if (current.length === 1) isolatedPoints.push(current[0]!);
-    else if (current.length >= 2) {
-      observedRuns.push({
-        points: current,
-        linePath: linePathOf(current),
-        areaPath: areaPathOf(current, baselineY),
-      });
-    }
-    current = [];
+function projectionOf(
+  member: LimitPoolMember,
+  bounds: CycleBounds,
+  nowMs: number,
+  toPoint: (sample: Sample) => Point,
+): CycleProjection | null {
+  const runsOutInMs = memberRunsOutInMs(member, nowMs);
+  const remainingPct = runsOutInMs === null ? memberProjectedRemainingAtReset(member, nowMs) : 0;
+  if (remainingPct === null) return null;
+  const atMs = Math.min(bounds.endMs, nowMs + (runsOutInMs ?? Infinity));
+  return {
+    kind: runsOutInMs === null ? "headroom" : "runs_out",
+    end: toPoint({ timeMs: atMs, remainingPct }),
+    atMs,
+    projectedRemainingPct: remainingPct,
   };
-
-  for (let i = 0; i < samples.length; i += 1) {
-    const sample = samples[i]!;
-    const pt = toPoint(sample);
-    const prev = current[current.length - 1];
-    if (!prev) {
-      current.push(pt);
-      continue;
-    }
-
-    const rebound = rebounds.find(
-      (event) => event.detectedAtMs > prev.timeMs && event.detectedAtMs <= pt.timeMs,
-    );
-    if (rebound) {
-      const stepX = toX(rebound.detectedAtMs);
-      current.push({
-        timeMs: rebound.detectedAtMs,
-        x: stepX,
-        y: prev.y,
-        remainingPct: prev.remainingPct,
-      });
-      current.push({
-        timeMs: rebound.detectedAtMs,
-        x: stepX,
-        y: pt.y,
-        remainingPct: pt.remainingPct,
-      });
-      reboundMarkers.push({
-        x: stepX,
-        y: pt.y,
-        timeMs: rebound.detectedAtMs,
-        reason: rebound.reason,
-      });
-      if (pt.timeMs - rebound.detectedAtMs > gapThresholdMs) {
-        flush();
-        gapSegments.push({
-          from: { timeMs: rebound.detectedAtMs, x: stepX, y: pt.y, remainingPct: pt.remainingPct },
-          to: pt,
-          linePath: `M${coord(stepX, pt.y)} L${coord(pt.x, pt.y)}`,
-        });
-        current.push(pt);
-      } else {
-        current.push(pt);
-      }
-      continue;
-    }
-
-    if (pt.timeMs - prev.timeMs > gapThresholdMs) {
-      flush();
-      gapSegments.push({
-        from: prev,
-        to: pt,
-        linePath: `M${coord(prev.x, prev.y)} L${coord(pt.x, pt.y)}`,
-      });
-      current.push(pt);
-      continue;
-    }
-
-    current.push(pt);
-  }
-  flush();
-
-  return { observedRuns, gapSegments, isolatedPoints, reboundMarkers };
 }
 
 function projectedRemainingAt(
   timeMs: number,
-  bounds: CycleBounds,
   nowMs: number,
-  liveRemainingPct: number,
-  projection: CycleProjection | null,
-): number | null {
-  if (!projection) return null;
-  if (projection.kind === "runs_out") {
-    if (timeMs >= projection.atMs) return 0;
-    const span = Math.max(1, projection.atMs - nowMs);
-    const frac = Math.max(0, Math.min(1, (timeMs - nowMs) / span));
-    return clampPct(liveRemainingPct * (1 - frac));
-  }
-  const span = Math.max(1, bounds.endMs - nowMs);
-  const frac = Math.max(0, Math.min(1, (timeMs - nowMs) / span));
-  return clampPct(liveRemainingPct + (projection.projectedRemainingPct - liveRemainingPct) * frac);
+  live: number,
+  { kind, atMs, projectedRemainingPct }: CycleProjection,
+): number {
+  const share = clampShare((timeMs - nowMs) / Math.max(1, atMs - nowMs));
+  return clampPct(
+    kind === "runs_out" ? live * (1 - share) : live + (projectedRemainingPct - live) * share,
+  );
 }
 
-function buildCycleSlots(
+function cycleSlots(
   bars: readonly QuotaBarPoint[],
   rebounds: readonly QuotaResetEvent[],
   bounds: CycleBounds,
   nowMs: number,
-  liveRemainingPct: number,
+  live: number,
   projection: CycleProjection | null,
   toX: (ms: number) => number,
 ): CycleBarSlot[] {
-  const stepMs = chooseSlotDurationMs(bounds.durationMs);
+  const stepMs = slotDuration(bounds.durationMs);
   const count = Math.max(1, Math.ceil(bounds.durationMs / stepMs));
-  const slots = new Array<CycleBarSlot>(count);
-  let carriedPct: number | null = null;
-  let barCursor = 0;
-
-  for (let i = 0; i < count; i += 1) {
-    const startMs = bounds.startMs + i * stepMs;
+  let carried: number | null = null;
+  return Array.from({ length: count }, (_, index): CycleBarSlot => {
+    const startMs = bounds.startMs + index * stepMs;
     const endMs = Math.min(bounds.endMs, startMs + stepMs);
-    const isFuture = startMs > nowMs;
-    const isCurrent = !isFuture && (nowMs < endMs || i === count - 1);
-    const paceRemaining = paceRemainingAt(endMs, bounds);
-
-    let remainingPct: number | null = null;
-    let projectedRemainingPct: number | null = null;
-    let estimated = false;
-    let hasReset = false;
-    let resetReason: QuotaResetReason | null = null;
-
-    if (isFuture) {
-      projectedRemainingPct = projectedRemainingAt(
-        (startMs + endMs) / 2,
-        bounds,
-        nowMs,
-        liveRemainingPct,
-        projection,
-      );
-    } else {
-      // Advance monotonic bar cursor past bars ending at or before this slot.
-      while (barCursor < bars.length && bars[barCursor]!.bucketEndMs <= startMs) {
-        barCursor += 1;
-      }
-      let observedPct: number | null = null;
-      for (let b = barCursor; b < bars.length; b += 1) {
-        const bar = bars[b]!;
-        if (bar.bucketStartMs >= endMs) break;
-        if (bar.bucketEndMs <= startMs) continue;
-        if (typeof bar.remainingPct === "number" && Number.isFinite(bar.remainingPct)) {
-          observedPct = clampPct(bar.remainingPct);
-        }
-        if (bar.hasReset) {
-          hasReset = true;
-          if (bar.resetReasons.includes("credit_redeemed")) resetReason = "credit_redeemed";
-          else if (resetReason !== "credit_redeemed" && bar.resetReasons.includes("rebound")) {
-            resetReason = "rebound";
-          } else if (resetReason === null) {
-            resetReason = "scheduled";
-          }
-        }
-      }
-      if (rebounds.length > 0) {
-        for (const event of rebounds) {
-          if (event.detectedAtMs >= startMs && event.detectedAtMs < endMs) {
-            hasReset = true;
-            if (event.reason === "credit_redeemed") resetReason = "credit_redeemed";
-            else if (resetReason !== "credit_redeemed") resetReason = event.reason;
-          }
-        }
-      }
-      const actual = isCurrent ? liveRemainingPct : observedPct;
-      if (actual !== null) {
-        remainingPct = actual;
-        carriedPct = actual;
-      } else if (carriedPct !== null) {
-        remainingPct = carriedPct;
-        estimated = true;
-      }
+    const middleMs = (startMs + endMs) / 2;
+    const paceRemainingPct = paceRemainingAt(endMs, bounds);
+    if (startMs > nowMs) {
+      return {
+        index,
+        startMs,
+        endMs,
+        x: toX(middleMs),
+        isFuture: true,
+        remainingPct: null,
+        projectedRemainingPct:
+          projection && projectedRemainingAt(middleMs, nowMs, live, projection),
+        estimated: false,
+        paceRemainingPct,
+        aheadOfPace: false,
+        resetReason: null,
+      };
     }
-
-    const aheadOfPace =
-      !isFuture &&
-      remainingPct !== null &&
-      paceRemaining - remainingPct > PACE_WARNING_DELTA_PCT;
-
-    slots[i] = {
-      index: i,
+    const isCurrent = nowMs < endMs || index === count - 1;
+    const within = bars.filter((bar) => bar.bucketStartMs < endMs && bar.bucketEndMs > startMs);
+    const observed = within.reduce<number | null>(
+      (last, bar) => finitePct(bar.remainingPct) ?? last,
+      null,
+    );
+    const actual = isCurrent ? live : observed;
+    const remainingPct = actual ?? carried;
+    carried = remainingPct;
+    const reasons = new Set<QuotaResetReason>(within.flatMap(namedReasons));
+    for (const { detectedAtMs, reason } of rebounds) {
+      if (detectedAtMs >= startMs && detectedAtMs < endMs) reasons.add(reason);
+    }
+    return {
+      index,
       startMs,
       endMs,
-      x: isCurrent ? toX(nowMs) : toX((startMs + endMs) / 2),
-      isFuture,
+      x: toX(isCurrent ? nowMs : middleMs),
+      isFuture: false,
       remainingPct,
-      projectedRemainingPct,
-      estimated,
-      paceRemainingPct: paceRemaining,
-      aheadOfPace,
-      hasReset,
-      resetReason,
+      projectedRemainingPct: null,
+      estimated: actual === null && remainingPct !== null,
+      paceRemainingPct,
+      aheadOfPace:
+        remainingPct !== null && paceRemainingPct - remainingPct > PACE_WARNING_DELTA_PCT,
+      resetReason: strongestReason(reasons) ?? null,
     };
-  }
-  return slots;
+  });
 }
 
-function buildCycleProjection(
-  member: LimitPoolMember,
-  bounds: CycleBounds,
-  nowMs: number,
-  nowX: number,
-  nowY: number,
-  toX: (ms: number) => number,
-  toY: (remainingPct: number) => number,
-): CycleProjection | null {
-  const runsOutInMs = memberRunsOutInMs(member, nowMs);
-  if (runsOutInMs !== null) {
-    const atMs = Math.min(bounds.endMs, nowMs + runsOutInMs);
-    const x1 = toX(atMs);
-    const y1 = toY(0);
-    return {
-      kind: "runs_out",
-      x0: nowX,
-      y0: nowY,
-      x1,
-      y1,
-      atMs,
-      runsOutInMs,
-      linePath: `M${coord(nowX, nowY)} L${coord(x1, y1)}`,
-    };
-  }
-  const projectedRemainingPct = memberProjectedRemainingAtReset(member, nowMs);
-  if (projectedRemainingPct !== null) {
-    const x1 = toX(bounds.endMs);
-    const y1 = toY(projectedRemainingPct);
-    return {
-      kind: "headroom",
-      x0: nowX,
-      y0: nowY,
-      x1,
-      y1,
-      projectedRemainingPct,
-      linePath: `M${coord(nowX, nowY)} L${coord(x1, y1)}`,
-    };
-  }
-  return null;
-}
-
-/**
- * Computes single-cycle burndown/burn-up geometry spanning `[cycleStart, cycleEnd]`.
- * Returns null when the account does not have an active reset clock.
- */
-export function cycleChartGeometry(args: {
+/** Null when the account has no active reset clock. */
+export function cycleChartGeometry({
+  bars,
+  resets,
+  member,
+  nowMs,
+  width,
+  height,
+  displayMode,
+}: {
   readonly bars: readonly QuotaBarPoint[];
   readonly resets: readonly QuotaResetEvent[];
   readonly member: LimitPoolMember;
@@ -469,218 +274,163 @@ export function cycleChartGeometry(args: {
   readonly height: number;
   readonly displayMode: LimitDisplayMode;
 }): CycleChartGeometry | null {
-  const { bars, resets, member, nowMs, width, height, displayMode } = args;
   const bounds = memberCycleBounds(member.window, nowMs);
   if (!bounds) return null;
-
-  const safeWidth = Number.isFinite(width) && width > 0 ? width : 0;
-  const safeHeight = Number.isFinite(height) && height > 0 ? height : 136;
-  const insetX = safeWidth > QUOTA_PLOT_INSET_X * 2 ? QUOTA_PLOT_INSET_X : 0;
-  const drawableWidth = Math.max(0, safeWidth - insetX * 2);
-  const drawableHeight = Math.max(1, safeHeight - QUOTA_PLOT_TOP - QUOTA_PLOT_BOTTOM);
-  const baselineY = safeHeight - QUOTA_PLOT_BOTTOM;
-
-  const toX = (ms: number) => {
-    const frac = Math.max(0, Math.min(1, (ms - bounds.startMs) / bounds.durationMs));
-    return insetX + frac * drawableWidth;
-  };
-  const toY = (remainingPct: number) => {
-    const shown = displayMode === "used" ? 100 - remainingPct : remainingPct;
-    return QUOTA_PLOT_TOP + (1 - shown / 100) * drawableHeight;
-  };
-
-  const liveRemainingPct = remainingPercent(member.window);
-  const paceNowRemainingPct = Math.round(paceRemainingAt(nowMs, bounds));
-  const nowX = toX(nowMs);
-  const nowY = toY(liveRemainingPct);
-  const paceNowY = toY(paceNowRemainingPct);
-  const aheadOfPacePct = Math.round(paceNowRemainingPct - liveRemainingPct);
-
-  const samples = collectCycleSamples(bars, bounds, nowMs, liveRemainingPct);
-  const rebounds = findMidCycleRebounds(resets, bounds, nowMs);
-  const gapThresholdMs =
-    bounds.durationMs <= SHORT_CYCLE_MAX_MS ? SHORT_GAP_THRESHOLD_MS : LONG_GAP_THRESHOLD_MS;
-
-  const { observedRuns, gapSegments, isolatedPoints, reboundMarkers } = splitObservedCurves(
-    samples,
-    rebounds,
-    gapThresholdMs,
-    toX,
-    toY,
-    baselineY,
+  const { toY, baselineY, ...frame } = plotFrame(width, height, 136, displayMode);
+  const toX = (ms: number) =>
+    frame.insetX + clampShare((ms - bounds.startMs) / bounds.durationMs) * frame.drawableWidth;
+  const toPoint = ({ timeMs, remainingPct }: Sample): Point => ({
+    x: toX(timeMs),
+    y: toY(remainingPct),
+  });
+  const live = remainingPercent(member.window);
+  const pace = Math.round(paceRemainingAt(nowMs, bounds));
+  const rebounds = resets.filter(
+    ({ detectedAtMs, reason }) =>
+      reason !== "scheduled" && detectedAtMs > bounds.startMs + MINUTE_MS && detectedAtMs <= nowMs,
   );
-
-  const paceLinePath = `M${coord(toX(bounds.startMs), toY(100))} L${coord(toX(bounds.endMs), toY(0))}`;
-  const projection = buildCycleProjection(member, bounds, nowMs, nowX, nowY, toX, toY);
-  const slots = buildCycleSlots(bars, rebounds, bounds, nowMs, liveRemainingPct, projection, toX);
-
+  const projection = projectionOf(member, bounds, nowMs, toPoint);
   return {
+    ...frame,
+    ...observedCurves(
+      cycleSamples(bars, bounds, nowMs, live),
+      rebounds,
+      bounds.durationMs <= SHORT_CYCLE_MAX_MS ? 35 * MINUTE_MS : 6.5 * HOUR_MS,
+      toPoint,
+      baselineY,
+    ),
     bounds,
-    nowMs,
-    width: safeWidth,
-    height: safeHeight,
-    displayMode,
-    nowX,
-    nowY,
-    paceNowY,
-    liveRemainingPct,
-    paceNowRemainingPct,
-    aheadOfPacePct,
-    paceLinePath,
-    observedRuns,
-    gapSegments,
-    isolatedPoints,
-    reboundMarkers,
+    nowX: toX(nowMs),
+    nowY: toY(live),
+    paceNowY: toY(pace),
+    paceNowRemainingPct: pace,
+    aheadOfPacePct: Math.round(pace - live),
+    paceLinePath: linePathOf([
+      { x: toX(bounds.startMs), y: toY(100) },
+      { x: toX(bounds.endMs), y: toY(0) },
+    ]),
     projection,
-    slots,
+    slots: cycleSlots(bars, rebounds, bounds, nowMs, live, projection, toX),
   };
 }
 
-function projectionPrimitives(
-  projection: CycleProjection,
-  colors: CycleSvgColors,
-): string[] {
-  if (projection.kind === "runs_out") {
-    const line = `<path d="${projection.linePath}" fill="none" stroke="${colors.warning}" stroke-width="1.75" stroke-dasharray="6 3" stroke-linecap="round"/>`;
-    const r = 3.5;
-    const xPath = `M${coord(projection.x1 - r, projection.y1 - r)} L${coord(projection.x1 + r, projection.y1 + r)} M${coord(projection.x1 + r, projection.y1 - r)} L${coord(projection.x1 - r, projection.y1 + r)}`;
+/** The slot whose time span covers a plot X coordinate. */
+export function cycleSlotIndexAt(
+  x: number,
+  { bounds, insetX, drawableWidth, slots }: CycleChartGeometry,
+): number | null {
+  if (slots.length === 0 || drawableWidth <= 0) return null;
+  const timeMs = bounds.startMs + clampShare((x - insetX) / drawableWidth) * bounds.durationMs;
+  const index = slots.findIndex(({ endMs }) => timeMs < endMs);
+  return index < 0 ? slots.length - 1 : index;
+}
+
+const ROUND = ' stroke-linecap="round"';
+
+function projectionShapes(from: Point, { kind, end }: CycleProjection, colors: CycleSvgColors) {
+  const path = linePathOf([from, end]);
+  if (kind === "headroom") {
     return [
-      line,
-      `<path d="${xPath}" fill="none" stroke="${colors.warning}" stroke-width="1.75" stroke-linecap="round"/>`,
+      svgLine(path, colors.series, 1.75, ` stroke-dasharray="6 3" stroke-opacity="0.55"${ROUND}`),
+      svgDot(
+        end,
+        3.25,
+        colors.surface,
+        ` stroke="${colors.series}" stroke-opacity="0.6" stroke-width="1.75"`,
+      ),
     ];
   }
-  const line = `<path d="${projection.linePath}" fill="none" stroke="${colors.series}" stroke-width="1.75" stroke-dasharray="6 3" stroke-opacity="0.55" stroke-linecap="round"/>`;
+  const corner = (x: number, y: number) => ({ x: end.x + x * 3.5, y: end.y + y * 3.5 });
+  const cross = [
+    linePathOf([corner(-1, -1), corner(1, 1)]),
+    linePathOf([corner(1, -1), corner(-1, 1)]),
+  ].join(" ");
   return [
-    line,
-    `<circle cx="${compactCoord(projection.x1)}" cy="${compactCoord(projection.y1)}" r="3.25" fill="${colors.surface}" stroke="${colors.series}" stroke-opacity="0.6" stroke-width="1.75"/>`,
+    svgLine(path, colors.warning, 1.75, ` stroke-dasharray="6 3"${ROUND}`),
+    svgLine(cross, colors.warning, 1.75, ROUND),
   ];
 }
 
-/**
- * Maps a Line-mode plot X coordinate onto the cycle slot whose time span covers that pixel,
- * using the same horizontal inset as `cycleChartGeometry`'s `toX` axis.
- */
-export function cycleSlotIndexAt(x: number, geometry: CycleChartGeometry): number | null {
-  const count = geometry.slots.length;
-  if (count === 0 || geometry.width <= 0) return null;
-  const insetX = geometry.width > QUOTA_PLOT_INSET_X * 2 ? QUOTA_PLOT_INSET_X : 0;
-  const drawableWidth = Math.max(1, geometry.width - insetX * 2);
-  const frac = Math.max(0, Math.min(1, (x - insetX) / drawableWidth));
-  const timeMs = geometry.bounds.startMs + frac * geometry.bounds.durationMs;
-  for (let i = 0; i < count; i += 1) {
-    const slot = geometry.slots[i]!;
-    if (timeMs < slot.endMs || i === count - 1) return i;
-  }
-  return count - 1;
-}
-
-/** Renders the single-cycle burndown/burn-up chart into a square-viewBox SVG. */
 export function cycleChartSvg(geometry: CycleChartGeometry, colors: CycleSvgColors): string {
-  const side = Math.max(1, chartCanvasSide({ width: geometry.width, height: geometry.height }));
-  const parts: string[] = [];
-
-  for (const run of geometry.observedRuns) {
-    parts.push(`<path d="${run.areaPath}" fill="${colors.series}" fill-opacity="0.12"/>`);
-  }
-  for (const gap of geometry.gapSegments) {
-    parts.push(
-      `<path d="${gap.linePath}" fill="none" stroke="${colors.series}" stroke-width="1.75" stroke-dasharray="4 4" stroke-opacity="0.7" stroke-linecap="round"/>`,
-    );
-  }
-  parts.push(
-    `<path d="${geometry.paceLinePath}" fill="none" stroke="${colors.foreground}" stroke-width="1.25" stroke-dasharray="2 3" stroke-opacity="0.5" stroke-linecap="round"/>`,
+  const { nowX, nowY, observedRuns, projection, aheadOfPacePct } = geometry;
+  const { series, foreground, surface } = colors;
+  const atNow = (y0: number, y1: number) =>
+    linePathOf([
+      { x: nowX, y: y0 },
+      { x: nowX, y: y1 },
+    ]);
+  const paceDelta =
+    aheadOfPacePct > 0
+      ? svgLine(atNow(nowY, geometry.paceNowY), colors.warning, 2, ' stroke-opacity="0.7"')
+      : svgLine(atNow(nowY, geometry.paceNowY), series, 2, ' stroke-opacity="0.45"');
+  return svgCanvas(
+    chartCanvasSide(geometry),
+    [
+      ...observedRuns.map(({ areaPath }) => svgArea(areaPath, series, 0.12)),
+      ...geometry.gapSegments.map((path) =>
+        svgLine(path, series, 1.75, ` stroke-dasharray="4 4" stroke-opacity="0.7"${ROUND}`),
+      ),
+      svgLine(
+        geometry.paceLinePath,
+        foreground,
+        1.25,
+        ` stroke-dasharray="2 3" stroke-opacity="0.5"${ROUND}`,
+      ),
+      svgLine(atNow(0, geometry.height), foreground, 1, ' stroke-opacity="0.32"'),
+      Math.abs(aheadOfPacePct) > PACE_WARNING_DELTA_PCT ? paceDelta : "",
+      ...observedRuns.map(({ linePath }) => svgLine(linePath, series, 2, ROUND_ENDS)),
+      ...geometry.isolatedPoints.map((point) => svgDot(point, 2.5, series)),
+      ...geometry.reboundMarkers.map((marker) => {
+        const color = marker.reason === "credit_redeemed" ? colors.credit : colors.bonus;
+        return svgDot(marker, 3, surface, ` stroke="${color ?? series}" stroke-width="1.75"`);
+      }),
+      ...(projection ? projectionShapes({ x: nowX, y: nowY }, projection, colors) : []),
+      svgDot({ x: nowX, y: nowY }, 3.5, series, ` stroke="${surface}" stroke-width="1.5"`),
+    ].join(""),
   );
-  parts.push(
-    `<path d="M${coord(geometry.nowX, 0)} L${coord(geometry.nowX, geometry.height)}" fill="none" stroke="${colors.foreground}" stroke-width="1" stroke-opacity="0.32"/>`,
-  );
-  if (Math.abs(geometry.aheadOfPacePct) > PACE_WARNING_DELTA_PCT) {
-    const ahead = geometry.aheadOfPacePct > 0;
-    const deltaColor = ahead ? colors.warning : colors.series;
-    const deltaOpacity = ahead ? "0.7" : "0.45";
-    parts.push(
-      `<path d="M${coord(geometry.nowX, geometry.nowY)} L${coord(geometry.nowX, geometry.paceNowY)}" fill="none" stroke="${deltaColor}" stroke-width="2" stroke-opacity="${deltaOpacity}"/>`,
-    );
-  }
-  for (const run of geometry.observedRuns) {
-    parts.push(
-      `<path d="${run.linePath}" fill="none" stroke="${colors.series}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`,
-    );
-  }
-  for (const pt of geometry.isolatedPoints) {
-    parts.push(
-      `<circle cx="${compactCoord(pt.x)}" cy="${compactCoord(pt.y)}" r="2.5" fill="${colors.series}"/>`,
-    );
-  }
-  for (const marker of geometry.reboundMarkers) {
-    const stroke =
-      marker.reason === "credit_redeemed"
-        ? (colors.credit ?? colors.series)
-        : (colors.bonus ?? colors.series);
-    parts.push(
-      `<circle cx="${compactCoord(marker.x)}" cy="${compactCoord(marker.y)}" r="3" fill="${colors.surface}" stroke="${stroke}" stroke-width="1.75"/>`,
-    );
-  }
-  if (geometry.projection) {
-    parts.push(...projectionPrimitives(geometry.projection, colors));
-  }
-  parts.push(
-    `<circle cx="${compactCoord(geometry.nowX)}" cy="${compactCoord(geometry.nowY)}" r="3.5" fill="${colors.series}" stroke="${colors.surface}" stroke-width="1.5"/>`,
-  );
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}">${parts.join("")}</svg>`;
 }
 
-function formatShortEarlyDuration(ms: number): string {
-  const hours = Math.round(ms / HOUR_MS);
-  if (hours >= 24) {
-    const days = Math.floor(hours / 24);
-    const remHours = hours % 24;
-    return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
-  }
-  return hours >= 1 ? `${hours}h` : "<1h";
-}
-
-function summarizeCycleEnd(
+function cycleEndNote(
   reset: QuotaResetEvent,
-  resetIdx: number,
+  index: number,
   bars: readonly QuotaBarPoint[],
   displayMode: LimitDisplayMode,
 ): string {
+  const used = displayMode === "used";
   const before = Math.round(clampPct(reset.beforeRemainingPct));
-  if (before <= 1) {
-    let zeroAtMs: number | null = null;
-    for (let i = resetIdx - 1; i >= 0; i -= 1) {
-      const bar = bars[i]!;
-      if (bar.hasReset) break;
-      const minPct = bar.minRemainingPct ?? bar.remainingPct;
-      if (minPct !== null && minPct <= 1) zeroAtMs = bar.bucketStartMs;
-      else if (minPct !== null) break;
-    }
-    if (zeroAtMs !== null && reset.detectedAtMs - zeroAtMs >= HOUR_MS) {
-      return `hit 0 · ${formatShortEarlyDuration(reset.detectedAtMs - zeroAtMs)} early`;
-    }
-    return displayMode === "used" ? "hit 100%" : "hit 0%";
+  if (before > 1) return `${limitDisplayPercent(before, displayMode)}% ${used ? "used" : "unused"}`;
+  let emptySinceMs = reset.detectedAtMs;
+  for (let at = index - 1; at >= 0 && !bars[at]!.hasReset; at -= 1) {
+    const { minRemainingPct, remainingPct, bucketStartMs } = bars[at]!;
+    const least = minRemainingPct ?? remainingPct;
+    if (least === null) continue;
+    if (least > 1) break;
+    emptySinceMs = bucketStartMs;
   }
-  const pct = limitDisplayPercent(before, displayMode);
-  return displayMode === "used" ? `${pct}% used` : `${pct}% unused`;
+  const earlyMs = reset.detectedAtMs - emptySinceMs;
+  if (earlyMs < HOUR_MS) return used ? "hit 100%" : "hit 0%";
+  const hours = Math.round(earlyMs / HOUR_MS);
+  const parts = [hours >= 24 && `${Math.floor(hours / 24)}d`, hours % 24 > 0 && `${hours % 24}h`];
+  return `hit 0 · ${parts.filter(Boolean).join(" ")} early`;
 }
 
-/** Computes human-readable cycle-end summaries keyed by reset bucket index for multi-cycle views. */
+/** How the cycle before each reset ended, by the reset's bucket. */
 export function multiCycleResetSummaries(
   bars: readonly QuotaBarPoint[],
   resets: readonly QuotaResetEvent[],
   displayMode: LimitDisplayMode,
 ): ReadonlyMap<number, string> {
-  const resetSummaries = new Map<number, string>();
-  if (bars.length < 2) return resetSummaries;
-
+  const notes = new Map<number, string>();
+  if (bars.length < 2) return notes;
   for (const reset of resets) {
-    const idx = bars.findIndex(
-      (bar) => reset.detectedAtMs >= bar.bucketStartMs && reset.detectedAtMs < bar.bucketEndMs,
+    const { detectedAtMs } = reset;
+    const index = bars.findIndex(
+      ({ bucketStartMs, bucketEndMs }) =>
+        detectedAtMs >= bucketStartMs && detectedAtMs < bucketEndMs,
     );
-    if (idx >= 0 && !resetSummaries.has(idx)) {
-      resetSummaries.set(idx, summarizeCycleEnd(reset, idx, bars, displayMode));
+    if (index >= 0 && !notes.has(index)) {
+      notes.set(index, cycleEndNote(reset, index, bars, displayMode));
     }
   }
-  return resetSummaries;
+  return notes;
 }
