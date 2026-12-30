@@ -14,12 +14,8 @@ export interface PassiveQuotaEventSubscription {
 }
 
 export interface PassiveQuotaHost {
-  observeEvents?(
-    eventTypes: (typeof USAGE_REPORT_CHANGED_EVENT)[],
-  ): PassiveQuotaEventSubscription;
+  observeEvents?(eventTypes: (typeof USAGE_REPORT_CHANGED_EVENT)[]): PassiveQuotaEventSubscription;
 }
-
-const DEFAULT_RETRY_BACKOFF_MS = 15_000;
 
 export interface PassiveQuotaSamplerOptions {
   readonly recordSnapshots: (snapshots: readonly QuotaSnapshotInput[]) => unknown;
@@ -36,31 +32,19 @@ export interface PassiveQuotaSampler {
 export function createPassiveQuotaSampler(
   options: PassiveQuotaSamplerOptions,
 ): PassiveQuotaSampler {
-  const now = options.now ?? Date.now;
-  const retryBackoffMs = options.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS;
+  const { now = Date.now, retryBackoffMs = 15_000 } = options;
   let disposed = false;
   let nextRetryAt = 0;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let subscription: PassiveQuotaEventSubscription | null = null;
   let unsubscribe: (() => void) | null = null;
 
-  function releaseHandle(
-    handle: PassiveQuotaEventSubscription | null,
-    stop: (() => void) | null,
-  ): void {
-    if (stop) {
-      try {
-        stop();
-      } catch {
-        // Ignore listener teardown failures.
-      }
-    }
-    if (handle) {
-      try {
-        void Promise.resolve(handle.release()).catch(() => {});
-      } catch {
-        // Ignore subscription release failures.
-      }
+  /** Runs both now; neither may fail the caller. */
+  async function release(handle: PassiveQuotaEventSubscription | null, stop: (() => void) | null) {
+    try {
+      stop?.();
+    } finally {
+      await handle?.release();
     }
   }
 
@@ -72,7 +56,7 @@ export function createPassiveQuotaSampler(
     const stop = unsubscribe;
     subscription = null;
     unsubscribe = null;
-    releaseHandle(handle, stop);
+    release(handle, stop).catch(() => undefined);
   }
 
   function handleMessage(message: unknown): void {
