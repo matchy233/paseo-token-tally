@@ -15,59 +15,45 @@ function canonicalPathSegment(segment: string): string {
   }
 }
 
-/** A repository path in one lower-case spelling, whichever way the remote escaped it. */
-function canonicalRepositoryPath(path: string): string {
-  return path.split("/").map(canonicalPathSegment).join("/");
-}
-
 function lowerCaseRemote(value: string): string {
   return stripGitSuffix(value.trim().replace(/\/+$/g, "")).toLowerCase();
 }
 
-function urlRepository(value: string): { host: string; path: string } | null {
+/** Every spelling and escaping of a repository's address gives one lower-case `host/path`. */
+function hostAndPath(host: string, path: string): string | null {
+  const segments = path.split("/").filter(Boolean).map(canonicalPathSegment);
+  if (!host || segments.length < 2) return null;
+  // `.git` may be a folder of its own.
+  return `${host}/${stripGitSuffix(segments.join("/")).replace(/\/+$/, "")}`;
+}
+
+function parseUrl(url: string): Partial<URL> {
   try {
-    // Apply the suffix policy to the path: `.git` may sit before a query or fragment.
-    const url = new URL(value.trim().toLowerCase());
-    const path = canonicalRepositoryPath(url.pathname.replace(/\/+$/, ""));
-    const segments = path.split("/").filter((segment) => segment.length > 0);
-    if (url.hostname && segments.length > 1) {
-      return { host: url.hostname, path: stripGitSuffix(segments.join("/")).replace(/\/+$/, "") };
-    }
+    return new URL(url);
   } catch {
-    return null;
+    return {};
   }
-  return null;
 }
 
 const SCP_REMOTE =
-  /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/?((?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)+)$/i;
+  /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/?((?:[^/\s]| )+(?:\/+(?:[^/\s]| )+)+)$/;
 
-function scpRepository(normalized: string): { host: string; path: string } | null {
-  // A userless one-letter prefix is a Windows drive, not an SCP host.
-  const match = /^[a-z]:/i.test(normalized) ? null : SCP_REMOTE.exec(normalized);
-  if (match === null) return null;
-  const host = match[1]!;
-  const scpPath = match[2]!;
-  const path = stripGitSuffix(canonicalRepositoryPath(scpPath.replace(/\/+/g, "/"))).replace(
-    /\/+$/,
-    "",
-  );
-  if (!host.startsWith("[")) return { host, path };
-  try {
-    // Spell an IPv6 host as the URL branch does, so `[::1]:a/b` and `ssh://[::1]/a/b` share a key.
-    return { host: new URL(`ssh://${host}`).hostname, path };
-  } catch {
-    return null;
-  }
-}
-
-function parseGitRemoteRepository(value: string): { host: string; path: string } | null {
-  const normalized = value.trim().replace(/\/+$/g, "").toLowerCase();
-  if (/^(?:ssh|https?|git):\/\//i.test(normalized)) {
-    const repository = urlRepository(value);
+function parseGitRemoteRepository(value: string): string | null {
+  const lowered = value.trim().toLowerCase();
+  const remote = lowered.replace(/\/+$/, "");
+  if (/^(?:ssh|https?|git):\/\//.test(remote)) {
+    const { hostname = "", pathname = "" } = parseUrl(lowered);
+    const repository = hostAndPath(hostname, pathname);
     if (repository !== null) return repository;
   }
-  return scpRepository(normalized);
+  // A userless one-letter prefix is a Windows drive, not an SCP host.
+  const scp = /^[a-z]:/.test(remote) ? null : SCP_REMOTE.exec(remote);
+  const [, host = "", path = ""] = scp ?? [];
+  // Spell an IPv6 host as the URL branch does, so `[::1]:a/b` and `ssh://[::1]/a/b` share a key.
+  return hostAndPath(
+    host.startsWith("[") ? (parseUrl(`ssh://${host}`).hostname ?? "") : host,
+    path,
+  );
 }
 
 /**
@@ -78,50 +64,34 @@ function parseGitRemoteRepository(value: string): { host: string; path: string }
 export function normalizeGitRemoteUrl(value: string): string {
   const sanitized = sanitizeGitRemoteUrl(value);
   const repository = parseGitRemoteRepository(sanitized);
-  if (repository !== null) return `${repository.host}/${repository.path}`;
+  if (repository !== null) return repository;
   const remote = lowerCaseRemote(sanitized);
-  const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
-  if (url === null) return remote;
-  const [, scheme = "", userinfo = "", rest = ""] = url;
-  const user = userinfo.split(":", 1)[0]!;
-  return lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`);
+  // Taking the user off an SCP address can leave a URL that has credentials of its own.
+  return URL_REMOTE.test(remote) ? lowerCaseRemote(sanitizeGitRemoteUrl(remote)) : remote;
 }
+
+const URL_REMOTE = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/i;
+const SCP_REMOTE_WITH_USER = /^([\s\S]+)@((?:\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):[^\r\n]+)$/i;
 
 /** Strips embedded credentials, query strings, and fragments from a Git remote URL. */
 export function sanitizeGitRemoteUrl(value: string): string {
   const trimmed = value.trim();
-  const schemeMatch = /^([a-z][a-z0-9+.-]*):\/\/([^?#]*)/i.exec(trimmed);
-  if (schemeMatch !== null) {
-    const scheme = schemeMatch[1]!;
-    const body = schemeMatch[2]!;
-    const slash = body.indexOf("/");
-    const authority = slash === -1 ? body : body.slice(0, slash);
-    const path = slash === -1 ? "" : body.slice(slash);
-    const at = authority.lastIndexOf("@");
-    if (at === -1) return `${scheme}://${body}`;
-    const user = authority.slice(0, at).split(":", 1)[0] ?? "";
-    const host = authority.slice(at + 1);
-    const keepUser = scheme.toLowerCase() === "ssh" && user ? `${user}@` : "";
-    return `${scheme}://${keepUser}${host}${path}`;
+  const withUser = (userinfo: string, rest: string) => {
+    const [user] = userinfo.split(":", 1);
+    return user ? `${user}@${rest}` : rest;
+  };
+  const url = URL_REMOTE.exec(trimmed);
+  if (url !== null) {
+    const [, scheme = "", userinfo = "", rest = ""] = url;
+    return `${scheme}://${withUser(scheme.toLowerCase() === "ssh" ? userinfo : "", rest)}`;
   }
-  for (let at = trimmed.lastIndexOf("@"); at > 0; at = trimmed.lastIndexOf("@", at - 1)) {
-    const userinfo = trimmed.slice(0, at);
-    const hostAndPath = trimmed.slice(at + 1);
-    if (/^(?:\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):[^\r\n]+$/i.test(hostAndPath)) {
-      const colon = userinfo.indexOf(":");
-      if (colon !== -1) {
-        const user = userinfo.slice(0, colon);
-        return user ? `${user}@${hostAndPath}` : hostAndPath;
-      }
-      return trimmed;
-    }
-  }
-  return trimmed;
+  const [, userinfo = "", rest = trimmed] = SCP_REMOTE_WITH_USER.exec(trimmed) ?? [];
+  return withUser(userinfo, rest);
 }
 
 const ENCODED_SCP_PROJECT_KEY = /^git:[^/]+\/.*%40([^/%]+)%3a(.+)$/i;
 
-function decodeSafe(value: string): string {
+export function decodeSafe(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {
@@ -132,28 +102,17 @@ function decodeSafe(value: string): string {
 /** Ensures a persisted `git:` project key never retains embedded credentials. */
 export function sanitizeProjectKey(key: string): string {
   if (!key.startsWith("git:")) return key;
-  const encodedScp = ENCODED_SCP_PROJECT_KEY.exec(key);
-  if (encodedScp !== null) {
-    const host = decodeSafe(encodedScp[1]!);
-    const path = encodedScp[2]!.split("/").map(decodeSafe).join("/");
-    return `git:${normalizeGitRemoteUrl(`${host}:${path}`)}`;
+  const [, host, path] = ENCODED_SCP_PROJECT_KEY.exec(key) ?? [];
+  if (host !== undefined && path !== undefined) {
+    const decoded = path.split("/").map(decodeSafe).join("/");
+    return `git:${normalizeGitRemoteUrl(`${decodeSafe(host)}:${decoded}`)}`;
   }
-  if (key.includes("@")) {
-    return `git:${normalizeGitRemoteUrl(key.slice(4))}`;
-  }
-  return key;
+  return key.includes("@") ? `git:${normalizeGitRemoteUrl(key.slice("git:".length))}` : key;
 }
 
 // Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
-const GIT_WHITESPACE = new Set([" ", "\t", "\n", "\r", "\f", "\v"]);
-
-function trimGitWhitespace(value: string): string {
-  let start = 0;
-  let end = value.length;
-  while (start < end && GIT_WHITESPACE.has(value[start]!)) start += 1;
-  while (end > start && GIT_WHITESPACE.has(value[end - 1]!)) end -= 1;
-  return value.slice(start, end);
-}
+const trimGitWhitespace = (value: string): string =>
+  value.replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, "");
 
 function* gitConfigLines(configText: string) {
   let pending = "";
@@ -179,74 +138,38 @@ function* gitConfigLines(configText: string) {
 }
 
 function parseGitConfigValue(raw: string): string {
-  let out = "";
+  let value = "";
   let quoted = false;
-  for (let index = 0; index < raw.length; index += 1) {
-    const char = raw[index]!;
-    if (char === "\\" && index + 1 < raw.length) {
-      out += raw[index + 1];
-      index += 1;
-      continue;
-    }
-    if (char === '"') {
-      quoted = !quoted;
-      continue;
-    }
-    if (!quoted && (char === "#" || char === ";")) break;
-    out += char;
+  for (const [token] of raw.matchAll(/\\[\s\S]|[\s\S]/g)) {
+    if (token === '"') quoted = !quoted;
+    else if (!quoted && (token === "#" || token === ";")) break;
+    else value += token.at(-1);
   }
-  return trimGitWhitespace(out);
-}
-
-function remoteHeader(line: string): { section: string | null; rest: string } | null {
-  // Git preserves case in quoted remote subsections but lowercases legacy dotted ones,
-  // and accepts the first setting on the section header's own line.
-  const header = /^\[\s*remote(?:\s+"((?:\\.|[^"\\])+)"|\.([^\]\s]+))\s*\](.*)$/is.exec(line);
-  if (header === null) return null;
-  return {
-    section:
-      header[1] === undefined ? header[2]!.toLowerCase() : header[1].replace(/\\(.)/g, "$1"),
-    rest: header[3]!,
-  };
-}
-
-function remoteUrlSetting(line: string): string | null {
-  const match = /^url\s*=\s*(.*)$/is.exec(line);
-  if (match === null) return null;
-  const url = parseGitConfigValue(match[1]!);
-  return url.length === 0 ? null : url;
-}
-
-function remoteConfigLine(
-  rawLine: string,
-  currentSection: string | null,
-): { section: string | null; url: string | null } {
-  let line = trimGitWhitespace(rawLine);
-  if (line.length === 0) return { section: currentSection, url: null };
-  const header = remoteHeader(line);
-  let section = currentSection;
-  if (header !== null) {
-    section = header.section;
-    line = trimGitWhitespace(header.rest);
-  } else if (line.startsWith("[")) {
-    return { section: null, url: null };
-  }
-  return { section, url: section === null ? null : remoteUrlSetting(line) };
+  return trimGitWhitespace(value);
 }
 
 /** The `origin` remote's url, else the first remote's, from the text of a git config file. */
 export function parseOriginUrlFromGitConfig(configText: string): string | null {
-  let section: string | null = null;
-  let originUrl: string | null = null;
-  let firstRemoteUrl: string | null = null;
-  for (const rawLine of gitConfigLines(configText)) {
-    const parsed = remoteConfigLine(rawLine, section);
-    section = parsed.section;
-    if (parsed.url === null) continue;
-    if (section === "origin") originUrl ??= parsed.url;
-    else firstRemoteUrl ??= parsed.url;
+  let remote: string | undefined;
+  let firstUrl: string | null = null;
+  for (const configLine of gitConfigLines(configText)) {
+    let line = trimGitWhitespace(configLine);
+    // Git preserves case in quoted remote subsections but lowercases legacy dotted ones,
+    // and accepts the first setting on the section header's own line.
+    const header = /^\[\s*remote(?:\s+"((?:\\.|[^"\\])+)"|\.([^\]\s]+))\s*\](.*)$/is.exec(line);
+    if (header !== null) {
+      const [, quoted, dotted, rest = ""] = header;
+      remote = quoted?.replace(/\\(.)/g, "$1") ?? dotted?.toLowerCase();
+      line = trimGitWhitespace(rest);
+    } else if (line.startsWith("[")) {
+      remote = undefined;
+    }
+    if (remote === undefined) continue;
+    const url = parseGitConfigValue(/^url\s*=\s*(.*)$/is.exec(line)?.[1] ?? "") || null;
+    if (url !== null && remote === "origin") return url;
+    firstUrl ??= url;
   }
-  return originUrl !== null ? originUrl : firstRemoteUrl;
+  return firstUrl;
 }
 
 /** The host an SSH config alias points at, or undefined when the alias names no `HostName`. */
@@ -254,13 +177,11 @@ export type SshHostNames = (alias: string) => string | undefined;
 
 const unquote = (value: string) => value.replace(/^"(.*)"$/, "$1");
 
-function sshKeywordLine(line: string): { key: string; value: string } | null {
-  const match = /^([A-Za-z]+)(?:\s*=\s*|\s+)(.*)$/.exec(line.trim());
-  return match === null ? null : { key: match[1]!.toLowerCase(), value: match[2]!.trim() };
-}
-
 function sshPatternMatches(pattern: string, host: string): boolean {
-  const source = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  const source = pattern
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, ".*")
+    .replace(/\?/g, ".");
   return new RegExp(`^${source}$`, "i").test(host);
 }
 
@@ -270,39 +191,27 @@ function sshPatternListMatches(patterns: readonly string[], host: string): boole
   return patterns.some((pattern) => !pattern.startsWith("!") && sshPatternMatches(pattern, host));
 }
 
-interface SshBlock {
-  readonly patterns: readonly string[];
-  hostName?: string;
-}
-
-function setSshHostName(block: SshBlock | null, value: string): void {
-  if (block === null) return;
-  const hostName = unquote(value);
-  if (block.hostName === undefined && !hostName.includes("%")) block.hostName = hostName;
-}
-
-function updateSshBlock(blocks: SshBlock[], current: SshBlock | null, line: string): SshBlock | null {
-  const keyword = sshKeywordLine(line);
-  if (keyword === null || line.trim().startsWith("#")) return current;
-  if (keyword.key === "host") {
-    const block = { patterns: keyword.value.split(/\s+/).map(unquote).filter(Boolean) };
-    blocks.push(block);
-    return block;
-  }
-  if (keyword.key === "match") return null;
-  if (keyword.key === "hostname") setSshHostName(current, keyword.value);
-  return current;
-}
-
 /**
  * Reads `Host` blocks and their `HostName` from the text of an ssh config file. As in ssh, the first
  * `HostName` among the blocks that match an alias wins. `Match` blocks and `Include` are not read.
  */
 export function parseSshHostNames(configText: string): SshHostNames {
-  const blocks: SshBlock[] = [];
-  let current: SshBlock | null = null;
+  const blocks: { readonly patterns: readonly string[]; hostName?: string }[] = [];
+  let current: (typeof blocks)[number] | undefined;
   for (const line of configText.split(/\r?\n/)) {
-    current = updateSshBlock(blocks, current, line);
+    const setting = /^([A-Za-z]+)(?:\s*=\s*|\s+)(.*)$/.exec(line.trim());
+    const value = setting?.[2]?.trim() ?? "";
+    switch (setting?.[1]?.toLowerCase()) {
+      case "host":
+        current = { patterns: value.split(/\s+/).map(unquote).filter(Boolean) };
+        blocks.push(current);
+        break;
+      case "match":
+        current = undefined;
+        break;
+      case "hostname":
+        if (current && !value.includes("%")) current.hostName ??= unquote(value);
+    }
   }
   return (alias) =>
     blocks.find(
@@ -311,7 +220,13 @@ export function parseSshHostNames(configText: string): SshHostNames {
 }
 
 // Hosts whose SSH endpoint carries the same name as their web host.
-const PUBLIC_FORGE_HOSTS = new Set(["github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "git.cafe"]);
+const PUBLIC_FORGE_HOSTS = new Set([
+  "github.com",
+  "gitlab.com",
+  "bitbucket.org",
+  "codeberg.org",
+  "git.cafe",
+]);
 // A leading `-` on the user or host would be read by ssh as an option.
 const SSH_REMOTE = /^((?:ssh:\/\/)?)((?:[^-@/:][^@/:]*@)?)([A-Za-z0-9][A-Za-z0-9._-]*)([:/].*)$/su;
 const SCP_SSH_REMOTE = /^[^-@/\\:\s][^/\\:\s]*@[^@:/]+:/;

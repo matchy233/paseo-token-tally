@@ -1,186 +1,101 @@
-import * as NodeFSSync from "node:fs";
+// Antigravity's token usage comes from its conversation databases; the `transcript.jsonl` logs under
+// `brain/` only tell which tools ran.
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
-import * as NodeUtil from "node:util";
 
+import { isDirectory, realPath } from "../files.js";
 import { paseoHome } from "../paseoHome.js";
 import { classifyToolCall, estimatePayloadTokens, type ActivityRecord } from "./activity.js";
-import { asObject, parseTimestampMs, type TranscriptFormat } from "./records.js";
-import type { TranscriptFile } from "./transcripts.js";
+import { asObject, nonEmptyString } from "../json.js";
+import { parseTimestampMs, STATELESS, type LineRecords, type TranscriptFormat } from "./records.js";
+import { statTranscripts, type TranscriptListing } from "./transcripts.js";
 
-const STAT_CONCURRENCY = 32;
-const statFile = NodeUtil.promisify(NodeFSSync.stat);
-
-/** Extracts `<conversation-id>` from `.../brain/<id>/.system_generated/logs/transcript.jsonl`. */
-export function antigravitySessionFromPath(filePath: string | undefined): string {
-  if (!filePath) return "";
-  const parts = filePath.replaceAll("\\", "/").split("/");
-  const brainIndex = parts.lastIndexOf("brain");
-  if (brainIndex >= 0 && brainIndex + 1 < parts.length) {
-    return parts[brainIndex + 1] ?? "";
-  }
-  return "";
-}
-
-export function parseAntigravityActivityLine(
-  line: string,
-  filePath?: string,
-): readonly ActivityRecord[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(line);
-  } catch {
-    return [];
-  }
-  const entry = asObject(parsed);
-  if (entry === null || !Array.isArray(entry["tool_calls"])) return [];
+function parse(entry: Record<string, unknown>, _state: null, filePath: string): LineRecords {
+  const calls = entry["tool_calls"];
   const timestampMs = parseTimestampMs(entry["created_at"]);
-  if (timestampMs === null) return [];
-  const sessionId = antigravitySessionFromPath(filePath);
-  const stepIndex =
-    typeof entry["step_index"] === "number" && Number.isFinite(entry["step_index"])
-      ? entry["step_index"]
-      : null;
-
-  const activities: ActivityRecord[] = [];
-  for (const [callIndex, rawCall] of entry["tool_calls"].entries()) {
-    const call = asObject(rawCall);
-    const rawName = typeof call?.["name"] === "string" ? call["name"] : "";
-    if (!rawName) continue;
-    const args = asObject(call?.["args"]);
-    const items = classifyToolCall(rawName, args);
-    const estInputTokens = estimatePayloadTokens(call?.["args"]);
-    const estOutputTokens = estimatePayloadTokens(call?.["result"] ?? call?.["output"]);
-    for (const [subIndex, item] of items.entries()) {
-      activities.push({
+  if (!Array.isArray(calls) || timestampMs === null) return {};
+  // `.../brain/<conversation-id>/.system_generated/logs/transcript.jsonl`
+  const folders = filePath.split(/[/\\]/);
+  const brain = folders.lastIndexOf("brain");
+  const sessionId = (brain < 0 ? undefined : folders[brain + 1]) ?? "";
+  const step = entry["step_index"];
+  const activities = calls.flatMap((value, callIndex) => {
+    const call = asObject(value) ?? {};
+    const items = classifyToolCall(nonEmptyString(call["name"]) ?? "", asObject(call["args"]));
+    return items.map((item, index): ActivityRecord => {
+      const payloadTokens = (payload: unknown) =>
+        index === 0 ? estimatePayloadTokens(payload) || undefined : undefined;
+      return {
         provider: "antigravity",
         timestampMs,
         sessionId,
-        kind: item.kind,
-        ...(item.namespace === undefined ? {} : { namespace: item.namespace }),
-        name: item.name,
+        ...item,
         calls: 1,
         errors: 0,
-        ...(subIndex === 0 && estInputTokens > 0 ? { estInputTokens } : {}),
-        ...(subIndex === 0 && estOutputTokens > 0 ? { estOutputTokens } : {}),
+        estInputTokens: payloadTokens(call["args"]),
+        estOutputTokens: payloadTokens(call["result"] ?? call["output"]),
         dedupeKey:
-          sessionId && stepIndex !== null
-            ? `antigravity:tool:${sessionId}:${stepIndex}:${callIndex}:${subIndex}`
+          sessionId !== "" && Number.isFinite(step)
+            ? `antigravity:tool:${sessionId}:${step}:${callIndex}:${index}`
             : null,
-      });
-    }
-  }
-  return activities;
+      };
+    });
+  });
+  return { activities };
 }
 
-/**
- * Incremental activity-only scanner for Antigravity's `transcript.jsonl` logs under `brain/`.
- * Token usage continues to come from Antigravity's protobuf conversation databases.
- */
-export const antigravityTranscriptFormat: TranscriptFormat<void> = {
+export const antigravityTranscriptFormat: TranscriptFormat<null> = {
+  ...STATELESS,
   provider: "antigravity",
-  // Usage comes from Antigravity's SQLite DBs; keep usageMarkers unmatched here.
-  usageMarkers: ['"__antigravity_activity_only__"'],
-  activityMarkers: ['"tool_calls"'],
+  marker: /"tool_calls"/,
   fileName: "transcript.jsonl",
-  parseLine: () => [],
-  parseActivityLine: (line, _state, filePath) => parseAntigravityActivityLine(line, filePath),
+  parse,
 };
 
-async function zerosubAntigravityBrains(
-  environment: NodeJS.ProcessEnv,
-  home: string,
-): Promise<string[]> {
-  const homesDir = NodePath.join(paseoHome(environment, home), "zerosub", "homes");
-  const entries = await NodeFS.readdir(homesDir, { withFileTypes: true }).catch(() => []);
-  const dirs: string[] = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !entry.name.startsWith("antigravity")) continue;
-    for (const variant of ["antigravity", "antigravity-cli", "antigravity-ide"]) {
-      const brain = NodePath.join(homesDir, entry.name, ".gemini", variant, "brain");
-      const exists = await NodeFS.stat(brain).then(
-        (stat) => stat.isDirectory(),
-        () => false,
-      );
-      if (exists) dirs.push(brain);
-    }
-  }
-  return dirs;
-}
-
-/** Finds Antigravity `brain` directories corresponding to the given Antigravity data roots. */
+/** The `brain` directories of the given Antigravity data roots and of Zerosub's homes. */
 export async function antigravityBrainDirs(
   roots: readonly string[],
   environment: NodeJS.ProcessEnv,
   home: string,
 ): Promise<string[]> {
-  const dirs = new Set<string>();
-  for (const root of roots) {
-    const resolved = await NodeFS.realpath(root).catch(() => root);
-    const brain = NodePath.join(resolved, "brain");
-    const exists = await NodeFS.stat(brain).then(
-      (stat) => stat.isDirectory(),
-      () => false,
+  const homesDir = NodePath.join(paseoHome(environment, home), "zerosub", "homes");
+  const homes = await NodeFS.readdir(homesDir, { withFileTypes: true }).catch(() => []);
+  const zerosubRoots = homes
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith("antigravity"))
+    .flatMap(({ name }) =>
+      ["antigravity", "antigravity-cli", "antigravity-ide"].map((variant) =>
+        NodePath.join(homesDir, name, ".gemini", variant),
+      ),
     );
-    if (exists) dirs.add(await NodeFS.realpath(brain).catch(() => brain));
-  }
-  for (const brain of await zerosubAntigravityBrains(environment, home)) {
-    dirs.add(await NodeFS.realpath(brain).catch(() => brain));
-  }
-  return [...dirs];
+  const brains = await Promise.all(
+    [...roots, ...zerosubRoots].map(async (root) => {
+      const brain = NodePath.join(root, "brain");
+      return (await isDirectory(brain)) ? [await realPath(brain)] : [];
+    }),
+  );
+  return [...new Set(brains.flat())];
 }
 
-const isIgnorableStatError = (error: unknown): boolean => {
-  const code = error instanceof Error && "code" in error ? error.code : undefined;
-  return code === "ENOENT" || code === "ENOTDIR";
-};
-
-/**
- * Lists `<brain>/<conversation-id>/.system_generated/logs/<fileName>` directly without recursing
- * into `steps/` or `scratch/` directories inside each conversation folder.
- */
+/** Lists each conversation's log by its fixed place, without walking `steps/` or `scratch/`. */
 export async function listAntigravityActivityFiles(
   root: string,
   sinceMs: number,
   fileName = "transcript.jsonl",
-): Promise<{
-  readonly files: readonly TranscriptFile[];
-  readonly walked: readonly string[];
-  readonly failedPaths: number;
-}> {
+): Promise<TranscriptListing> {
   let entries;
   try {
     entries = await NodeFS.readdir(root, { withFileTypes: true });
   } catch {
     return { files: [], walked: [], failedPaths: 1 };
   }
-  const candidates: string[] = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-    candidates.push(NodePath.join(root, entry.name, ".system_generated", "logs", fileName));
-  }
-  const files: Array<TranscriptFile | undefined> = Array.from({ length: candidates.length });
-  const walked: Array<string | undefined> = Array.from({ length: candidates.length });
-  let failedPaths = 0;
-  const queue = candidates.entries();
-  const worker = async (): Promise<void> => {
-    for (const [index, path] of queue) {
-      try {
-        const stats = await statFile(path);
-        if (!stats.isFile()) continue;
-        walked[index] = path;
-        if (stats.mtimeMs >= sinceMs) {
-          files[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
-        }
-      } catch (error) {
-        if (!isIgnorableStatError(error)) failedPaths += 1;
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(STAT_CONCURRENCY, candidates.length) }, worker));
+  const { files, failedPaths } = await statTranscripts(
+    entries
+      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+      .map(({ name }) => NodePath.join(root, name, ".system_generated", "logs", fileName)),
+  );
   return {
-    files: files.filter((file): file is TranscriptFile => file !== undefined),
-    walked: walked.filter((path): path is string => path !== undefined),
+    files: files.filter((file) => file.mtimeMs >= sinceMs),
+    walked: files.map((file) => file.path),
     failedPaths,
   };
 }

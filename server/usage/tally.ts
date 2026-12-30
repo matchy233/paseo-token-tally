@@ -5,10 +5,13 @@ import { createHash } from "node:crypto";
 import type { ProviderSource, UsageProvider } from "../../shared/contracts/usage.js";
 import type { ActivityAggregator } from "./activity.js";
 import type { UsageAggregator } from "./aggregate.js";
-import type { UsageRecord } from "./records.js";
+import type { DatedRecord, UsageRecord } from "./records.js";
 import type { ScannedDir, ScannedFile } from "./transcriptScan.js";
 
 const STORE_SAMPLE_SIZE = 32;
+
+export const filesOf = (dirs: readonly ScannedDir[]): ScannedFile[] =>
+  dirs.flatMap((dir) => dir.files ?? []);
 
 /** Providers whose sessions can appear in more than one file (moved Codex rollouts). */
 export type SharedSessionProviders = ReadonlySet<UsageProvider>;
@@ -29,21 +32,16 @@ export function windowDirs(
   untilMs: number,
 ): ScannedDir[] {
   const inWindow = (timestampMs: number) => timestampMs >= sinceMs && timestampMs < untilMs;
+  const counts = ({ dedupeKey, timestampMs }: DatedRecord) =>
+    dedupeKey !== null || inWindow(timestampMs);
   return scanned.map((dir) => ({
     ...dir,
-    files: (dir.files ?? []).map((file) => {
-      const activities = file.activities?.filter(
-        (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
-      );
-      return {
-        ...file,
-        records: file.records.filter(
-          (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
-        ),
-        ...(activities && activities.length > 0 ? { activities } : {}),
-        malformedRecords: file.malformedRecords.filter(inWindow),
-      };
-    }),
+    files: (dir.files ?? []).map((file) => ({
+      ...file,
+      records: file.records.filter(counts),
+      activities: file.activities?.filter(counts),
+      malformedRecords: file.malformedRecords?.filter(inWindow),
+    })),
   }));
 }
 
@@ -95,10 +93,7 @@ export function countUsage(
   aggregator: UsageAggregator,
   sharedProviders: SharedSessionProviders,
 ): Map<UsageProvider, ProviderTally> {
-  const shared = sharedSessions(
-    dirs.flatMap((dir) => dir.files ?? []),
-    sharedProviders,
-  );
+  const shared = sharedSessions(filesOf(dirs), sharedProviders);
   const isShared = (record: UsageRecord) =>
     sharedProviders.has(record.provider) && shared.has(record.sessionId);
   const tallies = new Map<UsageProvider, ProviderTally>();
@@ -110,7 +105,7 @@ export function countUsage(
     };
     tallies.set(dir.provider, tally);
     for (const file of dir.files ?? []) {
-      tally.malformed += file.malformedRecords.length;
+      tally.malformed += file.malformedRecords?.length ?? 0;
       if (file.records.length === 0) continue;
       tally.scannedFiles += 1;
       for (const record of keyedByContent(file, isShared)) {
@@ -124,16 +119,9 @@ export function countUsage(
 }
 
 /** Adds every windowed activity record to `aggregator` in scan order. */
-export function countActivity(
-  dirs: readonly ScannedDir[],
-  aggregator: ActivityAggregator,
-): void {
-  for (const dir of dirs) {
-    for (const file of dir.files ?? []) {
-      for (const activity of file.activities ?? []) {
-        aggregator.add(activity);
-      }
-    }
+export function countActivity(dirs: readonly ScannedDir[], aggregator: ActivityAggregator): void {
+  for (const { activities } of filesOf(dirs)) {
+    for (const activity of activities ?? []) aggregator.add(activity);
   }
 }
 
@@ -153,22 +141,14 @@ function transcriptStoreId(dirs: readonly ScannedDir[]): string | undefined {
   return createHash("sha256").update(JSON.stringify(sample)).digest("hex");
 }
 
-function unreadMessage(count: number): string {
-  return `${count} path(s) could not be read; usage may be incomplete.`;
-}
-
-function malformedMessage(count: number): string {
-  return `${count} malformed or inconsistent usage ${
-    count === 1 ? "record was" : "records were"
-  } skipped; usage may be incomplete.`;
-}
-
 function sourceMessage(unread: number, malformed: number): string | null {
+  const skipped = malformed === 1 ? "record was" : "records were";
   const messages = [
-    ...(unread > 0 ? [unreadMessage(unread)] : []),
-    ...(malformed > 0 ? [malformedMessage(malformed)] : []),
+    unread > 0 && `${unread} path(s) could not be read; usage may be incomplete.`,
+    malformed > 0 &&
+      `${malformed} malformed or inconsistent usage ${skipped} skipped; usage may be incomplete.`,
   ];
-  return messages.length === 0 ? null : messages.join(" ");
+  return messages.filter(Boolean).join(" ") || null;
 }
 
 /** `dirs` are the provider's scanned directories before windowing, so a missing one stays null. */

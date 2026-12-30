@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { UsageSummaryInput } from "../../shared/contracts/usage.js";
 import { loadAgentDirectory, type AgentDirectoryClient } from "../agentDirectory.js";
-import { ActivityAggregator, estimatePayloadTokens } from "./activity.js";
+import { writeFileAtomically } from "../files.js";
+import { createActivityAggregator, estimatePayloadTokens } from "./activity.js";
 import { createAntigravityReader } from "./antigravity.js";
 import { listAntigravityActivityFiles } from "./antigravityActivity.js";
 import {
@@ -24,7 +25,7 @@ import { museUsageFormat } from "./muse.js";
 import { readOpenCodeUsage } from "./opencode.js";
 import { createProjectFinder, type ProjectFileSystem } from "./projectRoots.js";
 import { createProjectResolver, paseoWorktreeId } from "./projectResolver.js";
-import { createRatesLoader, writeFileAtomically } from "./rates.js";
+import { createRatesLoader } from "./rates.js";
 import {
   type CachedFile,
   decodeScanCache,
@@ -36,6 +37,7 @@ import {
 import { createCursorScanner } from "./sources.js";
 import { scanTranscriptDir } from "./transcriptScan.js";
 import { createUsageService as createService } from "./service.js";
+import { readLines } from "./transcripts.fixtures.js";
 import { listTranscriptFiles } from "./transcripts.js";
 
 const started: { flush(): Promise<void> }[] = [];
@@ -435,19 +437,20 @@ describe("usage service end-to-end", () => {
       [home, staleHomeWorktree],
       [appDir, staleHomeProject],
     ]);
+    const paseoWorktrees = NodePath.join(dataDir, "wt");
     const options = {
       find: createProjectFinder(fs, NodePath.join(dataDir, "no-ssh-config"), home),
       fs,
       memory,
       home,
-      conventions: { paseoWorktrees: NodePath.join(dataDir, "wt"), t3Home: NodePath.join(dataDir, "t3") },
+      conventions: { paseoWorktrees: [paseoWorktrees], t3Home: NodePath.join(dataDir, "t3") },
     };
     const resolver = createProjectResolver(options);
     resolver.prime([home]);
     resolver.remember(home);
     expect(resolver.resolve(home)).toBeNull();
     expect(memory.has(home)).toBe(false);
-    expect(resolver.resolve(NodePath.join(options.conventions.paseoWorktrees, paseoWorktreeId(mainRepo), "feat"))).toBeNull();
+    expect(resolver.resolve(NodePath.join(paseoWorktrees, paseoWorktreeId(mainRepo), "feat"))).toBeNull();
     expect(resolver.resolve(appDir)).toMatchObject({ key: "dir:my-app", name: "my-app", root: appDir });
 
     // Switch home from worktree to a regular home .git dir so appDir resolves to a folder project.
@@ -672,7 +675,7 @@ describe("usage service end-to-end", () => {
         },
       },
     });
-    expect(museUsageFormat.parseLine(museLine, undefined)).toEqual([
+    expect(readLines(museUsageFormat, [museLine]).records).toEqual([
       expect.objectContaining({
         provider: "muse",
         model: "muse-spark",
@@ -1121,6 +1124,8 @@ describe("usage service end-to-end", () => {
               mtimeMs: stat.mtimeMs,
               records: [baseRec],
               tailRecords: [],
+              activities: [],
+              tailActivities: [],
               malformedRecords: [],
               position: { resumeOffset: stat.size, guardLength: 0, guardHash: 0, state: null },
             },
@@ -1133,6 +1138,8 @@ describe("usage service end-to-end", () => {
               mtimeMs: Date.parse("2026-12-09T10:00:00.000Z"),
               records: [{ ...baseRec, sessionId: "sess-deleted", dedupeKey: "del:1" }],
               tailRecords: [],
+              activities: [],
+              tailActivities: [],
               malformedRecords: [],
               position: { resumeOffset: 200, guardLength: 0, guardHash: 0, state: null },
             },
@@ -1240,8 +1247,8 @@ describe("usage service end-to-end", () => {
     expect(read.files[0]?.records).toHaveLength(1);
     expect(read.files[0]?.activities).toHaveLength(1);
 
-    // ActivityAggregator tracks durationCount separately and skips base64 in payload token estimates.
-    const agg = new ActivityAggregator({
+    // The activity aggregator tracks durationCount separately and skips base64 in payload token estimates.
+    const agg = createActivityAggregator({
       timeZone: "UTC",
       resolution: "day",
       sinceMs: Date.parse("2026-04-10T00:00:00Z"),
@@ -1655,38 +1662,38 @@ describe("usage service end-to-end", () => {
     };
 
     const scanner = createCursorScanner(fetchApi, () => nowMs);
-    const env = { CURSOR_TOKEN: token };
+    const machine = { environment: { CURSOR_TOKEN: token }, home };
     const currentSince = nowMs - 7 * 86_400_000;
     const earlierSince = nowMs - 14 * 86_400_000;
 
     // First current window -> 1 fetch (GetTeams + GetMe + personal events).
-    await scanner(env, home, currentSince, false);
+    await scanner(machine, currentSince, false);
     const afterFirst = requestCount;
     expect(afterFirst).toBeGreaterThan(0);
 
     // Adjacent earlier window widens coveredSinceMs once.
-    await scanner(env, home, earlierSince, false);
+    await scanner(machine, earlierSince, false);
     const afterWidened = requestCount;
     expect(afterWidened).toBeGreaterThan(afterFirst);
 
     // Repeated alternating current/earlier calls stay served from cache.
-    await scanner(env, home, currentSince, false);
-    await scanner(env, home, earlierSince, false);
-    await scanner(env, home, currentSince, false);
-    await scanner(env, home, earlierSince, false);
+    await scanner(machine, currentSince, false);
+    await scanner(machine, earlierSince, false);
+    await scanner(machine, currentSince, false);
+    await scanner(machine, earlierSince, false);
     expect(requestCount).toBe(afterWidened);
 
     // Failures use 30s retry TTL rather than 5 minutes.
     mode = "fail";
-    const errRes = await scanner(env, home, currentSince, true);
+    const errRes = await scanner(machine, currentSince, true);
     expect(errRes[0]?.unreadPaths).toBe(1);
     const afterFail = requestCount;
     nowMs += 29_999;
-    await scanner(env, home, currentSince, false);
+    await scanner(machine, currentSince, false);
     expect(requestCount).toBe(afterFail);
     mode = "ok";
     nowMs += 1;
-    const recovered = await scanner(env, home, currentSince, false);
+    const recovered = await scanner(machine, currentSince, false);
     expect(recovered[0]?.unreadPaths).toBe(0);
     expect(requestCount).toBeGreaterThan(afterFail);
   });

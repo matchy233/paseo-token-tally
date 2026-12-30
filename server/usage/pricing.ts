@@ -2,6 +2,7 @@
 // Source: apps/server/src/usage/usagePricing.ts.
 import type { ModelPriceOverride } from "../../shared/contracts/settings.js";
 import type { CategoryCost, TokenTotals } from "../../shared/contracts/usage.js";
+import { asObject, finiteNumber, nonEmptyString, type Fields } from "../json.js";
 import type { UsageRecord, UsageSpeed } from "./records.js";
 
 export type CostSource = "modelPriced" | "providerReported" | "unpriced";
@@ -15,6 +16,14 @@ export interface TokenRates {
   /** Cache writes with a 1-hour TTL; the 5-minute rate when unpublished. */
   readonly cacheCreation1hCostPerToken: number;
 }
+
+const RATE_FIELDS = [
+  "inputCostPerToken",
+  "outputCostPerToken",
+  "cacheReadCostPerToken",
+  "cacheCreationCostPerToken",
+  "cacheCreation1hCostPerToken",
+] as const satisfies ReadonlyArray<keyof TokenRates>;
 
 interface SpeedRates extends TokenRates {
   readonly fast: TokenRates | null;
@@ -41,15 +50,15 @@ export function createOverrideRateTable(
 ): RateTable {
   return new Map(
     Object.entries(overrides).map(([model, prices]) => {
+      const input = prices.inputCostPerMillionTokens;
       const cacheCreationCostPerToken =
-        (prices.cacheWriteCostPerMillionTokens ?? prices.inputCostPerMillionTokens) / 1_000_000;
+        (prices.cacheWriteCostPerMillionTokens ?? input) / 1_000_000;
       return [
         model.trim(),
         {
-          inputCostPerToken: prices.inputCostPerMillionTokens / 1_000_000,
+          inputCostPerToken: input / 1_000_000,
           outputCostPerToken: prices.outputCostPerMillionTokens / 1_000_000,
-          cacheReadCostPerToken:
-            (prices.cacheReadCostPerMillionTokens ?? prices.inputCostPerMillionTokens) / 1_000_000,
+          cacheReadCostPerToken: (prices.cacheReadCostPerMillionTokens ?? input) / 1_000_000,
           cacheCreationCostPerToken,
           cacheCreation1hCostPerToken: cacheCreationCostPerToken,
           fast: null,
@@ -61,62 +70,34 @@ export function createOverrideRateTable(
   );
 }
 
-type LiteLlmEntry = Readonly<Record<string, unknown>>;
-
-function finiteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-type CacheRateField =
-  | "cacheReadCostPerToken"
-  | "cacheCreationCostPerToken"
-  | "cacheCreation1hCostPerToken";
-
-/** A tier's unpublished cache rate keeps the standard rate's ratio to input. */
-function standardCacheRateAt(
-  standard: TokenRates | undefined,
-  field: CacheRateField,
-  input: number,
-): number | null {
-  const rate = standard?.[field] ?? null;
-  if (standard === undefined || rate === null || standard.inputCostPerToken <= 0) return null;
-  return (rate / standard.inputCostPerToken) * input;
-}
-
 // Missing cache-write rates fall back to input pricing, and a missing 1-hour write rate to the
 // 5-minute one; a missing cache-read rate stays unknown.
 function readTokenRates(
-  entry: LiteLlmEntry,
+  entry: Fields,
   suffix: string,
   standard?: TokenRates,
   outputFallback?: number,
 ): TokenRates | null {
-  const input = finiteNumber(entry[`input_cost_per_token${suffix}`]);
-  const output = finiteNumber(entry[`output_cost_per_token${suffix}`]) ?? outputFallback ?? null;
+  const read = (name: string) => finiteNumber(entry[`${name}${suffix}`]);
+  const input = read("input_cost_per_token");
+  const output = read("output_cost_per_token") ?? outputFallback ?? null;
   if (input === null || output === null) return null;
-  const cacheRate = <Fallback extends number | null>(
-    name: string,
-    field: CacheRateField,
-    fallback: Fallback,
-  ): number | Fallback =>
-    finiteNumber(entry[`${name}${suffix}`]) ??
-    standardCacheRateAt(standard, field, input) ??
-    fallback;
-  const cacheCreationCostPerToken = cacheRate(
-    "cache_creation_input_token_cost",
-    "cacheCreationCostPerToken",
-    input,
-  );
+  // A tier's unpublished cache rate keeps the standard rate's ratio to input.
+  const cacheRate = (name: string, field: keyof TokenRates) => {
+    const rate = standard?.[field] ?? null;
+    const canScale = rate !== null && standard !== undefined && standard.inputCostPerToken > 0;
+    return read(name) ?? (canScale ? (rate / standard.inputCostPerToken) * input : null);
+  };
+  const cacheCreationCostPerToken =
+    cacheRate("cache_creation_input_token_cost", "cacheCreationCostPerToken") ?? input;
   return {
     inputCostPerToken: input,
     outputCostPerToken: output,
-    cacheReadCostPerToken: cacheRate("cache_read_input_token_cost", "cacheReadCostPerToken", null),
+    cacheReadCostPerToken: cacheRate("cache_read_input_token_cost", "cacheReadCostPerToken"),
     cacheCreationCostPerToken,
-    cacheCreation1hCostPerToken: cacheRate(
-      "cache_creation_input_token_cost_above_1hr",
-      "cacheCreation1hCostPerToken",
+    cacheCreation1hCostPerToken:
+      cacheRate("cache_creation_input_token_cost_above_1hr", "cacheCreation1hCostPerToken") ??
       cacheCreationCostPerToken,
-    ),
   };
 }
 
@@ -131,21 +112,14 @@ function scaleTokenRates(rates: TokenRates, multiple: number): TokenRates {
   };
 }
 
-function fastMultiplier(entry: LiteLlmEntry): number | null {
-  const specific = entry["provider_specific_entry"];
-  if (typeof specific !== "object" || specific === null) return null;
-  const fast = finiteNumber((specific as Record<string, unknown>)["fast"]);
-  return fast !== null && fast > 0 ? fast : null;
-}
-
-function readSpeedRates(entry: LiteLlmEntry, standard: TokenRates, suffix = ""): SpeedRates {
-  const multiple = fastMultiplier(entry);
+function readSpeedRates(entry: Fields, standard: TokenRates, suffix = ""): SpeedRates {
+  const multiple = finiteNumber(asObject(entry["provider_specific_entry"])?.["fast"]) ?? 0;
   return {
     ...standard,
     fast:
-      multiple === null
-        ? readTokenRates(entry, `${suffix}_priority`, standard)
-        : scaleTokenRates(standard, multiple),
+      multiple > 0
+        ? scaleTokenRates(standard, multiple)
+        : readTokenRates(entry, `${suffix}_priority`, standard),
     ultrafast: readTokenRates(entry, `${suffix}_ultrafast`, standard),
   };
 }
@@ -154,13 +128,11 @@ const CONTEXT_TIER_INPUT_KEY =
   /^input_cost_per_token_above_(\d{1,7})k_tokens(?:_priority|_ultrafast)?$/;
 
 // Fields a tier omits fall back to base rates, so a priority-only tier still prices standard requests at base.
-function readContextTiers(entry: LiteLlmEntry, base: TokenRates): ContextTier[] {
-  const thresholds = new Set<string>();
-  for (const key of Object.keys(entry)) {
-    const match = CONTEXT_TIER_INPUT_KEY.exec(key);
-    if (match !== null) thresholds.add(match[1]!);
-  }
-  return [...thresholds]
+function readContextTiers(entry: Fields, base: TokenRates): ContextTier[] {
+  const thresholds = Object.keys(entry).flatMap(
+    (key) => CONTEXT_TIER_INPUT_KEY.exec(key)?.[1] ?? [],
+  );
+  return [...new Set(thresholds)]
     .map((threshold) => {
       const suffix = `_above_${threshold}k_tokens`;
       const standard = readTokenRates(entry, suffix, base, base.outputCostPerToken) ?? base;
@@ -186,121 +158,58 @@ const FIRST_PARTY_PROVIDERS = new Set([
   "zai",
 ]);
 
-function readModelRate(raw: unknown): ModelRate | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const entry = raw as LiteLlmEntry;
-  const standard = readTokenRates(entry, "");
-  if (standard === null) return null;
-  return {
-    ...readSpeedRates(entry, standard),
-    contextTiers: readContextTiers(entry, standard),
-  };
-}
-
-interface ListedRates {
-  readonly table: Map<string, ModelRate>;
-  /** Unpriced entries that name another entry in `alias_of`, by normalized key. */
-  readonly aliasOf: Map<string, string>;
-}
-
-function aliasTarget(raw: unknown): string | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const target = (raw as LiteLlmEntry)["alias_of"];
-  if (typeof target !== "string") return null;
-  const key = normalizeRateKey(target);
-  return key.length > 0 ? key : null;
-}
-
-function readListedRates(document: unknown): ListedRates {
-  const listed: ListedRates = { table: new Map(), aliasOf: new Map() };
-  if (typeof document !== "object" || document === null) return listed;
-  for (const [name, raw] of Object.entries(document as Record<string, unknown>)) {
-    const key = normalizeRateKey(name);
-    if (key.length === 0) continue;
-    const rate = readModelRate(raw);
-    const target = rate === null ? aliasTarget(raw) : null;
-    if (rate !== null) listed.table.set(key, rate);
-    else if (target !== null) listed.aliasOf.set(key, target);
+/** A maker's own price beats a reseller's; other prices that disagree leave the bare name unpriced. */
+function addBareAliases(table: Map<string, ModelRate>): void {
+  const found = new Map<string, { rate: ModelRate | null; isFirstParty: boolean }>();
+  for (const [key, rate] of table) {
+    const provider = key.slice(0, Math.max(0, key.indexOf("/")));
+    // Only Bedrock's base ID gives a bare alias; its regional (us., eu.) and GovCloud IDs carry markups.
+    const alias = key.includes("/") ? bareModelName(key) : key.replace(/^anthropic\./, "");
+    if (alias === "" || alias === key || table.has(alias)) continue;
+    const isFirstParty = FIRST_PARTY_PROVIDERS.has(provider);
+    const held = found.get(alias);
+    if (held === undefined || (isFirstParty && !held.isFirstParty)) {
+      found.set(alias, { rate, isFirstParty });
+    } else if (held.rate !== null && isFirstParty === held.isFirstParty) {
+      held.rate = mergeAliasRate(held.rate, rate);
+    }
   }
-  return listed;
+  for (const [alias, { rate }] of found) if (rate !== null) table.set(alias, rate);
 }
 
-// Runs after bare aliases so a target may be a bare name; a chain that loops stays unpriced.
-function addAliasOfRates(table: Map<string, ModelRate>, aliasOf: ReadonlyMap<string, string>) {
+/** Drops models missing input or output rates to avoid understating cost. */
+export function parseRateTable(document: unknown): RateTable {
+  const table = new Map<string, ModelRate>();
+  // Unpriced entries that name another entry in `alias_of`.
+  const aliasOf = new Map<string, string>();
+  for (const [name, raw] of Object.entries(asObject(document) ?? {})) {
+    const key = normalizeRateKey(name);
+    const entry = asObject(raw);
+    if (key === "" || entry === null) continue;
+    const standard = readTokenRates(entry, "");
+    const target = normalizeRateKey(nonEmptyString(entry["alias_of"]) ?? "");
+    if (standard !== null) {
+      const contextTiers = readContextTiers(entry, standard);
+      table.set(key, { ...readSpeedRates(entry, standard), contextTiers });
+    } else if (target !== "") aliasOf.set(key, target);
+  }
+  addBareAliases(table);
+  // Runs after bare aliases so a target may be a bare name; a chain that loops stays unpriced.
   for (const key of aliasOf.keys()) {
-    if (table.has(key)) continue;
     const seen = new Set<string>();
     let target: string | undefined = key;
     while (target !== undefined && !table.has(target) && !seen.has(target)) {
       seen.add(target);
       target = aliasOf.get(target);
     }
-    const rate = target === undefined ? undefined : table.get(target);
+    const rate = table.get(target ?? "");
     if (rate !== undefined) table.set(key, rate);
   }
-}
-
-interface AliasCandidate {
-  rate: ModelRate | null;
-  firstParty: boolean;
-}
-
-function bareAlias(
-  table: RateTable,
-  key: string,
-): { alias: string; firstParty: boolean } | null {
-  const slash = key.indexOf("/");
-  const alias = slash === -1 ? bedrockBaseModelName(key) : bareModelName(key);
-  if (alias.length === 0 || alias === key || table.has(alias)) return null;
-  return {
-    alias,
-    firstParty: slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash)),
-  };
-}
-
-function collectAlias(
-  candidates: Map<string, AliasCandidate>,
-  table: RateTable,
-  key: string,
-  rate: ModelRate,
-): void {
-  const candidate = bareAlias(table, key);
-  if (candidate === null) return;
-  const { alias, firstParty } = candidate;
-  const held = candidates.get(alias);
-  if (held === undefined || (firstParty && !held.firstParty)) {
-    candidates.set(alias, { rate, firstParty });
-  } else if (held.rate !== null && firstParty === held.firstParty) {
-    candidates.set(alias, { rate: mergeAliasRate(held.rate, rate), firstParty });
-  }
-}
-
-function addBareAliases(table: Map<string, ModelRate>): void {
-  const candidates = new Map<string, AliasCandidate>();
-  for (const [key, rate] of table) collectAlias(candidates, table, key, rate);
-  for (const [alias, { rate }] of candidates) {
-    if (rate !== null) table.set(alias, rate);
-  }
-}
-
-/** Drops models missing input or output rates to avoid understating cost. */
-export function parseRateTable(document: unknown): RateTable {
-  const { table, aliasOf } = readListedRates(document);
-  addBareAliases(table);
-  addAliasOfRates(table, aliasOf);
   return table;
 }
 
-function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
-  if (a === null || b === null) return a === b;
-  return (
-    a.inputCostPerToken === b.inputCostPerToken &&
-    a.outputCostPerToken === b.outputCostPerToken &&
-    a.cacheReadCostPerToken === b.cacheReadCostPerToken &&
-    a.cacheCreationCostPerToken === b.cacheCreationCostPerToken &&
-    a.cacheCreation1hCostPerToken === b.cacheCreation1hCostPerToken
-  );
-}
+const sameTokenRates = (a: TokenRates | null, b: TokenRates | null): boolean =>
+  a === b || (a !== null && b !== null && RATE_FIELDS.every((field) => a[field] === b[field]));
 
 // Resellers often omit speed and context tiers, so a missing tier fills from the other entry instead of conflicting.
 function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
@@ -339,43 +248,23 @@ function mergeAliasRate(a: ModelRate, b: ModelRate): ModelRate | null {
   return speeds === null || contextTiers === null ? null : { ...speeds, contextTiers };
 }
 
-function promptTokens(totals: TokenTotals): number {
-  return totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens;
-}
-
 // A tier without the requested speed keeps the base tier's rate for that speed.
 function ratesAt(
   rate: ModelRate,
+  { totals, modelCalls }: PricedRecord,
   speed: UsageSpeed,
-  totals: TokenTotals,
-  modelCalls?: number,
 ): TokenRates {
   // Tiers apply per request; a multi-call turn sums its calls, so compare the average.
-  const prompt = promptTokens(totals) / Math.max(1, modelCalls ?? 1);
+  const prompt =
+    (totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens) /
+    Math.max(1, modelCalls ?? 1);
   const tier = rate.contextTiers.find((tier) => prompt > tier.thresholdTokens)?.rate;
   if (speed === "standard") return tier ?? rate;
   return tier?.[speed] ?? rate[speed] ?? tier ?? rate;
 }
 
-function normalizeRateKey(model: string): string {
-  return model.trim().toLowerCase();
-}
-
-function bareModelName(key: string): string {
-  const slash = key.lastIndexOf("/");
-  return slash === -1 ? key : key.slice(slash + 1);
-}
-
-// Only Bedrock's base ID gives a bare alias; its regional (us., eu.) and GovCloud IDs carry markups.
-function bedrockBaseModelName(key: string): string {
-  return key.startsWith("anthropic.") ? key.slice("anthropic.".length) : key;
-}
-
-// Price Claude's bracketed context variants at the base tier, the only name the rate table knows.
-function stripVariantSuffix(key: string): string {
-  const bracket = key.indexOf("[");
-  return bracket === -1 ? key : key.slice(0, bracket);
-}
+const normalizeRateKey = (model: string) => model.trim().toLowerCase();
+const bareModelName = (key: string) => key.slice(key.lastIndexOf("/") + 1);
 
 // Synthetic messages are unbilled; bare family names are generation-ambiguous and remain unpriced.
 const UNPRICEABLE_MODELS = new Set([
@@ -387,37 +276,30 @@ const UNPRICEABLE_MODELS = new Set([
   "fable",
 ]);
 
+/** Drops Claude's bracketed context variant: the rate table knows only the base tier's name. */
+function rateKeyOf(model: string): string | null {
+  const key = normalizeRateKey(model).replace(/\[[\s\S]*$/, "");
+  const bareName = bareModelName(key);
+  return bareName === "" || UNPRICEABLE_MODELS.has(bareName) ? null : key;
+}
+
 // Immutable tables permit caching rates across twice-per-record pricing lookups.
 const resolvedRates = new WeakMap<RateTable, Map<string, ModelRate | null>>();
 
 export function lookupRate(table: RateTable, model: string): ModelRate | null {
   let resolved = resolvedRates.get(table);
-  if (resolved === undefined) {
-    resolved = new Map();
-    resolvedRates.set(table, resolved);
-  }
+  if (resolved === undefined) resolvedRates.set(table, (resolved = new Map()));
   let rate = resolved.get(model);
   if (rate === undefined) {
-    rate = resolveRate(table, model);
+    rate = table.get(rateKeyOf(model) ?? "") ?? null;
     resolved.set(model, rate);
   }
   return rate;
 }
 
 /** A priceable model the table has no rate for; a newer table may list it. */
-export function isUnlistedModel(table: RateTable, model: string): boolean {
-  const bareName = bareModelName(stripVariantSuffix(normalizeRateKey(model)));
-  return (
-    bareName.length > 0 && !UNPRICEABLE_MODELS.has(bareName) && lookupRate(table, model) === null
-  );
-}
-
-function resolveRate(table: RateTable, model: string): ModelRate | null {
-  const key = stripVariantSuffix(normalizeRateKey(model));
-  const bareName = bareModelName(key);
-  if (bareName.length === 0 || UNPRICEABLE_MODELS.has(bareName)) return null;
-  return table.get(key) ?? null;
-}
+export const isUnlistedModel = (table: RateTable, model: string): boolean =>
+  rateKeyOf(model) !== null && lookupRate(table, model) === null;
 
 export type PricedRecord = Pick<
   UsageRecord,
@@ -461,34 +343,20 @@ function costByCategory(record: PricedRecord, rates: TokenRates): CategoryCost {
   };
 }
 
-function sumCategories(cost: CategoryCost): number {
-  return cost.input + cost.cacheRead + cost.cacheWrite + cost.output;
-}
+const sumCategories = (cost: CategoryCost): number =>
+  cost.input + cost.cacheRead + cost.cacheWrite + cost.output;
 
-function speedPremiumUsd(
-  record: PricedRecord,
-  rate: ModelRate,
-  listCostUsd: number,
-): number {
-  if (record.speed === "standard") return 0;
-  const standard = costByCategory(
-    record,
-    ratesAt(rate, "standard", record.totals, record.modelCalls),
-  );
-  return listCostUsd - sumCategories(standard);
-}
-
-function unsplitCost(costUsd: number, costSource: CostSource): PricedUsage {
-  return { costUsd, costSource, categoryCostUsd: null, speedPremiumUsd: 0 };
-}
-
-function finiteCost(value: number | null): number | null {
-  return value !== null && Number.isFinite(value) && value >= 0 ? value : null;
-}
+const unsplitCost = (costUsd: number, costSource: CostSource): PricedUsage => ({
+  costUsd,
+  costSource,
+  categoryCostUsd: null,
+  speedPremiumUsd: 0,
+});
 
 // A custom price replaces the provider's cost too.
 function reportedCost(record: PricedRecord, overrides?: RateTable): number | null {
-  return overrides?.has(record.model.trim()) ? null : finiteCost(record.reportedCostUsd);
+  const cost = overrides?.has(record.model.trim()) ? null : finiteNumber(record.reportedCostUsd);
+  return cost !== null && cost >= 0 ? cost : null;
 }
 
 /** Reasoning tokens are already included in outputTokens; do not charge twice. */
@@ -499,19 +367,17 @@ export function priceUsage(
 ): PricedUsage {
   const rate = recordRate(table, record, overrides);
   const reported = reportedCost(record, overrides);
-  if (rate === null) {
+  const listCost = rate && costByCategory(record, ratesAt(rate, record, record.speed));
+  const listCostUsd = listCost === null ? 0 : sumCategories(listCost);
+  if (rate === null || listCost === null || (reported !== null && listCostUsd <= 0)) {
     return reported === null
       ? unsplitCost(0, "unpriced")
       : unsplitCost(reported, "providerReported");
   }
-
-  const listCost = costByCategory(
-    record,
-    ratesAt(rate, record.speed, record.totals, record.modelCalls),
-  );
-  const listCostUsd = sumCategories(listCost);
-  if (reported !== null && listCostUsd <= 0) return unsplitCost(reported, "providerReported");
-  const premiumUsd = speedPremiumUsd(record, rate, listCostUsd);
+  const standardCostUsd =
+    record.speed === "standard"
+      ? listCostUsd
+      : sumCategories(costByCategory(record, ratesAt(rate, record, "standard")));
   const scale = reported === null ? 1 : reported / listCostUsd;
   return {
     costUsd: reported ?? listCostUsd,
@@ -522,7 +388,7 @@ export function priceUsage(
       cacheWrite: listCost.cacheWrite * scale,
       output: listCost.output * scale,
     },
-    speedPremiumUsd: premiumUsd * scale,
+    speedPremiumUsd: (listCostUsd - standardCostUsd) * scale,
   };
 }
 
@@ -533,8 +399,7 @@ export function cacheSavingsUsd(
   overrides?: RateTable,
 ): number | null {
   const rate = recordRate(table, record, overrides);
-  if (rate === null) return null;
-  const rates = ratesAt(rate, record.speed, record.totals, record.modelCalls);
-  if (rates.cacheReadCostPerToken === null) return null;
+  const rates = rate && ratesAt(rate, record, record.speed);
+  if (rates === null || rates.cacheReadCostPerToken === null) return null;
   return record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
 }

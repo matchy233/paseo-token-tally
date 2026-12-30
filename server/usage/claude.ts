@@ -1,194 +1,106 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/server/src/provider/Drivers/claudeUsage.ts
 import {
+  blocksOf,
   classifyToolCall,
-  isPendingToolMap,
+  isPendingTools,
   toolCallRecords,
   toolResultRecords,
-  type ActivityRecord,
-  type PendingToolRef,
+  type PendingTools,
 } from "./activity.js";
+import { asObject, isString, nonEmptyString, shapeOf } from "../json.js";
 import {
-  asObject,
-  nonEmptyString,
-  originFields,
   parseTimestampMs,
   tokenCount,
+  type LineRecords,
   type TranscriptFormat,
   type UsageRecord,
 } from "./records.js";
 
-export interface ClaudeScanState {
-  pendingTools: Record<string, PendingToolRef>;
-}
-
-export function initialClaudeScanState(): ClaudeScanState {
-  return { pendingTools: {} };
-}
-
-function isClaudeScanState(value: unknown): value is ClaudeScanState {
-  const state = asObject(value);
-  return state !== null && isPendingToolMap(state["pendingTools"]);
+interface ClaudeState {
+  pendingTools: PendingTools;
 }
 
 // Claude Code uses this model for local placeholders that never reached the API.
-export const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
+const SYNTHETIC_MODEL = "<synthetic>";
 
-/**
- * Claude Code repeats a message's `dedupeKey` for each assistant content block.
- * Subagent blocks can progress from stream-start to final usage, so callers
- * must count each key once using the maximum of each token channel.
- */
-export function parseClaudeLine(line: string): readonly UsageRecord[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(line);
-  } catch {
-    return [];
-  }
-  return parseClaudeRecord(parsed);
-}
-
-function cacheCreation1h(usage: Record<string, unknown>): { cacheCreation1hTokens?: number } {
-  const split = asObject(usage["cache_creation"]);
-  if (split === null) return {};
-  const tokens = tokenCount(split["ephemeral_1h_input_tokens"]);
-  return tokens > 0 ? { cacheCreation1hTokens: tokens } : {};
-}
-
-function usageTotals(usage: Record<string, unknown>): UsageRecord["totals"] {
-  return {
-    uncachedInputTokens: tokenCount(usage["input_tokens"]),
-    cachedInputTokens: tokenCount(usage["cache_read_input_tokens"]),
-    cacheCreationTokens: tokenCount(usage["cache_creation_input_tokens"]),
-    outputTokens: tokenCount(usage["output_tokens"]),
-    // Anthropic folds thinking tokens into output and does not break them out.
-    reasoningTokens: 0,
-  };
-}
-
-const usableModel = (value: unknown): string =>
-  typeof value === "string" && value !== CLAUDE_SYNTHETIC_MODEL ? value : "";
-
-const stringOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
-
-function parseClaudeRecord(parsed: unknown): readonly UsageRecord[] {
-  const record = asObject(parsed);
-  if (record === null || record["type"] !== "assistant") return [];
-  const message = asObject(record["message"]);
-  const usage = message === null ? null : asObject(message["usage"]);
-  if (message === null || usage === null) return [];
-  const timestampMs = parseTimestampMs(record["timestamp"]);
-  const model = usableModel(message["model"]);
-  if (timestampMs === null || model.length === 0) return [];
-
-  const messageId = stringOrNull(message["id"]);
-  const requestId = stringOrNull(record["requestId"]);
-  const dedupeKey =
-    messageId === null && requestId === null ? null : `${messageId ?? ""}:${requestId ?? ""}`;
-  const cost = record["costUSD"];
-
-  const executor: UsageRecord = {
-    provider: "claude",
-    timestampMs,
-    model,
-    sessionId: stringOrNull(record["sessionId"]) ?? "",
-    ...originFields(nonEmptyString(record["cwd"])),
-    totals: usageTotals(usage),
-    ...cacheCreation1h(usage),
-    reportedCostUsd: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
-    speed: usage["speed"] === "fast" ? "fast" : "standard",
-    dedupeKey,
-  };
-  return [executor, ...advisorRecords(executor, usage["iterations"])];
-}
-
-// Top-level `usage` is the executor's alone. Advisor calls run on another model at its own rates
-// and appear only in `iterations`, so each one is its own record under that model.
-function advisorRecords(executor: UsageRecord, iterations: unknown): UsageRecord[] {
-  if (!Array.isArray(iterations)) return [];
-  const records: UsageRecord[] = [];
-  for (const [index, iteration] of iterations.entries()) {
-    const advisor = asObject(iteration);
-    if (advisor === null || advisor["type"] !== "advisor_message") continue;
-    const model = usableModel(advisor["model"]);
-    if (model.length === 0) continue;
-    records.push({
-      provider: "claude",
-      timestampMs: executor.timestampMs,
-      model,
-      sessionId: executor.sessionId,
-      ...originFields(executor.cwd),
-      totals: usageTotals(advisor),
-      ...cacheCreation1h(advisor),
-      reportedCostUsd: null,
-      speed: executor.speed,
-      dedupeKey: executor.dedupeKey === null ? null : `${executor.dedupeKey}:advisor:${index}`,
-    });
-  }
-  return records;
-}
-
-export function parseClaudeActivityLine(
-  line: string,
-  state: ClaudeScanState = initialClaudeScanState(),
-): readonly ActivityRecord[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(line);
-  } catch {
-    return [];
-  }
-  const record = asObject(parsed);
-  if (record === null) return [];
-  const type = record["type"];
-  if (type !== "assistant" && type !== "user") return [];
-  const message = asObject(record["message"]);
-  const content = message?.["content"];
-  if (!Array.isArray(content)) return [];
-  const timestampMs = parseTimestampMs(record["timestamp"]);
-  if (timestampMs === null) return [];
-  const sessionId = stringOrNull(record["sessionId"]) ?? "";
+function parse(entry: Record<string, unknown>, state: ClaudeState): LineRecords {
+  const message = asObject(entry["message"]);
+  const timestampMs = parseTimestampMs(entry["timestamp"]);
+  if (message === null || timestampMs === null) return {};
   const origin = {
     provider: "claude",
     timestampMs,
-    sessionId,
-    ...originFields(nonEmptyString(record["cwd"])),
+    sessionId: nonEmptyString(entry["sessionId"]) ?? "",
+    cwd: nonEmptyString(entry["cwd"]),
   } as const;
-  const activities: ActivityRecord[] = [];
 
-  if (type === "assistant") {
-    for (const rawBlock of content) {
-      const block = asObject(rawBlock);
-      if (block === null || block["type"] !== "tool_use") continue;
-      const rawName = stringOrNull(block["name"]);
-      if (rawName === null) continue;
-      const toolId = stringOrNull(block["id"]);
-      const items = classifyToolCall(rawName, asObject(block["input"]));
-      for (const item of toolCallRecords(origin, state, toolId, items, block["input"])) {
-        activities.push(item);
-      }
-    }
-    return activities;
+  if (entry["type"] === "user") {
+    const activities = blocksOf(message["content"], "tool_result").flatMap((block) => {
+      const { tool_use_id: id, is_error: isError, content } = block;
+      return isString(id) ? toolResultRecords(origin, state, id, isError === true, content) : [];
+    });
+    return { activities };
   }
+  if (entry["type"] !== "assistant") return {};
 
-  for (const rawBlock of content) {
-    const block = asObject(rawBlock);
-    if (block === null || block["type"] !== "tool_result") continue;
-    const toolUseId = stringOrNull(block["tool_use_id"]);
-    if (toolUseId === null) continue;
-    activities.push(
-      ...toolResultRecords(origin, state, toolUseId, block["is_error"] === true, block["content"]),
-    );
-  }
-  return activities;
+  const activities = blocksOf(message["content"], "tool_use").flatMap(({ id, name, input }) => {
+    const items = classifyToolCall(nonEmptyString(name) ?? "", asObject(input));
+    return toolCallRecords(origin, state, isString(id) ? id : null, items, input);
+  });
+  const usage = asObject(message["usage"]);
+  if (usage === null) return { activities };
+
+  const speed = usage["speed"] === "fast" ? "fast" : "standard";
+  const request = (
+    counted: Record<string, unknown>,
+    model: unknown,
+    cost: unknown,
+    dedupeKey: string | null,
+  ): UsageRecord[] => {
+    if (!isString(model) || model === "" || model === SYNTHETIC_MODEL) return [];
+    const written = asObject(counted["cache_creation"]);
+    const record: UsageRecord = {
+      ...origin,
+      model,
+      totals: {
+        uncachedInputTokens: tokenCount(counted["input_tokens"]),
+        cachedInputTokens: tokenCount(counted["cache_read_input_tokens"]),
+        cacheCreationTokens: tokenCount(counted["cache_creation_input_tokens"]),
+        outputTokens: tokenCount(counted["output_tokens"]),
+        // Anthropic folds thinking tokens into output and does not break them out.
+        reasoningTokens: 0,
+      },
+      cacheCreation1hTokens: tokenCount(written?.["ephemeral_1h_input_tokens"]) || undefined,
+      reportedCostUsd: Number.isFinite(cost) ? Number(cost) : null,
+      speed,
+      dedupeKey,
+    };
+    return [record];
+  };
+
+  // Claude Code repeats a message's key for each assistant content block. Subagent blocks can
+  // progress from stream-start to final usage, so callers must count each key once using the
+  // maximum of each token channel.
+  const ids = [message["id"], entry["requestId"]];
+  const key = ids.some(isString) ? ids.map((id) => (isString(id) ? id : "")).join(":") : null;
+  const executor = request(usage, message["model"], entry["costUSD"], key);
+  // Top-level `usage` is the executor's alone. Advisor calls run on another model at its own rates
+  // and appear only in `iterations`, so each one is its own record under that model.
+  const { iterations } = usage;
+  const advisors = (Array.isArray(iterations) ? iterations : []).flatMap((iteration, index) => {
+    const advisor = asObject(iteration);
+    return executor.length > 0 && advisor?.["type"] === "advisor_message"
+      ? request(advisor, advisor["model"], null, key && `${key}:advisor:${index}`)
+      : [];
+  });
+  return { records: [...executor, ...advisors], activities };
 }
 
-export const claudeUsageFormat: TranscriptFormat<ClaudeScanState> = {
+export const claudeUsageFormat: TranscriptFormat<ClaudeState> = {
   provider: "claude",
-  usageMarkers: ['"usage"'],
-  activityMarkers: ['"tool_use"', '"tool_result"'],
-  parseLine: (line) => parseClaudeLine(line),
-  parseActivityLine: (line, state) => parseClaudeActivityLine(line, state),
-  state: { initial: initialClaudeScanState, isValid: isClaudeScanState },
+  marker: /"usage"|"tool_use"|"tool_result"/,
+  initial: () => ({ pendingTools: {} }),
+  isState: shapeOf<ClaudeState>({ pendingTools: isPendingTools }),
+  parse,
 };

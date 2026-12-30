@@ -1,14 +1,23 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/server/src/usage/usageScanCache.ts, with a smaller file format of its own.
-import type { ActivityKind } from "../../shared/contracts/activity.js";
-import type { UsageProvider } from "../../shared/contracts/usage.js";
-import type { ActivityRecord } from "./activity.js";
-import { mergeUsageCopies } from "./aggregate.js";
+import type { TokenTotals, UsageProvider } from "../../shared/contracts/usage.js";
+import { ACTIVITY_KINDS, type ActivityRecord } from "./activity.js";
+import { keepReadable, unreadable } from "./cacheFile.js";
 import { sanitizeGitRemoteUrl, sanitizeProjectKey } from "./gitRemote.js";
 import type { ProjectMemory } from "./projectResolver.js";
 import type { ProjectInfo } from "./projectRoots.js";
-import type { TranscriptFormat, UsageRecord, UsageSpeed } from "./records.js";
-import { GUARD_LENGTH, type TranscriptParsePosition } from "./transcripts.js";
+import {
+  absentOr,
+  asObject,
+  isCount,
+  isString,
+  listOf,
+  nullOr,
+  parseObject,
+  shapeOf,
+} from "../json.js";
+import { SPEEDS, tokenTotals, type TranscriptFormat, type UsageRecord } from "./records.js";
+import { GUARD_LENGTH, type TranscriptParse } from "./transcripts.js";
 
 const SCAN_CACHE_VERSION = 5;
 const LEGACY_SCAN_CACHE_VERSION = 4;
@@ -16,19 +25,12 @@ export const SCAN_CACHE_FILE_NAME = `scan-cache-v${SCAN_CACHE_VERSION}.json`;
 export const PREVIOUS_SCAN_CACHE_FILE_NAME = `scan-cache-v${LEGACY_SCAN_CACHE_VERSION}.json`;
 
 /** One transcript's parse, keyed in the cache by its path. */
-export interface CachedFile {
+export interface CachedFile extends TranscriptParse {
   readonly size: number;
   readonly mtimeMs: number;
   readonly provider: UsageProvider;
-  readonly records: readonly UsageRecord[];
-  /** Unterminated tail records stay separate because incremental parsing rereads them. */
-  readonly tailRecords: readonly UsageRecord[];
-  readonly activities?: readonly ActivityRecord[];
-  readonly tailActivities?: readonly ActivityRecord[];
   /** True for entries migrated from v4 whose live files still need a one-time activity backfill. */
   readonly needsActivityBackfill?: boolean;
-  readonly malformedRecords: readonly number[];
-  readonly position: TranscriptParsePosition;
 }
 
 export type ScanCache = Map<string, CachedFile>;
@@ -39,83 +41,35 @@ export interface ScanState {
   readonly projects: ProjectMemory;
 }
 
-const SPEEDS: readonly UsageSpeed[] = ["standard", "fast", "ultrafast"];
-const ACTIVITY_KINDS: readonly ActivityKind[] = ["tool", "mcp", "skill", "subagent"];
-
-type SerializedActivity = readonly [
-  timestampMs: number,
-  sessionIndex: number,
-  kind: number,
-  namespaceIndex: number | null,
-  nameIndex: number,
-  calls: number,
-  errors: number,
-  durationMs: number | null,
-  dedupeKey: string | null,
-  pathIndex: number | null,
-  parentSessionIndex: number | null,
-  estInputTokens: number | null,
-  estOutputTokens: number | null,
-];
-
-type SerializedRecord = readonly [
-  timestampMs: number,
-  modelIndex: number,
-  sessionIndex: number,
-  uncachedInputTokens: number,
-  cachedInputTokens: number,
-  cacheCreationTokens: number,
-  outputTokens: number,
-  reasoningTokens: number,
-  dedupeKey: string | null,
-  reportedCostUsd: number | null,
-  speed: number,
-  rateModelIndex: number | null,
-  cacheCreation1hTokens: number,
-  modelCalls: number,
-  pathIndex: number | null,
-  parentSessionIndex: number | null,
-];
-
-interface SerializedFile {
-  readonly s: number;
-  readonly m: number;
-  readonly p: UsageProvider;
-  readonly r: readonly SerializedRecord[];
-  readonly t: readonly SerializedRecord[];
-  readonly a?: readonly SerializedActivity[];
-  readonly ta?: readonly SerializedActivity[];
-  readonly nb?: 1;
-  readonly mt: readonly number[];
-  readonly o: number;
-  readonly gl: number;
-  readonly gh: number;
-  readonly cs: unknown;
+/** The strings rows point into. */
+interface NameTables {
+  readonly models: string[];
+  readonly sessions: string[];
+  readonly paths: string[];
+  readonly activities: string[];
 }
 
-class Interner {
-  readonly values: string[] = [];
-  readonly #index = new Map<string, number>();
-  of(value: string): number {
-    let index = this.#index.get(value);
-    if (index === undefined) {
-      index = this.values.length;
-      this.values.push(value);
-      this.#index.set(value, index);
-    }
-    return index;
-  }
+/** Gives a string its place in `table`, which grows as new ones come; null when absent. */
+function placeIn(table: string[]) {
+  const places = new Map<string, number>();
+  return (name: string | undefined): number | null => {
+    if (name === undefined) return null;
+    let place = places.get(name);
+    if (place === undefined) places.set(name, (place = table.push(name) - 1));
+    return place;
+  };
 }
 
 export function encodeScanCache(cache: ScanCache, projects: ProjectMemory = new Map()): string {
-  const models = new Interner();
-  const sessions = new Interner();
-  const paths = new Interner();
-  const activities = new Interner();
-  const encodeRecord = (record: UsageRecord): SerializedRecord => [
+  const names: NameTables = { models: [], sessions: [], paths: [], activities: [] };
+  const model = placeIn(names.models);
+  const session = placeIn(names.sessions);
+  const path = placeIn(names.paths);
+  const activity = placeIn(names.activities);
+  const usageRow = (record: UsageRecord) => [
     record.timestampMs,
-    models.of(record.model),
-    sessions.of(record.sessionId),
+    model(record.model),
+    session(record.sessionId),
     record.totals.uncachedInputTokens,
     record.totals.cachedInputTokens,
     record.totals.cacheCreationTokens,
@@ -124,51 +78,48 @@ export function encodeScanCache(cache: ScanCache, projects: ProjectMemory = new 
     record.dedupeKey,
     record.reportedCostUsd,
     SPEEDS.indexOf(record.speed),
-    record.rateModel === undefined ? null : models.of(record.rateModel),
+    model(record.rateModel),
     record.cacheCreation1hTokens ?? 0,
     record.modelCalls ?? 1,
-    record.cwd === undefined ? null : paths.of(record.cwd),
-    record.parentSessionId === undefined ? null : sessions.of(record.parentSessionId),
+    path(record.cwd),
+    session(record.parentSessionId),
   ];
-  const encodeActivity = (record: ActivityRecord): SerializedActivity => [
+  const activityRow = (record: ActivityRecord) => [
     record.timestampMs,
-    sessions.of(record.sessionId),
+    session(record.sessionId),
     ACTIVITY_KINDS.indexOf(record.kind),
-    record.namespace === undefined ? null : activities.of(record.namespace),
-    activities.of(record.name),
+    activity(record.namespace),
+    activity(record.name),
     record.calls,
     record.errors,
     record.durationMs ?? null,
     record.dedupeKey,
-    record.cwd === undefined ? null : paths.of(record.cwd),
-    record.parentSessionId === undefined ? null : sessions.of(record.parentSessionId),
+    path(record.cwd),
+    session(record.parentSessionId),
     record.estInputTokens ?? null,
     record.estOutputTokens ?? null,
   ];
-  const files: Record<string, SerializedFile> = {};
-  for (const [path, entry] of cache) {
-    files[path] = {
+  const files: Record<string, SavedFile> = {};
+  for (const [filePath, { activities, tailActivities, position, ...entry }] of cache) {
+    files[filePath] = {
       s: entry.size,
       m: entry.mtimeMs,
       p: entry.provider,
-      r: entry.records.map(encodeRecord),
-      t: entry.tailRecords.map(encodeRecord),
-      ...(entry.activities?.length ? { a: entry.activities.map(encodeActivity) } : {}),
-      ...(entry.tailActivities?.length ? { ta: entry.tailActivities.map(encodeActivity) } : {}),
-      ...(entry.needsActivityBackfill ? { nb: 1 as const } : {}),
+      r: entry.records.map(usageRow),
+      t: entry.tailRecords.map(usageRow),
+      a: activities.length === 0 ? undefined : activities.map(activityRow),
+      ta: tailActivities.length === 0 ? undefined : tailActivities.map(activityRow),
+      nb: entry.needsActivityBackfill ? 1 : undefined,
       mt: entry.malformedRecords,
-      o: entry.position.resumeOffset,
-      gl: entry.position.guardLength,
-      gh: entry.position.guardHash,
-      cs: entry.position.state,
+      o: position.resumeOffset,
+      gl: position.guardLength,
+      gh: position.guardHash,
+      cs: position.state,
     };
   }
   return JSON.stringify({
     version: SCAN_CACHE_VERSION,
-    models: models.values,
-    sessions: sessions.values,
-    paths: paths.values,
-    activities: activities.values,
+    ...names,
     files,
     projects: Object.fromEntries(
       [...projects].map(([cwd, { key, name, root, remote }]) => [cwd, [key, name, root, remote]]),
@@ -176,376 +127,173 @@ export function encodeScanCache(cache: ScanCache, projects: ProjectMemory = new 
   });
 }
 
-const isCount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+/** Reads a saved row cell by cell, and throws on a value the encoder could not have written. */
+class RowReader {
+  readonly #row: readonly unknown[];
+  #place = 0;
 
-const isFiniteNumber = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
-const isNullable =
-  <T>(check: (value: unknown) => value is T) =>
-  (value: unknown): value is T | null =>
-    value === null || check(value);
-const isNullableKey = isNullable((value): value is string => typeof value === "string");
-const isNullableCost = isNullable(isFiniteNumber);
-const at = <T>(table: readonly T[], index: unknown): T | undefined =>
-  isCount(index) ? table[index] : undefined;
-
-/** The interned strings rows point into. */
-interface NameTables {
-  readonly models: readonly string[];
-  readonly sessions: readonly string[];
-  readonly paths: readonly string[];
-  readonly activities: readonly string[];
-}
-
-const nullableAt = <T>(table: readonly T[], index: unknown): T | null | undefined =>
-  index === null ? null : at(table, index);
-
-/** Interned names a row points at; undefined when an index is out of range. */
-function rowNames(row: readonly unknown[], { models, sessions, paths }: NameTables) {
-  return {
-    model: at(models, row[1]),
-    rateModel: nullableAt(models, row[11]),
-    speed: at(SPEEDS, row[10]),
-    cwd: nullableAt(paths, row[14]),
-    parentSessionId: nullableAt(sessions, row[15]),
-  };
-}
-
-const RECORD_FIELDS = 16;
-
-function isRecordRow(row: readonly unknown[]): boolean {
-  const [timestampMs, , , uncached, cached, creation, output, reasoning, key, cost, , , oneHour, calls] =
-    row;
-  const counts = [uncached, cached, creation, output, reasoning, oneHour, calls];
-  return (
-    isFiniteNumber(timestampMs) &&
-    counts.every(isCount) &&
-    isNullableKey(key) &&
-    isNullableCost(cost)
-  );
-}
-
-function optionalFields(oneHour: number, calls: number) {
-  return {
-    ...(oneHour > 0 ? { cacheCreation1hTokens: oneHour } : {}),
-    ...(calls > 1 ? { modelCalls: calls } : {}),
-  };
-}
-
-function decodeRecord(row: unknown, provider: UsageProvider, tables: NameTables): UsageRecord | null {
-  if (!Array.isArray(row) || row.length !== RECORD_FIELDS || !isRecordRow(row)) return null;
-  const { model, rateModel, speed, cwd, parentSessionId } = rowNames(row, tables);
-  if (model === undefined || speed === undefined || rateModel === undefined) return null;
-  if (cwd === undefined || parentSessionId === undefined) return null;
-  const [
-    timestampMs,
-    ,
-    session,
-    uncachedInputTokens,
-    cachedInputTokens,
-    cacheCreationTokens,
-    outputTokens,
-    reasoningTokens,
-    dedupeKey,
-    reportedCostUsd,
-    ,
-    ,
-    oneHour,
-    calls,
-  ] = row;
-  return {
-    provider,
-    timestampMs,
-    model,
-    ...(rateModel === null ? {} : { rateModel }),
-    sessionId: at(tables.sessions, session) ?? "",
-    ...(cwd === null ? {} : { cwd }),
-    ...(parentSessionId === null ? {} : { parentSessionId }),
-    totals: {
-      uncachedInputTokens,
-      cachedInputTokens,
-      cacheCreationTokens,
-      outputTokens,
-      reasoningTokens,
-    },
-    ...optionalFields(oneHour, calls),
-    reportedCostUsd,
-    speed,
-    dedupeKey,
-  };
-}
-
-function decodeRecords(
-  rows: unknown,
-  provider: UsageProvider,
-  tables: NameTables,
-): UsageRecord[] | null {
-  if (!Array.isArray(rows)) return null;
-  const records: UsageRecord[] = [];
-  for (const row of rows) {
-    const record = decodeRecord(row, provider, tables);
-    // Reject the whole entry: a partial survivor would look warm and hide usage until the file changes.
-    if (record === null) return null;
-    records.push(record);
+  constructor(row: unknown, width: number) {
+    this.#row = Array.isArray(row) && row.length === width ? row : unreadable();
   }
-  return records;
-}
 
-function isPosition(entry: Partial<SerializedFile>): boolean {
-  // Position fields feed byte offsets and a Buffer allocation in the reader.
-  return (
-    isCount(entry.o) &&
-    isCount(entry.gl) &&
-    entry.gl <= GUARD_LENGTH &&
-    entry.gl <= entry.o &&
-    typeof entry.gh === "number" &&
-    Number.isFinite(entry.gh)
-  );
-}
-
-// A corrupt state would attach appended usage to the wrong model or replay fork copies.
-const isValidState = (format: TranscriptFormat<unknown>, state: unknown) =>
-  state === null || format.state?.isValid(state) === true;
-
-const isStringTable = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === "string");
-
-const isDated = (value: unknown): value is number[] =>
-  Array.isArray(value) && value.every(Number.isFinite);
-
-/** The entry's own fields; null when any of them is missing or out of range. */
-function entryHeader(
-  raw: unknown,
-  formats: ReadonlyMap<UsageProvider, TranscriptFormat<unknown>>,
-  legacyV4: boolean,
-) {
-  if (typeof raw !== "object" || raw === null) return null;
-  const entry = raw as Partial<SerializedFile>;
-  const format = formats.get(entry.p as UsageProvider);
-  const valid =
-    format !== undefined &&
-    isFiniteNumber(entry.s) &&
-    isFiniteNumber(entry.m) &&
-    isPosition(entry) &&
-    (legacyV4 || isValidState(format, entry.cs)) &&
-    isDated(entry.mt);
-  return valid ? { entry: entry as SerializedFile, format } : null;
-}
-
-const LEGACY_ACTIVITY_FIELDS = 11;
-const ACTIVITY_FIELDS = 13;
-
-function decodeActivity(
-  row: unknown,
-  provider: UsageProvider,
-  tables: NameTables,
-): { readonly record: ActivityRecord; readonly legacy: boolean } | null {
-  if (!Array.isArray(row) || (row.length !== ACTIVITY_FIELDS && row.length !== LEGACY_ACTIVITY_FIELDS)) {
-    return null;
+  next<T>(isValid: (value: unknown) => boolean): T {
+    const value = this.#row[this.#place++];
+    return isValid(value) ? (value as T) : unreadable();
   }
-  const legacy = row.length === LEGACY_ACTIVITY_FIELDS;
-  const [
-    timestampMs,
-    session,
-    kindIndex,
-    namespaceIndex,
-    nameIndex,
-    calls,
-    errors,
-    durationMs,
-    dedupeKey,
-    pathIndex,
-    parentSessionIndex,
-    estInputTokens = null,
-    estOutputTokens = null,
-  ] = row;
-  const kind = at(ACTIVITY_KINDS, kindIndex);
-  const namespace = nullableAt(tables.activities, namespaceIndex);
-  const name = at(tables.activities, nameIndex);
-  const cwd = nullableAt(tables.paths, pathIndex);
-  const parentSessionId = nullableAt(tables.sessions, parentSessionIndex);
-  if (
-    !isFiniteNumber(timestampMs) ||
-    kind === undefined ||
-    namespace === undefined ||
-    name === undefined ||
-    !isCount(calls) ||
-    !isCount(errors) ||
-    !(durationMs === null || isCount(durationMs)) ||
-    !isNullableKey(dedupeKey) ||
-    cwd === undefined ||
-    parentSessionId === undefined ||
-    !(estInputTokens === null || isCount(estInputTokens)) ||
-    !(estOutputTokens === null || isCount(estOutputTokens))
-  ) {
-    return null;
+
+  /** The string a cell points at, or undefined when it was saved as absent. */
+  nameIn<T extends string>(table: readonly T[]): T | undefined {
+    const place = this.next<number | null>(isCountOrNull);
+    return place === null ? undefined : (table[place] ?? unreadable());
   }
-  return {
-    legacy,
-    record: {
+}
+
+const isCountOrNull = nullOr(isCount);
+const isTextOrNull = nullOr(isString);
+const isFiniteOrNull = nullOr(Number.isFinite);
+
+const USAGE_COLUMNS = 16;
+const usageReader =
+  ({ models, sessions, paths }: NameTables, provider: UsageProvider) =>
+  (row: unknown): UsageRecord => {
+    const cells = new RowReader(row, USAGE_COLUMNS);
+    return {
       provider,
-      timestampMs,
-      sessionId: at(tables.sessions, session) ?? "",
-      ...(cwd === null ? {} : { cwd }),
-      ...(parentSessionId === null ? {} : { parentSessionId }),
-      kind,
-      ...(namespace === null ? {} : { namespace }),
-      name,
-      calls,
-      errors,
-      ...(durationMs === null ? {} : { durationMs }),
-      ...(estInputTokens === null ? {} : { estInputTokens }),
-      ...(estOutputTokens === null ? {} : { estOutputTokens }),
-      dedupeKey,
-    },
+      timestampMs: cells.next(Number.isFinite),
+      model: cells.nameIn(models) ?? unreadable(),
+      sessionId: cells.nameIn(sessions) ?? unreadable(),
+      totals: tokenTotals(() => cells.next(isCount)),
+      dedupeKey: cells.next(isTextOrNull),
+      reportedCostUsd: cells.next(isFiniteOrNull),
+      speed: cells.nameIn(SPEEDS) ?? unreadable(),
+      rateModel: cells.nameIn(models),
+      cacheCreation1hTokens: cells.next(isCount),
+      modelCalls: cells.next(isCount),
+      cwd: cells.nameIn(paths),
+      parentSessionId: cells.nameIn(sessions),
+    };
   };
-}
 
-function decodeActivities(
-  rows: unknown,
-  provider: UsageProvider,
-  tables: NameTables,
-): { readonly records: ActivityRecord[]; readonly hasLegacy: boolean } | null {
-  if (rows === undefined) return { records: [], hasLegacy: false };
-  if (!Array.isArray(rows)) return null;
-  const records: ActivityRecord[] = [];
-  let hasLegacy = false;
-  for (const row of rows) {
-    const decoded = decodeActivity(row, provider, tables);
-    if (decoded === null) return null;
-    if (decoded.legacy) hasLegacy = true;
-    records.push(decoded.record);
-  }
-  return { records, hasLegacy };
-}
+const ACTIVITY_COLUMNS = 13;
+/** Activity rows once had no token estimates. */
+const LEGACY_ACTIVITY_COLUMNS = 11;
+const isLegacyActivity = (row: unknown): row is unknown[] =>
+  Array.isArray(row) && row.length === LEGACY_ACTIVITY_COLUMNS;
 
-function decodeFile(
-  raw: unknown,
-  formats: ReadonlyMap<UsageProvider, TranscriptFormat<unknown>>,
-  tables: NameTables,
-  legacyV4: boolean,
-): CachedFile | null {
-  const header = entryHeader(raw, formats, legacyV4);
-  if (header === null) return null;
-  const { entry, format } = header;
-  const records = decodeRecords(entry.r, format.provider, tables);
-  const tailRecords = decodeRecords(entry.t, format.provider, tables);
-  const decodedActivities = legacyV4
-    ? { records: [], hasLegacy: false }
-    : decodeActivities(entry.a, format.provider, tables);
-  const decodedTailActivities = legacyV4
-    ? { records: [], hasLegacy: false }
-    : decodeActivities(entry.ta, format.provider, tables);
-  if (
-    records === null ||
-    tailRecords === null ||
-    decodedActivities === null ||
-    decodedTailActivities === null
-  ) {
-    return null;
-  }
-  const activities = decodedActivities.records;
-  const tailActivities = decodedTailActivities.records;
-  const needsActivityBackfill =
-    legacyV4 || entry.nb === 1 || decodedActivities.hasLegacy || decodedTailActivities.hasLegacy;
-  return {
-    size: entry.s,
-    mtimeMs: entry.m,
-    provider: format.provider,
-    records,
-    tailRecords,
-    ...(activities.length > 0 ? { activities } : {}),
-    ...(tailActivities.length > 0 ? { tailActivities } : {}),
-    ...(needsActivityBackfill ? { needsActivityBackfill: true } : {}),
-    malformedRecords: entry.mt,
-    position: {
-      resumeOffset: entry.o,
-      guardLength: entry.gl,
-      guardHash: entry.gh,
-      state: isValidState(format, entry.cs) ? entry.cs : null,
-    },
+const activityReader =
+  ({ sessions, paths, activities }: NameTables, provider: UsageProvider) =>
+  (row: unknown): ActivityRecord => {
+    const cells = new RowReader(
+      isLegacyActivity(row) ? [...row, null, null] : row,
+      ACTIVITY_COLUMNS,
+    );
+    const optionalCount = () => cells.next<number | null>(isCountOrNull) ?? undefined;
+    return {
+      provider,
+      timestampMs: cells.next(Number.isFinite),
+      sessionId: cells.nameIn(sessions) ?? unreadable(),
+      kind: cells.nameIn(ACTIVITY_KINDS) ?? unreadable(),
+      namespace: cells.nameIn(activities),
+      name: cells.nameIn(activities) ?? unreadable(),
+      calls: cells.next(isCount),
+      errors: cells.next(isCount),
+      durationMs: optionalCount(),
+      dedupeKey: cells.next(isTextOrNull),
+      cwd: cells.nameIn(paths),
+      parentSessionId: cells.nameIn(sessions),
+      estInputTokens: optionalCount(),
+      estOutputTokens: optionalCount(),
+    };
   };
+
+function readProject(row: unknown): ProjectInfo {
+  const cells = new RowReader(row, 4);
+  const key = sanitizeProjectKey(cells.next(isString));
+  const name = cells.next<string>(isString);
+  const root = cells.next<string>(isString);
+  const remote = cells.next<string | null>(isTextOrNull);
+  return { key, name, root, remote: remote === null ? null : sanitizeGitRemoteUrl(remote) };
 }
 
-function decodeProject(row: unknown): ProjectInfo | null {
-  if (!Array.isArray(row) || row.length !== 4) return null;
-  const [key, name, root, remote] = row;
-  if (typeof key !== "string" || typeof name !== "string") return null;
-  if (typeof root !== "string" || !isNullableKey(remote)) return null;
-  return {
-    key: sanitizeProjectKey(key),
-    name,
-    root,
-    remote: remote === null ? null : sanitizeGitRemoteUrl(remote),
-  };
+interface SavedFile {
+  readonly s: number;
+  readonly m: number;
+  readonly p: UsageProvider;
+  readonly r: readonly unknown[];
+  readonly t: readonly unknown[];
+  readonly a?: readonly unknown[];
+  readonly ta?: readonly unknown[];
+  readonly nb?: unknown;
+  readonly mt: readonly number[];
+  readonly o: number;
+  readonly gl: number;
+  readonly gh: number;
+  readonly cs: unknown;
 }
 
-function decodeProjects(raw: unknown): ProjectMemory {
-  const projects: ProjectMemory = new Map();
-  if (typeof raw !== "object" || raw === null) return projects;
-  for (const [cwd, row] of Object.entries(raw)) {
-    const project = decodeProject(row);
-    if (project !== null) projects.set(cwd, project);
-  }
-  return projects;
-}
+const isSavedFile = shapeOf<SavedFile>({
+  s: Number.isFinite,
+  m: Number.isFinite,
+  p: isString,
+  r: Array.isArray,
+  t: Array.isArray,
+  a: absentOr(Array.isArray),
+  ta: absentOr(Array.isArray),
+  nb: () => true,
+  mt: listOf(Number.isFinite),
+  o: isCount,
+  gl: isCount,
+  gh: Number.isFinite,
+  cs: () => true,
+});
+
+const isNameTables = shapeOf<NameTables>({
+  models: listOf(isString),
+  sessions: listOf(isString),
+  paths: listOf(isString),
+  activities: listOf(isString),
+});
 
 /** Unreadable or foreign documents decode to an empty cache; bad entries are dropped one by one. */
 export function decodeScanCache(
   text: string,
   formats: ReadonlyMap<UsageProvider, TranscriptFormat<unknown>>,
 ): ScanState {
-  const cache: ScanCache = new Map();
-  const empty = { files: cache, projects: new Map() };
-  let document: unknown;
-  try {
-    document = JSON.parse(text);
-  } catch {
-    return empty;
+  const document = parseObject(text);
+  const legacyV4 = document?.["version"] === LEGACY_SCAN_CACHE_VERSION;
+  const names: unknown = legacyV4 ? { ...document, activities: [] } : document;
+  if ((!legacyV4 && document?.["version"] !== SCAN_CACHE_VERSION) || !isNameTables(names)) {
+    return { files: new Map(), projects: new Map() };
   }
-  const root = (typeof document === "object" && document !== null ? document : {}) as Record<
-    string,
-    unknown
-  >;
-  const { version, models, sessions, paths, activities, files, projects } = root;
-  const legacyV4 = version === LEGACY_SCAN_CACHE_VERSION;
-  if (
-    (!legacyV4 && version !== SCAN_CACHE_VERSION) ||
-    typeof files !== "object" ||
-    files === null
-  ) {
-    return empty;
-  }
-  if (!isStringTable(models) || !isStringTable(sessions) || !isStringTable(paths)) return empty;
-  if (!legacyV4 && !isStringTable(activities)) return empty;
-  const tables: NameTables = {
-    models,
-    sessions,
-    paths,
-    activities: legacyV4 ? [] : (activities as string[]),
-  };
-  for (const [path, raw] of Object.entries(files)) {
-    const entry = decodeFile(raw, formats, tables, legacyV4);
-    if (entry !== null) cache.set(path, entry);
-  }
-  return { files: cache, projects: decodeProjects(projects) };
-}
-
-/** Pass only newline-terminated records: an unterminated tail can still change. */
-export function dedupeWithinFile(records: readonly UsageRecord[]): readonly UsageRecord[] {
-  const kept: UsageRecord[] = [];
-  const firstIndex = new Map<string, number>();
-  for (const record of records) {
-    if (record.dedupeKey !== null) {
-      const index = firstIndex.get(record.dedupeKey);
-      if (index !== undefined) {
-        kept[index] = mergeUsageCopies(kept[index]!, record);
-        continue;
-      }
-      firstIndex.set(record.dedupeKey, kept.length);
+  const readFile = (saved: unknown): CachedFile => {
+    if (!isSavedFile(saved)) return unreadable();
+    const { p: provider, a = [], ta = [], o: resumeOffset, gl: guardLength, cs } = saved;
+    const format = formats.get(provider);
+    // The position feeds byte offsets and a Buffer allocation in the reader.
+    if (format === undefined || guardLength > Math.min(GUARD_LENGTH, resumeOffset)) {
+      return unreadable();
     }
-    kept.push(record);
-  }
-  return kept;
+    // A corrupt state would attach appended usage to the wrong model or replay fork copies.
+    const validState = cs === null || format.isState(cs);
+    if (!validState && !legacyV4) return unreadable();
+    const usage = usageReader(names, provider);
+    const activity = activityReader(names, provider);
+    return {
+      size: saved.s,
+      mtimeMs: saved.m,
+      provider,
+      records: saved.r.map(usage),
+      tailRecords: saved.t.map(usage),
+      activities: legacyV4 ? [] : a.map(activity),
+      tailActivities: legacyV4 ? [] : ta.map(activity),
+      needsActivityBackfill: legacyV4 || saved.nb === 1 || [...a, ...ta].some(isLegacyActivity),
+      malformedRecords: saved.mt,
+      position: { resumeOffset, guardLength, guardHash: saved.gh, state: validState ? cs : null },
+    };
+  };
+
+  return {
+    files: keepReadable(document?.["files"], readFile),
+    projects: keepReadable(document?.["projects"], readProject),
+  };
 }

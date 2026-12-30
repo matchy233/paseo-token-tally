@@ -2,109 +2,84 @@
 // Source: packages/provider-muse/src/server/usage.ts
 import * as NodePath from "node:path";
 
+import { asObject, isCount, nonEmptyString } from "../json.js";
 import {
-  asObject,
+  inclusiveTotals,
+  STATELESS,
   tokenCount,
   totalTokens,
+  type LineRecords,
   type TranscriptFormat,
-  type UsageRecord,
 } from "./records.js";
 
-const EVENT_KINDS = new Set(["model_completed", "automated_review_completed"]);
+const EVENT_KINDS = ["model_completed", "automated_review_completed"];
+// Native automated review completions use session payload version 3.
+const PAYLOAD_VERSIONS: readonly unknown[] = [1, 3];
 
-const text = (value: unknown): string | null =>
-  typeof value === "string" && value.length > 0 ? value : null;
-
-/** The entry's event when it is a model completion of a runtime session; else null. */
-function completedEvent(entry: Record<string, unknown>) {
+/** The records of a model completion in a runtime session. */
+function parse(entry: Record<string, unknown>): LineRecords {
   const stream = asObject(entry["stream"]);
   const payload = asObject(entry["payload"]);
   const event = asObject(payload?.["event"]);
-  const payloadVersion = entry["payload_schema_version"];
+  const usage = asObject(event?.["usage"]);
+  const id = nonEmptyString(entry["id"]);
+  const sessionId = nonEmptyString(stream?.["id"]);
+  const model =
+    nonEmptyString(event?.["model"]) ?? nonEmptyString(asObject(event?.["model"])?.["model_id"]);
   if (
     entry["schema_version"] !== 1 ||
     entry["record_type"] !== "event" ||
     entry["payload_type"] !== "runtime.session" ||
-    // Native automated review completions use session payload version 3.
-    (payloadVersion !== 1 && payloadVersion !== 3) ||
+    !PAYLOAD_VERSIONS.includes(entry["payload_schema_version"]) ||
     stream?.["kind"] !== "session" ||
-    event === null ||
-    payload === null ||
-    !EVENT_KINDS.has(String(event["kind"]))
+    !EVENT_KINDS.includes(String(event?.["kind"])) ||
+    !isCount(entry["recorded_at"]) ||
+    id === undefined ||
+    sessionId === undefined ||
+    model === undefined ||
+    usage === null
   ) {
-    return null;
+    return {};
   }
-  const model = text(event["model"]) ?? text(asObject(event["model"])?.["model_id"]);
-  const usage = asObject(event["usage"]);
-  const sessionId = text(stream["id"]);
-  return model === null || usage === null || sessionId === null
-    ? null
-    : { model, usage, sessionId, sourceRecordId: text(payload["source_run_record_id"]) };
-}
-
-function parseMuseRecord(parsed: unknown): readonly UsageRecord[] {
-  const entry = asObject(parsed);
-  const id = text(entry?.["id"]);
-  const recordedAt = entry?.["recorded_at"];
-  if (
-    entry === null ||
-    id === null ||
-    !Number.isSafeInteger(recordedAt) ||
-    (recordedAt as number) < 0
-  )
-    return [];
-  const event = completedEvent(entry);
-  if (event === null) return [];
-  const { usage } = event;
 
   const input = tokenCount(usage["input_tokens"]);
-  const cachedInputTokens = Math.min(
+  const cacheRead =
+    usage["cache_read_tokens"] ?? usage["cached_input_tokens"] ?? usage["cached_tokens"];
+  const cached = Math.min(input, tokenCount(cacheRead));
+  const created = Math.min(input - cached, tokenCount(usage["cache_write_tokens"]));
+  const totals = inclusiveTotals(
     input,
-    tokenCount(
-      usage["cache_read_tokens"] ?? usage["cached_input_tokens"] ?? usage["cached_tokens"],
-    ),
+    cached,
+    created,
+    usage["output_tokens"],
+    usage["reasoning_tokens"],
   );
-  const cacheCreationTokens = Math.min(
-    input - cachedInputTokens,
-    tokenCount(usage["cache_write_tokens"]),
-  );
-  const outputTokens = tokenCount(usage["output_tokens"]);
-  const totals = {
-    // Muse's cache counters are subsets of input; reasoning is a subset of output.
-    uncachedInputTokens: input - cachedInputTokens - cacheCreationTokens,
-    cachedInputTokens,
-    cacheCreationTokens,
-    outputTokens,
-    reasoningTokens: Math.min(outputTokens, tokenCount(usage["reasoning_tokens"])),
+  if (totalTokens(totals) === 0) return {};
+  // Runtime envelopes can be copied into another session. The source record
+  // identifies the inference even when the enclosing envelope has a new ID.
+  const inference = nonEmptyString(payload?.["source_run_record_id"]) ?? id;
+  return {
+    records: [
+      {
+        provider: "muse",
+        timestampMs: Math.trunc(Number(entry["recorded_at"]) / 1_000),
+        model,
+        sessionId,
+        totals,
+        reportedCostUsd: null,
+        speed: "standard",
+        dedupeKey: JSON.stringify(["muse", inference]),
+      },
+    ],
   };
-  if (totalTokens(totals) === 0) return [];
-  return [
-    {
-      provider: "muse",
-      timestampMs: Math.trunc((recordedAt as number) / 1_000),
-      model: event.model,
-      sessionId: event.sessionId,
-      totals,
-      reportedCostUsd: null,
-      speed: "standard",
-      // Runtime envelopes can be copied into another session. The source record
-      // identifies the inference even when the enclosing envelope has a new ID.
-      dedupeKey: JSON.stringify(["muse", event.sourceRecordId ?? id]),
-    },
-  ];
 }
 
-export const museUsageFormat: TranscriptFormat<void> = {
+export const museUsageFormat: TranscriptFormat<null> = {
+  ...STATELESS,
   provider: "muse",
-  usageMarkers: ['"model_completed"', '"automated_review_completed"'],
+  marker: /"(model|automated_review)_completed"/,
   fileName: "session.jsonl",
-  parseLine: (line) => {
-    try {
-      return parseMuseRecord(JSON.parse(line));
-    } catch {
-      return [];
-    }
-  },
+  parse,
 };
 
 /**

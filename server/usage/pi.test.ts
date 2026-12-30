@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
-import {
-  ompDirectories,
-  ompUsageFormat,
-  parseOmpLines,
-  parsePiLines,
-  piDirectories,
-  piUsageFormat,
-} from "./pi.js";
+import { ompDirectories, ompUsageFormat, piDirectories, piUsageFormat } from "./pi.js";
+import { readLines } from "./transcripts.fixtures.js";
+
+const parsePiLines = (lines: string[]) => readLines(piUsageFormat, lines).records;
+const parseOmpLines = (lines: string[]) => readLines(ompUsageFormat, lines).records;
 
 const session = JSON.stringify({
   type: "session",
@@ -106,8 +103,8 @@ describe("Pi usage", () => {
   });
 
   it("rejects a saved state without a session id", () => {
-    expect(piUsageFormat.state?.isValid({ sessionId: "x" })).toBe(true);
-    expect(piUsageFormat.state?.isValid({})).toBe(false);
+    expect(piUsageFormat.isState({ sessionId: "x" })).toBe(true);
+    expect(piUsageFormat.isState({})).toBe(false);
   });
 
   it("looks in PI_CODING_AGENT_SESSION_DIR, then PI_CODING_AGENT_DIR, then ~/.pi/agent", () => {
@@ -226,7 +223,6 @@ describe("OMP usage", () => {
   });
 
   it("extracts OMP tool call and error activity records", () => {
-    const state = ompUsageFormat.state!.initial();
     const lines = [
       JSON.stringify({
         type: "session",
@@ -256,9 +252,7 @@ describe("OMP usage", () => {
         },
       }),
     ];
-    ompUsageFormat.parseLine(lines[0]!, state);
-    const activities = lines.flatMap((line) => ompUsageFormat.parseActivityLine?.(line, state) ?? []);
-    expect(activities).toMatchObject([
+    expect(readLines(ompUsageFormat, lines).activities).toMatchObject([
       {
         provider: "omp",
         sessionId: "omp-s2",

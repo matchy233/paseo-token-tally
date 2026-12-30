@@ -8,7 +8,7 @@ export type ProjectMemory = Map<string, ProjectInfo>;
 
 /** Folders other tools put worktrees in, named after the project they belong to. */
 export interface ProjectConventions {
-  readonly paseoWorktrees: string | readonly string[];
+  readonly paseoWorktrees: readonly string[];
   readonly t3Home: string;
 }
 
@@ -37,19 +37,6 @@ export interface ProjectResolver {
   remember(cwd: string): void;
 }
 
-function isDirectory(fs: ProjectFileSystem, path: string): boolean {
-  try {
-    return fs.statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-function folderProject(path: string): ProjectInfo {
-  const name = NodePath.basename(path) || path;
-  return { key: `dir:${name}`, name, root: path, remote: null };
-}
-
 /** Paseo names a repository's worktrees folder after this hash of its root path. */
 export function paseoWorktreeId(root: string): string {
   const value = createHash("sha256").update(root).digest().readBigUInt64BE(0);
@@ -68,176 +55,104 @@ function below(base: string, path: string): string[] {
   return NodePath.relative(base, path).split(NodePath.sep);
 }
 
-function sameProject(a: ProjectInfo | undefined, b: ProjectInfo): boolean {
-  return a?.key === b.key && a.name === b.name && a.root === b.root && a.remote === b.remote;
-}
+const sameProject = (a: ProjectInfo | null | undefined, b: ProjectInfo): boolean =>
+  a?.key === b.key && a.name === b.name && a.root === b.root && a.remote === b.remote;
 
-/** Where worktrees made by Paseo and T3 belong, learned from the projects seen so far. */
-class WorktreeIndex {
-  readonly #conventions: ProjectConventions;
-  readonly #byWorktreeId = new Map<string, ProjectInfo>();
-  readonly #byName = new Map<string, ProjectInfo | null>();
+export function createProjectResolver({
+  find,
+  fs,
+  memory,
+  home,
+  conventions,
+}: ProjectResolverOptions): ProjectResolver {
+  const byWorktreeId = new Map<string, ProjectInfo>();
+  /** Null where several projects share the folder name. */
+  const byName = new Map<string, ProjectInfo | null>();
+  const resolved = new Map<string, ProjectInfo | null>();
 
-  constructor(conventions: ProjectConventions) {
-    this.#conventions = conventions;
-  }
+  const isHome = (path: string) => isSamePath(path, home);
+  const notHome = (project: ProjectInfo | null | undefined): ProjectInfo | null =>
+    project && !isHome(project.root) ? project : null;
 
-  /** Learns a project; true when that changes what `find` answers. */
-  add(project: ProjectInfo): boolean {
-    const byId = this.#addById(project);
-    return this.#addByName(project) || byId;
-  }
-
-  /** The project a Paseo or T3 worktree path belongs to, when the project is known. */
-  find(path: string): ProjectInfo | null {
-    return this.#paseoWorktree(path) ?? this.#t3Worktree(path);
-  }
-
-  #addById(project: ProjectInfo): boolean {
+  /** Indexes where worktrees of a project go; true when that changes an answer. */
+  function learn(project: ProjectInfo): boolean {
     let changed = false;
-    for (const root of new Set([project.root, otherDriveCase(project.root)])) {
+    for (const root of [project.root, otherDriveCase(project.root)]) {
       const id = paseoWorktreeId(root);
-      if (sameProject(this.#byWorktreeId.get(id), project)) continue;
-      this.#byWorktreeId.set(id, project);
+      if (sameProject(byWorktreeId.get(id), project)) continue;
+      byWorktreeId.set(id, project);
       changed = true;
     }
-    return changed;
-  }
-
-  #addByName(project: ProjectInfo): boolean {
     const name = NodePath.basename(project.root).toLowerCase();
-    const known = this.#byName.get(name);
-    if (known === undefined) this.#byName.set(name, project);
-    else if (known !== null && known.key !== project.key) this.#byName.set(name, null);
-    else return false;
+    const known = byName.get(name);
+    if (known === null || known?.key === project.key) return changed;
+    byName.set(name, known === undefined ? project : null);
     return true;
   }
 
-  #paseoWorktree(path: string): ProjectInfo | null {
-    const roots =
-      typeof this.#conventions.paseoWorktrees === "string"
-        ? [this.#conventions.paseoWorktrees]
-        : this.#conventions.paseoWorktrees;
-    for (const base of roots) {
-      const rel = NodePath.relative(base, path);
-      if (!rel || rel.startsWith("..") || NodePath.isAbsolute(rel)) continue;
-      const [id = "", ...rest] = rel.split(NodePath.sep);
-      if (rest.length === 0) continue;
-      const match = this.#byWorktreeId.get(id);
-      if (match !== undefined) return match;
+  /** The project a Paseo or T3 worktree path belongs to, when the project is known. */
+  function worktreeProject(path: string): ProjectInfo | null {
+    for (const base of conventions.paseoWorktrees) {
+      const [id = "", name] = below(base, path);
+      const project = name === undefined ? undefined : byWorktreeId.get(id);
+      if (project !== undefined) return project;
     }
-    return null;
-  }
-
-  #t3Worktree(path: string): ProjectInfo | null {
-    const home = this.#conventions.t3Home;
-    const [kind, name] = below(home, path);
+    const [kind, name] = below(conventions.t3Home, path);
     if ((kind !== "worktrees" && kind !== "projects") || name === undefined) return null;
-    const root = NodePath.join(home, kind, name);
-    return this.#byName.get(name.toLowerCase()) ?? { key: `dir:${name}`, name, root, remote: null };
-  }
-}
-
-class LayeredResolver implements ProjectResolver {
-  readonly #options: ProjectResolverOptions;
-  readonly #worktrees: WorktreeIndex;
-  #resolved = new Map<string, ProjectInfo | null>();
-
-  constructor(options: ProjectResolverOptions) {
-    this.#options = options;
-    this.#worktrees = new WorktreeIndex(options.conventions);
+    const root = NodePath.join(conventions.t3Home, kind, name);
+    return byName.get(name.toLowerCase()) ?? { key: `dir:${name}`, name, root, remote: null };
   }
 
-  prime(cwds: Iterable<string>): void {
-    const { find, home, memory } = this.#options;
-    let learned = false;
-    const projects = [
-      ...[...memory.entries()]
-        .filter(([path]) => !isSamePath(path, home))
-        .map(([, project]) => project),
-      ...[...cwds]
-        .map((cwd) => NodePath.resolve(cwd))
-        .filter((path) => !isSamePath(path, home))
-        .map((path) => find(path) ?? memory.get(path)),
-    ];
-    for (const project of projects) {
-      const kept = this.#dropHome(project ?? null);
-      if (kept !== null) learned = this.#worktrees.add(kept) || learned;
-    }
-    if (learned) this.#resolved = new Map();
-  }
-
-  resolve(cwd: string): ProjectInfo | null {
-    const path = NodePath.resolve(cwd);
-    const held = this.#resolved.get(path);
-    if (held !== undefined) return held;
-    const { find, home } = this.#options;
-    if (isSamePath(path, home)) {
-      this.#resolved.set(path, null);
-      return null;
-    }
-    const project =
-      this.#dropHome(find(path)) ??
-      this.#validMemory(path) ??
-      this.#worktrees.find(path) ??
-      this.#existingFolder(path);
-    this.#resolved.set(path, project);
+  function remembered(path: string): ProjectInfo | null {
+    const project = notHome(memory.get(path));
+    if (project === null) memory.delete(path);
     return project;
   }
 
-  remember(cwd: string): void {
-    const { find, home, memory } = this.#options;
-    const path = NodePath.resolve(cwd);
-    if (isSamePath(path, home)) {
-      memory.delete(path);
-      return;
+  function existingFolder(path: string): ProjectInfo | null {
+    try {
+      if (!fs.statSync(path).isDirectory()) return null;
+    } catch {
+      return null;
     }
-    const held = this.#validMemory(path);
-    const inferred = held !== null || this.#worktrees.find(path) !== null;
-    const project =
-      this.#dropHome(find(path)) ?? (inferred ? null : this.#existingFolder(path));
-    if (project !== null && !sameProject(held ?? undefined, project)) memory.set(path, project);
+    const name = NodePath.basename(path) || path;
+    return { key: `dir:${name}`, name, root: path, remote: null };
   }
 
-  #validMemory(path: string): ProjectInfo | null {
-    const { memory } = this.#options;
-    const raw = memory.get(path);
-    if (raw === undefined) return null;
-    const kept = this.#dropHome(raw);
-    if (kept === null) memory.delete(path);
-    return kept;
-  }
-
-  #dropHome(project: ProjectInfo | null): ProjectInfo | null {
-    if (project === null || project.root === null) return project;
-    return isSamePath(project.root, this.#options.home) ? null : project;
-  }
-
-  #existingFolder(path: string): ProjectInfo | null {
-    const { fs, home } = this.#options;
-    return !isSamePath(path, home) && isDirectory(fs, path)
-      ? folderProject(path)
-      : null;
-  }
-}
-
-export function createProjectResolver(options: ProjectResolverOptions): ProjectResolver {
-  const resolver = new LayeredResolver(options);
   return {
-    prime: (cwds) => resolver.prime(cwds),
-    resolve: (cwd) => resolver.resolve(cwd),
-    remember: (cwd) => resolver.remember(cwd),
+    prime(cwds) {
+      const paths = [...cwds].map((cwd) => NodePath.resolve(cwd));
+      const projects = [
+        ...[...memory].map(([path, project]) => (isHome(path) ? null : project)),
+        ...paths.map((path) => (isHome(path) ? null : (find(path) ?? memory.get(path)))),
+      ];
+      const learned = projects.map(notHome).filter((project) => project !== null && learn(project));
+      if (learned.length > 0) resolved.clear();
+    },
+    resolve(cwd) {
+      const path = NodePath.resolve(cwd);
+      let project = resolved.get(path);
+      if (project === undefined) {
+        project = isHome(path)
+          ? null
+          : (notHome(find(path)) ??
+            remembered(path) ??
+            worktreeProject(path) ??
+            existingFolder(path));
+        resolved.set(path, project);
+      }
+      return project;
+    },
+    remember(cwd) {
+      const path = NodePath.resolve(cwd);
+      if (isHome(path)) {
+        memory.delete(path);
+        return;
+      }
+      const held = remembered(path);
+      const inferred = held !== null || worktreeProject(path) !== null;
+      const project = notHome(find(path)) ?? (inferred ? null : existingFolder(path));
+      if (project !== null && !sameProject(held, project)) memory.set(path, project);
+    },
   };
-}
-
-/** Drops what was remembered for folders that no saved record names any more. */
-export function forgetProjects(memory: ProjectMemory, cwds: Iterable<string>): void {
-  const kept = new Set<string>();
-  const rawSeen = new Set<string>();
-  for (const cwd of cwds) {
-    if (rawSeen.has(cwd)) continue;
-    rawSeen.add(cwd);
-    kept.add(NodePath.resolve(cwd));
-  }
-  for (const path of memory.keys()) if (!kept.has(path)) memory.delete(path);
 }

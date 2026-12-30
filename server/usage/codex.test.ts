@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { dedupeActivityWithinFile } from "./activity.js";
-import {
-  type CodexScanState,
-  codexUsageFormat,
-  initialCodexScanState,
-  parseCodexActivityLine,
-  parseCodexLine as parseCodexRecords,
-} from "./codex.js";
+import { mergeActivityCopies } from "./activity.js";
+import { dedupeWithinFile } from "./aggregate.js";
+import { type CodexScanState, codexUsageFormat, initialCodexScanState } from "./codex.js";
 import { totalTokens } from "./records.js";
+import { readLines } from "./transcripts.fixtures.js";
+
+const parseCodexActivityLine = (line: string, state: CodexScanState) =>
+  readLines(codexUsageFormat, [line], state).activities;
 
 function parseCodexLine(line: string, state: CodexScanState) {
-  const records = parseCodexRecords(line, state);
+  const { records } = readLines(codexUsageFormat, [line], state);
   expect(records.length).toBeLessThanOrEqual(1);
   return records[0] ?? null;
 }
@@ -167,7 +166,7 @@ describe("codex rollout parser", () => {
     const third = parseCodexActivityLine(lines[2]!, state);
     expect(state.pendingTools?.["call_arr_1"]).toBeUndefined();
 
-    expect(dedupeActivityWithinFile([...first, ...second, ...third])).toEqual([
+    expect(dedupeWithinFile([...first, ...second, ...third], mergeActivityCopies)).toEqual([
       expect.objectContaining({
         provider: "codex",
         kind: "mcp",

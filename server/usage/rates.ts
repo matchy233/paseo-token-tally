@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { UsageSummary } from "../../shared/contracts/usage.js";
+import { writeFileAtomically } from "../files.js";
 import { isUnlistedModel, parseRateTable, type RateTable } from "./pricing.js";
 
 export const LITELLM_RATES_URL =
@@ -134,16 +135,4 @@ export function createRatesLoader(options: {
       knownModels: table.size,
     }),
   };
-}
-
-/** Writes beside the target, then renames, so a reader never sees half a file. */
-export async function writeFileAtomically(filePath: string, contents: string): Promise<void> {
-  const temp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    await NodeFS.writeFile(temp, contents);
-    await NodeFS.rename(temp, filePath);
-  } catch (error) {
-    await NodeFS.rm(temp, { force: true }).catch(() => undefined);
-    throw error;
-  }
 }

@@ -2,15 +2,13 @@
 // It records one `session.usage_record` per billed API call with token counts and cache writes.
 import * as NodePath from "node:path";
 
+import { absentOr, asObject, isString, nonEmptyString, shapeOf } from "../json.js";
 import {
-  asObject,
-  optional,
-  originFields,
+  inclusiveTotals,
   parseTimestampMs,
-  tokenCount,
   totalTokens,
+  type LineRecords,
   type TranscriptFormat,
-  type UsageRecord,
 } from "./records.js";
 
 interface CopilotState {
@@ -18,96 +16,68 @@ interface CopilotState {
   cwd?: string;
 }
 
-const isCopilotState = (value: unknown): value is CopilotState => {
-  const state = asObject(value);
-  return (
-    state !== null &&
-    typeof state["sessionId"] === "string" &&
-    optional(state["cwd"], (v) => typeof v === "string")
-  );
-};
-
-const text = (value: unknown): string | null =>
-  typeof value === "string" && value.length > 0 ? value : null;
-
-function parseCopilotRecord(parsed: unknown, state: CopilotState): readonly UsageRecord[] {
-  const entry = asObject(parsed);
-  const data = asObject(entry?.["data"]);
-  if (entry === null || data === null) return [];
-
+function parse(entry: Record<string, unknown>, state: CopilotState): LineRecords {
+  const data = asObject(entry["data"]);
   if (entry["type"] === "session.start") {
-    const id = text(data["sessionId"]);
-    if (id !== null) state.sessionId = id;
-    const cwd = text(asObject(data["context"])?.["cwd"]);
-    if (cwd !== null) state.cwd = cwd;
-    return [];
+    state.sessionId = nonEmptyString(data?.["sessionId"]) ?? state.sessionId;
+    state.cwd = nonEmptyString(asObject(data?.["context"])?.["cwd"]) ?? state.cwd;
   }
-  if (entry["type"] !== "session.usage_record") return [];
-
-  const usage = asObject(data["usage"]);
+  const usage = asObject(data?.["usage"]);
+  const model = nonEmptyString(usage?.["model"]);
   const timestampMs = parseTimestampMs(entry["timestamp"]);
-  if (usage === null || timestampMs === null) return [];
-  const model = text(usage["model"]);
-  if (model === null) return [];
+  if (
+    entry["type"] !== "session.usage_record" ||
+    usage === null ||
+    model === undefined ||
+    timestampMs === null
+  ) {
+    return {};
+  }
 
   // `inputTokens` is the total prompt, including cache reads and cache writes (its tokenDetails
   // break down as `input + cache_read + cache_write`). Output includes reasoning.
-  const cacheRead = tokenCount(usage["cacheReadTokens"]);
-  const cacheWrite = tokenCount(usage["cacheWriteTokens"]);
-  const outputTokens = tokenCount(usage["outputTokens"]);
-  const totals = {
-    uncachedInputTokens: Math.max(0, tokenCount(usage["inputTokens"]) - cacheRead - cacheWrite),
-    cachedInputTokens: cacheRead,
-    cacheCreationTokens: cacheWrite,
-    outputTokens,
-    reasoningTokens: Math.min(outputTokens, tokenCount(usage["reasoningTokens"])),
-  };
-  if (totalTokens(totals) === 0) return [];
-
+  const totals = inclusiveTotals(
+    usage["inputTokens"],
+    usage["cacheReadTokens"],
+    usage["cacheWriteTokens"],
+    usage["outputTokens"],
+    usage["reasoningTokens"],
+  );
+  if (totalTokens(totals) === 0) return {};
   const accounting = asObject(usage["accounting"]);
-  const sessionId = state.sessionId || text(accounting?.["sourceSessionId"]) || "";
-  const id = text(accounting?.["usageId"]) ?? text(entry["id"]) ?? text(usage["serviceRequestId"]);
-  return [
-    {
-      provider: "copilot",
-      timestampMs,
-      model,
-      sessionId,
-      ...originFields(state.cwd),
-      totals,
-      // The CLI's `cost` is an internal credit factor, not USD; price from the rate table.
-      reportedCostUsd: null,
-      speed: "standard",
-      dedupeKey: id === null ? null : `copilot:${id}`,
-    },
-  ];
+  const id =
+    nonEmptyString(accounting?.["usageId"]) ??
+    nonEmptyString(entry["id"]) ??
+    nonEmptyString(usage["serviceRequestId"]);
+  return {
+    records: [
+      {
+        provider: "copilot",
+        timestampMs,
+        model,
+        sessionId: state.sessionId || (nonEmptyString(accounting?.["sourceSessionId"]) ?? ""),
+        cwd: state.cwd,
+        totals,
+        // The CLI's `cost` is an internal credit factor, not USD; price from the rate table.
+        reportedCostUsd: null,
+        speed: "standard",
+        dedupeKey: id === undefined ? null : `copilot:${id}`,
+      },
+    ],
+  };
 }
 
 export const copilotUsageFormat: TranscriptFormat<CopilotState> = {
   provider: "copilot",
-  usageMarkers: ['"session.start"', '"session.usage_record"'],
+  marker: /"session\.(start|usage_record)"/,
   fileName: "events.jsonl",
-  parseLine: (line, state) => {
-    try {
-      return parseCopilotRecord(JSON.parse(line), state);
-    } catch {
-      return [];
-    }
-  },
-  state: { initial: () => ({ sessionId: "" }), isValid: isCopilotState },
+  initial: () => ({ sessionId: "" }),
+  isState: shapeOf<CopilotState>({ sessionId: isString, cwd: absentOr(isString) }),
+  parse,
 };
-
-/** Parses one Copilot events file's lines the way a scan does, with one state for the file. */
-export function parseCopilotLines(lines: readonly string[]): readonly UsageRecord[] {
-  const state: CopilotState = { sessionId: "" };
-  return lines.flatMap((line) => copilotUsageFormat.parseLine(line, state));
-}
 
 /** Where GitHub Copilot CLI stores its per-session event folders. */
 export function copilotDirectory(environment: NodeJS.ProcessEnv, home: string): string {
   const configured = environment["COPILOT_HOME"]?.trim();
-  return NodePath.resolve(
-    configured ? configured : NodePath.join(home, ".copilot"),
-    "session-state",
-  );
+  return NodePath.resolve(configured || NodePath.join(home, ".copilot"), "session-state");
 }

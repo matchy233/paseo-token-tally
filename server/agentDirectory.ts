@@ -1,7 +1,7 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { asObject, nonEmptyString } from "./usage/records.js";
+import { asObject, nonEmptyString } from "./json.js";
 
 export interface AgentInfo {
   readonly id: string;

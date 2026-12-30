@@ -2,6 +2,11 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import type { UsageProvider } from "../../shared/contracts/usage.js";
+import { antigravityHomes } from "../antigravityHomes.js";
+import { claudeHistoryHomes, type ProviderConfigClient } from "../claudeHomes.js";
+import { codexAccountHomes } from "../codexHomes.js";
+import { exists, realPath } from "../files.js";
 import {
   antigravityConversationDirs,
   antigravityRoots,
@@ -12,107 +17,88 @@ import {
   antigravityTranscriptFormat,
   listAntigravityActivityFiles,
 } from "./antigravityActivity.js";
-import { antigravityHomes } from "../antigravityHomes.js";
-import { claudeHistoryHomes, type ProviderConfigClient } from "../claudeHomes.js";
-import { codexAccountHomes } from "../codexHomes.js";
 import { claudeUsageFormat } from "./claude.js";
 import { codexSessionDirectories, codexUsageFormat } from "./codex.js";
 import { copilotDirectory, copilotUsageFormat } from "./copilot.js";
 import { readCursorToken, readCursorUsage, type CursorRead, type FetchApi } from "./cursor.js";
-import {
-  kiloRoots,
-  opencodeRoots,
-  readKiloUsage,
-  readOpenCodeUsage,
-} from "./opencode.js";
 import { grokDirectories, grokUsageFormat } from "./grok.js";
 import { museDirectories, museUsageFormat } from "./muse.js";
+import { kiloRoots, opencodeRoots, readKiloUsage, readOpenCodeUsage } from "./opencode.js";
 import { ompDirectories, ompUsageFormat, piDirectories, piUsageFormat } from "./pi.js";
 import { isWithinDirectory } from "./projectRoots.js";
 import type { TranscriptFormat } from "./records.js";
 import type { ScanCache } from "./scanCache.js";
-import { exists, scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
+import { scanTranscriptDir, type ScannedDir } from "./transcriptScan.js";
 
-async function realDirectories(dirs: readonly string[]): Promise<string[]> {
-  const resolved = await Promise.all(dirs.map((dir) => NodeFS.realpath(dir).catch(() => dir)));
-  return [...new Set(resolved)];
+export interface Machine {
+  readonly environment: NodeJS.ProcessEnv;
+  readonly home: string;
+  /** Lists the accounts Paseo runs agents with; only the default homes are read without it. */
+  readonly paseo?: ProviderConfigClient;
 }
+
+const realDirectories = async (dirs: readonly string[]): Promise<string[]> => [
+  ...new Set(await Promise.all(dirs.map(realPath))),
+];
 
 export interface TranscriptSource {
   readonly format: TranscriptFormat<unknown>;
   readonly dir: string;
 }
 
-/** Claude homes first, then Codex, Pi/OMP, Grok, Muse and Copilot; the first copy of a duplicate decides its bucket. */
-export async function transcriptSources(
-  environment: NodeJS.ProcessEnv,
-  home: string,
-  paseo?: ProviderConfigClient,
-): Promise<TranscriptSource[]> {
-  const claudeProjects = (await claudeHistoryHomes({ environment, home, paseo })).map((dir) =>
-    NodePath.join(dir, "projects"),
+/** In a fixed order: the first copy of a duplicate decides its bucket. */
+export async function transcriptSources(machine: Machine): Promise<TranscriptSource[]> {
+  const { environment, home } = machine;
+  const claudeHomes = await claudeHistoryHomes(machine);
+  const codexHomes = await codexAccountHomes(machine);
+  const directories: readonly (readonly [TranscriptFormat<unknown>, readonly string[]])[] = [
+    [claudeUsageFormat, claudeHomes.map((dir) => NodePath.join(dir, "projects"))],
+    [codexUsageFormat, codexHomes.flatMap(({ dir }) => codexSessionDirectories(dir))],
+    [piUsageFormat, piDirectories(environment, home)],
+    [ompUsageFormat, ompDirectories(environment, home)],
+    [grokUsageFormat, grokDirectories(environment, home)],
+    [museUsageFormat, museDirectories(environment, home)],
+  ];
+  const resolved = await Promise.all(
+    directories.map(async ([format, dirs]) =>
+      (await realDirectories(dirs)).map((dir) => ({ format, dir })),
+    ),
   );
-  const sources: TranscriptSource[] = [];
-  async function add(format: TranscriptFormat<unknown>, directories: readonly string[]) {
-    for (const dir of await realDirectories(directories)) sources.push({ format, dir });
-  }
-
-  await add(claudeUsageFormat, claudeProjects);
-  const codexHomes = await codexAccountHomes({ environment, home, paseo });
-  const codexSessions = codexHomes.flatMap(({ dir }) => codexSessionDirectories(dir));
-  await add(codexUsageFormat, codexSessions);
-  await add(piUsageFormat, piDirectories(environment, home));
-  await add(ompUsageFormat, ompDirectories(environment, home));
-  await add(grokUsageFormat, grokDirectories(environment, home));
-  await add(museUsageFormat, museDirectories(environment, home));
-  sources.push({ format: copilotUsageFormat, dir: copilotDirectory(environment, home) });
-  return sources;
+  // Saved Copilot transcripts are keyed below the path as named, so this one is not resolved.
+  return [
+    ...resolved.flat(),
+    { format: copilotUsageFormat, dir: copilotDirectory(environment, home) },
+  ];
 }
 
-/** T3 Code also counts the Antigravity profiles it runs agents in; read them when present. */
-async function t3AntigravityProfiles(home: string): Promise<string[]> {
-  const profiles = NodePath.join(home, ".t3", "userdata", "providers", "antigravity");
-  const names = await NodeFS.readdir(profiles).catch(() => []);
-  return names.map((name) => NodePath.join(profiles, name, "antigravity-acp"));
-}
-
-async function extraAntigravityRoots(
-  environment: NodeJS.ProcessEnv,
-  home: string,
-  paseo?: ProviderConfigClient,
-): Promise<string[]> {
-  if (environment["ANTIGRAVITY_DATA_DIR"]?.trim()) return [];
-  const discovered = await antigravityHomes({ environment, home, paseo });
-  return discovered
-    .filter((entry) => !entry.isDefault)
-    .flatMap((entry) => [
-      NodePath.join(entry.geminiDir, "antigravity-cli"),
-      NodePath.join(entry.geminiDir, "antigravity"),
-    ]);
+/** Antigravity's data folders, with those of the profiles T3 Code runs its agents in. */
+export async function antigravityDataDirs(machine: Machine): Promise<string[]> {
+  const { environment, home } = machine;
+  const homes = environment["ANTIGRAVITY_DATA_DIR"]?.trim() ? [] : await antigravityHomes(machine);
+  const t3Profiles = NodePath.join(home, ".t3", "userdata", "providers", "antigravity");
+  const t3Names = await NodeFS.readdir(t3Profiles).catch(() => []);
+  return [
+    ...antigravityRoots(environment, home),
+    ...homes
+      .filter(({ isDefault }) => !isDefault)
+      .flatMap(({ geminiDir }) =>
+        ["antigravity-cli", "antigravity"].map((name) => NodePath.join(geminiDir, name)),
+      ),
+    ...t3Names.map((name) => NodePath.join(t3Profiles, name, "antigravity-acp")),
+  ];
 }
 
 export async function scanAntigravity(
   read: ReturnType<typeof createAntigravityReader>,
-  environment: NodeJS.ProcessEnv,
-  home: string,
+  dataDirs: readonly string[],
   windowStartMs: number,
-  paseo?: ProviderConfigClient,
 ): Promise<ScannedDir[]> {
-  const roots = [
-    ...antigravityRoots(environment, home),
-    ...(await extraAntigravityRoots(environment, home, paseo)),
-    ...(await t3AntigravityProfiles(home)),
-  ];
-  const dirs = await antigravityConversationDirs(roots);
+  const dirs = await antigravityConversationDirs(dataDirs);
   const { files, errors } = await read(dirs, windowStartMs);
   return Promise.all(
     dirs.map(async (dir): Promise<ScannedDir> => {
-      const unreadPaths = errors.filter(
-        (path) => isWithinDirectory(path, dir),
-      ).length;
-      const found = files
-        .filter((file) => file.root === dir)
-        .map((file) => ({ path: file.path, records: file.records, malformedRecords: [] }));
+      const unreadPaths = errors.filter((path) => isWithinDirectory(path, dir)).length;
+      const found = files.filter((file) => file.root === dir);
       const missing = unreadPaths === 0 && !(await exists(dir));
       return {
         provider: "antigravity",
@@ -128,23 +114,17 @@ export async function scanAntigravity(
 /** Scans Antigravity's brain conversation `transcript.jsonl` logs for tool and skill activity. */
 export async function scanAntigravityActivity(
   cache: ScanCache,
-  environment: NodeJS.ProcessEnv,
-  home: string,
+  { environment, home }: Machine,
+  dataDirs: readonly string[],
   windowStartMs: number,
   refresh: boolean,
-  paseo?: ProviderConfigClient,
 ): Promise<ScannedDir[]> {
-  const roots = [
-    ...antigravityRoots(environment, home),
-    ...(await extraAntigravityRoots(environment, home, paseo)),
-    ...(await t3AntigravityProfiles(home)),
-  ];
-  const dirs = await antigravityBrainDirs(roots, environment, home);
+  const dirs = await antigravityBrainDirs(dataDirs, environment, home);
   return Promise.all(
     dirs.map((dir) =>
       scanTranscriptDir(
         cache,
-        antigravityTranscriptFormat as TranscriptFormat<unknown>,
+        antigravityTranscriptFormat,
         dir,
         windowStartMs,
         refresh,
@@ -154,106 +134,60 @@ export async function scanAntigravityActivity(
   );
 }
 
-/** OpenCode keeps messages in SQLite databases, and in one JSON file each in older versions. */
-export async function scanOpenCode(
-  environment: NodeJS.ProcessEnv,
-  home: string,
+async function scanStores(
+  provider: UsageProvider,
+  roots: readonly string[],
+  readUsage: typeof readOpenCodeUsage,
   windowStartMs: number,
 ): Promise<ScannedDir[]> {
-  const roots = await realDirectories(opencodeRoots(environment, home));
+  const dirs = await realDirectories(roots);
   return Promise.all(
-    roots.map(async (dir): Promise<ScannedDir> => {
-      const read = await readOpenCodeUsage(dir, windowStartMs);
-      const files = read.files.map((file) => ({
-        path: file.path,
-        records: file.records,
-        ...(file.activities?.length ? { activities: file.activities } : {}),
-        malformedRecords: [],
-      }));
-      return {
-        provider: "opencode",
-        dir,
-        files: read.missing ? null : files,
-        unreadPaths: read.error ? 1 : 0,
-      };
+    dirs.map(async (dir): Promise<ScannedDir> => {
+      const { files, missing, error } = await readUsage(dir, windowStartMs);
+      return { provider, dir, files: missing ? null : files, unreadPaths: error ? 1 : 0 };
     }),
   );
 }
 
-/** Kilo Code stores messages in `kilo.db` with OpenCode's schema. */
-export async function scanKilo(
-  environment: NodeJS.ProcessEnv,
-  home: string,
+export async function scanOpenCode(
+  { environment, home }: Machine,
   windowStartMs: number,
 ): Promise<ScannedDir[]> {
-  const roots = await realDirectories(kiloRoots(environment, home));
-  return Promise.all(
-    roots.map(async (dir): Promise<ScannedDir> => {
-      const read = await readKiloUsage(dir, windowStartMs);
-      const files = read.files.map((file) => ({
-        path: file.path,
-        records: file.records,
-        ...(file.activities?.length ? { activities: file.activities } : {}),
-        malformedRecords: [],
-      }));
-      return {
-        provider: "kilo",
-        dir,
-        files: read.missing ? null : files,
-        unreadPaths: read.error ? 1 : 0,
-      };
-    }),
-  );
+  const opencode = opencodeRoots(environment, home);
+  const kilo = kiloRoots(environment, home);
+  return [
+    ...(await scanStores("opencode", opencode, readOpenCodeUsage, windowStartMs)),
+    ...(await scanStores("kilo", kilo, readKiloUsage, windowStartMs)),
+  ];
 }
 
 const CURSOR_CACHE_MS = 5 * 60 * 1000;
 const CURSOR_ERROR_CACHE_MS = 30 * 1000;
 
-/** Cursor keeps no local history; its account usage is read from the dashboard and cached by covered interval. */
+/** Cursor keeps no local history; its account usage is read from the dashboard and held for the interval read. */
 export function createCursorScanner(fetchApi: FetchApi, now: () => number) {
-  let cached: {
-    token: string;
-    coveredSinceMs: number;
-    at: number;
-    read: CursorRead;
-  } | null = null;
+  let last: { token: string; sinceMs: number; at: number; read: CursorRead } | undefined;
+  const scanned = (files: ScannedDir["files"], unreadPaths = 0): ScannedDir[] => [
+    { provider: "cursor", dir: "cursor", files, unreadPaths },
+  ];
   return async (
-    environment: NodeJS.ProcessEnv,
-    home: string,
+    { environment, home }: Machine,
     windowStartMs: number,
     refresh: boolean,
   ): Promise<ScannedDir[]> => {
     const token = await readCursorToken(environment, home);
-    if (token === null) return [{ provider: "cursor", dir: "cursor", files: null, unreadPaths: 0 }];
-    const currentMs = now();
-    const ttlMs = cached?.read.status === "ok" ? CURSOR_CACHE_MS : CURSOR_ERROR_CACHE_MS;
-    const validCache =
-      !refresh &&
-      cached !== null &&
-      cached.token === token &&
-      currentMs - cached.at < ttlMs &&
-      (cached.read.status !== "ok" || windowStartMs >= cached.coveredSinceMs);
-    if (!validCache) {
-      const fetchSinceMs =
-        !refresh && cached?.token === token && cached.read.status === "ok"
-          ? Math.min(windowStartMs, cached.coveredSinceMs)
-          : windowStartMs;
-      cached = {
-        token,
-        coveredSinceMs: fetchSinceMs,
-        at: now(),
-        read: await readCursorUsage(token, fetchSinceMs, now(), fetchApi),
-      };
+    if (token === null) return scanned(null);
+    const at = now();
+    let held = !refresh && last?.token === token ? last : undefined;
+    const ok = held?.read.status === "ok";
+    const sinceMs = Math.min(windowStartMs, held !== undefined && ok ? held.sinceMs : Infinity);
+    const maxAgeMs = ok ? CURSOR_CACHE_MS : CURSOR_ERROR_CACHE_MS;
+    if (held === undefined || at - held.at >= maxAgeMs || (ok && sinceMs < held.sinceMs)) {
+      held = { token, sinceMs, at, read: await readCursorUsage(token, sinceMs, at, fetchApi) };
+      last = held;
     }
-    const { read } = cached!;
-    if (read.status !== "ok") {
-      return [{ provider: "cursor", dir: "cursor", files: [], unreadPaths: 1 }];
-    }
-    const file = {
-      path: `cursor-account:${read.accountKey}`,
-      records: read.records,
-      malformedRecords: [],
-    };
-    return [{ provider: "cursor", dir: "cursor", files: [file], unreadPaths: 0 }];
+    const { read } = held;
+    if (read.status !== "ok") return scanned([], 1);
+    return scanned([{ path: `cursor-account:${read.accountKey}`, records: read.records }]);
   };
 }

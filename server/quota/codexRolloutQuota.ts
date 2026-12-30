@@ -7,7 +7,8 @@ import type { QuotaSnapshotInput } from "../../shared/contracts/quota.js";
 import { discoverCodexHomes } from "../codexHomes.js";
 import type { AccountHome, ProviderConfigClient } from "../instanceHomes.js";
 import { codexSessionDirectories } from "../usage/codex.js";
-import { asObject, parseTimestampMs } from "../usage/records.js";
+import { asObject } from "../json.js";
+import { parseTimestampMs } from "../usage/records.js";
 import { parseCodexRateLimitsPayload } from "./normalize.js";
 
 const SAMPLE_BUCKET_MS = 15 * 60 * 1000;
@@ -282,8 +283,7 @@ async function scanRolloutFileFromOffset(
 }
 
 type ReadFileResult =
-  | { readonly ok: true; readonly snapshots: readonly QuotaSnapshotInput[] }
-  | { readonly ok: false };
+  { readonly ok: true; readonly snapshots: readonly QuotaSnapshotInput[] } | { readonly ok: false };
 
 async function readFileSnapshots(
   entry: ScannedFileEntry,

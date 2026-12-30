@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { copilotDirectory, parseCopilotLines } from "./copilot.js";
+import { copilotDirectory, copilotUsageFormat } from "./copilot.js";
+import { readLines } from "./transcripts.fixtures.js";
+
+const parseCopilotLines = (lines: string[]) => readLines(copilotUsageFormat, lines).records;
 
 const start = (cwd = "/work") =>
   JSON.stringify({

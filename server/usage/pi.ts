@@ -3,20 +3,20 @@
 import * as NodePath from "node:path";
 
 import {
+  blocksOf,
   classifyToolCall,
-  isPendingToolMap,
+  isPendingTools,
   toolCallRecords,
   toolResultRecords,
   type ActivityRecord,
-  type PendingToolRef,
+  type PendingTools,
 } from "./activity.js";
+import { absentOr, asObject, isString, nonEmptyString, shapeOf } from "../json.js";
 import {
-  asObject,
-  optional,
-  originFields,
   parseTimestampMs,
   tokenCount,
   totalTokens,
+  type LineRecords,
   type TranscriptFormat,
   type UsageRecord,
 } from "./records.js";
@@ -25,204 +25,124 @@ interface PiState {
   sessionId: string;
   /** Absent in states saved before the header's cwd was kept. */
   cwd?: string;
-  pendingTools?: Record<string, PendingToolRef>;
-}
-
-const isPiState = (value: unknown): value is PiState => {
-  const state = asObject(value);
-  return (
-    typeof state?.["sessionId"] === "string" &&
-    optional(state["cwd"], (v) => typeof v === "string") &&
-    optional(state["pendingTools"], isPendingToolMap)
-  );
-};
-
-const text = (value: unknown): string | null =>
-  typeof value === "string" && value.length > 0 ? value : null;
-
-/** The object that carries `usage` and, for model turns, the provider and model. */
-function usageSource(
-  entry: Record<string, unknown>,
-): { source: Record<string, unknown>; auxiliary: boolean } | null {
-  const type = entry["type"];
-  if (type === "compaction" || type === "branch_summary") return { source: entry, auxiliary: true };
-  if (type === "usage" || type === "model_usage") return { source: entry, auxiliary: false };
-  if (type !== "message") return null;
-  const message = asObject(entry["message"]);
-  if (message?.["role"] === "toolResult") return { source: message, auxiliary: true };
-  return message?.["role"] === "assistant" ? { source: message, auxiliary: false } : null;
+  pendingTools?: PendingTools;
 }
 
 type PiProvider = "pi" | "omp";
+type Fields = Record<string, unknown>;
 
-function parsePiRecord(
-  parsed: unknown,
-  state: PiState,
-  provider: PiProvider,
-): readonly UsageRecord[] {
-  const entry = asObject(parsed);
-  if (entry === null) return [];
-  if (entry["type"] === "session") {
-    const id = text(entry["id"]);
-    if (id !== null) state.sessionId = id;
-    const cwd = text(entry["cwd"]);
-    if (cwd === null) delete state.cwd;
-    else state.cwd = cwd;
-    return [];
+/** The object that carries `usage`; tool and summary records name no model of their own. */
+function usageSource(entry: Fields, message: Fields | null) {
+  switch (entry["type"]) {
+    case "compaction":
+    case "branch_summary":
+      return { source: entry, auxiliary: true };
+    case "usage":
+    case "model_usage":
+      return { source: entry, auxiliary: false };
+    case "message":
+      if (message?.["role"] === "toolResult") return { source: message, auxiliary: true };
+      if (message?.["role"] === "assistant") return { source: message, auxiliary: false };
   }
-  const id = text(entry["id"]);
-  const timestamp = text(entry["timestamp"]);
-  const found = usageSource(entry);
-  const timestampMs = parseTimestampMs(timestamp);
-  const usage = asObject(found?.source["usage"]);
-  if (id === null || timestamp === null || found === null || usage === null) return [];
-  if (timestampMs === null) return [];
-
-  // Auxiliary tool/summary records lack model attribution; match Pi's breakdown.
-  const reportedProvider = found.auxiliary ? null : text(found.source["provider"]);
-  const rateModel = found.auxiliary
-    ? null
-    : (text(found.source["responseModel"]) ?? text(found.source["model"]));
-  if (!found.auxiliary && (reportedProvider === null || rateModel === null)) return [];
-  const model = found.auxiliary ? "Tools/summaries" : `${reportedProvider}/${rateModel}`;
-
-  const outputTokens = tokenCount(usage["output"]);
-  const totals = {
-    // Pi's input/cache counters are already disjoint.
-    uncachedInputTokens: tokenCount(usage["input"]),
-    cachedInputTokens: tokenCount(usage["cacheRead"]),
-    cacheCreationTokens: tokenCount(usage["cacheWrite"]),
-    outputTokens,
-    reasoningTokens: Math.min(
-      outputTokens,
-      tokenCount(usage["reasoning"] ?? usage["reasoningTokens"]),
-    ),
-  };
-  const cost = asObject(usage["cost"])?.["total"];
-  // Omitted Pi rates default to zero; use shared estimates without positive transcript cost.
-  const reportedCostUsd =
-    typeof cost === "number" && Number.isFinite(cost) && cost > 0 ? cost : null;
-  if (totalTokens(totals) === 0 && reportedCostUsd === null) return [];
-  return [
-    {
-      provider,
-      timestampMs,
-      model,
-      ...(rateModel === null ? {} : { rateModel }),
-      sessionId: state.sessionId,
-      ...originFields(state.cwd),
-      totals,
-      reportedCostUsd,
-      speed: "standard",
-      // Forks preserve IDs/timestamps; short random IDs need timestamp/model to avoid cross-session collisions.
-      dedupeKey: JSON.stringify([provider, id, timestamp, model]),
-    },
-  ];
+  return null;
 }
 
-function parsePiActivity(
-  parsed: unknown,
-  state: PiState,
-  provider: PiProvider,
-): readonly ActivityRecord[] {
-  const entry = asObject(parsed);
-  if (entry === null || entry["type"] !== "message") return [];
-  const message = asObject(entry["message"]);
-  const timestampMs = parseTimestampMs(text(entry["timestamp"]));
-  if (message === null || timestampMs === null) return [];
-  const origin = { provider, timestampMs, sessionId: state.sessionId, ...originFields(state.cwd) };
-
-  if (message["role"] === "assistant" && Array.isArray(message["content"])) {
-    const activities: ActivityRecord[] = [];
-    for (const rawBlock of message["content"]) {
-      const block = asObject(rawBlock);
-      if (block === null || (block["type"] !== "toolCall" && block["type"] !== "tool_use")) {
-        continue;
-      }
-      const rawName = text(block["name"]);
-      if (rawName === null) continue;
-      const callId = text(block["id"]);
-      const input = block["arguments"] ?? block["input"];
-      const items = classifyToolCall(rawName, asObject(input));
-      for (const item of toolCallRecords(origin, state, callId, items, input)) {
-        activities.push(item);
-      }
+const parse =
+  (provider: PiProvider) =>
+  (entry: Fields, state: PiState): LineRecords => {
+    const id = nonEmptyString(entry["id"]);
+    if (entry["type"] === "session") {
+      state.sessionId = id ?? state.sessionId;
+      state.cwd = nonEmptyString(entry["cwd"]);
+      return {};
     }
-    return activities;
-  }
+    const { timestamp } = entry;
+    const timestampMs = parseTimestampMs(timestamp);
+    if (timestampMs === null) return {};
+    const origin = { provider, timestampMs, sessionId: state.sessionId, cwd: state.cwd };
+    const message = asObject(entry["message"]);
 
-  if (message["role"] === "toolResult") {
-    const callId = text(message["toolCallId"]) ?? text(message["tool_use_id"]);
-    return toolResultRecords(
-      origin,
-      state,
-      callId,
-      message["isError"] === true || message["is_error"] === true,
-      message["content"] ?? message["output"],
-      text(message["toolName"]),
-    );
-  }
+    function usageRecords(): UsageRecord[] {
+      const found = usageSource(entry, message);
+      const usage = asObject(found?.source["usage"]);
+      if (id === undefined || found === null || usage === null) return [];
+      const { source, auxiliary } = found;
+      const reportedProvider = nonEmptyString(source["provider"]);
+      const reported = nonEmptyString(source["responseModel"]) ?? nonEmptyString(source["model"]);
+      const rateModel = auxiliary ? undefined : reported;
+      if (!auxiliary && (reportedProvider === undefined || rateModel === undefined)) return [];
+      // Auxiliary records match Pi's breakdown.
+      const model = auxiliary ? "Tools/summaries" : `${reportedProvider}/${rateModel}`;
+      const outputTokens = tokenCount(usage["output"]);
+      const reasoning = tokenCount(usage["reasoning"] ?? usage["reasoningTokens"]);
+      const totals = {
+        // Pi's input/cache counters are already disjoint.
+        uncachedInputTokens: tokenCount(usage["input"]),
+        cachedInputTokens: tokenCount(usage["cacheRead"]),
+        cacheCreationTokens: tokenCount(usage["cacheWrite"]),
+        outputTokens,
+        reasoningTokens: Math.min(outputTokens, reasoning),
+      };
+      const cost = asObject(usage["cost"])?.["total"];
+      // Omitted Pi rates default to zero; use shared estimates without positive transcript cost.
+      const reportedCostUsd = Number.isFinite(cost) && Number(cost) > 0 ? Number(cost) : null;
+      if (totalTokens(totals) === 0 && reportedCostUsd === null) return [];
+      // Forks preserve IDs/timestamps; short random IDs need timestamp/model to avoid cross-session collisions.
+      const dedupeKey = JSON.stringify([provider, id, timestamp, model]);
+      return [
+        { ...origin, model, rateModel, totals, reportedCostUsd, speed: "standard", dedupeKey },
+      ];
+    }
 
-  return [];
-}
-
-function createPiUsageFormat(provider: PiProvider): TranscriptFormat<PiState> {
-  return {
-    provider,
-    usageMarkers: ['"usage"', '"session"'],
-    activityMarkers: ['"toolCall"', '"tool_use"', '"toolResult"'],
-    parseLine: (line, state) => {
-      try {
-        return parsePiRecord(JSON.parse(line), state, provider);
-      } catch {
-        return [];
+    function activityRecords(): ActivityRecord[] {
+      if (entry["type"] !== "message" || message === null) return [];
+      const { role, content } = message;
+      if (role === "toolResult") {
+        const callId =
+          nonEmptyString(message["toolCallId"]) ?? nonEmptyString(message["tool_use_id"]);
+        const isError = message["isError"] === true || message["is_error"] === true;
+        const output = content ?? message["output"];
+        const name = nonEmptyString(message["toolName"]);
+        return toolResultRecords(origin, state, callId ?? null, isError, output, name);
       }
-    },
-    parseActivityLine: (line, state) => {
-      try {
-        return parsePiActivity(JSON.parse(line), state, provider);
-      } catch {
-        return [];
-      }
-    },
-    state: { initial: () => ({ sessionId: "" }), isValid: isPiState },
+      if (role !== "assistant") return [];
+      return blocksOf(content, "toolCall", "tool_use").flatMap((block) => {
+        const input = block["arguments"] ?? block["input"];
+        const items = classifyToolCall(nonEmptyString(block["name"]) ?? "", asObject(input));
+        return toolCallRecords(origin, state, nonEmptyString(block["id"]) ?? null, items, input);
+      });
+    }
+
+    return { records: usageRecords(), activities: activityRecords() };
   };
-}
 
-export const piUsageFormat: TranscriptFormat<PiState> = createPiUsageFormat("pi");
-export const ompUsageFormat: TranscriptFormat<PiState> = createPiUsageFormat("omp");
+const piFormat = (provider: PiProvider): TranscriptFormat<PiState> => ({
+  provider,
+  marker: /"(usage|session|toolCall|tool_use|toolResult)"/,
+  initial: () => ({ sessionId: "" }),
+  isState: shapeOf<PiState>({
+    sessionId: isString,
+    cwd: absentOr(isString),
+    pendingTools: absentOr(isPendingTools),
+  }),
+  parse: parse(provider),
+});
 
-function parseSession(format: TranscriptFormat<PiState>) {
-  return (lines: readonly string[]): readonly UsageRecord[] => {
-    const state: PiState = { sessionId: "" };
-    return lines.flatMap((line) => format.parseLine(line, state));
+export const piUsageFormat = piFormat("pi");
+export const ompUsageFormat = piFormat("omp");
+
+const sessionDirectories =
+  (provider: PiProvider) =>
+  (environment: NodeJS.ProcessEnv, home: string): string[] => {
+    const prefix = `${provider.toUpperCase()}_CODING_AGENT`;
+    const expand = (value: string) =>
+      /^~(?=$|[/\\])/.test(value) ? NodePath.join(home, value.slice(1)) : value;
+    const sessionDir = environment[`${prefix}_SESSION_DIR`]?.trim();
+    if (sessionDir) return [NodePath.resolve(expand(sessionDir))];
+    const agentDir = environment[`${prefix}_DIR`]?.trim();
+    const root = agentDir ? expand(agentDir) : NodePath.join(home, `.${provider}`, "agent");
+    return [NodePath.resolve(root, "sessions")];
   };
-}
 
-export const parsePiLines = parseSession(piUsageFormat);
-export const parseOmpLines = parseSession(ompUsageFormat);
-
-function sessionDirectories(
-  environment: NodeJS.ProcessEnv,
-  home: string,
-  provider: PiProvider,
-): string[] {
-  const prefix = `${provider.toUpperCase()}_CODING_AGENT`;
-  const expand = (value: string) =>
-    value === "~" || value.startsWith("~/") || value.startsWith("~\\")
-      ? NodePath.join(home, value.slice(1))
-      : value;
-  const sessionDir = environment[`${prefix}_SESSION_DIR`]?.trim();
-  if (sessionDir) return [NodePath.resolve(expand(sessionDir))];
-  const agentDir = environment[`${prefix}_DIR`]?.trim();
-  const root = agentDir ? expand(agentDir) : NodePath.join(home, `.${provider}`, "agent");
-  return [NodePath.resolve(root, "sessions")];
-}
-
-export function piDirectories(environment: NodeJS.ProcessEnv, home: string): string[] {
-  return sessionDirectories(environment, home, "pi");
-}
-
-export function ompDirectories(environment: NodeJS.ProcessEnv, home: string): string[] {
-  return sessionDirectories(environment, home, "omp");
-}
+export const piDirectories = sessionDirectories("pi");
+export const ompDirectories = sessionDirectories("omp");

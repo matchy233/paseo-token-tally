@@ -1,4 +1,4 @@
-import type { UsageProvider, UsageResolution } from "../../shared/contracts/usage.js";
+import type { UsageProvider, UsageSummaryInput } from "../../shared/contracts/usage.js";
 import { makeBucketLabeler } from "./aggregate.js";
 import type { SessionAttribution } from "./attribution.js";
 
@@ -28,7 +28,7 @@ interface Presence {
   readonly amounts: number[];
   readonly results: number[];
   readonly firstAtMs: number[];
-  readonly attribution: Pick<SessionAttribution, "project" | "agent" | "inherited"> | null;
+  readonly attribution: SessionAttribution | null;
 }
 
 /** Collects which sessions a summary counted, and how much of each in every bucket. */
@@ -36,7 +36,7 @@ export class PresenceRecorder {
   readonly #label: (timestampMs: number) => string;
   readonly #sessions = new Map<string, HeldSession>();
 
-  constructor(timeZone: string, resolution: UsageResolution) {
+  constructor({ timeZone, resolution }: Pick<UsageSummaryInput, "timeZone" | "resolution">) {
     this.#label = makeBucketLabeler(timeZone, resolution);
   }
 
@@ -61,7 +61,6 @@ export class PresenceRecorder {
 
   finish(attributed: ReadonlyMap<string, SessionAttribution>): Presence[] {
     return [...this.#sessions.values()].map(({ provider, sessionId, buckets }) => {
-      const found = attributed.get(sessionId);
       const ascending = [...buckets].sort(([left], [right]) => (left < right ? -1 : 1));
       return {
         provider,
@@ -70,10 +69,7 @@ export class PresenceRecorder {
         amounts: ascending.map(([, bucket]) => bucket.amount),
         results: ascending.map(([, bucket]) => bucket.results),
         firstAtMs: ascending.map(([, bucket]) => bucket.firstAtMs),
-        attribution:
-          found === undefined
-            ? null
-            : { project: found.project, agent: found.agent, inherited: found.inherited },
+        attribution: attributed.get(sessionId) ?? null,
       };
     });
   }
