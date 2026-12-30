@@ -2,22 +2,38 @@ import type { AntigravityLoginLimits } from "../../shared/contracts/antigravityL
 import type { ClaudeLoginLimits } from "../../shared/contracts/claudeLimits.js";
 import type { QuotaSnapshotInput, QuotaSnapshotSource } from "../../shared/contracts/quota.js";
 import { normalizeQuotaWindowId } from "../../shared/contracts/quotaSnapshots.js";
+import { asObject, type Fields, finiteNumber, isString } from "../json.js";
 
-function finiteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
+/** Rollouts name no account, so their history has a key no signed-in account can have. */
+export const CODEX_PASSIVE_ACCOUNT_KEY = "codex-passive";
 
-export function parseEpochMs(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    if (value <= 0) return null;
-    // Providers emit Unix seconds (e.g. 1765000000), or occasionally milliseconds.
-    return value > 1e12 ? Math.round(value) : Math.round(value * 1000);
-  }
-  if (typeof value === "string") {
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+const ACCOUNT_LABELS = new Map([
+  [CODEX_PASSIVE_ACCOUNT_KEY, "Local history"],
+  ["codex-local", "Codex"],
+]);
+
+export const defaultAccountLabel = (accountKey: string): string =>
+  ACCOUNT_LABELS.get(accountKey) ?? accountKey;
+
+const percent = (value: number): number => Math.max(0, Math.min(100, value));
+
+function firstNumber(fields: Fields, ...names: readonly string[]): number | null {
+  for (const name of names) {
+    const value = finiteNumber(fields[name]);
+    if (value !== null) return value;
   }
   return null;
+}
+
+/** Reads Unix seconds, which some providers write as milliseconds, or a date text. */
+export function parseEpochMs(value: unknown): number | null {
+  const ms =
+    typeof value === "number"
+      ? Math.round(value > 1e12 ? value : value * 1000)
+      : typeof value === "string"
+        ? Date.parse(value)
+        : null;
+  return ms !== null && Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 
 export function codexWindowMeta(
@@ -28,33 +44,27 @@ export function codexWindowMeta(
   readonly windowLabel: string;
   readonly durationSeconds: number | null;
 } {
-  const durationSeconds = windowMinutes !== null ? windowMinutes * 60 : null;
-  if (windowMinutes !== null && windowMinutes > 0) {
-    if (windowMinutes >= 6 * 24 * 60 && windowMinutes <= 8 * 24 * 60) {
-      return { windowId: "weekly", windowLabel: "Weekly", durationSeconds };
-    }
-    if (windowMinutes >= 24 * 60) {
-      const days = Math.round(windowMinutes / (24 * 60));
-      return { windowId: `${days}d`, windowLabel: `${days}-day`, durationSeconds };
-    }
-    if (windowMinutes >= 60) {
-      const hours = Math.round(windowMinutes / 60);
-      return {
-        windowId: hours === 5 ? "five_hour" : `${hours}h`,
-        windowLabel: hours === 5 ? "5-hour" : `${hours}-hour`,
-        durationSeconds,
-      };
-    }
+  const fiveHour = { windowId: "five_hour", windowLabel: "5-hour" };
+  const weekly = { windowId: "weekly", windowLabel: "Weekly" };
+  if (windowMinutes === null || windowMinutes < 60) {
+    return slot === "primary"
+      ? { ...fiveHour, durationSeconds: 5 * 60 * 60 }
+      : { ...weekly, durationSeconds: 7 * 24 * 60 * 60 };
   }
-  return slot === "primary"
-    ? { windowId: "five_hour", windowLabel: "5-hour", durationSeconds: 5 * 60 * 60 }
-    : { windowId: "weekly", windowLabel: "Weekly", durationSeconds: 7 * 24 * 60 * 60 };
+  const hours = Math.round(windowMinutes / 60);
+  const days = windowMinutes / (24 * 60);
+  const window =
+    days >= 6 && days <= 8
+      ? weekly
+      : days >= 1
+        ? { windowId: `${Math.round(days)}d`, windowLabel: `${Math.round(days)}-day` }
+        : hours === 5
+          ? fiveHour
+          : { windowId: `${hours}h`, windowLabel: `${hours}-hour` };
+  return { ...window, durationSeconds: windowMinutes * 60 };
 }
 
-/**
- * Shared normalizer for Codex rate-limit payloads emitted by both `codex app-server`
- * (`account/rateLimits/read`) and local Codex rollout JSONL logs (`token_count.rate_limits`).
- */
+/** Codex reports the same limits through `account/rateLimits/read` and in its rollouts. */
 export function parseCodexRateLimitsPayload(
   rawRateLimits: unknown,
   meta: {
@@ -65,100 +75,76 @@ export function parseCodexRateLimitsPayload(
     readonly source: QuotaSnapshotSource;
   },
 ): QuotaSnapshotInput[] {
-  if (typeof rawRateLimits !== "object" || rawRateLimits === null) return [];
-  const obj = rawRateLimits as Record<string, unknown>;
-  const planRaw =
-    (typeof obj["planType"] === "string" ? obj["planType"] : null) ??
-    (typeof obj["plan_type"] === "string" ? obj["plan_type"] : null) ??
-    meta.planType ??
-    null;
-  const planLabel = planRaw ? planRaw.charAt(0).toUpperCase() + planRaw.slice(1) : null;
+  const limits = asObject(rawRateLimits);
+  if (limits === null) return [];
+  const plan = [limits["planType"], limits["plan_type"], meta.planType].find(isString);
   const accountKey = meta.accountKey.trim().toLowerCase() || "codex-local";
-  const accountLabel =
-    meta.accountLabel?.trim() ||
-    (accountKey === "codex-passive"
-      ? "Local history"
-      : accountKey === "codex-local"
-        ? "Codex"
-        : accountKey);
-  const snapshots: QuotaSnapshotInput[] = [];
-
-  for (const slot of ["primary", "secondary"] as const) {
-    const raw = obj[slot];
-    if (typeof raw !== "object" || raw === null) continue;
-    const win = raw as Record<string, unknown>;
-    const used =
-      finiteNumber(win["usedPercent"]) ??
-      finiteNumber(win["used_percent"]) ??
-      finiteNumber(win["utilization"]);
-    if (used === null) continue;
-    const clampedUsed = Math.max(0, Math.min(100, used));
-    const rawMinutes =
-      finiteNumber(win["windowDurationMins"]) ??
-      finiteNumber(win["window_minutes"]) ??
-      finiteNumber(win["window_duration_mins"]);
-    const mins = rawMinutes !== null && rawMinutes > 0 ? Math.round(rawMinutes) : null;
-    const resetsAtMs = parseEpochMs(win["resetsAt"]) ?? parseEpochMs(win["resets_at"]);
-    const info = codexWindowMeta(slot, mins);
-    snapshots.push({
-      provider: "codex",
-      accountKey,
-      accountLabel,
-      planLabel,
-      windowId: info.windowId,
-      windowLabel: info.windowLabel,
-      durationSeconds: info.durationSeconds,
-      capturedAtMs: meta.capturedAtMs,
-      usedPct: clampedUsed,
-      remainingPct: Math.max(0, Math.min(100, 100 - clampedUsed)),
-      resetsAtMs,
-      source: meta.source,
-    });
-  }
-  return snapshots;
+  return (["primary", "secondary"] as const).flatMap((slot): QuotaSnapshotInput[] => {
+    const window = asObject(limits[slot]);
+    const used = window && firstNumber(window, "usedPercent", "used_percent", "utilization");
+    if (window === null || used === null) return [];
+    const minutes = firstNumber(
+      window,
+      "windowDurationMins",
+      "window_minutes",
+      "window_duration_mins",
+    );
+    return [
+      {
+        provider: "codex",
+        accountKey,
+        accountLabel: meta.accountLabel?.trim() || defaultAccountLabel(accountKey),
+        planLabel: plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : null,
+        ...codexWindowMeta(slot, minutes === null ? null : Math.round(minutes)),
+        capturedAtMs: meta.capturedAtMs,
+        usedPct: percent(used),
+        remainingPct: 100 - percent(used),
+        resetsAtMs: parseEpochMs(window["resetsAt"]) ?? parseEpochMs(window["resets_at"]),
+        source: meta.source,
+      },
+    ];
+  });
 }
 
 function loginSnapshots(
   accounts: readonly (ClaudeLoginLimits | AntigravityLoginLimits)[],
-  provider: "antigravity" | "claude",
+  login: Pick<QuotaSnapshotInput, "provider" | "source"> & { readonly accountLabel: string },
   nowMs: number,
 ): QuotaSnapshotInput[] {
-  const snapshots: QuotaSnapshotInput[] = [];
-  for (const account of accounts) {
-    const email = account.email.trim();
-    const capturedAtMs = parseEpochMs(account.fetchedAt) ?? nowMs;
-    for (const win of account.windows) {
-      if (win.usedPct === null || !Number.isFinite(win.usedPct)) continue;
-      const usedPct = Math.max(0, Math.min(100, win.usedPct));
-      snapshots.push({
-        provider,
-        accountKey: email.toLowerCase() || provider,
-        accountLabel: email || (provider === "claude" ? "Claude" : "Antigravity"),
-        planLabel: account.planLabel,
-        windowId: normalizeQuotaWindowId(provider, win.id),
-        windowLabel: win.label,
-        durationSeconds: win.durationSeconds,
-        capturedAtMs,
-        usedPct,
-        remainingPct: 100 - usedPct,
-        resetsAtMs: parseEpochMs(win.resetsAt),
-        source: provider === "claude" ? "oauth" : "cli",
-      });
-    }
-  }
-  return snapshots;
+  return accounts.flatMap(({ email: rawEmail, planLabel, fetchedAt, windows }) => {
+    const email = rawEmail.trim();
+    return windows.flatMap(({ id, label, durationSeconds, usedPct, resetsAt }) =>
+      finiteNumber(usedPct) === null || usedPct === null
+        ? []
+        : {
+            ...login,
+            accountKey: email.toLowerCase() || login.provider,
+            accountLabel: email || login.accountLabel,
+            planLabel,
+            windowId: normalizeQuotaWindowId(login.provider, id),
+            windowLabel: label,
+            durationSeconds,
+            capturedAtMs: parseEpochMs(fetchedAt) ?? nowMs,
+            usedPct: percent(usedPct),
+            remainingPct: 100 - percent(usedPct),
+            resetsAtMs: parseEpochMs(resetsAt),
+          },
+    );
+  });
 }
 
-export function antigravityLimitsToSnapshots(
+export const antigravityLimitsToSnapshots = (
   accounts: readonly AntigravityLoginLimits[],
   nowMs = Date.now(),
-): QuotaSnapshotInput[] {
-  return loginSnapshots(accounts, "antigravity", nowMs);
-}
+): QuotaSnapshotInput[] =>
+  loginSnapshots(
+    accounts,
+    { provider: "antigravity", accountLabel: "Antigravity", source: "cli" },
+    nowMs,
+  );
 
-export function claudeLimitsToSnapshots(
+export const claudeLimitsToSnapshots = (
   accounts: readonly ClaudeLoginLimits[],
   nowMs = Date.now(),
-): QuotaSnapshotInput[] {
-  return loginSnapshots(accounts, "claude", nowMs);
-}
+): QuotaSnapshotInput[] =>
+  loginSnapshots(accounts, { provider: "claude", accountLabel: "Claude", source: "oauth" }, nowMs);

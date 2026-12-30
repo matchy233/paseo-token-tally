@@ -15,7 +15,7 @@ import type {
 } from "../../shared/contracts/quota.js";
 import type { AccountResetCredits } from "../../shared/contracts/resetCredits.js";
 import type { QuotaProvider } from "../../shared/contracts/quota.js";
-import { CODEX_PASSIVE_ACCOUNT_KEY } from "./codexRolloutQuota.js";
+import { CODEX_PASSIVE_ACCOUNT_KEY } from "./normalize.js";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;

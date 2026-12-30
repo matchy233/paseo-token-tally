@@ -90,9 +90,9 @@ async function walkTranscripts(root: string, fileName: string | undefined) {
 }
 
 /** The regular files among `paths`, in order; one that vanished meanwhile is skipped. */
-export async function statTranscripts(paths: readonly string[]) {
+export async function statTranscripts(paths: readonly string[], concurrency = STAT_CONCURRENCY) {
   let failedPaths = 0;
-  const files = await mapLimit(paths, STAT_CONCURRENCY, async (path) => {
+  const files = await mapLimit(paths, concurrency, async (path) => {
     try {
       const stats = await statFile(path);
       return stats.isFile() ? { path, size: stats.size, mtimeMs: stats.mtimeMs } : null;
