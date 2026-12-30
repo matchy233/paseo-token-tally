@@ -33,34 +33,20 @@ const RANGE_DIGITS: Readonly<Record<string, PresetRange>> = {
   "4": "90d",
 };
 
-function digit(press: KeyPress): string {
-  return press.code.startsWith("Digit") ? press.code.slice("Digit".length) : press.key;
-}
-
-function tabShortcut(press: KeyPress): UsageShortcut | null {
-  const tab = TAB_KEYS[press.key.toLowerCase()];
-  return tab ? { kind: "tab", tab } : null;
-}
-
-function rangeShortcut(press: KeyPress, mac: boolean): UsageShortcut | null {
-  const { metaKey, ctrlKey } = press;
-  const mod = mac ? metaKey && !ctrlKey : ctrlKey && !metaKey;
-  if (!mod || !press.shiftKey || press.altKey) return null;
-  const range = RANGE_DIGITS[digit(press)];
-  return range ? { kind: "range", range } : null;
-}
-
-const plain = (press: KeyPress) =>
-  !press.metaKey && !press.ctrlKey && !press.shiftKey && !press.altKey;
-
 /** C, T and L pick a tab; Mod+Shift+1 to 4 pick a window, except on Limits. */
 export function usageShortcut(
   press: KeyPress,
   where: { readonly mac: boolean; readonly focus: KeyFocus; readonly onLimits: boolean },
 ): UsageShortcut | null {
-  if (where.focus !== "screen" || press.repeat || press.isComposing || press.defaultPrevented) {
-    return null;
+  const { key, code, metaKey, ctrlKey, shiftKey } = press;
+  const ignored = press.repeat || press.isComposing || press.defaultPrevented || press.altKey;
+  if (where.focus !== "screen" || ignored) return null;
+  if (!metaKey && !ctrlKey && !shiftKey) {
+    const tab = TAB_KEYS[key.toLowerCase()];
+    return tab ? { kind: "tab", tab } : null;
   }
-  if (plain(press)) return tabShortcut(press);
-  return where.onLimits ? null : rangeShortcut(press, where.mac);
+  const mod = where.mac ? metaKey && !ctrlKey : ctrlKey && !metaKey;
+  if (where.onLimits || !mod || !shiftKey) return null;
+  const range = RANGE_DIGITS[code.startsWith("Digit") ? code.slice("Digit".length) : key];
+  return range ? { kind: "range", range } : null;
 }

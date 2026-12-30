@@ -77,7 +77,6 @@ const ProfileChips = memo(function ProfileChips({
         borderRadius: RADIUS.md,
         backgroundColor: role.track,
         flexShrink: 1,
-        minWidth: 0,
       })}
     >
       {accounts.map((entry) => {
@@ -111,7 +110,6 @@ const ProfileChips = memo(function ProfileChips({
                 borderRadius: 3,
                 backgroundColor: color,
                 opacity: active ? 1 : 0.45,
-                flexShrink: 0,
               }}
             />
             <Text
@@ -290,7 +288,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
   };
 
   return (
-    <View style={{ gap: GAP.related, minWidth: 0 }}>
+    <View style={{ gap: GAP.related }}>
       <View style={spread(GAP.related, { flexWrap: "wrap", minHeight: 26 })}>
         {matched.length > 1 ? (
           <ProfileChips

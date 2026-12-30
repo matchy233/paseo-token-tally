@@ -8,19 +8,10 @@ const HIDDEN: TextStyle = WEB ? { cursor: "pointer", filter: "blur(4px)", userSe
 
 const RedactionContext = createContext<boolean>(false);
 
-export function RedactionProvider({
-  masked,
-  children,
-}: {
-  readonly masked: boolean;
-  readonly children: ReactNode;
-}): ReactNode {
-  return <RedactionContext.Provider value={masked}>{children}</RedactionContext.Provider>;
-}
+/** `value`: whether email addresses below it are masked. */
+export const RedactionProvider = RedactionContext.Provider;
 
-export function useMaskEmails(): boolean {
-  return useContext(RedactionContext);
-}
+export const useMaskEmails = () => useContext(RedactionContext);
 
 /** Inline, for use inside a <Text>. Masked only when email masking is enabled; press toggles reveal. */
 export function RedactedText({ value }: { readonly value: string }): ReactNode {

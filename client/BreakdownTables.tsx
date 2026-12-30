@@ -4,17 +4,21 @@ import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { UsageResolution } from "../shared/usage.js";
 import {
-  type Amount,
   breakdownPeriods,
-  metricValue,
   modelKey,
   type ModelTotals,
   type PeriodTotals,
   sortModels,
-  type UsageMetric,
   type UsageOverview,
 } from "./aggregate.js";
-import { type BreakdownAmount, type ProjectRow, rankRows } from "./breakdown.js";
+import {
+  type Amount,
+  type BreakdownAmount,
+  metricValue,
+  rankRows,
+  type UsageMetric,
+} from "./amounts.js";
+import type { ProjectRow } from "./breakdown.js";
 import { useBreakdownWidth, useTableColumns } from "./breakdownLayout.js";
 import { type ComparedChange, type Comparison, modelChange, rowChange } from "./comparison.js";
 import { formatPercent, formatPeriod, formatTokens, formatUsd } from "./format.js";
@@ -124,17 +128,14 @@ function AmountRow({
 }) {
   const { foreground, muted } = roles(theme);
   const title = (
-    <View style={row(GAP.inline, { flexShrink: 1, minWidth: 0 })}>
+    <View style={row(GAP.inline, { flexShrink: 1 })}>
       {leading}
-      <Text
-        numberOfLines={1}
-        style={font(foreground, "sm", undefined, { flexShrink: 1, minWidth: 0 })}
-      >
+      <Text numberOfLines={1} style={font(foreground, "sm", undefined, { flexShrink: 1 })}>
         {name}
       </Text>
     </View>
   );
-  const line = row(GAP.inline, { flexWrap: "wrap", minWidth: 0 });
+  const line = row(GAP.inline, { flexWrap: "wrap" });
   return (
     <TableRow
       theme={theme}
@@ -372,7 +373,7 @@ const ProjectItem = memo(function ProjectItem({
                 columns={amountColumns(layout, metric)}
                 values={amountFigures(machine, metric, layout)}
               />
-              {onOpen ? <View style={{ width: layout.cue, flexShrink: 0 }} /> : null}
+              {onOpen ? <View style={{ width: layout.cue }} /> : null}
             </View>
           ))
         : null}

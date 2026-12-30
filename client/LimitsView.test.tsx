@@ -65,7 +65,7 @@ function renderLimits(providers: ProviderUsage[], initial: LimitsOptions = {}) {
     );
     return (
       <QueryClientProvider client={client}>
-        {masked === undefined ? limits : <RedactionProvider masked={masked}>{limits}</RedactionProvider>}
+        {masked === undefined ? limits : <RedactionProvider value={masked}>{limits}</RedactionProvider>}
       </QueryClientProvider>
     );
   }
@@ -463,7 +463,7 @@ describe("LimitsView balances", () => {
     expect(screen.getByText("Claude (alice@example.com)")).toBeTruthy();
 
     rerender(
-      <RedactionProvider masked={true}>
+      <RedactionProvider value={true}>
         <SensitiveText text="Claude (alice@example.com)" />
       </RedactionProvider>,
     );

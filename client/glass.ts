@@ -22,11 +22,8 @@ export function parseRgb(color: string): Rgb | null {
   const hex = HEX.exec(color)?.[1];
   if (hex) {
     const full = hex.length === 3 ? [...hex].map((digit) => digit + digit).join("") : hex;
-    return [
-      Number.parseInt(full.slice(0, 2), 16),
-      Number.parseInt(full.slice(2, 4), 16),
-      Number.parseInt(full.slice(4, 6), 16),
-    ];
+    const value = Number.parseInt(full, 16);
+    return [value >> 16, (value >> 8) & 255, value & 255];
   }
   const rgb = RGB.exec(color);
   return rgb ? [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])] : null;

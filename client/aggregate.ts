@@ -3,11 +3,28 @@
 import type { ActivityBucket } from "../shared/activity.js";
 import type { QuotaProvider } from "../shared/contracts/quota.js";
 import { totalTokens as tokenCount } from "../shared/tokenTotals.js";
-import type { CategoryCost, TokenTotals, UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
+import type {
+  CategoryCost,
+  TokenTotals,
+  UsageBucket,
+  UsageProvider,
+  UsageSummary,
+} from "../shared/usage.js";
+import {
+  type Amount,
+  amountOf,
+  type BreakdownAmount,
+  groupBy,
+  metricValue,
+  rankRows,
+  share,
+  sharesOf,
+  sums,
+  totalOf,
+  type UsageMetric,
+} from "./amounts.js";
 
-export { tokenCount };
-
-export type UsageMetric = "cost" | "tokens";
+export { type Amount, metricValue, share, tokenCount, type UsageMetric };
 
 /** Chart and list order when nothing else ranks them. */
 export const PROVIDER_ORDER: readonly UsageProvider[] = [
@@ -84,8 +101,10 @@ export type MergedUsageAgent = NonNullable<UsageSummary["agents"]>[string] & {
   readonly id: string;
 };
 
-export interface MergedUsageSummary
-  extends Omit<UsageSummary, "buckets" | "activityBuckets" | "projects" | "agents"> {
+export interface MergedUsageSummary extends Omit<
+  UsageSummary,
+  "buckets" | "activityBuckets" | "projects" | "agents"
+> {
   buckets: MergedUsageBucket[];
   activityBuckets?: MergedActivityBucket[];
   projects: Record<string, MergedUsageProject>;
@@ -97,157 +116,90 @@ export interface MachineSummaryContribution {
   readonly summary: UsageSummary;
 }
 
-function qualifiedAgentId(serverId: string, agentId: string | null | undefined): string | null {
-  return agentId == null ? null : `${serverId}:${agentId}`;
-}
+const TOKENS = [
+  "uncachedInputTokens",
+  "cachedInputTokens",
+  "cacheCreationTokens",
+  "outputTokens",
+  "reasoningTokens",
+] as const satisfies readonly (keyof TokenTotals)[];
+const CATEGORIES = [
+  "input",
+  "cacheRead",
+  "cacheWrite",
+  "output",
+] as const satisfies readonly (keyof CategoryCost)[];
 
-function sumFields<T extends object>(left: T, right: T): T {
-  const values = left as Record<string, number>;
-  const other = right as Record<string, number>;
-  return Object.fromEntries(
-    Object.keys(values).map((key) => [key, values[key]! + (other[key] ?? 0)]),
-  ) as T;
-}
+/** As `sums`, but a figure that every row leaves out stays absent. */
+const knownSums = <Field extends string>(
+  rows: Parameters<typeof sums<Field>>[0],
+  fields: readonly Field[],
+): Partial<Record<Field, number>> =>
+  sums(
+    rows,
+    fields.filter((field) => rows.some((row) => row[field] !== undefined)),
+  );
 
-type BucketFigures = Omit<UsageBucket, "bucket" | "provider" | "model" | "project" | "agent">;
+/** Older servers omit the priced count; their savings covered every cached token. */
+const pricedCachedTokens = ({ pricedCachedInputTokens, totals }: UsageBucket) =>
+  pricedCachedInputTokens ?? totals.cachedInputTokens;
 
-const optionalFigure = (key: string, value: number | undefined) =>
-  value === undefined ? {} : { [key]: value };
-
-/** Adds two buckets' figures; an optional figure stays absent only when both lack it. */
-export function sumBucketFigures(prior: UsageBucket, entry: UsageBucket): BucketFigures {
-  // Older servers omit the priced count; their savings covered every cached token.
-  const pricedCached = (bucket: UsageBucket) =>
-    bucket.pricedCachedInputTokens ?? bucket.totals.cachedInputTokens;
-  const pricedCachedInputTokens =
-    prior.pricedCachedInputTokens === undefined && entry.pricedCachedInputTokens === undefined
-      ? undefined
-      : pricedCached(prior) + pricedCached(entry);
+export function sumBucketFigures(
+  prior: UsageBucket,
+  entry: UsageBucket,
+): Omit<UsageBucket, "bucket" | "provider" | "model" | "project" | "agent"> {
+  const rows = [prior, entry];
   return {
-    totals: sumFields(prior.totals, entry.totals),
-    categoryCostUsd: sumFields(prior.categoryCostUsd, entry.categoryCostUsd),
-    costUsd: prior.costUsd + entry.costUsd,
-    cacheSavingsUsd: prior.cacheSavingsUsd + entry.cacheSavingsUsd,
-    records: prior.records + entry.records,
-    unpricedRecords: prior.unpricedRecords + entry.unpricedRecords,
-    ...optionalFigure("unpricedTokens", sumOptional(prior.unpricedTokens, entry.unpricedTokens)),
-    ...optionalFigure("pricedCachedInputTokens", pricedCachedInputTokens),
-    ...optionalFigure("fastCostUsd", sumOptional(prior.fastCostUsd, entry.fastCostUsd)),
-    ...optionalFigure(
-      "ultrafastCostUsd",
-      sumOptional(prior.ultrafastCostUsd, entry.ultrafastCostUsd),
-    ),
-    ...optionalFigure("speedPremiumUsd", sumOptional(prior.speedPremiumUsd, entry.speedPremiumUsd)),
+    totals: sums([prior.totals, entry.totals], TOKENS),
+    categoryCostUsd: sums([prior.categoryCostUsd, entry.categoryCostUsd], CATEGORIES),
+    ...sums(rows, ["costUsd", "cacheSavingsUsd", "records", "unpricedRecords"]),
+    ...knownSums(rows, ["unpricedTokens", "fastCostUsd", "ultrafastCostUsd", "speedPremiumUsd"]),
+    ...(rows.some(({ pricedCachedInputTokens }) => pricedCachedInputTokens !== undefined)
+      ? { pricedCachedInputTokens: pricedCachedTokens(prior) + pricedCachedTokens(entry) }
+      : {}),
   };
 }
 
-function mergeAttributedBuckets(
+export const sumActivityFigures = (prior: ActivityBucket, entry: ActivityBucket) => ({
+  ...sums([prior, entry], ["calls", "errors"]),
+  ...knownSums(
+    [prior, entry],
+    ["durationMs", "durationCount", "estInputTokens", "estOutputTokens"],
+  ),
+});
+
+const agentKey = (serverId: string, id: string | null | undefined) =>
+  id == null ? null : `${serverId}:${id}`;
+
+/** Every machine's rows, each with the machine that read it. */
+const taggedRows = <Row extends Pick<UsageBucket, "project" | "agent">>(
   contributions: readonly MachineSummaryContribution[],
-): MergedUsageBucket[] {
-  const buckets = new Map<string, MergedUsageBucket>();
-  for (const { serverId, summary } of contributions) {
-    for (const entry of summary.buckets) {
-      const project = entry.project ?? null;
-      const agent = qualifiedAgentId(serverId, entry.agent);
-      const key = JSON.stringify([
-        serverId,
-        entry.bucket,
-        entry.provider,
-        entry.model,
-        project,
-        agent,
-      ]);
-      const prior = buckets.get(key);
-      if (prior === undefined) {
-        buckets.set(key, { ...entry, project, agent, serverId });
-        continue;
-      }
-      buckets.set(key, { ...prior, ...sumBucketFigures(prior, entry) });
-    }
-  }
-  return [...buckets.values()];
-}
-
-function mergeAttributedActivityBuckets(
-  contributions: readonly MachineSummaryContribution[],
-): MergedActivityBucket[] | undefined {
-  let hasAny = false;
-  const buckets = new Map<string, MergedActivityBucket>();
-  for (const { serverId, summary } of contributions) {
-    if (summary.activityBuckets === undefined) continue;
-    hasAny = true;
-    for (const entry of summary.activityBuckets) {
-      const project = entry.project ?? null;
-      const agent = qualifiedAgentId(serverId, entry.agent);
-      const namespace = entry.namespace ?? null;
-      const key = JSON.stringify([
-        serverId,
-        entry.bucket,
-        entry.provider,
-        project,
-        agent,
-        entry.kind,
-        namespace,
-        entry.name,
-      ]);
-      const prior = buckets.get(key);
-      if (prior === undefined) {
-        buckets.set(key, { ...entry, project, agent, namespace, serverId });
-        continue;
-      }
-      buckets.set(key, { ...prior, ...sumActivityFigures(prior, entry) });
-    }
-  }
-  return hasAny ? [...buckets.values()] : undefined;
-}
-
-export function sumActivityFigures(prior: ActivityBucket, entry: ActivityBucket) {
-  return {
-    calls: prior.calls + entry.calls,
-    errors: prior.errors + entry.errors,
-    ...optionalFigure("durationMs", sumOptional(prior.durationMs, entry.durationMs)),
-    ...optionalFigure("durationCount", sumOptional(prior.durationCount, entry.durationCount)),
-    ...optionalFigure("estInputTokens", sumOptional(prior.estInputTokens, entry.estInputTokens)),
-    ...optionalFigure("estOutputTokens", sumOptional(prior.estOutputTokens, entry.estOutputTokens)),
-  };
-}
-
-function sumOptional(left: number | undefined, right: number | undefined): number | undefined {
-  return left === undefined && right === undefined ? undefined : (left ?? 0) + (right ?? 0);
-}
+  rowsOf: (summary: UsageSummary) => readonly Row[] | undefined,
+) =>
+  contributions.flatMap(({ serverId, summary }) =>
+    (rowsOf(summary) ?? []).map((row) => ({
+      ...row,
+      serverId,
+      project: row.project ?? null,
+      agent: agentKey(serverId, row.agent),
+    })),
+  );
 
 function mergeProjects(contributions: readonly MachineSummaryContribution[]) {
   const projects = new Map<string, MergedUsageProject>();
   for (const { serverId, summary } of contributions) {
     for (const [key, project] of Object.entries(summary.projects ?? {})) {
       const held = projects.get(key);
-      if (held === undefined) {
-        projects.set(key, { ...project, roots: { [serverId]: project.root } });
-      } else {
-        held.roots[serverId] = project.root;
-        const sessions = sumOptional(held.sessions, project.sessions);
-        if (sessions !== undefined) held.sessions = sessions;
-        held.root ??= project.root;
-        held.remote ??= project.remote;
-      }
-    }
-  }
-  return Object.fromEntries(projects);
-}
-
-function mergeAgents(contributions: readonly MachineSummaryContribution[]) {
-  const agents = new Map<string, MergedUsageAgent>();
-  for (const { serverId, summary } of contributions) {
-    for (const [id, agent] of Object.entries(summary.agents ?? {})) {
-      agents.set(`${serverId}:${id}`, {
-        ...agent,
-        serverId,
-        id,
-        parentId: qualifiedAgentId(serverId, agent.parentId),
+      projects.set(key, {
+        name: held?.name ?? project.name,
+        root: held?.root ?? project.root,
+        remote: held?.remote ?? project.remote,
+        roots: { ...held?.roots, [serverId]: project.root },
+        ...knownSums([held ?? {}, project], ["sessions"]),
       });
     }
   }
-  return Object.fromEntries(agents);
+  return Object.fromEntries(projects);
 }
 
 /** Rebuilds attribution after the host merger has selected sources, pricing and duplicate stores. */
@@ -255,40 +207,36 @@ export function mergeMachineSummaries(
   base: UsageSummary,
   contributions: readonly MachineSummaryContribution[],
 ): MergedUsageSummary {
-  const outsideSessions = contributions.reduce<number | undefined>(
-    (sum, { summary }) => sumOptional(sum, summary.outsideSessions),
-    undefined,
-  );
-  const { outsideSessions: _base, activityBuckets: _baseActivity, ...rest } = base;
-  const activityBuckets = mergeAttributedActivityBuckets(contributions);
+  const { outsideSessions: _outside, activityBuckets: _activity, ...rest } = base;
+  const summaries = contributions.map(({ summary }) => summary);
   return {
     ...rest,
-    ...(outsideSessions === undefined ? {} : { outsideSessions }),
-    buckets: mergeAttributedBuckets(contributions),
-    ...(activityBuckets === undefined ? {} : { activityBuckets }),
+    ...knownSums(summaries, ["outsideSessions"]),
+    buckets: taggedRows(contributions, ({ buckets }) => buckets),
+    ...(summaries.some(({ activityBuckets }) => activityBuckets)
+      ? { activityBuckets: taggedRows(contributions, ({ activityBuckets }) => activityBuckets) }
+      : {}),
     projects: mergeProjects(contributions),
-    agents: mergeAgents(contributions),
+    agents: Object.fromEntries(
+      contributions.flatMap(({ serverId, summary }) =>
+        Object.entries(summary.agents ?? {}).map(([id, agent]) => [
+          `${serverId}:${id}`,
+          { ...agent, serverId, id, parentId: agentKey(serverId, agent.parentId) },
+        ]),
+      ),
+    ),
   };
 }
 
-export interface Amount {
-  readonly costUsd: number;
-  readonly totalTokens: number;
-}
-
-export interface ProviderTotals extends Amount {
+export interface ProviderTotals extends BreakdownAmount {
   readonly provider: UsageProvider;
   /** Null when a filter narrower than providers leaves the count without a true figure. */
   readonly sessions: number | null;
-  readonly costShare: number;
-  readonly tokenShare: number;
 }
 
-export interface ModelTotals extends Amount {
+export interface ModelTotals extends BreakdownAmount {
   readonly provider: UsageProvider;
   readonly model: string;
-  readonly costShare: number;
-  readonly tokenShare: number;
   /** Every record of this model lacked a price, so its cost is unknown rather than zero. */
   readonly unpriced: boolean;
   /** Tokens of the records that had no known price. */
@@ -336,58 +284,8 @@ export interface ShareSegment {
   readonly ink: number;
 }
 
-interface MutableAmount {
-  costUsd: number;
-  totalTokens: number;
-}
-
-interface ModelAccumulator extends MutableAmount {
-  provider: UsageProvider;
-  model: string;
-  records: number;
-  unpricedRecords: number;
-  unpricedTokens: number;
-}
-
-export const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
-
-function addAmount(target: MutableAmount, costUsd: number, totalTokens: number) {
-  target.costUsd += costUsd;
-  target.totalTokens += totalTokens;
-}
-
-function amountIn<Key>(map: Map<Key, MutableAmount>, key: Key): MutableAmount {
-  const existing = map.get(key);
-  if (existing) return existing;
-  const created = { costUsd: 0, totalTokens: 0 };
-  map.set(key, created);
-  return created;
-}
-
-interface Running {
-  readonly split: { -readonly [Key in keyof TokenSplit]: number };
-  readonly categoryCost: { -readonly [Key in keyof CategoryCost]: number };
-  readonly speedCost: { -readonly [Key in Exclude<keyof SpeedCost, "standard">]: number };
-  cacheSavingsUsd: number;
-  pricedCachedInputTokens: number;
-  records: number;
-  unpricedRecords: number;
-}
-
-function addToRunning(running: Running, entry: UsageBucket) {
-  for (const key of Object.keys(running.split) as (keyof TokenSplit)[])
-    running.split[key] += entry.totals[key];
-  for (const key of Object.keys(running.categoryCost) as (keyof CategoryCost)[]) {
-    running.categoryCost[key] += entry.categoryCostUsd[key];
-  }
-  running.speedCost.fast += entry.fastCostUsd ?? 0;
-  running.speedCost.ultrafast += entry.ultrafastCostUsd ?? 0;
-  running.speedCost.premium += entry.speedPremiumUsd ?? 0;
-  running.cacheSavingsUsd += entry.cacheSavingsUsd;
-  running.pricedCachedInputTokens +=
-    entry.pricedCachedInputTokens ?? entry.totals.cachedInputTokens;
-  running.records += entry.records;
-  running.unpricedRecords += entry.unpricedRecords;
+export function modelKey(entry: Pick<ModelTotals, "provider" | "model">): string {
+  return `${entry.provider}:${entry.model}`;
 }
 
 function cacheSavingsStatus(cachedTokens: number, pricedTokens: number): CacheSavingsStatus {
@@ -395,32 +293,31 @@ function cacheSavingsStatus(cachedTokens: number, pricedTokens: number): CacheSa
   return pricedTokens > 0 ? "partial" : "unavailable";
 }
 
-function addToModel(byModel: Map<string, ModelAccumulator>, entry: UsageBucket, tokens: number) {
-  const key = `${entry.provider}:${entry.model}`;
-  const model = byModel.get(key) ?? {
-    provider: entry.provider,
-    model: entry.model,
-    costUsd: 0,
-    totalTokens: 0,
-    records: 0,
-    unpricedRecords: 0,
-    unpricedTokens: 0,
+function modelTotals(rows: readonly UsageBucket[], whole: Amount): ModelTotals {
+  const { provider, model } = rows[0]!;
+  const { records, unpricedRecords, unpricedTokens } = sums(rows, [
+    "records",
+    "unpricedRecords",
+    "unpricedTokens",
+  ]);
+  return {
+    provider,
+    model,
+    ...sharesOf(amountOf(rows), whole),
+    unpriced: records > 0 && unpricedRecords === records,
+    unpricedTokens,
   };
-  addAmount(model, entry.costUsd, tokens);
-  model.records += entry.records;
-  model.unpricedRecords += entry.unpricedRecords;
-  model.unpricedTokens += entry.unpricedTokens ?? 0;
-  byModel.set(key, model);
 }
 
-function addToPeriod(
-  byPeriod: Map<string, Map<UsageProvider, MutableAmount>>,
-  entry: UsageBucket,
-  tokens: number,
-) {
-  const period = byPeriod.get(entry.bucket) ?? new Map<UsageProvider, MutableAmount>();
-  byPeriod.set(entry.bucket, period);
-  addAmount(amountIn(period, entry.provider), entry.costUsd, tokens);
+function periodTotals(period: string, rows: readonly UsageBucket[]): PeriodTotals {
+  const amounts = [...groupBy(rows, ({ provider }) => provider)].map(
+    ([provider, used]) => [provider, amountOf(used)] as const,
+  );
+  return {
+    period,
+    ...totalOf(amounts.map(([, amount]) => amount)),
+    byProvider: Object.fromEntries(amounts),
+  };
 }
 
 export function summarizeUsage(
@@ -429,114 +326,56 @@ export function summarizeUsage(
   visible: ReadonlySet<UsageProvider>,
   countSessions = true,
 ): UsageOverview {
-  const total: MutableAmount = { costUsd: 0, totalTokens: 0 };
-  const running: Running = {
-    split: {
-      uncachedInputTokens: 0,
-      cachedInputTokens: 0,
-      cacheCreationTokens: 0,
-      outputTokens: 0,
-      reasoningTokens: 0,
-    },
-    categoryCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
-    speedCost: { fast: 0, ultrafast: 0, premium: 0 },
-    cacheSavingsUsd: 0,
-    pricedCachedInputTokens: 0,
-    records: 0,
-    unpricedRecords: 0,
-  };
-  const byProvider = new Map<UsageProvider, MutableAmount>();
-  const byModel = new Map<string, ModelAccumulator>();
-  const byPeriod = new Map<string, Map<UsageProvider, MutableAmount>>();
-
-  for (const entry of summary.buckets.filter((bucket) => visible.has(bucket.provider))) {
-    const tokens = tokenCount(entry.totals);
-    addAmount(total, entry.costUsd, tokens);
-    addToRunning(running, entry);
-    addAmount(amountIn(byProvider, entry.provider), entry.costUsd, tokens);
-    addToModel(byModel, entry, tokens);
-    addToPeriod(byPeriod, entry, tokens);
-  }
-  const sessionsOf = (provider: UsageProvider) =>
-    summary.sources
-      .filter((source) => source.provider === provider)
-      .reduce((sum, source) => sum + source.sessions, 0);
-  const sessionCount = (providers: readonly UsageProvider[]) =>
-    countSessions ? providers.reduce((sum, provider) => sum + sessionsOf(provider), 0) : null;
-
-  const providers = PROVIDER_ORDER.flatMap((provider): ProviderTotals[] => {
-    const amount = byProvider.get(provider);
-    if (!visible.has(provider) || amount === undefined) return [];
-    if (amount.costUsd <= 0 && amount.totalTokens <= 0) return [];
-    return [
-      {
-        provider,
-        ...amount,
-        sessions: sessionCount([provider]),
-        costShare: share(amount.costUsd, total.costUsd),
-        tokenShare: share(amount.totalTokens, total.totalTokens),
-      },
-    ];
-  });
-
-  const models = [...byModel.values()]
-    .map(
-      (model): ModelTotals => ({
-        provider: model.provider,
-        model: model.model,
-        costUsd: model.costUsd,
-        totalTokens: model.totalTokens,
-        costShare: share(model.costUsd, total.costUsd),
-        tokenShare: share(model.totalTokens, total.totalTokens),
-        unpriced: model.records > 0 && model.unpricedRecords === model.records,
-        unpricedTokens: model.unpricedTokens,
-      }),
-    )
-    .sort((left, right) => right.costUsd - left.costUsd || right.totalTokens - left.totalTokens);
-
+  const buckets = summary.buckets.filter(({ provider }) => visible.has(provider));
+  const byProvider = groupBy(buckets, ({ provider }) => provider);
+  const byPeriod = groupBy(buckets, ({ bucket }) => bucket);
+  const whole = amountOf(buckets);
+  const tokens = sums(
+    buckets.map(({ totals }) => totals),
+    TOKENS,
+  );
+  const speeds = sums(buckets, ["fastCostUsd", "ultrafastCostUsd", "speedPremiumUsd"]);
+  const sessionsOf = (counts: (provider: UsageProvider) => boolean) =>
+    countSessions
+      ? sums(
+          summary.sources.filter(({ provider }) => counts(provider)),
+          ["sessions"],
+        ).sessions
+      : null;
   return {
-    ...total,
-    ...running.split,
-    sessions: sessionCount(PROVIDER_ORDER.filter((provider) => visible.has(provider))),
-    cacheSavingsUsd: running.cacheSavingsUsd,
+    ...whole,
+    ...tokens,
+    ...sums(buckets, ["cacheSavingsUsd", "records", "unpricedRecords"]),
+    sessions: sessionsOf((provider) => visible.has(provider)),
     cacheSavingsStatus: cacheSavingsStatus(
-      running.split.cachedInputTokens,
-      running.pricedCachedInputTokens,
+      tokens.cachedInputTokens,
+      buckets.reduce((sum, bucket) => sum + pricedCachedTokens(bucket), 0),
     ),
-    categoryCost: running.categoryCost,
+    categoryCost: sums(
+      buckets.map(({ categoryCostUsd }) => categoryCostUsd),
+      CATEGORIES,
+    ),
     speedCost: {
-      ...running.speedCost,
-      standard: Math.max(0, total.costUsd - running.speedCost.fast - running.speedCost.ultrafast),
+      standard: Math.max(0, whole.costUsd - speeds.fastCostUsd - speeds.ultrafastCostUsd),
+      fast: speeds.fastCostUsd,
+      ultrafast: speeds.ultrafastCostUsd,
+      premium: speeds.speedPremiumUsd,
     },
-    records: running.records,
-    unpricedRecords: running.unpricedRecords,
-    providers,
-    models,
-    periods: periods.map((period) => periodTotals(period, byPeriod.get(period))),
+    providers: PROVIDER_ORDER.flatMap((provider) => {
+      const amount = sharesOf(amountOf(byProvider.get(provider) ?? []), whole);
+      return amount.costUsd > 0 || amount.totalTokens > 0
+        ? [{ provider, ...amount, sessions: sessionsOf((other) => other === provider) }]
+        : [];
+    }),
+    models: rankRows(
+      Array.from(groupBy(buckets, modelKey).values(), (rows) => modelTotals(rows, whole)),
+      "cost",
+    ),
+    periods: periods.map((period) => periodTotals(period, byPeriod.get(period) ?? [])),
   };
 }
 
-function periodTotals(
-  period: string,
-  cells: ReadonlyMap<UsageProvider, MutableAmount> | undefined,
-): PeriodTotals {
-  const byProvider: Partial<Record<UsageProvider, Amount>> = {};
-  const total: MutableAmount = { costUsd: 0, totalTokens: 0 };
-  for (const [provider, amount] of cells ?? []) {
-    byProvider[provider] = { costUsd: amount.costUsd, totalTokens: amount.totalTokens };
-    addAmount(total, amount.costUsd, amount.totalTokens);
-  }
-  return { period, ...total, byProvider };
-}
-
-export function metricValue(amount: Amount, metric: UsageMetric): number {
-  return metric === "cost" ? amount.costUsd : amount.totalTokens;
-}
-
-export function modelKey(entry: Pick<ModelTotals, "provider" | "model">): string {
-  return `${entry.provider}:${entry.model}`;
-}
-
+/** Equal ones stay in provider order. */
 export function rankProviders(
   providers: readonly ProviderTotals[],
   metric: UsageMetric,
@@ -546,15 +385,11 @@ export function rankProviders(
   );
 }
 
-export function sortModels(
+/** Models already come ranked by cost. */
+export const sortModels = (
   models: readonly ModelTotals[],
   metric: UsageMetric,
-): readonly ModelTotals[] {
-  if (metric === "cost") return models;
-  return [...models].sort(
-    (left, right) => right.totalTokens - left.totalTokens || right.costUsd - left.costUsd,
-  );
-}
+): readonly ModelTotals[] => (metric === "cost" ? models : rankRows(models, metric));
 
 /** Periods with any activity, newest first, for the Day/Hour breakdown table. */
 export function breakdownPeriods(periods: readonly PeriodTotals[]): readonly PeriodTotals[] {

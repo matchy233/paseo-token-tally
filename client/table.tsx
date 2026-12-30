@@ -54,7 +54,7 @@ export function Figures<Name extends string>({ theme, columns, values }: FigureR
         {text}
       </Text>
     ) : (
-      <View key={name} style={{ width, flexShrink: 0, alignItems: "flex-end", gap: GAP.inline }}>
+      <View key={name} style={{ width, alignItems: "flex-end", gap: GAP.inline }}>
         <Text numberOfLines={1} style={figures(strong ? foreground : muted, "sm")}>
           {text}
         </Text>
@@ -127,7 +127,7 @@ export function Table<Row>({
             {title}
           </Text>
         ))}
-        {numbered && interactive ? <View style={{ width: layout.cue, flexShrink: 0 }} /> : null}
+        {numbered && interactive ? <View style={{ width: layout.cue }} /> : null}
       </View>
       {rows.length === 0 ? (
         <Text style={[textStyles(theme).muted, { textAlign: "center", paddingVertical: space(6) }]}>
@@ -224,7 +224,6 @@ export function TableRow<Name extends string>({
               aria-hidden
               style={{
                 width: layout.cue,
-                flexShrink: 0,
                 alignItems: "flex-end",
                 opacity: active ? 1 : 0.28,
               }}

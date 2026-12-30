@@ -1,7 +1,8 @@
 import { usePaseo, useRpc } from "@getpaseo/plugin/client";
-import { type ComponentType, useMemo } from "react";
+import { type ComponentType, useCallback, useMemo } from "react";
 import { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
+import type { UsageSummaryInput } from "../shared/contracts/usage.js";
 import { historySettingsRpc } from "../shared/historySettings.js";
 import { limitsSettingsRpc } from "../shared/limitsSettings.js";
 import { priceSettingsRpc } from "../shared/priceSettings.js";
@@ -12,54 +13,44 @@ import { limitsReader } from "./limitsReader.js";
 import type { SettingsRpcs, SettingsTransport } from "./settingsApi.js";
 import { type UsageBackend, UsageBackendContext } from "./usageBackend.js";
 
+/** The same object while its fields are the same; a caller always passes the same field names. */
+function useStable<Fields extends object>(fields: Fields): Fields {
+  return useMemo(() => fields, Object.values(fields));
+}
+
 function useSettingsTransport(rpcs: SettingsRpcs): SettingsTransport {
   const read = useRpc(rpcs.read);
-  const write = useRpc(rpcs.write);
-  const reset = useRpc(rpcs.reset);
-  return useMemo(() => ({ read: () => read({}), write, reset }), [read, write, reset]);
+  return useStable({
+    read: useCallback(() => read({}), [read]),
+    write: useRpc(rpcs.write),
+    reset: useRpc(rpcs.reset),
+  });
 }
 
 /** The plugin's own RPCs on the screen's host. */
 function usePluginUsageBackend(): UsageBackend {
   const paseo = usePaseo();
   const summarize = useRpc(getUsageSummary);
-  const listCredits = useRpc(listResetCredits);
-  const redeem = useRpc(redeemResetCredit);
-  const listClaudeLogins = useRpc(listClaudeLoginLimits);
-  const listAntigravityLogins = useRpc(listAntigravityLoginLimits);
-  const readQuotaHistory = useRpc(getQuotaHistory);
-  const recordSnapshots = useRpc(recordQuotaSnapshots);
-  const history = useSettingsTransport(historySettingsRpc);
-  const limits = useSettingsTransport(limitsSettingsRpc);
-  const prices = useSettingsTransport(priceSettingsRpc);
-  const readLimits = useMemo(() => limitsReader(paseo), [paseo]);
-  return useMemo(
-    () => ({
-      machines: null,
-      summarize: (_serverId, input) => summarize(input),
-      readLimits,
-      listResetCredits: listCredits,
-      redeemResetCredit: redeem,
-      listClaudeLogins,
-      listAntigravityLogins,
-      readQuotaHistory,
-      recordQuotaSnapshots: recordSnapshots,
-      settings: { history, limits, prices },
-    }),
-    [
-      summarize,
-      readLimits,
-      listCredits,
-      redeem,
-      listClaudeLogins,
-      listAntigravityLogins,
-      readQuotaHistory,
-      recordSnapshots,
-      history,
-      limits,
-      prices,
-    ],
-  );
+  const settings = useStable({
+    history: useSettingsTransport(historySettingsRpc),
+    limits: useSettingsTransport(limitsSettingsRpc),
+    prices: useSettingsTransport(priceSettingsRpc),
+  });
+  return useStable({
+    machines: null,
+    summarize: useCallback(
+      (_serverId: string, input: UsageSummaryInput) => summarize(input),
+      [summarize],
+    ),
+    readLimits: useMemo(() => limitsReader(paseo), [paseo]),
+    listResetCredits: useRpc(listResetCredits),
+    redeemResetCredit: useRpc(redeemResetCredit),
+    listClaudeLogins: useRpc(listClaudeLoginLimits),
+    listAntigravityLogins: useRpc(listAntigravityLoginLimits),
+    readQuotaHistory: useRpc(getQuotaHistory),
+    recordQuotaSnapshots: useRpc(recordQuotaSnapshots),
+    settings,
+  });
 }
 
 /** Gives a plugin screen the plugin's own RPCs as its Usage backend. */

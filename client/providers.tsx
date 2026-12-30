@@ -9,22 +9,6 @@ import { roles } from "./scale.js";
 import { PROVIDER_GLYPHS } from "./glyphs.js";
 
 export { knownProvider, PROVIDER_LABELS } from "./aggregate.js";
-
-const PROVIDER_SVG_ICONS: Readonly<Record<QuotaProvider, { readonly svg: string }>> = {
-  claude: { svg: PROVIDER_GLYPHS.claude },
-  codex: { svg: PROVIDER_GLYPHS.codex },
-  antigravity: { svg: PROVIDER_GLYPHS.antigravity },
-  pi: { svg: PROVIDER_GLYPHS.pi },
-  grok: { svg: PROVIDER_GLYPHS.grok },
-  muse: { svg: PROVIDER_GLYPHS.muse },
-  opencode: { svg: PROVIDER_GLYPHS.opencode },
-  cursor: { svg: PROVIDER_GLYPHS.cursor },
-  copilot: { svg: PROVIDER_GLYPHS.copilot },
-  omp: { svg: PROVIDER_GLYPHS.omp },
-  kilo: { svg: PROVIDER_GLYPHS.kilo },
-  "mistral-vibe": { svg: PROVIDER_GLYPHS["mistral-vibe"] },
-};
-
 export { providerColors } from "./palette.js";
 
 const ProviderMarkInner = memo(function ProviderMarkInner({
@@ -41,7 +25,7 @@ const ProviderMarkInner = memo(function ProviderMarkInner({
   }
   return (
     <View style={{ width: size, height: size }}>
-      <Icon icon={PROVIDER_SVG_ICONS[provider]} size={size} color={color} />
+      <Icon icon={PROVIDER_GLYPHS[provider]} size={size} color={color} />
     </View>
   );
 });

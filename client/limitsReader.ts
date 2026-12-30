@@ -38,8 +38,7 @@ export const USAGE_REPORTS_KEY = ["usage-reports"] as const;
 
 /** A slower, older response never replaces a newer copy of the same report. */
 function later(shown: ProviderUsage, next: ProviderUsage): ProviderUsage {
-  const older =
-    shown.attemptedAt && next.attemptedAt && next.attemptedAt < shown.attemptedAt;
+  const older = shown.attemptedAt && next.attemptedAt && next.attemptedAt < shown.attemptedAt;
   return older ? shown : next;
 }
 
@@ -58,22 +57,13 @@ function settle(
   finished: readonly ProviderUsage[],
   reportIds: readonly string[] | undefined,
 ): ProviderUsage[] {
-  const answered = new Map(finished.map((usage) => [usage.reportId, usage]));
-  const kept = shown.flatMap((usage) => {
-    if (usage.reportId === undefined) return [];
-    const next = answered.get(usage.reportId);
-    if (next) {
-      answered.delete(usage.reportId);
-      return [later(usage, next)];
-    }
-    return reportIds && !reportIds.includes(usage.reportId) ? [usage] : [];
-  });
-  return [
-    ...kept,
-    ...finished.filter(
-      (usage) => usage.reportId === undefined || answered.has(usage.reportId),
-    ),
-  ];
+  const answered = new Set(finished.map((usage) => usage.reportId));
+  const kept = shown.filter(
+    ({ reportId }) =>
+      reportId !== undefined &&
+      (answered.has(reportId) || (reportIds && !reportIds.includes(reportId))),
+  );
+  return finished.reduce(upsert, kept);
 }
 
 /** Reads into the query cache shared by the screen and the sidebar, showing accounts as they arrive. */

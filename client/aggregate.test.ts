@@ -13,6 +13,7 @@ import {
   mergeMachineSummaries,
   rankProviders,
   speedCostSegments,
+  sumBucketFigures,
   summarizeUsage,
   tokenTypeSegments,
 } from "./aggregate.js";
@@ -185,7 +186,15 @@ describe("usage aggregation, splits, and multi-host merge", () => {
 
     const merged = mergeHostUsage(hosts, new Set(["local", "a", "b"]));
     expect(merged.counted).toEqual(["local", "a"]);
-    expect(merged.summary?.buckets[0]).toMatchObject({
+    const overview = summarizeUsage(merged.summary!, PERIODS, ALL_PROVIDERS);
+    expect(overview).toMatchObject({
+      costUsd: 30,
+      speedCost: { standard: 22, fast: 8, premium: 4 },
+      cacheSavingsStatus: "partial",
+      models: [{ model: "sonnet", costUsd: 30, unpricedTokens: 50 }],
+    });
+    const [first, second] = merged.summary!.buckets;
+    expect(sumBucketFigures(first!, second!)).toMatchObject({
       costUsd: 30,
       fastCostUsd: 8,
       speedPremiumUsd: 4,
@@ -397,7 +406,6 @@ describe("usage aggregation, splits, and multi-host merge", () => {
     const recovered = readPreferences({
       metric: "bogus",
       range: "7d",
-      limitsScope: 14,
       pageSize: 7,
       breakdown: "activity",
       chartStyle: "pie",

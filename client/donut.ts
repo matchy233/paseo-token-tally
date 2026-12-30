@@ -1,12 +1,7 @@
 import type { UsageProvider } from "../shared/usage.js";
-import {
-  type Amount,
-  metricValue,
-  modelKey,
-  type ModelTotals,
-  type UsageMetric,
-} from "./aggregate.js";
-import { type ProjectRow, rankRows } from "./breakdown.js";
+import { modelKey, type ModelTotals } from "./aggregate.js";
+import { type Amount, metricValue, rankRows, totalOf, type UsageMetric } from "./amounts.js";
+import type { ProjectRow } from "./breakdown.js";
 import { partIdForKey, partKeys } from "./chart.js";
 import { parseRgb } from "./glass.js";
 import { PROJECT_PALETTE } from "./palette.js";
@@ -175,10 +170,7 @@ function donutGeometry<Item extends Amount>({
             count: tail.length,
             memberKeys: tail.map(keyOf),
             color: mixOklab(mutedColor, surfaceColor, 0.48),
-            ...figures({
-              costUsd: tail.reduce((sum, { costUsd }) => sum + costUsd, 0),
-              totalTokens: tail.reduce((sum, { totalTokens }) => sum + totalTokens, 0),
-            }),
+            ...figures(totalOf(tail)),
           },
         ]),
   ];

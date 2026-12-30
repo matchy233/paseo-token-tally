@@ -2,6 +2,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Modal, ScrollView as SheetScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import {
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -135,7 +136,6 @@ export function usePopup() {
 export const popupAnchor = (open: boolean): ViewStyle => ({
   zIndex: open ? 60 : undefined,
   flexShrink: 1,
-  minWidth: 0,
 });
 
 interface PopupSurfaceProps {
@@ -259,7 +259,6 @@ function MenuTrigger({
       onPress={onPress}
       {...hover}
       style={row(GAP.inline, {
-        minWidth: 0,
         ...((outline || small) && {
           height: space(7),
           paddingHorizontal: space(outline ? 2 : 1),
@@ -271,18 +270,17 @@ function MenuTrigger({
         }),
       })}
     >
-      {leading ? <View style={{ flexShrink: 0 }}>{leading}</View> : null}
+      {leading}
       <Text
         numberOfLines={1}
         style={font(role.foreground, small ? "xs" : "sm", "medium", {
           flexShrink: 1,
-          minWidth: 0,
           textDecorationLine: !outline && !small && lit ? "underline" : "none",
         })}
       >
         {label}
       </Text>
-      <View style={{ opacity: lit ? 1 : small ? 0.65 : 0.6, flexShrink: 0 }}>
+      <View style={{ opacity: lit ? 1 : small ? 0.65 : 0.6 }}>
         <Icon name="ChevronDown" size={ICON[small ? "3" : "3.5"]} color={role.muted} />
       </View>
     </Pressable>
@@ -324,7 +322,7 @@ const CheckColumn = ({
   readonly size: number;
   readonly paddingTop?: number;
 }) => (
-  <View style={{ width: size, flexShrink: 0, paddingTop }}>
+  <View style={{ width: size, paddingTop }}>
     {checked ? <Icon name="Check" size={size} color={roles(theme).foreground} /> : null}
   </View>
 );
@@ -362,22 +360,16 @@ export function SelectMenu<Value extends string>({
   const menuRef = useRef<View>(null);
   const openedBy = useRef<string | null>(null);
 
-  useEffect(() => {
-    const container = webElement(containerRef.current);
-    if (!container) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      const menu = webElement(menuRef.current);
-      const step = MENU_KEYS[event.key];
-      const onItem = event.target instanceof Node && menu?.contains(event.target);
-      if (!step || !(onItem || event.key.startsWith("Arrow"))) return;
-      event.preventDefault();
-      if (menu) return focusItem(menu, step);
-      openedBy.current = event.key;
-      setOpen(true);
-    };
-    container.addEventListener("keydown", onKeyDown);
-    return () => container.removeEventListener("keydown", onKeyDown);
-  }, []);
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    const menu = webElement(menuRef.current);
+    const step = MENU_KEYS[event.key];
+    const onItem = event.target instanceof Node && menu?.contains(event.target);
+    if (!step || !(onItem || event.key.startsWith("Arrow"))) return;
+    event.preventDefault();
+    if (menu) return focusItem(menu, step);
+    openedBy.current = event.key;
+    setOpen(true);
+  };
 
   useEffect(() => {
     const menu = webElement(menuRef.current);
@@ -388,7 +380,7 @@ export function SelectMenu<Value extends string>({
 
   const current = options.find((option) => option.value === value);
   return (
-    <View ref={containerRef} style={popupAnchor(open)}>
+    <View ref={containerRef} style={popupAnchor(open)} onKeyDown={onKeyDown}>
       <MenuTrigger
         theme={theme}
         triggerRef={triggerRef}
@@ -425,7 +417,7 @@ export function SelectMenu<Value extends string>({
                 }}
               >
                 <CheckColumn theme={theme} checked={selected} size={ICON["3.5"]} />
-                {option.leading ? <View style={{ flexShrink: 0 }}>{option.leading}</View> : null}
+                {option.leading}
                 <Text
                   numberOfLines={1}
                   style={font(roles(theme).foreground, "xs", selected ? "medium" : "normal", {
@@ -571,7 +563,7 @@ export function FilterMenu({
   );
 }
 
-const SHRINK = { flexShrink: 1, minWidth: 0 } as const;
+const SHRINK = { flexShrink: 1 } as const;
 
 /** T3's `MenuCheckboxItem`: a 1rem check column, the label, and an optional muted detail line under it. */
 function MenuCheckboxItem({
@@ -597,8 +589,8 @@ function MenuCheckboxItem({
         size={ICON["4"]}
         paddingTop={detail ? space(1) : 0}
       />
-      <View style={{ flex: 1, minWidth: 0, gap: GAP.inline }}>
-        <View style={row(GAP.related, { minWidth: 0 })}>
+      <View style={{ flex: 1, gap: GAP.inline }}>
+        <View style={row(GAP.related)}>
           {leading}
           <Text numberOfLines={1} style={font(role.foreground, "sm", undefined, SHRINK)}>
             {label}

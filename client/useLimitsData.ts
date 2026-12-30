@@ -1,4 +1,5 @@
 import {
+  type QueryClient,
   skipToken,
   useMutation,
   useQueries,
@@ -138,7 +139,18 @@ function useRecordedLimits(
 type AntigravityLogins = Awaited<
   ReturnType<ReturnType<typeof useUsageBackend>["listAntigravityLogins"]>
 >;
-const ANTIGRAVITY_KEY = ["antigravity-logins"];
+const CREDITS_KEY = ["reset-credits"];
+export const CLAUDE_KEY = ["claude-logins"];
+export const ANTIGRAVITY_KEY = ["antigravity-logins"];
+
+/** Reads everything again after a change of the settings that say which sources there are. */
+export function rereadLimitSources(client: QueryClient) {
+  for (const queryKey of [USAGE_REPORTS_KEY, CREDITS_KEY, CLAUDE_KEY, HISTORY_KEY]) {
+    void client.invalidateQueries({ queryKey });
+  }
+  // Read only on a manual refresh, so invalidating would leave cards a toggle turned off.
+  void client.resetQueries({ queryKey: ANTIGRAVITY_KEY });
+}
 
 export type LimitsData = ReturnType<typeof useLimitsData>;
 
@@ -168,14 +180,14 @@ export function useLimitsData(onLimits: boolean) {
   });
   // Banked resets come from this plugin's daemon; the limits show without them while they load.
   const credits = useQuery({
-    queryKey: ["reset-credits"],
+    queryKey: CREDITS_KEY,
     queryFn: () => listResetCredits({}),
     enabled,
     ...QUERY,
   });
   // Accounts Paseo does not read. A host on an older plugin has no such RPC and shows none.
   const logins = useQuery({
-    queryKey: ["claude-logins"],
+    queryKey: CLAUDE_KEY,
     queryFn: () => listClaudeLogins({}),
     enabled,
     retry: false,

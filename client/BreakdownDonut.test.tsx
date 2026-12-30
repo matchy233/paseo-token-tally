@@ -7,7 +7,8 @@ import type { UsageResolution } from "../shared/usage.js";
 import type { ActivitySummary } from "./activity.js";
 import { ActivityBreakdownTable } from "./ActivityBreakdown.js";
 import type { ModelTotals, PeriodTotals, UsageMetric, UsageOverview as Overview } from "./aggregate.js";
-import type { ProjectRow } from "./breakdown.js";
+import type { BreakdownView, ProjectRow } from "./breakdown.js";
+import type { ChartStyle } from "./chart.js";
 import { DEFAULT_DAYPARTS } from "./dayparts.js";
 import { OverlayHost } from "./Dialog.js";
 import type { ProjectAgentRow } from "./figures.js";
@@ -16,7 +17,6 @@ import { ProjectDialog } from "./ProjectDialog.js";
 import { NO_FILTER } from "./screenFilter.js";
 import { ShareBar } from "./ShareBar.js";
 import { UsageOverview } from "./UsageOverview.js";
-import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
 import type { UsageRange } from "./window.js";
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({

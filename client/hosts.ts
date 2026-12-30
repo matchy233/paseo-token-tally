@@ -1,6 +1,6 @@
-import type { ActivityBucket } from "../shared/activity.js";
-import type { ProviderSource, UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
-import { PROVIDER_ORDER, sumActivityFigures, sumBucketFigures } from "./aggregate.js";
+import type { ProviderSource, UsageSummary } from "../shared/usage.js";
+import { mergeMachineSummaries, type MergedUsageSummary, PROVIDER_ORDER } from "./aggregate.js";
+import { groupBy, sums } from "./amounts.js";
 import { type HostContribution, type SkippedProvider, withoutCopies } from "./copies.js";
 
 export type HostState = "ok" | "loading" | "offline" | "not-installed" | "incompatible" | "failed";
@@ -15,11 +15,9 @@ export interface HostUsage {
 }
 
 export interface MergedUsage {
-  summary: UsageSummary | null;
-  /** Each counted machine's own summary, without the usage another machine already holds. */
-  contributions: readonly HostContribution[];
-  counted: readonly string[];
-  skipped: readonly SkippedProvider[];
+  readonly summary: MergedUsageSummary | null;
+  readonly counted: readonly string[];
+  readonly skipped: readonly SkippedProvider[];
 }
 
 const SOURCE_STATUS_RANK = { ok: 0, missing: 1, failed: 2 } satisfies Record<
@@ -30,6 +28,12 @@ const PRICING_STATUS_RANK = { fresh: 0, cached: 1, unavailable: 2 } satisfies Re
   UsageSummary["pricing"]["status"],
   number
 >;
+
+/** The first of the worst. */
+const worst = <Status extends string, Entry extends { readonly status: Status }>(
+  entries: readonly Entry[],
+  rank: Readonly<Record<Status, number>>,
+) => entries.reduce((left, right) => (rank[right.status] > rank[left.status] ? right : left));
 
 export function orderHosts(
   hosts: readonly HostUsage[],
@@ -42,82 +46,39 @@ export function orderHosts(
   );
 }
 
-function addBucket(buckets: Map<string, UsageBucket>, entry: UsageBucket) {
-  const key = `${entry.bucket}:${entry.provider}:${entry.model}`;
-  const prior = buckets.get(key);
-  if (!prior) {
-    buckets.set(key, entry);
-    return;
-  }
-  buckets.set(key, { ...prior, ...sumBucketFigures(prior, entry) });
-}
-
-function addActivityBucket(buckets: Map<string, ActivityBucket>, entry: ActivityBucket) {
-  const key = `${entry.bucket}:${entry.provider}:${entry.kind}:${entry.namespace ?? ""}:${entry.name}`;
-  const prior = buckets.get(key);
-  if (!prior) {
-    buckets.set(key, entry);
-    return;
-  }
-  buckets.set(key, { ...prior, ...sumActivityFigures(prior, entry) });
-}
-
-function addSource(
-  sources: Map<UsageProvider, ProviderSource>,
-  source: ProviderSource,
-  hostLabel: string,
-) {
-  const prior = sources.get(source.provider);
-  const message = source.message ? `${hostLabel}: ${source.message}` : null;
-  if (!prior) {
-    sources.set(source.provider, { ...source, message });
-    return;
-  }
-  sources.set(source.provider, {
-    provider: source.provider,
-    status:
-      SOURCE_STATUS_RANK[source.status] > SOURCE_STATUS_RANK[prior.status]
-        ? source.status
-        : prior.status,
-    sessions: prior.sessions + source.sessions,
-    scannedFiles: prior.scannedFiles + source.scannedFiles,
-    message: [prior.message, message].filter(Boolean).join("\n") || null,
-  });
-}
-
-function combineSummaries(contributions: readonly HostContribution[]): UsageSummary | null {
-  const [first] = contributions;
-  if (!first) return null;
-  if (contributions.length === 1) return first.summary;
-
-  const buckets = new Map<string, UsageBucket>();
-  const activityBuckets = new Map<string, ActivityBucket>();
-  let hasActivity = false;
-  const sources = new Map<UsageProvider, ProviderSource>();
-  let { pricing, readAt, scanDurationMs } = first.summary;
-  for (const { summary, label } of contributions) {
-    if (PRICING_STATUS_RANK[summary.pricing.status] > PRICING_STATUS_RANK[pricing.status]) {
-      pricing = summary.pricing;
-    }
-    if (summary.readAt > readAt) readAt = summary.readAt;
-    scanDurationMs = Math.max(scanDurationMs, summary.scanDurationMs);
-    for (const entry of summary.buckets) addBucket(buckets, entry);
-    if (summary.activityBuckets !== undefined) {
-      hasActivity = true;
-      for (const entry of summary.activityBuckets) addActivityBucket(activityBuckets, entry);
-    }
-    for (const source of summary.sources) addSource(sources, source, label);
-  }
+/** How the machines' reads went, as one report; its problems name the machine they come from. */
+function combineReports(contributions: readonly HostContribution[]): UsageSummary {
+  const summaries = contributions.map(({ summary }) => summary);
+  const first = summaries[0]!;
+  if (summaries.length === 1) return first;
+  const sources = groupBy(
+    contributions.flatMap(({ label, summary }) =>
+      summary.sources.map((source) => ({
+        ...source,
+        message: source.message && `${label}: ${source.message}`,
+      })),
+    ),
+    ({ provider }) => provider,
+  );
   return {
-    ...first.summary,
-    pricing,
-    readAt,
-    scanDurationMs,
-    buckets: [...buckets.values()],
-    ...(hasActivity ? { activityBuckets: [...activityBuckets.values()] } : {}),
+    ...first,
+    pricing: worst(
+      summaries.map(({ pricing }) => pricing),
+      PRICING_STATUS_RANK,
+    ),
+    readAt: summaries.reduce((latest, { readAt }) => (readAt > latest ? readAt : latest), ""),
+    scanDurationMs: Math.max(...summaries.map(({ scanDurationMs }) => scanDurationMs)),
     sources: PROVIDER_ORDER.flatMap((provider) => {
-      const source = sources.get(provider);
-      return source ? [source] : [];
+      const found = sources.get(provider);
+      if (!found) return [];
+      return [
+        {
+          provider,
+          status: worst(found, SOURCE_STATUS_RANK).status,
+          ...sums(found, ["sessions", "scannedFiles"]),
+          message: found.flatMap(({ message }) => message || []).join("\n") || null,
+        },
+      ];
     }),
   };
 }
@@ -127,21 +88,20 @@ export function mergeHostUsage(
   hosts: readonly HostUsage[],
   selected: ReadonlySet<string>,
 ): MergedUsage {
-  const { contributions: held, skipped } = withoutCopies(
+  const { contributions, skipped } = withoutCopies(
     hosts.flatMap(({ serverId, label, state, summary }) =>
       selected.has(serverId) && state === "ok" && summary ? [{ serverId, label, summary }] : [],
     ),
   );
-  const contributions = held.filter(
+  const counted = contributions.filter(
     ({ serverId, summary }) =>
       summary.buckets.length > 0 ||
       summary.sources.length > 0 ||
       !skipped.some((entry) => entry.serverId === serverId),
   );
   return {
-    summary: combineSummaries(contributions),
-    contributions,
-    counted: contributions.map(({ serverId }) => serverId),
+    summary: counted.length > 0 ? mergeMachineSummaries(combineReports(counted), counted) : null,
+    counted: counted.map(({ serverId }) => serverId),
     skipped,
   };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ActivityBucket } from "../shared/activity.js";
 import type { UsageSummary } from "../shared/usage.js";
-import { mergeMachineSummaries, tokenCount } from "./aggregate.js";
+import { tokenCount } from "./aggregate.js";
 import { bucket, summary } from "./fixture.js";
 import { type HostUsage, mergeHostUsage } from "./hosts.js";
 
@@ -135,11 +135,13 @@ function machine(
   return { serverId, label: serverId, state: "ok", summary: usage };
 }
 
-/** What the screen shows for `hosts`: the same two steps `useMachineUsage` takes. */
+/** What the screen shows for `hosts`. */
 function shown(...hosts: readonly HostUsage[]) {
-  const merged = mergeHostUsage(hosts, new Set(hosts.map(({ serverId }) => serverId)));
-  if (merged.summary === null) throw new Error("no machine counted");
-  const usage = mergeMachineSummaries(merged.summary, merged.contributions);
+  const { summary: usage, skipped } = mergeHostUsage(
+    hosts,
+    new Set(hosts.map(({ serverId }) => serverId)),
+  );
+  if (usage === null) throw new Error("no machine counted");
   const tokens: Record<string, number> = {};
   for (const entry of usage.buckets) {
     tokens[entry.bucket] = (tokens[entry.bucket] ?? 0) + tokenCount(entry.totals);
@@ -157,7 +159,7 @@ function shown(...hosts: readonly HostUsage[]) {
         [agent.sessions, agent.childSessions],
       ]),
     ),
-    skipped: merged.skipped,
+    skipped,
   };
 }
 

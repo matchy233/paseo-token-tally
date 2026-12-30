@@ -27,6 +27,10 @@ test("model dialog opens price editor, aligns footer buttons, and persists custo
   await pricesDialog
     .getByLabel(`Output price for ${E2E_MODELS.claudeUnpriced}`)
     .fill("8");
+  // A narrow window turns the dialog into a sheet, which draws its content anew.
+  await page.setViewportSize({ width: 600, height: 900 });
+  await expect(page.getByLabel(`Input price for ${E2E_MODELS.claudeUnpriced}`)).toHaveValue("2");
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   const discardButton = pricesDialog.getByRole("button", { name: "Discard changes" });
   const saveButton = pricesDialog.getByRole("button", { name: "Save changes" });

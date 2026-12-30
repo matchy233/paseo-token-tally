@@ -117,7 +117,7 @@ export function DaypartEditor({
             );
             return (
               <View key={range.id} style={spread(GAP.related)}>
-                <View style={row(GAP.inline, { flex: 1, minWidth: 0 })}>
+                <View style={row(GAP.inline, { flex: 1 })}>
                   <View
                     aria-hidden
                     style={{
@@ -125,10 +125,9 @@ export function DaypartEditor({
                       height: 8,
                       borderRadius: RADIUS.xs,
                       backgroundColor: range.color,
-                      flexShrink: 0,
                     }}
                   />
-                  <View style={{ minWidth: 0 }}>
+                  <View>
                     <Text numberOfLines={1} style={font(role.foreground, "xs", "medium")}>
                       {range.label}
                     </Text>

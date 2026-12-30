@@ -213,16 +213,13 @@ const ActivityItem = memo(function ActivityItem({
       }}
       bar={value > 0 ? { value, peak, color } : null}
     >
-      <View style={row(GAP.inline, { flexWrap: "wrap", minWidth: 0 })}>
-        <View style={row(GAP.inline, { flexShrink: 0 })}>
+      <View style={row(GAP.inline, { flexWrap: "wrap" })}>
+        <View style={row(GAP.inline)}>
           {entry.providers.map((provider) => (
             <ProviderMark key={provider} provider={provider} size={13} theme={theme} />
           ))}
         </View>
-        <Text
-          numberOfLines={1}
-          style={font(role.foreground, "sm", undefined, { flexShrink: 1, minWidth: 0 })}
-        >
+        <Text numberOfLines={1} style={font(role.foreground, "sm", undefined, { flexShrink: 1 })}>
           {displayName}
         </Text>
         {showKind ? (

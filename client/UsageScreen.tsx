@@ -18,7 +18,9 @@ import {
   QUOTA_PROVIDER_ORDER,
   usageNotices,
 } from "./aggregate.js";
+import type { BreakdownView } from "./breakdown.js";
 import { useBreakdownHeights } from "./breakdownLayout.js";
+import type { ChartStyle } from "./chart.js";
 import { comparison, earlierSpan, missingUsageNote, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
 import { OverlayHost } from "./Dialog.js";
@@ -29,10 +31,9 @@ import type { HostUsage } from "./hosts.js";
 import { IconButton } from "./IconButton.js";
 import { LimitsView } from "./LimitsView.js";
 import { MachineFilter } from "./MachineFilter.js";
-import { machineNotice } from "./machines.js";
+import { machineNotice, overrideNotices, settingsTarget } from "./machines.js";
 import { SelectMenu } from "./menu.js";
 import type { PageSize } from "./pagination.js";
-import { overrideNotices, priceTargets } from "./priceEditor.js";
 import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
 import { RedactionProvider } from "./RedactedText.js";
@@ -58,7 +59,6 @@ import {
 } from "./ui.js";
 import { UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageOverview } from "./UsageOverview.js";
-import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
 import { UsageRangeControl } from "./UsageRangeControl.js";
 import { useLimitsData } from "./useLimitsData.js";
 import { type UsageAnswer, useMachineUsage } from "./useMachineUsage.js";
@@ -138,31 +138,30 @@ function UsageFigures({
   const { summary, request } = answer;
   const { periods } = request;
   const { resolution } = request.input;
-  const visible = useMemo(() => visibleProviders(filter), [filter]);
   const span = earlierSpan({ resolution, periods: periods.length });
   const compared = useMemo(
     () =>
       earlier && missingEarlier === null
-        ? comparison(screenFigures(earlier, [], visible, filter), span)
+        ? comparison(screenFigures(earlier, [], filter), span)
         : undefined,
-    [span, earlier, missingEarlier, visible, filter],
+    [span, earlier, missingEarlier, filter],
   );
   const figures = useMemo(
     () => ({
-      ...screenFigures(summary, periods, visible, filter),
+      ...screenFigures(summary, periods, filter),
       modelUsage: (model: Parameters<typeof modelUsage>[3]) =>
         modelUsage(summary, periods, filter, model),
-      projectUsage: (key: string) => projectUsage(summary, periods, visible, filter, key),
+      projectUsage: (key: string) => projectUsage(summary, periods, filter, key),
     }),
-    [summary, periods, visible, filter],
+    [summary, periods, filter],
   );
   const agents = useMemo(
-    () => (key: string) => projectAgents(summary, visible, filter, key, metric),
-    [summary, visible, filter, metric],
+    () => (key: string) => projectAgents(summary, filter, key, metric),
+    [summary, filter, metric],
   );
   const notices = useMemo(
-    () => [...usageNotices(summary, visible), ...overrideNotices(machines)],
-    [summary, visible, machines],
+    () => [...usageNotices(summary, visibleProviders(filter)), ...overrideNotices(machines)],
+    [summary, filter, machines],
   );
   return (
     <UsageOverview
@@ -249,10 +248,7 @@ function ScreenHeader({
     <View
       role="navigation"
       aria-label="Usage breadcrumb"
-      style={row(GAP.inline, {
-        minWidth: 0,
-        ...(stacked ? { zIndex: 20, minHeight: space(7) } : { flex: 1 }),
-      })}
+      style={row(GAP.inline, stacked ? { zIndex: 20, minHeight: space(7) } : { flex: 1 })}
     >
       {stacked ? null : title}
       {menus.map((item, index) =>
@@ -263,7 +259,7 @@ function ScreenHeader({
                 /
               </Text>
             )}
-            <View style={{ flexShrink: 1, minWidth: 0 }}>{item}</View>
+            <View style={{ flexShrink: 1 }}>{item}</View>
           </Fragment>
         ) : null,
       )}
@@ -332,15 +328,14 @@ function ScreenDialog({
   readonly onClose: () => void;
 }) {
   const backend = useUsageBackend();
+  const shownTarget = settingsTarget(shown, localServerId);
   if (dialog.kind === "prices") {
     return (
       <PriceEditor
+        key={localServerId}
         theme={theme}
-        hosts={hosts}
-        localServerId={localServerId}
-        initialSelected={
-          shown.length === hosts.length ? null : new Set(shown.map(({ serverId }) => serverId))
-        }
+        target={settingsTarget(hosts, localServerId)}
+        initialSelection={shown.length === hosts.length ? "all" : shownTarget ? "shown" : "none"}
         initialModel={dialog.model}
         onClose={onClose}
       />
@@ -352,11 +347,7 @@ function ScreenDialog({
         {/* On a narrow screen Paseo renders this outside the screen's own providers. */}
         <UsageBackendContext.Provider value={backend}>
           <Text style={font(roles(theme).muted, "sm")}>{HISTORY_INFO}</Text>
-          <HistorySettingsCard
-            theme={theme}
-            machines={priceTargets(shown, () => true)}
-            localServerId={localServerId}
-          />
+          <HistorySettingsCard theme={theme} target={shownTarget} />
         </UsageBackendContext.Provider>
       </Modal.Content>
     </Modal>
@@ -481,7 +472,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   );
   const Tabs = compactHeader ? SelectMenu : Segmented;
   return (
-    <RedactionProvider masked={preferences.maskEmails}>
+    <RedactionProvider value={preferences.maskEmails}>
       <OverlayHost>
         <View
           ref={root}
@@ -500,13 +491,11 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
             onFilterChange={setFilter}
             onOpenPrices={openPrices}
           >
-            <View style={row(compactHeader ? GAP.inline : GAP.related, { flexShrink: 0 })}>
+            <View style={row(compactHeader ? GAP.inline : GAP.related)}>
               {compactHeader ? (
                 period
               ) : (
-                <View style={{ minWidth: PERIOD_MIN_WIDTH, alignItems: "flex-end", flexShrink: 0 }}>
-                  {period}
-                </View>
+                <View style={{ minWidth: PERIOD_MIN_WIDTH, alignItems: "flex-end" }}>{period}</View>
               )}
               <Tabs<UsageTab>
                 theme={theme}
@@ -516,7 +505,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
                 onChange={setTab}
               />
               {/* Both buttons keep their place on every tab. */}
-              <View style={row(0, { flexShrink: 0 })}>
+              <View style={row(0)}>
                 {hasMachines ? null : (
                   <IconButton
                     theme={theme}

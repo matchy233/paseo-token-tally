@@ -3,283 +3,64 @@
 // apps/web/src/components/ui/table.tsx, input.tsx (`size="compact"`), button.tsx (`icon-xs`).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { TextInput } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
-import { Pressable, Text, View, type ViewStyle } from "react-native";
+import type { ComponentProps } from "react";
+import { Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
+import type { PriceSettings } from "../shared/priceSettings.js";
 import { IconButton } from "./IconButton.js";
-import { isPriceEdit, PRICE_FIELDS } from "./priceForm.js";
 import {
-  aliasCell,
-  editAlias,
-  editCell,
-  editModel,
+  entryOf,
+  isPriceEdit,
+  PRICE_FIELDS,
   type PriceDraft,
-  priceCell,
-  rowActionLabel,
-  type TableTarget,
-  toggleRow,
+  priceText,
+  withAlias,
+  withPrice,
 } from "./priceTable.js";
-import { MONO, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { singleLineInputStyle } from "./ui.js";
+import { MONO, RADIUS, roles, space, TABULAR, TEXT } from "./scale.js";
+import { font } from "./style.js";
+import { singleLineInputStyle, useHover } from "./ui.js";
 
-const MODEL: ViewStyle = { flexGrow: 0, flexShrink: 0, flexBasis: "22%" };
-const ALIAS: ViewStyle = { flexGrow: 0, flexShrink: 0, flexBasis: "18%" };
-const FIELD: ViewStyle = { flexGrow: 1, flexShrink: 1, flexBasis: 0 };
-const ACTION: ViewStyle = { width: space(10) };
-const CELL: ViewStyle = { padding: space(2), justifyContent: "center", minWidth: 0 };
-const ROW: ViewStyle = { flexDirection: "row", alignItems: "stretch" };
+const CELL: ViewStyle = { padding: space(2), justifyContent: "center" };
+const MODEL: ViewStyle = { ...CELL, flexBasis: "22%" };
+const ALIAS: ViewStyle = { ...CELL, flexBasis: "18%" };
+const FIELD: ViewStyle = { ...CELL, flexGrow: 1, flexShrink: 1, flexBasis: 0 };
+const ACTION: ViewStyle = { ...CELL, width: space(10) };
 
-export function TableHeader({
-  theme,
-  locked,
-  onAdd,
-}: {
-  readonly theme: PluginTheme;
-  readonly locked: boolean;
-  readonly onAdd: () => void;
-}) {
-  const role = roles(theme);
-  const head = (label: string, style: ViewStyle) => (
-    <View key={label} style={[CELL, style, { height: space(10), paddingVertical: 0 }]}>
-      <Text
-        numberOfLines={1}
-        style={{ color: role.foreground, ...TEXT.xs, fontWeight: WEIGHT.medium }}
-      >
-        {label}
-      </Text>
-    </View>
-  );
-  return (
-    <View style={[ROW, { borderBottomWidth: 1, borderColor: role.border }]}>
-      {head("Model ID", MODEL)}
-      {head("Map to", ALIAS)}
-      {PRICE_FIELDS.map((field) => head(field.label, FIELD))}
-      <View style={[CELL, ACTION, { paddingVertical: 0 }]}>
-        <IconButton
-          theme={theme}
-          icon="Plus"
-          label="Add model price"
-          disabled={locked}
-          onPress={onAdd}
-        />
-      </View>
-    </View>
-  );
-}
-
-interface RowsProps {
-  readonly theme: PluginTheme;
-  readonly selected: readonly TableTarget[];
-  readonly drafts: readonly PriceDraft[];
-  readonly errors: ReadonlyMap<string, string>;
-  readonly awaitingPrice: ReadonlySet<string>;
-  readonly locked: boolean;
-  readonly onChange: (drafts: readonly PriceDraft[]) => void;
-}
-
-export function PriceRows({
-  rows,
-  ...props
-}: RowsProps & { readonly rows: readonly PriceDraft[] }) {
-  return (
-    <>
-      {rows.map((row, index) => (
-        <PriceRow key={row.id} {...props} row={row} last={index === rows.length - 1} />
-      ))}
-    </>
-  );
-}
-
-function PriceRow({
-  row,
-  last,
-  ...props
-}: RowsProps & { readonly row: PriceDraft; readonly last: boolean }) {
-  const { theme, drafts, locked, onChange } = props;
-  const role = roles(theme);
-  const [hovered, setHovered] = useState(false);
-  return (
-    <Pressable
-      accessible={false}
-      focusable={false}
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
-      style={[
-        ROW,
-        {
-          borderBottomWidth: last ? 0 : 1,
-          borderColor: role.border,
-          backgroundColor: hovered ? role.hover : "transparent",
-        },
-      ]}
-    >
-      <ModelCell {...props} row={row} />
-      {row.removed ? (
-        <View style={[CELL, ALIAS, { flexGrow: 4 }]}>
-          <Text style={{ color: role.muted, ...TEXT.xs }}>Automatic pricing after saving</Text>
-        </View>
-      ) : (
-        <RateCells {...props} row={row} />
-      )}
-      <View style={[CELL, ACTION]}>
-        <IconButton
-          theme={theme}
-          icon={row.isNew ? "X" : "RotateCcw"}
-          label={rowActionLabel(row)}
-          disabled={locked}
-          onPress={() => onChange(toggleRow(drafts, row))}
-        />
-      </View>
-    </Pressable>
-  );
-}
-
-function RateCells({ row, ...props }: RowsProps & { readonly row: PriceDraft }) {
-  const { theme, selected, drafts, locked, onChange } = props;
-  const cell = aliasCell(selected, row.model);
-  const alias = (row.alias ?? cell.value).trim();
-  const name = row.model || "new model";
-  return (
-    <>
-      <View style={[CELL, ALIAS]}>
-        <CompactInput
-          theme={theme}
-          label={`Map ${name} to model`}
-          value={row.alias ?? cell.value}
-          placeholder={row.isNew ? "Optional" : cell.placeholder}
-          disabled={locked}
-          onChange={(value) => onChange(editAlias(drafts, selected, row, value))}
-        />
-      </View>
-      {alias !== "" ? (
-        <View style={[CELL, FIELD, { flexGrow: 4 }]}>
-          <Text style={{ color: roles(theme).muted, ...TEXT.xs }}>Counted as {alias}</Text>
-        </View>
-      ) : (
-        <PriceCells {...props} row={row} name={name} />
-      )}
-    </>
-  );
-}
-
-function ModelCell({
-  theme,
-  drafts,
-  errors,
-  awaitingPrice,
-  locked,
-  onChange,
-  row,
-}: RowsProps & { readonly row: PriceDraft }) {
-  const role = roles(theme);
-  const error = awaitingPrice.has(row.id) ? undefined : errors.get(row.id);
-  return (
-    <View style={[CELL, MODEL]}>
-      {row.isNew ? (
-        <CompactInput
-          theme={theme}
-          label="New model ID"
-          value={row.model}
-          placeholder="Model ID"
-          invalid={error !== undefined}
-          autoFocus={row.model === ""}
-          disabled={locked}
-          onChange={(model) => onChange(editModel(drafts, row, model))}
-        />
-      ) : (
-        <Text
-          style={{
-            color: row.removed ? role.muted : role.foreground,
-            ...TEXT.xs,
-            textDecorationLine: row.removed ? "line-through" : "none",
-          }}
-        >
-          {row.model}
-        </Text>
-      )}
-      {error !== undefined ? (
-        <Text
-          accessibilityRole="alert"
-          style={{ color: role.destructive, ...TEXT.xs, marginTop: space(1) }}
-        >
-          {error}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-function PriceCells({
-  theme,
-  selected,
-  drafts,
-  locked,
-  onChange,
-  row,
-  name,
-}: RowsProps & { readonly row: PriceDraft; readonly name: string }) {
-  return PRICE_FIELDS.map((field) => {
-    const cell = priceCell(selected, row.model, field.key);
-    const value = row.values[field.key] ?? (row.isNew ? "" : cell.value);
-    const fresh = field.optional ? "Input rate" : "0.00";
-    return (
-      <View key={field.key} style={[CELL, FIELD]}>
-        <CompactInput
-          theme={theme}
-          label={`${field.label} price for ${name}`}
-          value={value}
-          placeholder={row.isNew ? fresh : cell.placeholder}
-          mono
-          disabled={locked}
-          onChange={(next) => {
-            if (isPriceEdit(value, next)) {
-              onChange(editCell(drafts, selected, row, field.key, next));
-            }
-          }}
-        />
-      </View>
-    );
-  });
-}
+/** T3's `min-w-180`. */
+export const TABLE_MIN_WIDTH = 720;
 
 /** T3's `Input size="compact"`. */
 function CompactInput({
   theme,
   label,
-  value,
-  placeholder,
   invalid = false,
   mono = false,
-  autoFocus = false,
-  disabled,
-  onChange,
-}: {
+  locked,
+  ...input
+}: Pick<
+  ComponentProps<typeof TextInput>,
+  "value" | "placeholder" | "autoFocus" | "onChangeText"
+> & {
   readonly theme: PluginTheme;
   readonly label: string;
-  readonly value: string;
-  readonly placeholder: string;
   readonly invalid?: boolean;
   readonly mono?: boolean;
-  readonly autoFocus?: boolean;
-  readonly disabled: boolean;
-  readonly onChange: (value: string) => void;
+  readonly locked: boolean;
 }) {
   const role = roles(theme);
   return (
     <TextInput
+      {...input}
       accessibilityLabel={label}
       aria-invalid={invalid || undefined}
-      value={value}
-      placeholder={placeholder}
       placeholderTextColor={role.muted}
       underlineColorAndroid="transparent"
       autoCapitalize="none"
       autoCorrect={false}
       autoComplete="off"
       spellCheck={false}
-      autoFocus={autoFocus}
       inputMode={mono ? "decimal" : "text"}
-      editable={!disabled}
-      onChangeText={onChange}
+      editable={!locked}
       style={{
         height: space(7),
         minWidth: 0,
@@ -290,9 +71,222 @@ function CompactInput({
         backgroundColor: role.background,
         color: role.foreground,
         ...singleLineInputStyle(TEXT.xs.fontSize, space(7) - 2),
-        opacity: disabled ? 0.64 : 1,
-        ...(mono ? { fontFamily: MONO, fontVariant: TABULAR } : null),
+        opacity: locked ? 0.64 : 1,
+        ...(mono && { fontFamily: MONO, fontVariant: TABULAR }),
       }}
     />
+  );
+}
+
+interface TableProps {
+  readonly theme: PluginTheme;
+  /** What the selected machine holds. */
+  readonly saved: PriceSettings | null;
+  readonly locked: boolean;
+  readonly onEdit: (row: PriceDraft) => void;
+  /** Takes a new row out again. */
+  readonly onRemove: (row: PriceDraft) => void;
+}
+
+function PriceRow({
+  theme,
+  row,
+  saved,
+  error,
+  last,
+  locked,
+  onEdit,
+  onRemove,
+}: TableProps & {
+  readonly row: PriceDraft;
+  readonly error: string | undefined;
+  readonly last: boolean;
+}) {
+  const role = roles(theme);
+  const [hovered, hover] = useHover();
+  const { model, isNew, removed, values } = row;
+  const price = saved ? entryOf(saved.priceOverrides, model) : undefined;
+  const savedAlias = (saved && entryOf(saved.modelAliases, model)) ?? "";
+  const aliasText = row.alias ?? savedAlias;
+  const alias = aliasText.trim();
+  const name = model || "new model";
+  const input = { theme, locked };
+  const note = (text: string, style: ViewStyle) => (
+    <View style={[style, { flexGrow: 4 }]}>
+      <Text style={font(role.muted, "xs")}>{text}</Text>
+    </View>
+  );
+  const prices = () =>
+    PRICE_FIELDS.map(({ key, label, optional }) => {
+      const stored = priceText(price, key);
+      const value = values[key] ?? (isNew ? "" : stored);
+      return (
+        <View key={key} style={FIELD}>
+          <CompactInput
+            {...input}
+            mono
+            label={`${label} price for ${name}`}
+            value={value}
+            placeholder={!isNew && !price ? "Automatic" : optional ? "Input rate" : "0.00"}
+            onChangeText={(next) => {
+              if (isPriceEdit(value, next)) onEdit(withPrice(row, key, next, stored));
+            }}
+          />
+        </View>
+      );
+    });
+  return (
+    <Pressable
+      accessible={false}
+      focusable={false}
+      {...hover}
+      style={{
+        flexDirection: "row",
+        borderBottomWidth: last ? 0 : 1,
+        borderColor: role.border,
+        backgroundColor: hovered ? role.hover : "transparent",
+      }}
+    >
+      <View style={MODEL}>
+        {isNew ? (
+          <CompactInput
+            {...input}
+            label="New model ID"
+            value={model}
+            placeholder="Model ID"
+            invalid={Boolean(error)}
+            autoFocus={model === ""}
+            onChangeText={(next) => onEdit({ ...row, model: next })}
+          />
+        ) : (
+          <Text
+            style={font(removed ? role.muted : role.foreground, "xs", undefined, {
+              textDecorationLine: removed ? "line-through" : "none",
+            })}
+          >
+            {model}
+          </Text>
+        )}
+        {error ? (
+          <Text
+            accessibilityRole="alert"
+            style={font(role.destructive, "xs", undefined, { marginTop: space(1) })}
+          >
+            {error}
+          </Text>
+        ) : null}
+      </View>
+      {removed ? (
+        note("Automatic pricing after saving", ALIAS)
+      ) : (
+        <>
+          <View style={ALIAS}>
+            <CompactInput
+              {...input}
+              label={`Map ${name} to model`}
+              value={aliasText}
+              placeholder={isNew ? "Optional" : "None"}
+              onChangeText={(next) => onEdit(withAlias(row, next, savedAlias))}
+            />
+          </View>
+          {alias === "" ? prices() : note(`Counted as ${alias}`, FIELD)}
+        </>
+      )}
+      <View style={ACTION}>
+        <IconButton
+          theme={theme}
+          icon={isNew ? "X" : "RotateCcw"}
+          label={
+            removed
+              ? `Undo reset for ${model}`
+              : isNew
+                ? "Remove new model"
+                : `Reset price for ${model} to automatic`
+          }
+          disabled={locked}
+          onPress={() => (isNew ? onRemove(row) : onEdit({ ...row, removed: !removed }))}
+        />
+      </View>
+    </Pressable>
+  );
+}
+
+/** T3's table: as wide as its frame, never under its minimum; narrower frames scroll. */
+export function PriceTable({
+  rows,
+  errors,
+  onAdd,
+  ...props
+}: TableProps & {
+  readonly rows: readonly PriceDraft[];
+  readonly errors: ReadonlyMap<string, string>;
+  readonly onAdd: () => void;
+}) {
+  const { theme, saved, locked } = props;
+  const role = roles(theme);
+  const heads: readonly (readonly [string, ViewStyle])[] = [
+    ["Model ID", MODEL],
+    ["Map to", ALIAS],
+    ...PRICE_FIELDS.map(({ label }) => [label, FIELD] as const),
+  ];
+  return (
+    <>
+      <View
+        style={{
+          overflow: "hidden",
+          borderRadius: RADIUS.lg,
+          borderWidth: 1,
+          borderColor: role.border,
+        }}
+      >
+        <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }}>
+          <View style={{ flexGrow: 1, width: 0, minWidth: TABLE_MIN_WIDTH }}>
+            <View style={{ flexDirection: "row", borderBottomWidth: 1, borderColor: role.border }}>
+              {heads.map(([label, style]) => (
+                <View key={label} style={[style, { height: space(10), paddingVertical: 0 }]}>
+                  <Text numberOfLines={1} style={font(role.foreground, "xs", "medium")}>
+                    {label}
+                  </Text>
+                </View>
+              ))}
+              <View style={[ACTION, { paddingVertical: 0 }]}>
+                <IconButton
+                  theme={theme}
+                  icon="Plus"
+                  label="Add model price"
+                  disabled={locked}
+                  onPress={onAdd}
+                />
+              </View>
+            </View>
+            {rows.length === 0 ? (
+              <Text
+                style={font(role.muted, "xs", undefined, {
+                  textAlign: "center",
+                  padding: space(8),
+                })}
+              >
+                {saved
+                  ? "No custom prices or mappings. Add a row to set one."
+                  : "Some machine prices are unavailable."}
+              </Text>
+            ) : null}
+            {rows.map((draft, index) => (
+              <PriceRow
+                {...props}
+                key={draft.id}
+                row={draft}
+                error={errors.get(draft.id)}
+                last={index === rows.length - 1}
+              />
+            ))}
+          </View>
+        </ScrollView>
+      </View>
+      <Text style={font(role.muted, "xs")}>
+        Blank cache rates use the input price. Enter 0 for free tokens. A mapped model’s usage
+        counts as the model it maps to.
+      </Text>
+    </>
   );
 }

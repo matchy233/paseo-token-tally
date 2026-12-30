@@ -75,7 +75,6 @@ function Refill({ theme, member, now, chip = false }: MemberProps & { readonly c
       testID={chip ? "limit-reset-chip" : undefined}
       style={row(GAP.inline, {
         marginLeft: "auto",
-        flexShrink: 0,
         ...(chip && {
           paddingHorizontal: space(2),
           paddingVertical: space(1),

@@ -14,7 +14,7 @@ Opened from the sidebar footer (**Token Tally**) or Command Center (**Open usage
   - **History limit**: when a counted machine keeps less history than the period needs, a link to the history setting takes the place of the change. It says that older usage may be missing if the period itself starts too early, or how many days to keep if only the days it is compared with do.
   - **Hero section**: Multi-provider `UsageChart` (`Line` or `Bar` mode; `7 days` adds static hollow node dots and hover day bands) paired with `UsageOverview` (headline total, period-over-period delta vs the preceding window, cache hit rate, estimated cache savings, and `ShareBar` split across uncached input, cache read, cache write, and output).
   - **Breakdown section**: Switchable between **Model**, **Project**, **Activity** (Tools, Skills, MCP, Subagents), and **Hour** (24h dayparts with inline `DaypartEditor`) or **Day** (periods shown by day: weekday/date bars with highest/lowest badges). Model and Project tabs pair an interactive `BreakdownDonut` (hover/click bidirectional highlight, two-tap open on touch) with paginated tables (`Pager`: `5 / 10 / 20 / 50 / All`, capped on shorter ranges).
-  - **Detail dialogs**: Clicking a model or project row/slice opens `ModelDialog` or `ProjectDialog` (scoped trend chart, cost/token split, per-model table, and direct **Set price** shortcut). `PriceEditorModal` (`client/PriceEditorModal.tsx`) edits host-scoped `pricing` overrides and aliases across one or all online machines, with Tab focus trapping and layered Escape handling (closes inner popover first, then dialog).
+  - **Detail dialogs**: Clicking a model or project row/slice opens `ModelDialog` or `ProjectDialog` (scoped trend chart, cost/token split, per-model table, and direct **Set price** shortcut). `PriceEditorModal` (`client/PriceEditorModal.tsx`) edits the `pricing` overrides and aliases of the host the screen runs on, the only one whose settings it can reach, with Tab focus trapping and layered Escape handling (closes inner popover first, then dialog).
 - **Limits** (`client/LimitsView.tsx`):
   - Displays plan quota cards from Paseo's `usage.list()`, merged with extra Claude and Antigravity profile cards (`limits.claude-logins`, `limits.antigravity-logins`). Extra Antigravity cards load only on a manual refresh.
   - Each reported account has a **Refresh account** action (card header, or the capacity bar segment popover). An account not fetched yet shows **Not checked** with that action. See [providers.md](providers.md#limits-and-reset-credit-sources).
@@ -26,8 +26,8 @@ Opened from the sidebar footer (**Token Tally**) or Command Center (**Open usage
 ### 2. Sidebar footer item (`client/UsageSidebarItem.tsx`)
 
 - Polls Paseo's `usage.list()` every 60 seconds (never forcing a refresh) and reads cached `["claude-logins"]` and `["antigravity-logins"]` query data from TanStack Query without initiating external provider network calls on its own.
-- Measures the single-row summary with regular and compact spacing. It shows quota bars when they fit, then tries a text-only row with regular spacing, a tighter row with the same labels, and the multi-column quota grid.
-- Opens a detailed hover tooltip after a 500ms delay showing per-provider windows.
+- Keeps a copy of the one-row summary out of sight to measure what it needs. It shows quota bars when they fit, then tries a text-only row with regular spacing, a tighter row with the same labels, and the multi-column quota grid.
+- Shows its name in a tooltip once the pointer has rested on it for 500ms.
 
 ### 3. Settings screen (`client/HistorySettings.tsx`)
 

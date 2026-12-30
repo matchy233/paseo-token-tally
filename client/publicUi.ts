@@ -20,23 +20,14 @@ export { UsageScreen } from "./UsageScreen.js";
 export { type RpcCall, type UsageBackend, UsageBackendContext } from "./usageBackend.js";
 export type { LimitsReader, LimitsReading } from "./limitsReader.js";
 export type { SettingsTransport } from "./settingsApi.js";
-export {
-  ChangeNote,
-  HoverRow,
-  Section,
-  Segmented,
-  textStyles,
-  type SegmentOption,
-} from "./ui.js";
+export { ChangeNote, HoverRow, Section, Segmented, textStyles, type SegmentOption } from "./ui.js";
 
 export * from "./activity.js";
 export * from "./aggregate.js";
+export { byAmount, rankRows, type BreakdownAmount } from "./amounts.js";
 export {
-  byAmount,
   projectBreakdown,
-  rankRows,
   sessionsKnown,
-  type BreakdownAmount,
   type BreakdownSource,
   type MachineAmount,
   type ProjectRow,

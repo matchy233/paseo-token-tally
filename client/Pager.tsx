@@ -86,7 +86,7 @@ export const Pager = memo(function Pager({
       <Text style={figures(muted, "xs")}>
         {`Showing ${formatCount(start)}\u2013${formatCount(end)} of ${formatCount(total)}`}
       </Text>
-      <View style={row(GAP.related, { flexWrap: "wrap", maxWidth: "100%", minWidth: 0 })}>
+      <View style={row(GAP.related, { flexWrap: "wrap", maxWidth: "100%" })}>
         {showPageSize ? (
           <PageSizeControl
             theme={theme}

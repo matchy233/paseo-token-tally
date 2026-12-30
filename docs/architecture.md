@@ -83,7 +83,7 @@ External Host (Hub / Web Dashboard)
 | Agent panel | `agent-usage` | One agent's context window, latest token report, and session figures (`AgentUsagePanel`). Reads the host's agent snapshot with `useAgent`; no plugin RPC or scan. |
 | Command Center item | `open-agent-usage` | **Open agent usage**, offered while an agent tab is focused; opens `agent-usage` for that agent. |
 
-Device-scoped UI preferences (`usage-page`, `version: 2`, defined in `client/usagePreferences.ts`) persist active tab, time range, limits scope/display mode, email masking, page size, breakdown tab, chart styles, daypart boundaries, and hidden filters locally per client device.
+Device-scoped UI preferences (`usage-page`, `version: 2`, defined in `client/usagePreferences.ts`) persist active tab, time range, limit display mode, email masking, page size, breakdown tab, chart styles, daypart boundaries, and hidden filters locally per client device.
 
 ## RPC surface
 
@@ -114,7 +114,7 @@ All custom RPCs are declared with Zod schemas in `shared/` and handled in `index
 
 - **Stale-while-revalidating across ranges**: Each host query tracks the last answered query key in a ref (`answeredKeys`) and passes it as both `placeholderData` and an error fallback, so switching ranges or hitting a transient host failure keeps the last numbers visible alongside an inline error instead of blanking the screen.
 - **Deferred comparison window**: The preceding period (`earlierWindow`) is queried only after a host's current range resolves, and again each time that range is read again, so comparison deltas never delay primary metrics. Every machine is asked for the window just before the one on screen, and that window is part of the query key, because it starts at a time of day and a session running then would otherwise look different on each machine. After a refresh the last comparison stays until all machines have answered for the new window.
-- **Merging (`client/hosts.ts`, `client/aggregate.ts`)**: `combineMachines` filters out user-hidden machines, `mergeHostUsage` leaves out copied usage, and `mergeMachineSummaries` joins the remaining `contributions` into a single `MergedUsageSummary`.
+- **Merging (`client/hosts.ts`, `client/aggregate.ts`)**: `combineMachines` filters out user-hidden machines, and `mergeHostUsage` leaves out copied usage and puts the rows of the remaining machines side by side (`mergeMachineSummaries`). Each row of the `MergedUsageSummary` keeps the `serverId` that read it, and adding up happens only once, after the screen filter (`client/figures.ts`).
 - **Copied usage (`client/copies.ts`)**: session files that were moved or synced exist on several machines. With more than one machine listed, requests set `sessionPresence`, and each session's tokens (`sessionPresence`) and tool calls (`toolPresence`) per bucket are compared, with the time of the first one:
   - Two slices of one session in one bucket are copies when they start at the same time. Logs only grow, so the slice with more tokens or calls contains the other. With as many calls, the one with more in `results` does, because it goes on to the result of a call the other ends at.
   - Usage and tool calls are decided apart. A copy cut short can hold a call without the usage that follows it, and Antigravity keeps the two in separate files.

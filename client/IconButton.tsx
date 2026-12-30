@@ -36,7 +36,7 @@ const VARIANTS = {
     ghost: false,
     faded: 0.5,
     hitSlop: 6,
-    style: { flexShrink: 0, borderRadius: RADIUS.md },
+    style: { borderRadius: RADIUS.md },
   },
   account: { size: space(5), icon: ICON["3.5"], ghost: false, faded: 0.5, hitSlop: 8, style: {} },
 } as const;

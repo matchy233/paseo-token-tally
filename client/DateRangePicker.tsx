@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { webElement } from "./dom.js";
 import { formatDayLong, formatDayRange, formatMonth } from "./format.js";
@@ -128,22 +128,16 @@ export function DateRangePicker({
     webElement(gridRef.current)?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
   }, [cursor]);
 
-  useEffect(() => {
-    const grid = webElement(gridRef.current);
-    if (!grid) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      const step = ARROW_DAYS[event.key];
-      if (step === undefined) return;
-      event.preventDefault();
-      cursorTakesFocus.current = true;
-      setCursor((current) => {
-        const next = addDays(current, step);
-        return next < min || next > max ? current : next;
-      });
-    };
-    grid.addEventListener("keydown", onKeyDown);
-    return () => grid.removeEventListener("keydown", onKeyDown);
-  }, [min, max]);
+  const onKeyDown = (event: KeyboardEvent) => {
+    const step = ARROW_DAYS[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    cursorTakesFocus.current = true;
+    setCursor((current) => {
+      const next = addDays(current, step);
+      return next < min || next > max ? current : next;
+    });
+  };
 
   const pick = (day: string) => {
     setCursor(day);
@@ -179,7 +173,7 @@ export function DateRangePicker({
             </Text>
           ))}
         </View>
-        <View ref={gridRef} role="group" aria-label={formatMonth(month)}>
+        <View ref={gridRef} role="group" aria-label={formatMonth(month)} onKeyDown={onKeyDown}>
           {Array.from({ length: CELL_COUNT / 7 }, (_, week) => (
             <View key={week} style={{ flexDirection: "row" }}>
               {cells

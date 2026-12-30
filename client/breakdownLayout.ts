@@ -18,7 +18,9 @@ export function useTableColumns(compact: boolean) {
 export function useBreakdownHeights() {
   const [heights, setHeights] = useState<Readonly<Record<string, number>>>({});
   const record = useCallback((key: string, height: number) => {
-    setHeights((current) => height > (current[key] ?? 0) ? { ...current, [key]: height } : current);
+    setHeights((current) =>
+      height > (current[key] ?? 0) ? { ...current, [key]: height } : current,
+    );
   }, []);
   return [heights, record] as const;
 }

@@ -306,7 +306,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
           <Text style={font(role.foreground, "base", "semibold")}>Recent plan usage</Text>
           <Text style={text.label}>How your activity draws down your allowance</Text>
         </View>
-        <View style={row(GAP.related, { flexShrink: 0 })}>
+        <View style={row(GAP.related)}>
           <Segmented
             theme={theme}
             label="Quota chart style"

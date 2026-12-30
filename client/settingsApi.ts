@@ -1,5 +1,5 @@
 import type { settingsRpc } from "@getpaseo/plugin";
-import type { ZodType, input, output } from "zod";
+import type { input, output, ZodType } from "zod";
 
 /** The daemon's read, write and reset calls for one registered settings document. */
 export type SettingsRpcs = ReturnType<typeof settingsRpc>;
@@ -13,28 +13,20 @@ export interface SettingsTransport {
   reset(input: { revision: string }): Promise<Answer<"reset">>;
 }
 
-/** One machine's settings and the revision a write must name. */
-export type SettingsReadResult<Values> =
-  | { status: "ready"; revision: string; values: Values }
-  | { status: "invalid"; revision: string; error: string }
-  | { status: "error"; error: string };
+type Refusal<Status extends string> = { readonly status: Status; readonly error: string };
 
-export type SettingsWriteResult<Values> =
-  | { status: "saved"; revision: string; values: Values }
-  | { status: "conflict"; error: string }
-  | { status: "invalid"; error: string }
-  | { status: "error"; error: string };
+/** One machine's settings, and the revision a reset must name. */
+type SettingsRead<Values> =
+  | { readonly status: "ready"; readonly revision: string; readonly values: Values }
+  | (Refusal<"invalid"> & { readonly revision: string })
+  | Refusal<"error">;
 
-export interface SettingsApi<Values> {
-  read(): Promise<SettingsReadResult<Values>>;
-  /** Replaces the whole document. A `conflict` means another writer saved first: read again. */
-  write(revision: string, values: Values): Promise<SettingsWriteResult<Values>>;
-  /** Replaces the stored document, even one that no longer parses, with the defaults. */
-  reset(revision: string): Promise<SettingsWriteResult<Values>>;
-}
+/** What became of a save or a reset. A `conflict` means another writer saved first. */
+export type WriteResult =
+  { readonly status: "saved" } | Refusal<"conflict"> | Refusal<"invalid"> | Refusal<"error">;
 
-const failure = (error: unknown) => ({
-  status: "error" as const,
+const failure = (error: unknown): Refusal<"error"> => ({
+  status: "error",
   error: error instanceof Error ? error.message : String(error),
 });
 
@@ -42,79 +34,47 @@ const failure = (error: unknown) => ({
 export function settingsApi<Values extends WireValues>(
   transport: SettingsTransport,
   schema: ZodType<Values>,
-): SettingsApi<Values> {
-  const settle = async (answer: Promise<Answer<"write">>): Promise<SettingsWriteResult<Values>> => {
+) {
+  const read = async (): Promise<SettingsRead<Values>> => {
     try {
-      const settled = await answer;
-      if (settled.status !== "saved") return settled;
-      const saved = schema.safeParse(settled.values);
-      return saved.success
-        ? { status: "saved", revision: settled.revision, values: saved.data }
-        : { status: "invalid", error: saved.error.message };
+      const answer = await transport.read();
+      if (answer.status === "invalid") return answer;
+      const { revision } = answer;
+      const parsed = schema.safeParse(answer.values);
+      return parsed.success
+        ? { status: "ready", revision, values: parsed.data }
+        : { status: "invalid", revision, error: parsed.error.message };
     } catch (error) {
       return failure(error);
     }
   };
   return {
-    async read() {
-      try {
-        const answer = await transport.read();
-        if (answer.status === "invalid") return answer;
-        const values = schema.safeParse(answer.values);
-        return values.success
-          ? { status: "ready", revision: answer.revision, values: values.data }
-          : { status: "invalid", revision: answer.revision, error: values.error.message };
-      } catch (error) {
-        return failure(error);
-      }
+    read,
+    /**
+     * Changes what is stored, read just before so that a concurrent save shows as a conflict.
+     * `change` returns the same object when there is nothing to write, or why it cannot be changed.
+     */
+    async save(
+      change: (values: Values) => Values | string,
+      stored = "setting is",
+    ): Promise<WriteResult> {
+      const current = await read();
+      if (current.status === "error") return current;
+      if (current.status === "invalid")
+        return failure(`its stored ${stored} invalid: ${current.error}`);
+      const values = change(current.values);
+      if (typeof values === "string") return failure(values);
+      if (values === current.values) return { status: "saved" };
+      return transport.write({ revision: current.revision, values }).catch(failure);
     },
-    write: (revision, values) => settle(transport.write({ revision, values })),
-    reset: (revision) => settle(transport.reset({ revision })),
+    /** Replaces the stored document, even one that no longer parses, with the defaults. */
+    reset: (revision: string): Promise<WriteResult> => transport.reset({ revision }).catch(failure),
   };
 }
 
-/** A machine whose stored settings no longer parse, and the revision a reset must name. */
-export interface InvalidMachine {
-  readonly serverId: string;
-  readonly label: string;
-  readonly revision: string;
-}
-
-export type MachineWrite =
-  | { readonly status: "saved" }
-  | { readonly status: "conflict"; readonly error: string }
-  | { readonly status: "failed"; readonly error: string };
-
-export function machineWrite(written: SettingsWriteResult<unknown>): MachineWrite {
-  if (written.status === "saved") return { status: "saved" };
-  if (written.status === "conflict") return { status: "conflict", error: written.error };
-  return { status: "failed", error: written.error };
-}
-
-/** Puts back the defaults on a machine whose stored document no longer parses. */
-export async function resetMachine(
-  api: Pick<SettingsApi<unknown>, "reset">,
-  revision: string,
-): Promise<MachineWrite> {
-  return machineWrite(await api.reset(revision));
-}
-
-export function writeResultText(result: MachineWrite | null): string {
-  return resultText(result, { pending: "Saving…", done: "Saved", failed: "Not saved" });
-}
-
-export function resetResultText(result: MachineWrite | null): string {
-  return resultText(result, { pending: "Resetting…", done: "Reset.", failed: "Not reset" });
-}
-
-function resultText(
-  result: MachineWrite | null,
-  words: { readonly pending: string; readonly done: string; readonly failed: string },
-): string {
-  if (result === null) return words.pending;
-  if (result.status === "saved") return words.done;
-  if (result.status === "conflict") {
-    return `${words.failed} · changed elsewhere at the same time, try again`;
-  }
-  return `${words.failed} · ${result.error}`;
+export function resultText(result: WriteResult, failed: string): string {
+  if (result.status === "saved") return "Saved";
+  return result.status === "conflict"
+    ? `${failed} · changed elsewhere at the same time, try again`
+    : `${failed} · ${result.error}`;
 }

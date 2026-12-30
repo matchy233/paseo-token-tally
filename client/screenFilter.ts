@@ -1,5 +1,5 @@
 import type { QuotaProvider } from "../shared/contracts/quota.js";
-import type { UsageBucket, UsageProvider } from "../shared/usage.js";
+import type { UsageBucket } from "../shared/usage.js";
 import {
   ALL_PROVIDERS,
   ALL_QUOTA_PROVIDERS,
@@ -48,15 +48,15 @@ export function narrowsSessions(filter: ScreenFilter): boolean {
   return filter.models.length > 0 || filter.projects.length > 0;
 }
 
-export function visibleProviders(filter: ScreenFilter): ReadonlySet<UsageProvider> {
-  return new Set([...ALL_PROVIDERS].filter((provider) => isShown(filter, "providers", provider)));
-}
+const shownOf = <Provider extends string>(
+  providers: ReadonlySet<Provider>,
+  filter: ScreenFilter,
+): ReadonlySet<Provider> =>
+  new Set([...providers].filter((provider) => isShown(filter, "providers", provider)));
 
-export function visibleQuotaProviders(filter: ScreenFilter): ReadonlySet<QuotaProvider> {
-  return new Set(
-    [...ALL_QUOTA_PROVIDERS].filter((provider) => isShown(filter, "providers", provider)),
-  );
-}
+export const visibleProviders = (filter: ScreenFilter) => shownOf(ALL_PROVIDERS, filter);
+
+export const visibleQuotaProviders = (filter: ScreenFilter) => shownOf(ALL_QUOTA_PROVIDERS, filter);
 
 export interface FilterChoice {
   readonly value: string;

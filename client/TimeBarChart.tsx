@@ -58,7 +58,6 @@ function ExtremumBadge({
         backgroundColor: badgeBg,
         alignItems: "center",
         justifyContent: "center",
-        flexShrink: 0,
       }}
     >
       <Icon name={extremum === "peak" ? "Crown" : "ArrowDown"} size={ICON["3"]} color={icon} />
@@ -142,7 +141,7 @@ function TimeBarRowViewInner<Id extends string>({
     <View
       aria-hidden
       style={{
-        ...(inline ? { flex: 1, minWidth: 0 } : { width: "100%" }),
+        ...(inline ? { flex: 1 } : { width: "100%" }),
         height: 8,
         borderRadius: RADIUS.sm,
         backgroundColor: track,
@@ -194,15 +193,15 @@ function TimeBarRowViewInner<Id extends string>({
     >
       {inline ? (
         <>
-          <View style={spread(GAP.inline, { width: 48, flexShrink: 0 })}>{name}</View>
+          <View style={spread(GAP.inline, { width: 48 })}>{name}</View>
           {bar}
           {readout}
         </>
       ) : (
         <>
           <View style={spread(GAP.related)}>
-            <View style={rowStyle(GAP.inline, { flexShrink: 1, minWidth: 0 })}>{name}</View>
-            <View style={rowStyle(GAP.inline, { flexShrink: 0 })}>{readout}</View>
+            <View style={rowStyle(GAP.inline, { flexShrink: 1 })}>{name}</View>
+            <View style={rowStyle(GAP.inline)}>{readout}</View>
           </View>
           {bar}
         </>

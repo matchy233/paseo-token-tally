@@ -1,16 +1,20 @@
 import type { UsageProvider } from "../shared/usage.js";
+import { type ActivitySummary, summarizeActivity } from "./activity.js";
 import {
-  type Amount,
   type MergedUsageSummary,
-  metricValue,
   type ModelTotals,
   summarizeUsage,
-  type UsageMetric,
   type UsageOverview,
 } from "./aggregate.js";
-import { type ActivitySummary, summarizeActivity } from "./activity.js";
+import { type Amount, amountOf, groupBy, metricValue, type UsageMetric } from "./amounts.js";
 import { type ProjectRow, projectBreakdown, sessionsKnown } from "./breakdown.js";
-import { filterBuckets, narrowsSessions, NONE_KEY, type ScreenFilter } from "./screenFilter.js";
+import {
+  filterBuckets,
+  narrowsSessions,
+  NONE_KEY,
+  type ScreenFilter,
+  visibleProviders,
+} from "./screenFilter.js";
 
 export interface ProjectAgentRow extends Amount {
   readonly key: string;
@@ -31,10 +35,10 @@ export interface ScreenFigures {
 export function screenFigures(
   summary: MergedUsageSummary,
   periods: readonly string[],
-  visible: ReadonlySet<UsageProvider>,
   filter: ScreenFilter,
 ): ScreenFigures {
   const filtered = { ...summary, buckets: filterBuckets(summary.buckets, filter) };
+  const visible = visibleProviders(filter);
   return {
     overview: summarizeUsage(filtered, periods, visible, !narrowsSessions(filter)),
     projects: projectBreakdown(filtered, sessionsKnown(filter)),
@@ -47,84 +51,58 @@ export function modelUsage(
   summary: MergedUsageSummary,
   periods: readonly string[],
   filter: ScreenFilter,
-  model: Pick<ModelTotals, "provider" | "model">,
+  shown: Pick<ModelTotals, "provider" | "model">,
 ): UsageOverview {
   const buckets = filterBuckets(summary.buckets, filter).filter(
-    (bucket) => bucket.provider === model.provider && bucket.model === model.model,
+    ({ provider, model }) => provider === shown.provider && model === shown.model,
   );
-  return summarizeUsage({ ...summary, buckets }, periods, new Set([model.provider]), false);
+  return summarizeUsage({ ...summary, buckets }, periods, new Set([shown.provider]), false);
 }
+
+const projectBuckets = (summary: MergedUsageSummary, filter: ScreenFilter, projectKey: string) =>
+  filterBuckets(summary.buckets, filter).filter(
+    ({ project }) => (project ?? NONE_KEY) === projectKey,
+  );
 
 /** One project's share of what `screenFigures` shows, for its detail dialog. */
 export function projectUsage(
   summary: MergedUsageSummary,
   periods: readonly string[],
-  visible: ReadonlySet<UsageProvider>,
   filter: ScreenFilter,
   projectKey: string,
 ): UsageOverview {
-  const buckets = filterBuckets(summary.buckets, filter).filter(
-    (bucket) => (bucket.project ?? NONE_KEY) === projectKey,
-  );
-  return summarizeUsage({ ...summary, buckets }, periods, visible, false);
+  const buckets = projectBuckets(summary, filter, projectKey);
+  return summarizeUsage({ ...summary, buckets }, periods, visibleProviders(filter), false);
 }
 
 /** Per-agent usage totals inside a project, sorted descending by the active metric. */
 export function projectAgents(
   summary: MergedUsageSummary,
-  visible: ReadonlySet<UsageProvider>,
   filter: ScreenFilter,
   projectKey: string,
   metric: UsageMetric,
 ): ProjectAgentRow[] {
-  const byAgent = new Map<
-    string,
-    {
-      key: string;
-      agentId: string;
-      serverId: string;
-      provider: UsageProvider;
-      title: string | null;
-      archived: boolean;
-      costUsd: number;
-      totalTokens: number;
-    }
-  >();
-  for (const bucket of filterBuckets(summary.buckets, filter)) {
-    if (!visible.has(bucket.provider)) continue;
-    if ((bucket.project ?? NONE_KEY) !== projectKey) continue;
-    if (!bucket.agent) continue;
-
-    const existing = byAgent.get(bucket.agent);
-    const totalTokens =
-      bucket.totals.uncachedInputTokens +
-      bucket.totals.cachedInputTokens +
-      bucket.totals.cacheCreationTokens +
-      bucket.totals.outputTokens;
-    if (existing) {
-      existing.costUsd += bucket.costUsd;
-      existing.totalTokens += totalTokens;
-      continue;
-    }
-    const meta = summary.agents[bucket.agent];
-    const prefix = `${bucket.serverId}:`;
-    const rawId =
-      meta?.id ??
-      (bucket.agent.startsWith(prefix) ? bucket.agent.slice(prefix.length) : bucket.agent);
-    byAgent.set(bucket.agent, {
-      key: bucket.agent,
-      agentId: rawId,
-      serverId: meta?.serverId ?? bucket.serverId,
-      provider: bucket.provider,
-      title: meta?.title ?? null,
-      archived: meta?.archived ?? false,
-      costUsd: bucket.costUsd,
-      totalTokens,
-    });
-  }
-  return [...byAgent.values()].sort(
-    (left, right) =>
-      metricValue(right, metric) - metricValue(left, metric) ||
-      (left.title ?? left.agentId).localeCompare(right.title ?? right.agentId),
-  );
+  const byAgent = groupBy(projectBuckets(summary, filter, projectKey), ({ agent }) => agent);
+  return [...byAgent]
+    .flatMap(([key, buckets]) => {
+      if (!key) return [];
+      const { serverId, provider } = buckets[0]!;
+      const agent = summary.agents[key];
+      return [
+        {
+          key,
+          agentId: agent?.id ?? key.slice(serverId.length + 1),
+          serverId,
+          provider,
+          title: agent?.title ?? null,
+          archived: agent?.archived ?? false,
+          ...amountOf(buckets),
+        },
+      ];
+    })
+    .sort(
+      (left, right) =>
+        metricValue(right, metric) - metricValue(left, metric) ||
+        (left.title ?? left.agentId).localeCompare(right.title ?? right.agentId),
+    );
 }

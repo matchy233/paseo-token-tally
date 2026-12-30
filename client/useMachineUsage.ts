@@ -8,7 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { UsageSummary } from "../shared/usage.js";
-import { mergeMachineSummaries, type MergedUsageSummary } from "./aggregate.js";
+import type { MergedUsageSummary } from "./aggregate.js";
 import { mergeHostUsage } from "./hosts.js";
 import { combineMachines, hostStateFromError, type MachineView } from "./machines.js";
 import { useUsageBackend } from "./usageBackend.js";
@@ -17,15 +17,14 @@ import { earlierWindow, usageWindow, type UsageRange, type UsageWindow } from ".
 /** Reopening Usage shows the last answer at once and refreshes behind it, as T3 does. */
 export const KEEP_MS = 30 * 60_000;
 
-interface HostAnswer<Summary extends UsageSummary = UsageSummary> {
+interface HostAnswer {
   readonly request: UsageWindow;
-  readonly summary: Summary;
+  readonly summary: UsageSummary;
 }
 
-export type UsageAnswer = HostAnswer<MergedUsageSummary>;
+export type UsageAnswer = NonNullable<MachineView<HostAnswer>["usage"]>;
 
-interface CurrentUsage extends Omit<MachineView<HostAnswer>, "usage"> {
-  readonly usage: UsageAnswer | undefined;
+interface CurrentUsage extends MachineView<HostAnswer> {
   /** Machines whose answer is for the screen's own range, not another range kept on screen. */
   readonly fresh: readonly {
     readonly serverId: string;
@@ -86,13 +85,8 @@ function combineCurrent(
     localServerId,
     new Set(hidden),
   );
-  const { usage, merged, live } = view;
   return {
     ...view,
-    usage: usage && {
-      ...usage,
-      summary: mergeMachineSummaries(usage.summary, merged.contributions),
-    },
     fresh: asked.flatMap(({ serverId, result }) =>
       result.data && !result.isPlaceholderData
         ? [{ serverId, answeredAt: result.dataUpdatedAt, fetching: result.isFetching }]
@@ -100,7 +94,7 @@ function combineCurrent(
     ),
     refresh: () => {
       for (const { serverId, result } of asked) {
-        if (live.includes(serverId)) void result.refetch({ cancelRefetch: false });
+        if (view.live.includes(serverId)) void result.refetch({ cancelRefetch: false });
       }
     },
   };
@@ -119,13 +113,13 @@ function combineEarlier(
   const read = readMachines(current);
   const answers = new Map(machines.map(({ serverId }, index) => [serverId, results[index]?.data]));
   if (current.stale || [...read].some((serverId) => !answers.get(serverId))) return undefined;
-  const { summary, contributions } = mergeHostUsage(
+  const { summary } = mergeHostUsage(
     current.hosts.map((host) => ({ ...host, summary: answers.get(host.serverId) })),
     read,
   );
   return summary
     ? {
-        summary: mergeMachineSummaries(summary, contributions),
+        summary,
         /** False while a machine still has to be read again: its share may be older than the others'. */
         settled: !current.fresh.some(({ serverId, fetching }) => fetching && read.has(serverId)),
       }

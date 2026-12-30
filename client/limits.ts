@@ -1,6 +1,7 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): packages/shared/src/usageLimits.ts
 // (pooling, pace and reset clocks). Paseo driver ids stand in for T3's ("claude" for "claudeAgent").
 import type { AccountResetCredits } from "../shared/resetCredits.js";
+import { groupBy } from "./amounts.js";
 import type { UsageBalanceReading } from "./usageReports.js";
 
 const MINUTE = 60_000;
@@ -98,27 +99,22 @@ export type LimitPace = "ahead" | "on" | "under";
 const byKind = (left: { kind: LimitWindowKind }, right: { kind: LimitWindowKind }) =>
   WINDOW_KINDS.indexOf(left.kind) - WINDOW_KINDS.indexOf(right.kind);
 
-function addTo<Value>(lists: Map<string, Value[]>, key: string, value: Value) {
-  const list = lists.get(key);
-  if (list) list.push(value);
-  else lists.set(key, [value]);
-}
-
 export function collectLimitPools(
   accounts: readonly LimitAccount[],
   now: number,
 ): readonly LimitPool[] {
-  const byDriver = new Map<string, LimitAccount[]>();
-  for (const account of accounts) addTo(byDriver, account.driver, account);
-  return [...byDriver].map(([driver, members]) => {
-    const sorted = sortAccounts(driver, members, now);
-    return {
-      driver,
-      label: poolLabel(sorted),
-      accounts: sorted,
-      windows: poolWindows(sorted, now),
-    };
-  });
+  return Array.from(
+    groupBy(accounts, ({ driver }) => driver),
+    ([driver, members]) => {
+      const sorted = sortAccounts(driver, members, now);
+      return {
+        driver,
+        label: poolLabel(sorted),
+        accounts: sorted,
+        windows: poolWindows(sorted, now),
+      };
+    },
+  );
 }
 
 /** Accounts under different provider aliases share only their source's name. */
@@ -217,24 +213,6 @@ function compensatedSum(values: readonly number[]): number {
     sum = next;
   }
   return sum + correction;
-}
-
-function groupMembers(
-  accounts: readonly LimitAccount[],
-  now: number,
-): Map<string, LimitPoolMember[]> {
-  const byKey = new Map<string, LimitPoolMember[]>();
-  for (const account of accounts) {
-    for (const reported of account.windows) {
-      const member = poolMember(account, reported, now);
-      const pooled = poolKey(account.driver, member.window);
-      const key = byKey.get(pooled)?.some((seen) => seen.account === account)
-        ? `${member.window.kind}:${member.window.id}`
-        : pooled;
-      addTo(byKey, key, member);
-    }
-  }
-  return byKey;
 }
 
 interface Weighted {
@@ -382,9 +360,24 @@ function poolWindow(
 }
 
 function poolWindows(accounts: readonly LimitAccount[], now: number): readonly LimitPoolWindow[] {
-  return [...groupMembers(accounts, now)]
-    .map(([key, members]) => poolWindow(key, members, accounts, now))
-    .sort(byKind);
+  const members = accounts.flatMap((account) => {
+    const taken = new Set<string>();
+    return account.windows.map((reported) => {
+      const pooled = poolKey(account.driver, reported);
+      const key = taken.has(pooled) ? `${reported.kind}:${reported.id}` : pooled;
+      taken.add(key);
+      return { key, member: poolMember(account, reported, now) };
+    });
+  });
+  const byKey = groupBy(members, ({ key }) => key);
+  return Array.from(byKey, ([key, pooled]) =>
+    poolWindow(
+      key,
+      pooled.map(({ member }) => member),
+      accounts,
+      now,
+    ),
+  ).sort(byKind);
 }
 
 const antigravityFamily = (id: string) => id.replace(/-(5h|weekly|quota)$/, "");

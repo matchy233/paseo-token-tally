@@ -1,305 +1,249 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsRow, SettingsSection, TextInput } from "@getpaseo/plugin/client/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { type ComponentType, useState } from "react";
 import { ActivityIndicator, ScrollView, View } from "react-native";
+import type { ZodType } from "zod";
 import { DEFAULT_RETENTION_DAYS, HistorySettings } from "../shared/historySettings.js";
 import { DEFAULT_LIMITS_SETTINGS, LimitsSettings } from "../shared/limitsSettings.js";
-import {
-  type HistoryForm,
-  historyForm,
-  historySettingsKey,
-  type HistoryTarget,
-  historyTargets,
-  parseHistoryForm,
-  retentionText,
-  saveHistory,
-} from "./historyEditor.js";
+import type { SettingsTarget } from "./machines.js";
+import { ResetInvalid } from "./ResetInvalid.js";
 import { GAP, RADIUS, roles, space, TEXT } from "./scale.js";
-import {
-  type MachineWrite,
-  machineWrite,
-  type SettingsApi,
-  writeResultText,
-} from "./settingsApi.js";
-import { Button, ResetInvalid } from "./SettingsControls.js";
-import { Segmented, type SegmentOption, singleLineInputStyle } from "./ui.js";
-import { useMachineList, usageSummaryKey } from "./useMachineUsage.js";
-import { useSettingsApis } from "./useSettingsApis.js";
+import { resultText, type WireValues, type WriteResult } from "./settingsApi.js";
+import { row } from "./style.js";
+import { Button, type ChoiceProps, Segmented, singleLineInputStyle } from "./ui.js";
+import { settingsKey, useHostSettings } from "./useHostSettings.js";
+import { rereadLimitSources } from "./useLimitsData.js";
+import { usageSummaryKey, useMachineList } from "./useMachineUsage.js";
 import { useUsagePreferences } from "./useUsagePreferences.js";
-
-const KEEP_OPTIONS = [
-  { value: "days", label: "Days" },
-  { value: "unlimited", label: "Unlimited" },
-] as const;
 
 export const HISTORY_INFO =
   "Each machine keeps the usage it has read, so totals stay right after Claude Code deletes old " +
   "transcripts (after 30 days by default). Lowering the limit deletes older history on the next " +
   "refresh; raising it does not bring deleted history back.";
 
-function DaysForm({
+interface FormProps<Values> {
+  readonly theme: PluginTheme;
+  readonly machine: string;
+  readonly stored: Values;
+  readonly save: (change: Partial<Values>) => Promise<WriteResult>;
+}
+
+/** One settings document of the machine: its form, or why there is none. */
+function HostSettings<Values extends WireValues & object>({
   theme,
-  target,
-  form,
-  invalid,
-  disabled,
-  onChange,
-  onSave,
-}: {
-  readonly theme: PluginTheme;
-  readonly target: HistoryTarget;
-  readonly form: HistoryForm;
-  readonly invalid: boolean;
-  readonly disabled: boolean;
-  readonly onChange: (form: HistoryForm) => void;
-  readonly onSave: () => void;
-}) {
-  const role = roles(theme);
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related, flexWrap: "wrap" }}>
-      <Segmented
-        theme={theme}
-        label={`Keep history on ${target.label}`}
-        options={KEEP_OPTIONS}
-        value={form.unlimited ? "unlimited" : "days"}
-        onChange={(keep) => onChange({ ...form, unlimited: keep === "unlimited" })}
-      />
-      {form.unlimited ? null : (
-        <TextInput
-          accessibilityLabel={`Days of history on ${target.label}`}
-          value={form.days}
-          underlineColorAndroid="transparent"
-          inputMode="numeric"
-          onChangeText={(days) => onChange({ ...form, days })}
-          onSubmitEditing={onSave}
-          style={{
-            ...singleLineInputStyle(TEXT.sm.fontSize, TEXT.sm.lineHeight),
-            color: role.foreground,
-            width: 80,
-            height: space(8),
-            paddingHorizontal: space(2),
-            borderRadius: RADIUS.lg,
-            borderWidth: 1,
-            borderColor: invalid ? role.destructive : role.border,
-            backgroundColor: role.background,
-          }}
-        />
-      )}
-      <Button
-        theme={theme}
-        label="Save"
-        accessibilityLabel={`Save history on ${target.label}`}
-        disabled={disabled}
-        onPress={onSave}
-      />
-    </View>
-  );
-}
-
-interface SettingsViewProps {
-  readonly theme: PluginTheme;
-  readonly machines: readonly HistoryTarget[];
-  readonly localServerId: string;
-}
-
-interface MachineProps<Values> {
-  readonly theme: PluginTheme;
-  readonly target: HistoryTarget;
-  readonly api: SettingsApi<Values>;
-  readonly onSaved: (serverId: string) => void;
-}
-
-type FormProps<Values> = MachineProps<Values> & { readonly stored: Values };
-
-function historyRowStatus(
-  stored: HistorySettings,
-  result: MachineWrite | null | undefined,
-  error: string | null,
-) {
-  const keeps = `Keeps ${retentionText(stored.retentionDays).toLowerCase()}`;
-  const writeFailed = result !== undefined && result !== null && result.status !== "saved";
-  return {
-    hint:
-      result === null || result?.status === "saved" ? `${keeps} · ${writeResultText(result)}` : keeps,
-    error: error ?? (writeFailed ? writeResultText(result) : null),
-  };
-}
-
-function ReadyHistory({
-  theme,
-  target,
-  api,
-  onSaved,
-  stored,
-}: FormProps<HistorySettings>) {
-  // Until the user edits, the form follows the stored value.
-  const [typed, setTyped] = useState<HistoryForm | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // undefined: nothing saved yet; null: a save is running.
-  const [result, setResult] = useState<MachineWrite | null | undefined>(undefined);
-  const form = typed ?? historyForm(stored);
-  const save = async () => {
-    const parsed = parseHistoryForm(form);
-    if (!parsed.ok) {
-      setError(parsed.error);
-      return;
-    }
-    setResult(null);
-    const written = await saveHistory(api, parsed.values);
-    setResult(written);
-    if (written.status === "saved") setTyped(null);
-    onSaved(target.serverId);
-  };
-  const status = historyRowStatus(stored, result, error);
-  return (
-    <SettingsRow label={target.label} hint={status.hint} error={status.error}>
-      <DaysForm
-        theme={theme}
-        target={target}
-        form={form}
-        invalid={error !== null}
-        disabled={result === null}
-        onChange={(next) => {
-          setTyped(next);
-          setError(null);
-          setResult(undefined);
-        }}
-        onSave={() => void save()}
-      />
-    </SettingsRow>
-  );
-}
-
-function MachineSettings<Values>({
-  queryKey,
-  loadingLabel,
+  target: { serverId, label, unavailable },
+  document,
+  schema,
+  loadingLabel = label,
   resetLabel,
   warning,
   Form,
-  ...props
-}: MachineProps<Values> & {
-  readonly queryKey: readonly string[];
-  readonly loadingLabel: string;
+  onSaved,
+}: {
+  readonly theme: PluginTheme;
+  readonly target: SettingsTarget;
+  readonly document: "history" | "limits";
+  readonly schema: ZodType<Values>;
+  readonly loadingLabel?: string;
   readonly resetLabel: string;
   readonly warning: string;
   readonly Form: ComponentType<FormProps<Values>>;
+  readonly onSaved: () => void;
 }) {
-  const { theme, target, api, onSaved } = props;
-  const { data: answer } = useQuery({
-    queryKey,
-    queryFn: () => api.read(),
-    enabled: target.unavailable === null,
-    staleTime: 0,
+  const client = useQueryClient();
+  const { stored, save, reset } = useHostSettings(document, schema, serverId, {
+    enabled: unavailable === null,
   });
-  if (target.unavailable !== null) {
-    return <SettingsRow label={target.label} hint={target.unavailable} />;
-  }
-  if (!answer) {
+  const settled = () => {
+    void client.invalidateQueries({ queryKey: settingsKey(document, serverId) });
+    onSaved();
+  };
+  if (unavailable !== null) return <SettingsRow label={label} hint={unavailable} />;
+  if (!stored) {
     return (
       <SettingsRow label={loadingLabel}>
         <ActivityIndicator size="small" color={roles(theme).muted} />
       </SettingsRow>
     );
   }
-  if (answer.status === "ready") return <Form {...props} stored={answer.values} />;
-  const message = answer.status === "error" ? "Could not read the setting" : "Stored setting is invalid";
+  if (stored.status === "ready") {
+    return (
+      <Form
+        theme={theme}
+        machine={label}
+        stored={stored.values}
+        save={async (change) => {
+          const result = await save((values) => ({ ...values, ...change }));
+          settled();
+          return result;
+        }}
+      />
+    );
+  }
+  const problem =
+    stored.status === "error" ? "Could not read the setting" : "Stored setting is invalid";
   return (
-    <SettingsRow label={target.label} error={`${message} · ${answer.error}`}>
-      {answer.status === "invalid" ? (
+    <SettingsRow label={label} error={`${problem} · ${stored.error}`}>
+      {stored.status === "invalid" ? (
         <ResetInvalid
           theme={theme}
-          machine={{ serverId: target.serverId, label: target.label, revision: answer.revision }}
+          machine={label}
           label={resetLabel}
           warning={warning}
-          api={api}
-          disabled={false}
-          onReset={onSaved}
+          reset={() => reset(stored.revision)}
+          onReset={settled}
         />
       ) : null}
     </SettingsRow>
   );
 }
 
-/** How long each machine keeps usage whose transcripts are gone, and the form to change it. */
-function settingsTargets<Values>(
-  machines: readonly HistoryTarget[],
-  apis: ReadonlyMap<string, SettingsApi<Values>>,
-) {
-  return machines.flatMap((target) => {
-    const api = apis.get(target.serverId);
-    return api ? [{ target, api }] : [];
-  });
+const KEEP_OPTIONS = [
+  { value: "days", label: "Days" },
+  { value: "unlimited", label: "Unlimited" },
+] as const;
+
+function HistoryForm({
+  theme,
+  machine,
+  stored: { retentionDays },
+  save,
+}: FormProps<HistorySettings>) {
+  const role = roles(theme);
+  // Until the user edits, the form follows the stored value.
+  const [typed, setTyped] = useState<{ unlimited: boolean; days: string } | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  // undefined: nothing saved yet; null: a save is running.
+  const [result, setResult] = useState<WriteResult | null | undefined>();
+  const { unlimited, days } = typed ?? {
+    unlimited: retentionDays === null,
+    days: String(retentionDays ?? ""),
+  };
+  const edit = (change: Partial<NonNullable<typeof typed>>) => {
+    setTyped({ unlimited, days, ...change });
+    setInvalid(false);
+    setResult(undefined);
+  };
+  const submit = async () => {
+    const kept = days.trim();
+    if (!unlimited && !(/^\d+$/.test(kept) && Number(kept) >= 1)) {
+      setInvalid(true);
+      return;
+    }
+    setResult(null);
+    const written = await save({ retentionDays: unlimited ? null : Number(kept) });
+    setResult(written);
+    if (written.status === "saved") setTyped(null);
+  };
+  const keeps =
+    retentionDays === null
+      ? "Keeps unlimited"
+      : `Keeps ${retentionDays} ${retentionDays === 1 ? "day" : "days"}`;
+  const failed = result && result.status !== "saved" ? resultText(result, "Not saved") : null;
+  const progress = result === null ? " · Saving…" : result?.status === "saved" ? " · Saved" : "";
+  return (
+    <SettingsRow
+      label={machine}
+      hint={keeps + progress}
+      error={invalid ? "Enter a whole number of days, 1 or more." : failed}
+    >
+      <View style={row(GAP.related, { flexWrap: "wrap" })}>
+        <Segmented
+          theme={theme}
+          label={`Keep history on ${machine}`}
+          options={KEEP_OPTIONS}
+          value={unlimited ? "unlimited" : "days"}
+          onChange={(keep) => edit({ unlimited: keep === "unlimited" })}
+        />
+        {unlimited ? null : (
+          <TextInput
+            accessibilityLabel={`Days of history on ${machine}`}
+            value={days}
+            underlineColorAndroid="transparent"
+            inputMode="numeric"
+            onChangeText={(next) => edit({ days: next })}
+            onSubmitEditing={() => void submit()}
+            style={{
+              ...singleLineInputStyle(TEXT.sm.fontSize, TEXT.sm.lineHeight),
+              color: role.foreground,
+              width: 80,
+              height: space(8),
+              paddingHorizontal: space(2),
+              borderRadius: RADIUS.lg,
+              borderWidth: 1,
+              borderColor: invalid ? role.destructive : role.border,
+              backgroundColor: role.background,
+            }}
+          />
+        )}
+        <Button
+          theme={theme}
+          label="Save"
+          accessibilityLabel={`Save history on ${machine}`}
+          disabled={result === null}
+          onPress={() => void submit()}
+        />
+      </View>
+    </SettingsRow>
+  );
 }
 
-export function HistorySettingsCard({ theme, machines, localServerId }: SettingsViewProps) {
-  const queryClient = useQueryClient();
-  const apis = useSettingsApis(
-    "history",
-    HistorySettings,
-    machines.map((machine) => machine.serverId),
-    localServerId,
-  );
-  const reload = (serverId: string) => {
-    void queryClient.invalidateQueries({ queryKey: historySettingsKey(serverId) });
-    void queryClient.invalidateQueries({ queryKey: usageSummaryKey(serverId) });
-  };
-  const reachable = settingsTargets(machines, apis);
+interface SettingsViewProps {
+  readonly theme: PluginTheme;
+  /** Undefined where the page shows no machine whose settings it can reach. */
+  readonly target: SettingsTarget | undefined;
+}
+
+/** How long the machine keeps usage whose transcripts are gone, and the form to change it. */
+export function HistorySettingsCard({ theme, target }: SettingsViewProps) {
+  const client = useQueryClient();
   return (
     <SettingsCard>
-      {reachable.length === 0 ? (
-        <SettingsRow label="No machine here can change its history setting." />
+      {target ? (
+        <HostSettings
+          key={target.serverId}
+          theme={theme}
+          target={target}
+          document="history"
+          schema={HistorySettings}
+          resetLabel={`Reset history on ${target.label}`}
+          warning={`This puts ${target.label} back to the default of ${DEFAULT_RETENTION_DAYS} days.`}
+          Form={HistoryForm}
+          onSaved={() =>
+            void client.invalidateQueries({ queryKey: usageSummaryKey(target.serverId) })
+          }
+        />
       ) : (
-        reachable.map(({ target, api }) => (
-          <MachineSettings
-            Form={ReadyHistory}
-            queryKey={historySettingsKey(target.serverId)}
-            loadingLabel={target.label}
-            resetLabel={`Reset history on ${target.label}`}
-            warning={`This puts ${target.label} back to the default of ${DEFAULT_RETENTION_DAYS} days.`}
-            key={target.serverId}
-            theme={theme}
-            target={target}
-            api={api}
-            onSaved={reload}
-          />
-        ))
+        <SettingsRow label="No machine here can change its history setting." />
       )}
     </SettingsCard>
   );
 }
 
-const ON_OFF_OPTIONS = [
-  { value: "on", label: "On" },
-  { value: "off", label: "Off" },
-] as const;
-
 function ChoiceSetting<Value extends string>({
-  label, hint, error = null, ...control
-}: {
-  readonly theme: PluginTheme;
-  readonly label: string;
-  readonly hint: string;
-  readonly error?: string | null;
-  readonly options: readonly SegmentOption<Value>[];
-  readonly value: Value;
-  readonly onChange: (value: Value) => void;
-}) {
+  hint,
+  error = null,
+  ...choice
+}: ChoiceProps<Value> & { readonly hint: string; readonly error?: string | null }) {
   return (
-    <SettingsRow label={label} hint={hint} error={error}>
-      <Segmented {...control} label={label} />
+    <SettingsRow label={choice.label} hint={hint} error={error}>
+      <Segmented {...choice} />
     </SettingsRow>
   );
 }
 
-interface LimitsToggleSpec {
+const ON_OFF = [
+  { value: "on", label: "On" },
+  { value: "off", label: "Off" },
+] as const;
+
+const LIMITS_TOGGLES: readonly {
   readonly key: keyof LimitsSettings;
   readonly label: string;
   readonly hint: string;
-}
-
-const LIMITS_TOGGLES: readonly LimitsToggleSpec[] = [
+}[] = [
   {
     key: "piBalances",
     label: "Pi API-key balances",
@@ -332,109 +276,29 @@ const LIMITS_TOGGLES: readonly LimitsToggleSpec[] = [
   },
 ];
 
-function limitsSettingsKey(serverId: string) {
-  return ["limits-settings", serverId] as const;
-}
-
-async function saveLimitsSettings(
-  api: SettingsApi<LimitsSettings>,
-  patch: Partial<LimitsSettings>,
-): Promise<MachineWrite> {
-  const current = await api.read();
-  if (current.status === "error") return { status: "failed", error: current.error };
-  if (current.status === "invalid") {
-    return { status: "failed", error: `its stored setting is invalid: ${current.error}` };
-  }
-  return machineWrite(await api.write(current.revision, { ...current.values, ...patch }));
-}
-
-function ReadyLimitsSettings({
-  theme,
-  target,
-  api,
-  stored,
-  onSaved,
-}: FormProps<LimitsSettings>) {
-  const [busyKey, setBusyKey] = useState<keyof LimitsSettings | null>(null);
+function LimitsForm({ theme, stored, save }: FormProps<LimitsSettings>) {
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const toggle = async (key: keyof LimitsSettings, next: boolean) => {
-    setBusyKey(key);
+  const toggle = async (key: keyof LimitsSettings, on: boolean) => {
+    if (busy || (key === "passiveCodexScan" && !stored.quotaHistoryEnabled)) return;
+    setBusy(true);
     setError(null);
-    const written = await saveLimitsSettings(api, { [key]: next });
-    setBusyKey(null);
-    if (written.status !== "saved") {
-      setError(writeResultText(written));
-    }
-    onSaved(target.serverId);
+    const written = await save({ [key]: on });
+    setBusy(false);
+    if (written.status !== "saved") setError(resultText(written, "Not saved"));
   };
-
-  return (
-    <>
-      {LIMITS_TOGGLES.map(({ key, label, hint }, index) => (
-        <ChoiceSetting
-          key={key}
-          theme={theme}
-          label={label}
-          hint={hint}
-          error={index === 0 ? error : null}
-          options={ON_OFF_OPTIONS}
-          value={stored[key] ? "on" : "off"}
-          onChange={(value) => {
-            if (busyKey !== null || (key === "passiveCodexScan" && !stored.quotaHistoryEnabled)) return;
-            void toggle(key, value === "on");
-          }}
-        />
-      ))}
-    </>
-  );
-}
-
-export function LimitsSettingsView({ theme, machines, localServerId }: SettingsViewProps) {
-  const queryClient = useQueryClient();
-  const apis = useSettingsApis(
-    "limits",
-    LimitsSettings,
-    machines.map((machine) => machine.serverId),
-    localServerId,
-  );
-  const reload = (serverId: string) => {
-    void queryClient.invalidateQueries({ queryKey: limitsSettingsKey(serverId) });
-    void queryClient.invalidateQueries({ queryKey: ["usage-reports"] });
-    void queryClient.invalidateQueries({ queryKey: ["reset-credits"] });
-    void queryClient.invalidateQueries({ queryKey: ["claude-logins"] });
-    // Read only on a manual refresh, so invalidating would leave cards a toggle turned off.
-    void queryClient.resetQueries({ queryKey: ["antigravity-logins"] });
-    void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
-  };
-  const reachable = settingsTargets(machines, apis);
-  return (
-    <SettingsSection
-      title="Limits & quota sources"
-      info="Configure optional balance sources, extra local account probes, and SQLite quota history on this machine."
-    >
-      <SettingsCard>
-        {reachable.length === 0 ? (
-          <SettingsRow label="No machine here can change limits settings." />
-        ) : (
-          reachable.map(({ target, api }) => (
-            <MachineSettings
-              Form={ReadyLimitsSettings}
-              queryKey={limitsSettingsKey(target.serverId)}
-              loadingLabel="Limits & quota sources"
-              resetLabel={`Reset limits settings on ${target.label}`}
-              warning={`This restores the default limits settings (Pi balances ${DEFAULT_LIMITS_SETTINGS.piBalances ? "on" : "off"}, extra probes on).`}
-              key={target.serverId}
-              theme={theme}
-              target={target}
-              api={api}
-              onSaved={reload}
-            />
-          ))
-        )}
-      </SettingsCard>
-    </SettingsSection>
-  );
+  return LIMITS_TOGGLES.map(({ key, label, hint }, index) => (
+    <ChoiceSetting
+      key={key}
+      theme={theme}
+      label={label}
+      hint={hint}
+      error={index === 0 ? error : null}
+      options={ON_OFF}
+      value={stored[key] ? "on" : "off"}
+      onChange={(value) => void toggle(key, value === "on")}
+    />
+  ));
 }
 
 const LIMIT_DISPLAY_OPTIONS = [
@@ -442,45 +306,67 @@ const LIMIT_DISPLAY_OPTIONS = [
   { value: "used", label: "Used" },
 ] as const;
 
-function DisplaySettingsView({ theme }: { readonly theme: PluginTheme }) {
-  const { preferences, update } = useUsagePreferences();
-  return (
-    <SettingsSection
-      title="Display"
-      info="Device preferences for how limits and account emails are shown in Token Tally."
-    >
-      <SettingsCard>
-        <ChoiceSetting
-          theme={theme}
-          label="Limit percentage"
-          hint="Show plan limits as remaining allowance (% left) or consumed allowance (% used)."
-          options={LIMIT_DISPLAY_OPTIONS}
-          value={preferences.limitDisplayMode}
-          onChange={(limitDisplayMode) => update({ limitDisplayMode })}
-        />
-        <ChoiceSetting
-          theme={theme}
-          label="Mask account emails"
-          hint="Blur email addresses on Limits cards and hide them in account selectors for screenshots."
-          options={ON_OFF_OPTIONS}
-          value={preferences.maskEmails ? "on" : "off"}
-          onChange={(value) => update({ maskEmails: value === "on" })}
-        />
-      </SettingsCard>
-    </SettingsSection>
-  );
-}
-
 export function HistorySettingsScreen({ theme, host }: PluginSurfaceProps) {
-  const machines = historyTargets(useMachineList(host));
+  const client = useQueryClient();
+  const { preferences, update } = useUsagePreferences();
+  const machine = useMachineList(host).find(({ serverId }) => serverId === host.id);
+  const target = machine && {
+    serverId: machine.serverId,
+    label: machine.label,
+    unavailable: machine.status === "online" ? null : machine.status,
+  };
   return (
     <ScrollView>
       <View style={{ gap: GAP.panel }}>
-        <DisplaySettingsView theme={theme} />
-        <SettingsSection title="Usage history" info={HISTORY_INFO}>
-          <HistorySettingsCard theme={theme} machines={machines} localServerId={host.id} />
+        <SettingsSection
+          title="Display"
+          info="Device preferences for how limits and account emails are shown in Token Tally."
+        >
+          <SettingsCard>
+            <ChoiceSetting
+              theme={theme}
+              label="Limit percentage"
+              hint="Show plan limits as remaining allowance (% left) or consumed allowance (% used)."
+              options={LIMIT_DISPLAY_OPTIONS}
+              value={preferences.limitDisplayMode}
+              onChange={(limitDisplayMode) => update({ limitDisplayMode })}
+            />
+            <ChoiceSetting
+              theme={theme}
+              label="Mask account emails"
+              hint="Blur email addresses on Limits cards and hide them in account selectors for screenshots."
+              options={ON_OFF}
+              value={preferences.maskEmails ? "on" : "off"}
+              onChange={(value) => update({ maskEmails: value === "on" })}
+            />
+          </SettingsCard>
         </SettingsSection>
-        <LimitsSettingsView theme={theme} machines={machines} localServerId={host.id} />
+        <SettingsSection title="Usage history" info={HISTORY_INFO}>
+          <HistorySettingsCard theme={theme} target={target} />
+        </SettingsSection>
+        <SettingsSection
+          title="Limits & quota sources"
+          info="Configure optional balance sources, extra local account probes, and SQLite quota history on this machine."
+        >
+          <SettingsCard>
+            {target ? (
+              <HostSettings
+                key={target.serverId}
+                theme={theme}
+                target={target}
+                document="limits"
+                schema={LimitsSettings}
+                loadingLabel="Limits & quota sources"
+                resetLabel={`Reset limits settings on ${target.label}`}
+                warning={`This restores the default limits settings (Pi balances ${DEFAULT_LIMITS_SETTINGS.piBalances ? "on" : "off"}, extra probes on).`}
+                Form={LimitsForm}
+                onSaved={() => rereadLimitSources(client)}
+              />
+            ) : (
+              <SettingsRow label="No machine here can change limits settings." />
+            )}
+          </SettingsCard>
+        </SettingsSection>
       </View>
     </ScrollView>
   );

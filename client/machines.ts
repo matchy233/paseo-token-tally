@@ -1,5 +1,5 @@
 import type { UsageSummary } from "../shared/usage.js";
-import { PROVIDER_LABELS } from "./aggregate.js";
+import { type MergedUsageSummary, PROVIDER_LABELS } from "./aggregate.js";
 import {
   type HostState,
   type HostUsage,
@@ -58,6 +58,36 @@ export const HOST_STATE_TEXT: Record<Exclude<HostState, "ok" | "failed">, string
   "not-installed": "has no Token Tally plugin",
   incompatible: "needs a plugin update",
 };
+
+/** The screen's own host, the one machine whose settings its backend reaches. */
+export interface SettingsTarget {
+  readonly serverId: string;
+  readonly label: string;
+  /** Why the machine cannot be read or written now; null when it can. */
+  readonly unavailable: string | null;
+}
+
+export function settingsTarget(
+  hosts: readonly HostUsage[],
+  localServerId: string,
+): SettingsTarget | undefined {
+  const host = hosts.find(({ serverId }) => serverId === localServerId);
+  if (!host) return undefined;
+  const { serverId, label, state } = host;
+  const reachable = state === "ok" || state === "loading" || state === "failed";
+  return { serverId, label, unavailable: reachable ? null : HOST_STATE_TEXT[state] };
+}
+
+/** One line per shown machine that ignored its custom prices; see `PricingInfo.overridesError`. */
+export function overrideNotices(hosts: readonly HostUsage[]): string[] {
+  return hosts.flatMap(({ label, summary }) => {
+    const error = summary?.pricing.overridesError;
+    if (error === undefined) return [];
+    return hosts.length > 1
+      ? [`${label} ignored its custom prices: ${error}`]
+      : [`Custom prices ignored: ${error}`];
+  });
+}
 
 function readTime(iso: string, timeZone: string): string {
   return new Date(iso).toLocaleTimeString("en-US", {
@@ -122,7 +152,7 @@ export interface MachineView<Answer extends { readonly summary: UsageSummary }> 
   readonly hosts: readonly HostUsage[];
   readonly merged: MergedUsage;
   /** The first counted machine's answer, carrying the merged summary. */
-  readonly usage: Answer | undefined;
+  readonly usage: (Answer & { readonly summary: MergedUsageSummary }) | undefined;
   /** A counted machine still shows another range's answer. */
   readonly stale: boolean;
   readonly refreshing: boolean;

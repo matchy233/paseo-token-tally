@@ -1,65 +1,35 @@
-import type {
-  AgentMetric,
-  AgentUsage,
-  PluginAgentSnapshot,
-  PluginTheme,
-} from "@getpaseo/plugin";
+import type { AgentMetric, AgentUsage, PluginAgentSnapshot, PluginTheme } from "@getpaseo/plugin";
 import { type PluginAgentPanelProps, useAgent, useSettings } from "@getpaseo/plugin/client";
+import type { ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { formatPercent, formatTokens, formatUsd } from "./format.js";
 import { RedactionProvider, SensitiveText } from "./RedactedText.js";
-import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, RADIUS, roles, space } from "./scale.js";
+import { figures, font } from "./style.js";
+import { cardSurface } from "./surfaces.js";
 import { textStyles } from "./ui.js";
 import { storedPreferences, USAGE_PREFERENCES } from "./usagePreferences.js";
 
 export const AGENT_USAGE_PANEL_ID = "agent-usage";
 
-interface Row {
-  readonly label: string;
-  readonly value: string;
-  readonly tone?: AgentMetric["tone"];
-}
+type Row = Readonly<AgentMetric>;
 
-function tokenCount(value: number): string {
-  return `${formatTokens(value)} tokens`;
-}
-
-function reportedCost(usd: number): string {
-  if (usd >= 0.01) return formatUsd(usd);
-  return usd >= 0.0001 ? `$${usd.toFixed(4)}` : "<$0.0001";
-}
-
-type Context = { readonly used: number; readonly max: number; readonly share: number } | { readonly row: Row };
-
-function contextFigures(usage: AgentUsage): Context | null {
-  const used = usage.contextWindowUsedTokens;
-  const max = usage.contextWindowMaxTokens;
-  if (max !== undefined && max > 0) {
-    if (used !== undefined) return { used, max, share: used / max };
-    return { row: { label: "Window size", value: tokenCount(max) } };
-  }
-  return used === undefined ? null : { row: { label: "In use", value: tokenCount(used) } };
-}
+const tokens = (value: number) => `${formatTokens(value)} tokens`;
 
 /** Providers without a figure report 0 for it, so counts that are all zero are not shown. */
-function tokenRows(usage: AgentUsage): Row[] {
-  const counts = [
-    ["Input", usage.inputTokens],
-    ["Cached input", usage.cachedInputTokens],
-    ["Output", usage.outputTokens],
-  ] as const;
-  if (!counts.some(([, count]) => (count ?? 0) > 0)) return [];
-  return counts.flatMap(([label, count]) =>
+function tokenRows({ inputTokens, cachedInputTokens, outputTokens }: AgentUsage): readonly Row[] {
+  const counts = { Input: inputTokens, "Cached input": cachedInputTokens, Output: outputTokens };
+  if (!Object.values(counts).some((count = 0) => count > 0)) return [];
+  return Object.entries(counts).flatMap(([label, count]) =>
     count === undefined ? [] : [{ label, value: formatTokens(count) }],
   );
 }
 
 /** A provider's own cost row replaces the snapshot's figure, as in Paseo's context meter. */
-function sessionRows(usage: AgentUsage, metrics: readonly Readonly<AgentMetric>[]): Row[] {
-  const cost = usage.totalCostUsd;
-  const shown = metrics.some((metric) => metric.label.toLowerCase() === "cost");
-  if (shown || cost === undefined || cost <= 0) return [...metrics];
-  return [{ label: "Reported cost", value: reportedCost(cost) }, ...metrics];
+function sessionRows({ totalCostUsd: cost = 0 }: AgentUsage, metrics: readonly Row[]) {
+  if (!(cost > 0) || metrics.some(({ label }) => label.toLowerCase() === "cost")) return metrics;
+  const small = cost < 0.0001 ? "<$0.0001" : `$${cost.toFixed(4)}`;
+  return [{ label: "Reported cost", value: cost < 0.01 ? small : formatUsd(cost) }, ...metrics];
 }
 
 function Section({
@@ -71,19 +41,11 @@ function Section({
   readonly theme: PluginTheme;
   readonly title: string;
   readonly note?: string;
-  readonly children: React.ReactNode;
+  readonly children: ReactNode;
 }) {
   const styles = textStyles(theme);
   return (
-    <View
-      style={{
-        borderWidth: 1,
-        borderColor: roles(theme).border,
-        borderRadius: RADIUS.lg,
-        padding: space(3),
-        gap: GAP.related,
-      }}
-    >
+    <View style={{ ...cardSurface(roles(theme), "inner"), padding: space(3), gap: GAP.related }}>
       <Text accessibilityRole="header" style={styles.sectionTitle}>
         {title}
       </Text>
@@ -94,64 +56,47 @@ function Section({
 }
 
 function Rows({ theme, rows }: { readonly theme: PluginTheme; readonly rows: readonly Row[] }) {
-  const role = roles(theme);
-  const tones = {
-    default: role.foreground,
-    ok: role.success,
-    warning: role.warning,
-    danger: role.destructive,
-  };
-  const styles = textStyles(theme);
-  return rows.map((row, index) => (
+  const { foreground, muted, success, warning, destructive } = roles(theme);
+  const tones = { default: foreground, ok: success, warning, danger: destructive };
+  return rows.map(({ label, value, tone = "default" }, index) => (
     <View
-      key={`${index}:${row.label}`}
+      key={`${index}:${label}`}
       style={{ flexDirection: "row", flexWrap: "wrap", columnGap: GAP.group }}
     >
-      <Text style={[styles.muted, { flexShrink: 1, minWidth: 0 }]}>
-        <SensitiveText text={row.label} />
+      <Text style={font(muted, "sm", undefined, { flexShrink: 1, minWidth: 0 })}>
+        <SensitiveText text={label} />
       </Text>
       <Text
-        style={[
-          styles.body,
-          {
-            marginLeft: "auto",
-            maxWidth: "100%",
-            minWidth: 0,
-            textAlign: "right",
-            fontVariant: TABULAR,
-            color: tones[row.tone ?? "default"],
-          },
-        ]}
+        style={figures(tones[tone], "sm", undefined, {
+          marginLeft: "auto",
+          minWidth: 0,
+          maxWidth: "100%",
+          textAlign: "right",
+        })}
       >
-        <SensitiveText text={row.value} />
+        <SensitiveText text={value} />
       </Text>
     </View>
   ));
 }
 
-function ContextWindow({
-  theme,
-  context,
-}: {
-  readonly theme: PluginTheme;
-  readonly context: Context;
-}) {
+/** Null without a figure. A window whose size is unknown has no meter, only what is in use. */
+function contextWindow(theme: PluginTheme, usage: AgentUsage): ReactNode {
+  const { contextWindowUsedTokens: used, contextWindowMaxTokens: max = 0 } = usage;
+  if (!(max > 0)) {
+    return used === undefined ? null : (
+      <Rows theme={theme} rows={[{ label: "In use", value: tokens(used) }]} />
+    );
+  }
+  if (used === undefined) {
+    return <Rows theme={theme} rows={[{ label: "Window size", value: tokens(max) }]} />;
+  }
   const role = roles(theme);
-  if ("row" in context) return <Rows theme={theme} rows={[context.row]} />;
-  const { used, max, share } = context;
-  const filled = Math.min(100, Math.max(0, share * 100));
-  const styles = textStyles(theme);
-  const color =
-    filled > 90
-      ? role.destructive
-      : filled >= 70
-        ? role.warning
-        : role.foreground;
+  const filled = Math.min(100, Math.max(0, (used / max) * 100));
+  const color = filled > 90 ? role.destructive : filled >= 70 ? role.warning : role.foreground;
   return (
     <>
-      <Text style={{ ...TEXT["2xl"], fontWeight: WEIGHT.semibold, color: role.foreground }}>
-        {formatPercent(share, 0)}
-      </Text>
+      <Text style={font(role.foreground, "2xl", "semibold")}>{formatPercent(used / max, 0)}</Text>
       <View
         accessibilityRole="progressbar"
         aria-label="Context window used"
@@ -167,48 +112,53 @@ function ContextWindow({
       >
         <View style={{ width: `${filled}%`, height: "100%", backgroundColor: color }} />
       </View>
-      <Text style={styles.muted}>{`${formatTokens(used)} of ${tokenCount(max)}`}</Text>
+      <Text style={font(role.muted, "sm")}>{`${formatTokens(used)} of ${tokens(max)}`}</Text>
     </>
   );
 }
 
-type ShownAgent = Pick<
-  PluginAgentSnapshot,
-  "title" | "provider" | "model" | "lastUsage" | "sessionMetrics"
->;
-
-function AgentFigures({ theme, agent }: { readonly theme: PluginTheme; readonly agent: ShownAgent }) {
+function AgentFigures({
+  theme,
+  agent,
+}: {
+  readonly theme: PluginTheme;
+  readonly agent: Pick<
+    PluginAgentSnapshot,
+    "title" | "provider" | "model" | "lastUsage" | "sessionMetrics"
+  >;
+}) {
   const styles = textStyles(theme);
   const usage = agent.lastUsage ?? {};
-  const context = contextFigures(usage);
-  const tokens = tokenRows(usage);
+  const context = contextWindow(theme, usage);
+  const latest = tokenRows(usage);
   const session = sessionRows(usage, agent.sessionMetrics);
-
   return (
     <>
       <View>
         <Text style={styles.sectionTitle}>
           <SensitiveText text={agent.title ?? "Untitled agent"} />
         </Text>
-        <Text style={styles.label}>{[agent.provider, agent.model].filter(Boolean).join(" · ")}</Text>
+        <Text style={styles.label}>
+          {[agent.provider, agent.model].filter(Boolean).join(" · ")}
+        </Text>
       </View>
-      {!context && tokens.length === 0 && session.length === 0 ? (
+      {context || latest.length > 0 || session.length > 0 ? null : (
         <Text style={styles.muted}>
           No usage reported yet. Figures appear when the provider sends them.
         </Text>
-      ) : null}
+      )}
       {context ? (
         <Section theme={theme} title="Context window">
-          <ContextWindow theme={theme} context={context} />
+          {context}
         </Section>
       ) : null}
-      {tokens.length > 0 ? (
+      {latest.length > 0 ? (
         <Section
           theme={theme}
           title="Latest report"
           note="Some providers count one turn or request here, others the whole session."
         >
-          <Rows theme={theme} rows={tokens} />
+          <Rows theme={theme} rows={latest} />
         </Section>
       ) : null}
       {session.length > 0 ? (
@@ -232,9 +182,8 @@ export function AgentUsagePanel({ theme, layout, params }: PluginAgentPanelProps
     }),
   );
   const masked = storedPreferences(useSettings(USAGE_PREFERENCES))?.maskEmails ?? true;
-
   return (
-    <RedactionProvider masked={masked}>
+    <RedactionProvider value={masked}>
       <ScrollView
         style={{ flex: 1, backgroundColor: roles(theme).background }}
         contentContainerStyle={{ padding: space(layout.compact ? 4 : 6) }}

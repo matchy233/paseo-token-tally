@@ -1,11 +1,7 @@
 import type { ActivityKind } from "../shared/activity.js";
 import type { UsageProvider } from "../shared/usage.js";
-import {
-  type MergedActivityBucket,
-  type MergedUsageSummary,
-  PROVIDER_ORDER,
-  share,
-} from "./aggregate.js";
+import { type MergedActivityBucket, type MergedUsageSummary, PROVIDER_ORDER } from "./aggregate.js";
+import { groupBy, share, sums } from "./amounts.js";
 import { isShown, NONE_KEY, type ScreenFilter } from "./screenFilter.js";
 
 export type ActivityKindFilter = "all" | ActivityKind;
@@ -68,16 +64,8 @@ export interface ActivitySummary {
   readonly rows: readonly ActivityRow[];
 }
 
-function sumCounts(parts: readonly ActivityCounts[]): ActivityCounts {
-  const sum = (count: keyof ActivityCounts) =>
-    parts.reduce((total, part) => total + part[count], 0);
-  return {
-    calls: sum("calls"),
-    errors: sum("errors"),
-    estInputTokens: sum("estInputTokens"),
-    estOutputTokens: sum("estOutputTokens"),
-  };
-}
+const sumCounts = (parts: Parameters<typeof sums<keyof ActivityCounts>>[0]): ActivityCounts =>
+  sums(parts, ["calls", "errors", "estInputTokens", "estOutputTokens"]);
 
 function sharesOf(
   { calls, errors, estInputTokens, estOutputTokens }: ActivityCounts,
@@ -93,6 +81,12 @@ function sharesOf(
     estTokens,
     tokenShare: share(estTokens, whole.estInputTokens + whole.estOutputTokens),
   };
+}
+
+/** Each row with its shares of all of `rows`. */
+function withShares<Row extends ActivityCounts>(rows: readonly Row[]) {
+  const whole = sumCounts(rows);
+  return rows.map((row) => ({ ...row, ...sharesOf(row, whole) }));
 }
 
 function summaryOf(available: boolean, rows: readonly ActivityRow[]): ActivitySummary {
@@ -155,57 +149,37 @@ export function summarizeActivity(
   filter: ScreenFilter,
 ): ActivitySummary {
   if (summary.activityBuckets === undefined) return EMPTY_ACTIVITY_SUMMARY;
-  const found = new Map<
-    string,
-    { -readonly [Count in keyof ActivityCounts]: number } & {
-      readonly named: Pick<ActivityRow, "key" | "kind" | "namespace" | "name">;
-      durationMs: number;
-      timedCalls: number;
-      readonly providers: Set<UsageProvider>;
-      readonly machines: Set<string>;
-    }
-  >();
-  for (const bucket of filterActivityBuckets(summary.activityBuckets, visible, filter)) {
-    const { kind, name, calls, errors, durationMs, durationCount } = bucket;
-    const { namespace = null, estInputTokens = 0, estOutputTokens = 0 } = bucket;
-    if (calls + errors + estInputTokens + estOutputTokens === 0) continue;
-    const key = activityRowKey(kind, namespace, name);
-    let row = found.get(key);
-    if (!row) {
-      row = {
-        named: { key, kind, namespace, name },
-        ...sumCounts([]),
-        durationMs: 0,
-        timedCalls: 0,
-        providers: new Set(),
-        machines: new Set(),
-      };
-      found.set(key, row);
-    }
-    row.calls += calls;
-    row.errors += errors;
-    row.estInputTokens += estInputTokens;
-    row.estOutputTokens += estOutputTokens;
-    row.providers.add(bucket.provider);
-    row.machines.add(bucket.serverId);
+  const used = filterActivityBuckets(summary.activityBuckets, visible, filter).filter(
+    ({ calls, errors, estInputTokens = 0, estOutputTokens = 0 }) =>
+      calls + errors + estInputTokens + estOutputTokens > 0,
+  );
+  const byName = groupBy(used, ({ kind, namespace, name }) =>
+    activityRowKey(kind, namespace, name),
+  );
+  const rows = Array.from(byName, ([key, buckets]) => {
+    const { kind, namespace = null, name } = buckets[0]!;
+    const counts = sumCounts(buckets);
+    const providers = new Set(buckets.map(({ provider }) => provider));
     // An older host sends no count, and then every call of a bucket with a duration was timed.
-    const timedCalls = durationCount ?? (durationMs ? calls : 0);
-    if (durationMs === undefined || timedCalls === 0) continue;
-    row.durationMs += durationMs;
-    row.timedCalls += timedCalls;
-  }
-
-  const whole = sumCounts([...found.values()]);
-  const rows = Array.from(found.values(), ({ named, ...row }): ActivityRow => ({
-    ...named,
-    displayName: activityDisplayName(named.kind, named.namespace, named.name),
-    ...sharesOf(row, whole),
-    errorRate: share(row.errors, row.calls),
-    avgDurationMs: row.timedCalls > 0 ? Math.round(row.durationMs / row.timedCalls) : null,
-    providers: PROVIDER_ORDER.filter((provider) => row.providers.has(provider)),
-    machines: [...row.machines].sort(),
-  }));
-  return summaryOf(true, rows.sort(byCount("calls")));
+    const timed = buckets.flatMap(
+      ({ calls, durationMs, durationCount = durationMs ? calls : 0 }) =>
+        durationMs === undefined || durationCount === 0 ? [] : [{ durationMs, durationCount }],
+    );
+    const { durationMs, durationCount } = sums(timed, ["durationMs", "durationCount"]);
+    return {
+      key,
+      kind,
+      namespace,
+      name,
+      displayName: activityDisplayName(kind, namespace, name),
+      ...counts,
+      errorRate: share(counts.errors, counts.calls),
+      avgDurationMs: durationCount > 0 ? Math.round(durationMs / durationCount) : null,
+      providers: PROVIDER_ORDER.filter((provider) => providers.has(provider)),
+      machines: [...new Set(buckets.map(({ serverId }) => serverId))].sort(),
+    };
+  });
+  return summaryOf(true, withShares(rows).sort(byCount("calls")));
 }
 
 /** Larger first on the chosen count, then on the other one. */
@@ -228,9 +202,7 @@ export function filterActivityRows(
   sortBy: ActivitySortBy = "calls",
 ): readonly ActivityRow[] {
   if (kind === "all") return sortBy === "calls" ? rows : [...rows].sort(byCount(sortBy));
-  const subset = rows.filter((row) => row.kind === kind);
-  const whole = sumCounts(subset);
-  return subset.map((row) => ({ ...row, ...sharesOf(row, whole) })).sort(byCount(sortBy));
+  return withShares(rows.filter((row) => row.kind === kind)).sort(byCount(sortBy));
 }
 
 export function formatDurationMs(durationMs: number): string {

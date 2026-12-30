@@ -26,42 +26,29 @@ export interface OverviewLayout {
   readonly spacious: boolean;
 }
 
+type Columns<Mode extends TableMode, Figure extends string> = {
+  readonly mode: Mode;
+} & { readonly [Column in "index" | "cue" | Figure]: number };
+
 export type TableColumns =
-  | {
-      readonly mode: "narrow";
-      readonly index: number;
-      readonly figure: number;
-      readonly cue: number;
-    }
-  | {
-      readonly mode: "medium";
-      readonly index: number;
-      readonly cost: number;
-      readonly tokens: number;
-      readonly cue: number;
-    }
-  | {
-      readonly mode: "wide";
-      readonly index: number;
-      readonly cost: number;
-      readonly share: number;
-      readonly tokens: number;
-      readonly cue: number;
-    };
+  | Columns<"narrow", "figure">
+  | Columns<"medium", "cost" | "tokens">
+  | Columns<"wide", "cost" | "share" | "tokens">;
+
+/** Before the first layout the width is 0, and the form factor decides. */
+const reaches = (minWidth: number, width: number, compact: boolean) =>
+  width > 0 ? width >= minWidth : !compact;
 
 export function resolveHeaderMode(width: number, compact: boolean): HeaderMode {
-  if (width <= 0) return compact ? "compact" : "wide";
-  return width >= HEADER_WIDE_MIN_WIDTH ? "wide" : "compact";
+  return reaches(HEADER_WIDE_MIN_WIDTH, width, compact) ? "wide" : "compact";
 }
 
 export function headerIsStacked(width: number, compact: boolean): boolean {
-  if (width <= 0) return compact;
-  return width < HEADER_INLINE_MIN_WIDTH;
+  return !reaches(HEADER_INLINE_MIN_WIDTH, width, compact);
 }
 
 export function pageIsCompact(width: number, compact: boolean): boolean {
-  if (compact) return true;
-  return width > 0 && width < TOTALS_FIVE_COL_MIN_WIDTH;
+  return compact || !reaches(TOTALS_FIVE_COL_MIN_WIDTH, width, false);
 }
 
 export function pageDensity(width: number, compact: boolean): PageDensity {
@@ -69,7 +56,7 @@ export function pageDensity(width: number, compact: boolean): PageDensity {
   return width >= PAGE_SPACIOUS_MIN_WIDTH ? "spacious" : "wide";
 }
 
-const PAGE_PADDING: Record<PageDensity, { readonly paddingHorizontal: number; readonly paddingTop: number }> = {
+const PAGE_PADDING = {
   compact: { paddingHorizontal: space(4), paddingTop: space(5) },
   wide: { paddingHorizontal: space(6), paddingTop: space(7) },
   spacious: { paddingHorizontal: space(8), paddingTop: space(8) },
@@ -98,11 +85,10 @@ export function modelFilterInBreadcrumb(
 }
 
 export function overviewLayout(width: number, compact: boolean): OverviewLayout {
-  const heroSideBySide = width > 0 ? width >= HERO_SIDE_BY_SIDE_MIN_WIDTH : !compact;
-  const fiveColumns = width > 0 ? width >= TOTALS_FIVE_COL_MIN_WIDTH : !compact;
+  const heroSideBySide = reaches(HERO_SIDE_BY_SIDE_MIN_WIDTH, width, compact);
   return {
     heroSideBySide,
-    totalsColumns: fiveColumns ? 5 : 2,
+    totalsColumns: reaches(TOTALS_FIVE_COL_MIN_WIDTH, width, compact) ? 5 : 2,
     shareBarFullWidth: !heroSideBySide,
     breakdownSideBySide: !compact && heroSideBySide,
     spacious: width >= OVERVIEW_SPACIOUS_MIN_WIDTH,
@@ -114,44 +100,43 @@ const PERIOD_COLUMNS_TIGHT = { firstMin: 88, cost: 76, tokens: 64, provider: 76 
 const PERIOD_TABLE_WIDE_MIN_WIDTH = 560;
 
 export function periodColumns(width: number) {
-  return width > 0 && width < PERIOD_TABLE_WIDE_MIN_WIDTH ? PERIOD_COLUMNS_TIGHT : PERIOD_COLUMNS_WIDE;
+  return reaches(PERIOD_TABLE_WIDE_MIN_WIDTH, width, false)
+    ? PERIOD_COLUMNS_WIDE
+    : PERIOD_COLUMNS_TIGHT;
 }
 
-const standard = { headline: 288, donut: 248, gap: GAP.panel, heroGap: GAP.panel, totalInset: space(4) } as const;
-const roomy = { headline: 320, donut: 276, gap: GAP.spacious, heroGap: space(9), totalInset: space(6) } as const;
+const STANDARD = {
+  headline: 288,
+  donut: 248,
+  gap: GAP.panel,
+  heroGap: GAP.panel,
+  totalInset: space(4),
+} as const;
+const ROOMY = {
+  headline: 320,
+  donut: 276,
+  gap: GAP.spacious,
+  heroGap: space(9),
+  totalInset: space(6),
+} as const;
 
 export function overviewDimensions(spacious: boolean) {
-  return spacious ? roomy : standard;
+  return spacious ? ROOMY : STANDARD;
 }
 
 export function tableMode(width: number, compact: boolean): TableMode {
-  if (width <= 0) return compact ? "narrow" : "wide";
-  if (width >= TABLE_WIDE_MIN_WIDTH) return "wide";
-  if (width >= TABLE_MEDIUM_MIN_WIDTH) return "medium";
-  return "narrow";
+  if (reaches(TABLE_WIDE_MIN_WIDTH, width, compact)) return "wide";
+  return reaches(TABLE_MEDIUM_MIN_WIDTH, width, compact) ? "medium" : "narrow";
 }
 
-const NARROW_TABLE_COLUMNS: TableColumns = { mode: "narrow", index: 24, figure: 84, cue: 18 };
-const MEDIUM_TABLE_COLUMNS: TableColumns = {
-  mode: "medium",
-  index: 28,
-  cost: 84,
-  tokens: 68,
-  cue: 20,
-};
-const WIDE_TABLE_COLUMNS: TableColumns = {
-  mode: "wide",
-  index: 32,
-  cost: 104,
-  share: 80,
-  tokens: 80,
-  cue: space(6),
+const TABLE_COLUMNS: Readonly<Record<TableMode, TableColumns>> = {
+  narrow: { mode: "narrow", index: 24, figure: 84, cue: 18 },
+  medium: { mode: "medium", index: 28, cost: 84, tokens: 68, cue: 20 },
+  wide: { mode: "wide", index: 32, cost: 104, share: 80, tokens: 80, cue: space(6) },
 };
 
 export function tableColumns(mode: TableMode): TableColumns {
-  if (mode === "narrow") return NARROW_TABLE_COLUMNS;
-  if (mode === "medium") return MEDIUM_TABLE_COLUMNS;
-  return WIDE_TABLE_COLUMNS;
+  return TABLE_COLUMNS[mode];
 }
 
 export function donutLegendBeside(width: number): boolean {

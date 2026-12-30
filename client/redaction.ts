@@ -28,28 +28,18 @@ export interface TextPart {
   readonly sensitive: boolean;
 }
 
-const EMAIL_PATTERN = /[^\s()<>,;:"'@]+@[^\s()<>,;:"'@]+/g;
+const EMAIL = /([^\s()<>,;:"'@]+@[^\s()<>,;:"'@]+)/g;
 
 /** `text` cut into plain runs and email addresses, in order; joining the parts gives `text` back. */
 export function sensitiveParts(text: string): TextPart[] {
-  const parts: TextPart[] = [];
-  let plainStart = 0;
-  for (const match of text.matchAll(EMAIL_PATTERN)) {
-    if (match.index > plainStart) {
-      parts.push({ text: text.slice(plainStart, match.index), sensitive: false });
-    }
-    parts.push({ text: match[0], sensitive: true });
-    plainStart = match.index + match[0].length;
-  }
-  if (plainStart < text.length) {
-    parts.push({ text: text.slice(plainStart), sensitive: false });
-  }
-  return parts;
+  // Splitting by a pattern in brackets puts what it matched at every odd place.
+  return text
+    .split(EMAIL)
+    .map((part, index) => ({ text: part, sensitive: index % 2 === 1 }))
+    .filter((part) => part.text !== "");
 }
 
 /** Replaces every sensitive run (e.g. email addresses) in `text` with a deterministic placeholder. */
 export function redactText(text: string): string {
-  return sensitiveParts(text)
-    .map((part) => (part.sensitive ? redactedPlaceholder(part.text) : part.text))
-    .join("");
+  return text.replace(EMAIL, redactedPlaceholder);
 }
