@@ -711,7 +711,7 @@ it("tells a source's unlabeled accounts apart in cards and history without showi
   ).toEqual(keys);
 });
 
-it("refetches quota history after an initial delayed history response when snapshots finish persisting mid-flight", async () => {
+it.each(["while", "after"])("reads an open history again when a reading is stored %s it is read", async (stored) => {
   const list = vi.fn<ListUsage>().mockResolvedValue({
     reports: [
       entry("claude", available("Max", { ...weekly(25), resetsAt: "2026-12-05T12:00:00Z" })),
@@ -766,10 +766,13 @@ it("refetches quota history after an initial delayed history response when snaps
   fireEvent.click(within(viewSwitch).getByRole("tab", { name: "Line" }));
   await waitFor(() => expect(readHistory).toHaveBeenCalledTimes(1));
 
-  resolveRecord({ recorded: 1, resetsDetected: 0 });
-  await waitFor(() => expect(recordSnapshots).toHaveBeenCalledTimes(1));
-
-  resolveInitialHistory(emptyHistory(7));
+  expect(recordSnapshots).toHaveBeenCalledTimes(1);
+  if (stored === "while") resolveRecord({ recorded: 1, resetsDetected: 0 });
+  await act(async () => resolveInitialHistory(emptyHistory(7)));
+  if (stored === "after") {
+    await screen.findByText("No history recorded yet");
+    resolveRecord({ recorded: 1, resetsDetected: 0 });
+  }
   await waitFor(() => expect(readHistory).toHaveBeenCalledTimes(2));
   await screen.findByText(/Through /);
 });

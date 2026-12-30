@@ -306,32 +306,19 @@ function useLimitsData(onLimits: boolean) {
     setPollingHistoryDays(nextPollingDays);
   }, [nextPollingDays, pending7, pending30, queryClient]);
 
-  const anyHistoryRequested = requestedHistoryDays.size > 0;
   const anyHistoryFetching =
     history7.isFetching || history30.isFetching;
 
   // If a snapshot write completes while an initial/in-flight history query is still running,
   // TanStack Query deduplicates invalidateQueries onto the stale in-flight promise. Defer the
   // refresh until the active fetch settles so the newly persisted snapshot is always read.
-  const historyFetchingRef = useRef(false);
-  historyFetchingRef.current = anyHistoryFetching;
-  const historyDirtyRef = useRef(false);
-  const requestHistoryRefresh = useCallback(() => {
-    if (historyFetchingRef.current) {
-      historyDirtyRef.current = true;
-      return;
-    }
-    void queryClient.invalidateQueries({
-      queryKey: ["quota-history"],
-      refetchType: anyHistoryRequested ? "active" : "none",
-    });
-  }, [anyHistoryRequested, queryClient]);
-
+  const [outdated, setOutdated] = useState(false);
   useEffect(() => {
-    if (!anyHistoryRequested || anyHistoryFetching || !historyDirtyRef.current) return;
-    historyDirtyRef.current = false;
+    if (!outdated || anyHistoryFetching) return;
+    setOutdated(false);
     void queryClient.invalidateQueries({ queryKey: ["quota-history"] });
-  }, [anyHistoryRequested, anyHistoryFetching, queryClient]);
+  }, [outdated, anyHistoryFetching, queryClient]);
+  const requestHistoryRefresh = useCallback(() => setOutdated(true), []);
 
   // Persist snapshots once the reads settle (not mid-stream), updating the dedupe signature only
   // after persistence succeeds so transient failures can retry. A manual refresh publishes no
