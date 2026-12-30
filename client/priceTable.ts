@@ -174,18 +174,21 @@ export function rowErrors(
   return errors;
 }
 
+const PREFILLED = "new:initial";
+
 /** The table opened for `model` starts with a new row for it, unless the machine has one. */
 export function initialDrafts(
   model: string | undefined,
   settings: PriceSettings | null,
 ): PriceDraft[] {
   if (model === undefined || customModels(settings).includes(model)) return [];
-  return [{ id: "new:initial", model, isNew: true, values: {} }];
+  return [{ id: PREFILLED, model, isNew: true, values: {} }];
 }
 
 /**
  * After the machine is picked or left out, a model-only row gives way to the model's saved row,
- * and the row for the model the table was opened for comes back where none is saved.
+ * and the row for the model the table was opened for comes back where none is saved. It stays away
+ * while that row is still there under another name.
  */
 export function retargetDrafts(
   drafts: readonly PriceDraft[],
@@ -196,7 +199,7 @@ export function retargetDrafts(
   const kept = drafts.filter(
     (draft) => !(isUnpriced(draft) && listed.includes(draft.model.trim())),
   );
-  if (kept.some((draft) => draft.model.trim() === model)) return kept;
+  if (kept.some((draft) => draft.id === PREFILLED || draft.model.trim() === model)) return kept;
   return [...initialDrafts(model, settings), ...kept];
 }
 

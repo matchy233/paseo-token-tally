@@ -105,6 +105,10 @@ describe("custom model prices", () => {
     expect(retargetDrafts(onPriced, MODEL, automatic)).toEqual(opened);
 
     const [row] = opened;
+    const renamed = [{ ...row!, model: "renamed-model" }];
+    expect(retargetDrafts(renamed, MODEL, null)).toEqual(renamed);
+    expect(retargetDrafts(renamed, MODEL, automatic)).toEqual(renamed);
+
     expect(locksMachine([withPrice(row!, "inputCostPerMillionTokens", "1", "")])).toBe(true);
     expect(locksMachine([withAlias(row!, "other-model", "")])).toBe(true);
   });
