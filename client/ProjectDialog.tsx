@@ -1,214 +1,142 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
-import type { UsageResolution } from "../shared/usage.js";
-import { metricValue, type UsageMetric, type UsageOverview } from "./aggregate.js";
+import { metricValue, type UsageMetric } from "./aggregate.js";
 import type { ProjectRow } from "./breakdown.js";
 import { ModelBreakdownTable } from "./BreakdownTables.js";
-import { Dialog, DialogPanel } from "./Dialog.js";
 import type { ProjectAgentRow } from "./figures.js";
-import { formatCount, formatMetric, formatPercent, formatTokens, formatUsd } from "./format.js";
-import { isAllUnpriced, projectStats } from "./modelDetails.js";
+import { formatMetric, formatPercent } from "./format.js";
+import { counted, isAllUnpriced } from "./modelDetails.js";
 import { ProviderMark } from "./providers.js";
-import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space } from "./scale.js";
+import { figures, font, row, spread } from "./style.js";
 import { HoverRow, Section, textStyles } from "./ui.js";
-import type { ChartStyle } from "./chart.js";
-import { UsageChart } from "./UsageChart.js";
-import { UsageStats, UsageTypeBars } from "./UsageDialogSections.js";
+import { UsageDialog, type UsageDialogProps } from "./UsageDialog.js";
 
-const MAX_PROJECT_AGENTS = 8;
+const MAX_AGENTS = 8;
 
-export interface ProjectDialogProps {
-  readonly theme: PluginTheme;
-  readonly compact: boolean;
+export interface ProjectDialogProps extends UsageDialogProps {
   readonly project: ProjectRow;
-  readonly usage: UsageOverview;
   readonly agents?: readonly ProjectAgentRow[];
-  readonly metric: UsageMetric;
-  readonly resolution: UsageResolution;
-  readonly chartStyle?: ChartStyle;
   readonly multiHost: boolean;
   readonly onOpenAgent?: (agentId: string) => void;
-  readonly onClose: () => void;
 }
 
-const countUnit = (count: number, one: string, many: string) =>
-  `${formatCount(count)} ${count === 1 ? one : many}`;
-
-function projectDescription(
-  project: ProjectRow,
-  allUnpriced: boolean,
-  multiHost: boolean,
-): string {
-  const sharePart = allUnpriced
-    ? `${formatPercent(project.tokenShare)} of tokens`
-    : `${formatPercent(project.costShare)} of cost`;
-  const sessionsPart =
-    project.sessions === null ? null : countUnit(project.sessions, "session", "sessions");
-  const machinesPart =
-    multiHost && project.machines.length > 0
-      ? countUnit(project.machines.length, "machine", "machines")
-      : null;
-  return [sharePart, sessionsPart, machinesPart].filter(Boolean).join(" \u00b7 ");
-}
-
-function ProjectAgentsList({
+function AgentRow({
   theme,
-  agents,
+  agent,
   metric,
-  onOpenAgent,
+  last,
+  onOpen,
 }: {
   readonly theme: PluginTheme;
-  readonly agents: readonly ProjectAgentRow[];
+  readonly agent: ProjectAgentRow;
   readonly metric: UsageMetric;
-  readonly onOpenAgent?: (agentId: string) => void;
+  readonly last: boolean;
+  readonly onOpen?: (agentId: string) => void;
 }) {
-  const role = roles(theme);
-  const text = textStyles(theme);
-  const shown = agents.slice(0, MAX_PROJECT_AGENTS);
-  const hiddenCount = agents.length - shown.length;
-  return (
-    <View style={{ gap: 0 }}>
-      {shown.map((agent, index) => {
-        const label = agent.title?.trim() || agent.agentId;
-        const primary = formatMetric(metric, metricValue(agent, metric));
-        const secondary =
-          metric === "cost" ? formatTokens(agent.totalTokens) : formatUsd(agent.costUsd);
-        const rowStyle = {
-          flexDirection: "row" as const,
-          alignItems: "center" as const,
-          justifyContent: "space-between" as const,
-          gap: GAP.group,
-          paddingHorizontal: space(2),
-          paddingVertical: space(2),
-          borderBottomWidth: index < shown.length - 1 ? 1 : 0,
-          borderBottomColor: role.border,
-        };
-        const content = (
-          <>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related, flex: 1, minWidth: 0 }}>
-              <ProviderMark provider={agent.provider} size={ICON["3.5"]} theme={theme} />
-              <Text
-                numberOfLines={1}
-                style={[text.body, { fontWeight: WEIGHT.medium, flexShrink: 1 }]}
-              >
-                {label}
-              </Text>
-              {agent.archived ? (
-                <Text style={[text.label, { ...TEXT["2xs"], flexShrink: 0 }]}>Archived</Text>
-              ) : null}
-            </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related, flexShrink: 0 }}>
-              <View style={{ alignItems: "flex-end", gap: GAP.inline }}>
-                <Text
-                  style={[
-                    text.body,
-                    { fontWeight: WEIGHT.medium, fontVariant: TABULAR, color: role.foreground },
-                  ]}
-                >
-                  {primary}
-                </Text>
-                <Text style={[text.label, { ...TEXT["2xs"], fontVariant: TABULAR }]}>
-                  {secondary}
-                </Text>
-              </View>
-              {onOpenAgent ? (
-                <Icon name="ChevronRight" size={ICON["3"]} color={role.muted} />
-              ) : null}
-            </View>
-          </>
-        );
-        if (onOpenAgent) {
-          return (
-            <HoverRow key={agent.key} theme={theme} style={{ borderRadius: RADIUS.md }}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Open agent ${label}`}
-                onPress={() => onOpenAgent(agent.agentId)}
-                style={[rowStyle, { cursor: "pointer" }]}
-              >
-                {content}
-              </Pressable>
-            </HoverRow>
-          );
-        }
-        return (
-          <View key={agent.key} style={rowStyle}>
-            {content}
-          </View>
-        );
-      })}
-      {hiddenCount > 0 ? (
-        <Text style={[text.label, { paddingHorizontal: space(2), paddingTop: space(2) }]}>
-          {`+${formatCount(hiddenCount)} more ${hiddenCount === 1 ? "agent" : "agents"}`}
+  const { foreground, muted, border } = roles(theme);
+  const name = agent.title?.trim() || agent.agentId;
+  const amount = (shown: UsageMetric) => formatMetric(shown, metricValue(agent, shown));
+  const style = spread(GAP.group, {
+    padding: space(2),
+    borderBottomWidth: last ? 0 : 1,
+    borderBottomColor: border,
+  });
+  const content = (
+    <>
+      <View style={row(GAP.related, { flex: 1 })}>
+        <ProviderMark provider={agent.provider} size={ICON["3.5"]} theme={theme} />
+        <Text numberOfLines={1} style={font(foreground, "sm", "medium", { flexShrink: 1 })}>
+          {name}
         </Text>
-      ) : null}
-    </View>
+        {agent.archived ? (
+          <Text style={font(muted, "2xs", undefined, { flexShrink: 0 })}>Archived</Text>
+        ) : null}
+      </View>
+      <View style={row(GAP.related)}>
+        <View style={{ alignItems: "flex-end", gap: GAP.inline }}>
+          <Text style={figures(foreground, "sm", "medium")}>{amount(metric)}</Text>
+          <Text style={figures(muted, "2xs")}>{amount(metric === "cost" ? "tokens" : "cost")}</Text>
+        </View>
+        {onOpen ? <Icon name="ChevronRight" size={ICON["3"]} color={muted} /> : null}
+      </View>
+    </>
+  );
+  if (!onOpen) return <View style={style}>{content}</View>;
+  return (
+    <HoverRow theme={theme} style={{ borderRadius: RADIUS.md }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Open agent ${name}`}
+        onPress={() => onOpen(agent.agentId)}
+        style={style}
+      >
+        {content}
+      </Pressable>
+    </HoverRow>
   );
 }
 
 export function ProjectDialog({
-  theme,
-  compact,
   project,
-  usage,
-  agents,
-  metric,
-  resolution,
-  chartStyle,
+  agents = [],
   multiHost,
   onOpenAgent,
-  onClose,
+  ...props
 }: ProjectDialogProps) {
-  const allUnpriced = isAllUnpriced(usage);
-  const displayMetric = allUnpriced ? "tokens" : metric;
+  const { theme, compact, usage, metric } = props;
+  const { name, tokenShare, costShare, sessions, machines } = project;
+  const unpriced = isAllUnpriced(usage);
+  const shown = agents.slice(0, MAX_AGENTS);
+  const hidden = agents.length - shown.length;
   return (
-    <Dialog
-      theme={theme}
-      title={project.name}
-      description={projectDescription(project, allUnpriced, multiHost)}
-      maxWidth={768}
-      overlayFrom={640}
-      onClose={onClose}
+    <UsageDialog
+      {...props}
+      providers={usage.providers.map(({ provider }) => provider)}
+      title={name}
+      description={[
+        unpriced ? `${formatPercent(tokenShare)} of tokens` : `${formatPercent(costShare)} of cost`,
+        sessions === null ? null : counted(sessions, "session"),
+        multiHost && machines.length > 0 ? counted(machines.length, "machine") : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
     >
-      <DialogPanel>
-        <View style={{ gap: GAP.spacious }}>
-          <UsageStats theme={theme} compact={compact} stats={projectStats(usage)} />
-          <UsageChart
-            theme={theme}
-            periods={usage.periods}
-            providers={usage.providers.map((entry) => entry.provider)}
-            metric={displayMetric}
-            resolution={resolution}
-            chartStyle={chartStyle}
-            widthCacheKey="usage-chart-project-dialog"
-          />
-          <UsageTypeBars
-            theme={theme}
-            compact={compact}
-            usage={usage}
-            unpriced={allUnpriced}
-          />
-          {agents && agents.length > 0 ? (
-            <Section theme={theme} title="Agents" gap={space(2)}>
-              <ProjectAgentsList
+      {shown.length > 0 ? (
+        <Section theme={theme} title="Agents">
+          <View>
+            {shown.map((agent) => (
+              <AgentRow
+                key={agent.key}
                 theme={theme}
-                agents={agents}
-                metric={displayMetric}
-                onOpenAgent={onOpenAgent}
+                agent={agent}
+                metric={unpriced ? "tokens" : metric}
+                last={agent === shown.at(-1)}
+                onOpen={onOpenAgent}
               />
-            </Section>
-          ) : null}
-          <Section theme={theme} title="Models" gap={space(2)}>
-            <ModelBreakdownTable
-              theme={theme}
-              compact={compact}
-              metric={metric}
-              models={usage.models}
-            />
-          </Section>
-        </View>
-      </DialogPanel>
-    </Dialog>
+            ))}
+            {hidden > 0 ? (
+              <Text
+                style={[
+                  textStyles(theme).label,
+                  { paddingHorizontal: space(2), paddingTop: space(2) },
+                ]}
+              >
+                {`+${counted(hidden, "more agent")}`}
+              </Text>
+            ) : null}
+          </View>
+        </Section>
+      ) : null}
+      <Section theme={theme} title="Models">
+        <ModelBreakdownTable
+          theme={theme}
+          compact={compact}
+          metric={metric}
+          models={usage.models}
+        />
+      </Section>
+    </UsageDialog>
   );
 }

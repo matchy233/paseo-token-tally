@@ -1,4 +1,12 @@
+import type { KeyboardEvent } from "react";
 import { Platform } from "react-native";
+
+declare module "react-native" {
+  interface ViewProps {
+    /** Web only: react-native-web listens for it on every view. */
+    onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
+  }
+}
 
 /** The web page's document; null on iOS and Android. */
 export function webDocument(): Document | null {

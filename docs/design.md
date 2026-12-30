@@ -123,7 +123,7 @@ Keep gaps, margins and padding on a 4px grid. Choose a gap by the relationship b
 | Offer an icon action | [`IconButton`](../client/IconButton.tsx) | Name the action. A spinner keeps the icon slot and an omitted action leaves an inert spacer. |
 | Filter or edit a setting | [`ChoiceFilter`](../client/FilterBar.tsx), [`ChoiceSetting`](../client/HistorySettings.tsx) | Filters share selection rules. Settings keep the label, hint and error together and save to the selected scope. |
 | Show temporary feedback | [`useTooltipTrigger`, `useDelayedFlag`, `LoadingState`](../client/ui.tsx) | Keep a pinned tooltip open on pointer exit. Cancel delayed feedback on exit or unmount. Reserve the plot height while loading. |
-| Display a breakdown | [`BreakdownHeader`, `figureStyle`](../client/BreakdownCells.tsx) | Use the row widths for headings. Keep numeric columns right-aligned. Period tables scroll horizontally. |
+| Display a breakdown | [`Table`, `TableRow`](../client/table.tsx) | One list of `FigureColumn`s gives a heading and the figures under it the same width. Keep numeric columns right-aligned. Period tables scroll horizontally. |
 | Draw a chart | [`useChartPointer`, `PlotArea`, `ChartTooltip`](../client/plot.tsx) | The pointer hook owns the active index. Keep static marks in `memo` components so a moving pointer renders only the guide, the active marks and the tooltip. |
 | Plot quota history | [`PlotFrame`, `QuotaPlot`, `historyPlotHeight`](../client/HistoryPlot.tsx) | Use the same plot dimensions for the reset strip, axes and loading state. Build the legend from visible reset reasons. |
 

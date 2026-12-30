@@ -1,6 +1,6 @@
 // What the charts share: the value under the pointer, its tooltip, and the marks over a plot.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { memo, type ReactNode, useEffect, useRef, useState } from "react";
+import { memo, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import {
   type GestureResponderEvent,
   type LayoutChangeEvent,
@@ -27,6 +27,34 @@ import { SvgIconLeaf } from "./SvgIconLeaf.js";
 /** Where the pointer is, relative to the plot's top-left corner, and what lies under it. */
 export interface Pointer extends Point {
   readonly index: number;
+}
+
+/** Reports where the mouse is over the view of `ref`, relative to its top-left corner. */
+export function useMouse(ref: RefObject<View | null>, onMove: (point: Point) => void) {
+  const last = useRef<Point | null>(null);
+  const measuring = useRef(false);
+  return {
+    move: ({ nativeEvent: { clientX: x, clientY: y } }: PointerEvent) => {
+      const rect = Platform.OS === "web" ? boundingRectOf(ref.current) : null;
+      if (rect && (rect.width > 0 || rect.height > 0)) {
+        onMove({ x: x - rect.left, y: y - rect.top });
+        return;
+      }
+      // Native measures asynchronously, so one measurement at a time serves the latest position.
+      last.current = { x, y };
+      if (measuring.current) return;
+      measuring.current = true;
+      ref.current?.measureInWindow((left, top) => {
+        measuring.current = false;
+        const at = last.current;
+        if (at) onMove({ x: at.x - left, y: at.y - top });
+      });
+    },
+    leave: () => {
+      last.current = null;
+      measuring.current = false;
+    },
+  };
 }
 
 const samePointer = (a: Pointer | null, b: Pointer | null) =>
@@ -57,20 +85,17 @@ export function useChartPointer({
   const [pinned, setPinned] = useState<Pointer | null>(null);
   const [hovered, setHovered] = useState<Pointer | null>(null);
   const ref = useRef<View>(null);
-  const mouse = useRef<Point | null>(null);
-  const measuring = useRef(false);
 
   const pointerAt = ({ x, y }: Point): Pointer | null => {
     const index = periodIndexAt(x, width, count, layout, insetX);
     return index === null ? null : { index, x, y };
   };
-  const hover = (point: Point) => {
+  const mouse = useMouse(ref, (point) => {
     const next = pointerAt(point);
     setHovered((shown) => (samePointer(shown, next) ? shown : next));
-  };
+  });
   const leave = () => {
-    mouse.current = null;
-    measuring.current = false;
+    mouse.leave();
     setHovered(null);
   };
   useEffect(() => {
@@ -88,22 +113,8 @@ export function useChartPointer({
         const tapped = pointerAt(point);
         setPinned((shown) => (shown?.index === tapped?.index ? null : tapped));
       },
-      onPointerMove: ({ nativeEvent: { pointerType, clientX: x, clientY: y } }: PointerEvent) => {
-        if (pointerType === "touch") return;
-        const rect = Platform.OS === "web" ? boundingRectOf(ref.current) : null;
-        if (rect && (rect.width > 0 || rect.height > 0)) {
-          hover({ x: x - rect.left, y: y - rect.top });
-          return;
-        }
-        // Native measures asynchronously, so one measurement at a time serves the latest position.
-        mouse.current = { x, y };
-        if (measuring.current) return;
-        measuring.current = true;
-        ref.current?.measureInWindow((left, top) => {
-          measuring.current = false;
-          const at = mouse.current;
-          if (at) hover({ x: at.x - left, y: at.y - top });
-        });
+      onPointerMove: (event: PointerEvent) => {
+        if (event.nativeEvent.pointerType !== "touch") mouse.move(event);
       },
       onPointerLeave: leave,
     },
@@ -227,10 +238,12 @@ export function TooltipRow({
   );
 }
 
-/** A round mark, at a point of the plot when `at` is given. */
+/** A round mark, at a point of the plot when `at` is given; a square one with a smaller `radius`. */
 export function Dot({
   at,
   size = 8,
+  radius = size / 2,
+  opacity,
   fill,
   edge,
   border = 0,
@@ -238,6 +251,8 @@ export function Dot({
 }: {
   readonly at?: Point;
   readonly size?: number;
+  readonly radius?: number;
+  readonly opacity?: number;
   readonly fill: string;
   readonly edge?: string;
   readonly border?: number;
@@ -251,7 +266,8 @@ export function Dot({
         ...(at && { position: "absolute", left: at.x - size / 2, top: at.y - size / 2 }),
         width: size,
         height: size,
-        borderRadius: size / 2,
+        borderRadius: radius,
+        opacity,
         backgroundColor: fill,
         borderWidth: border,
         borderColor: edge,

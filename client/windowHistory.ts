@@ -1,21 +1,11 @@
-import type {
-  QuotaBarPoint,
-  QuotaResetEvent,
-  QuotaWindowSeries,
-} from "../shared/contracts/quota.js";
-import type { QuotaProvider } from "../shared/contracts/quota.js";
+import type { QuotaBarPoint, QuotaProvider, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import { knownProvider, normalizeQuotaWindowId } from "../shared/contracts/quotaSnapshots.js";
-import type { LimitAccount, LimitPool, LimitPoolWindow } from "./limits.js";
+import type { LimitAccount, LimitPool, LimitPoolWindow, LimitWindowKind } from "./limits.js";
 import { accountEmail } from "./resetCredits.js";
 
 export type QuotaHistoryDays = 7 | 30;
-export type WindowHistoryRange = "cycle" | QuotaHistoryDays;
+export type WindowHistoryRange = "cycle" | "7" | "30";
 export type WindowViewMode = "now" | "line" | "bar";
-
-export interface HistoryRangeOption {
-  readonly value: WindowHistoryRange;
-  readonly label: string;
-}
 
 export interface MatchedAccountHistory {
   readonly account: LimitAccount;
@@ -25,149 +15,97 @@ export interface MatchedAccountHistory {
 }
 
 const SHORT_WINDOW_MAX_MINS = 12 * 60;
-const WEEK_SECONDS = 6 * 24 * 3600;
-const MONTH_SECONDS = 28 * 24 * 3600;
+const DAY_SECONDS = 24 * 3600;
+const PASSIVE_CODEX = "codex-passive";
 
-const CYCLE_OPTION: HistoryRangeOption = { value: "cycle", label: "This week" };
+const DAY_RANGES = [
+  { value: "7", label: "7d" },
+  { value: "30", label: "30d" },
+] as const;
+const CYCLE_RANGES = [{ value: "cycle", label: "This week" }, ...DAY_RANGES] as const;
 
-const RANGE_OPTIONS: readonly HistoryRangeOption[] = [
-  { value: 7, label: "7d" },
-  { value: 30, label: "30d" },
-];
+export const windowHistoryRangeOptions = (hasActiveCycle: boolean) =>
+  hasActiveCycle ? CYCLE_RANGES : DAY_RANGES;
 
-export function isShortLimitWindow(window: LimitPoolWindow): boolean {
-  if (window.kind === "session") return true;
-  const firstMins = window.members[0]?.window.windowDurationMins;
-  if (firstMins !== undefined && firstMins > 0 && firstMins <= SHORT_WINDOW_MAX_MINS) return true;
-  const id = window.id.toLowerCase();
-  return id === "five_hour" || id.endsWith("-5h") || id === "session";
-}
+export const historyDaysForRange = (range: WindowHistoryRange): QuotaHistoryDays =>
+  range === "30" ? 30 : 7;
 
-export function windowHistoryRangeOptions(hasActiveCycle: boolean): readonly HistoryRangeOption[] {
-  return hasActiveCycle ? [CYCLE_OPTION, ...RANGE_OPTIONS] : RANGE_OPTIONS;
-}
+const plain = (text: string) => text.trim().toLowerCase();
 
-export function historyDaysForRange(range: WindowHistoryRange): QuotaHistoryDays {
-  return range === "cycle" ? 7 : range;
-}
-
-function isCodexScopedSeries(series: QuotaWindowSeries): boolean {
-  return series.windowId.includes(":") || series.windowLabel.includes(" · ");
-}
-
-const SESSION_WINDOW_IDS = new Set(["five_hour", "session", "primary"]);
-const WEEKLY_WINDOW_IDS = new Set(["weekly", "seven_day", "secondary"]);
-
-function seriesKindFromDuration(durationSeconds: number | null): "session" | "weekly" | "monthly" | "other" {
-  if (durationSeconds === null || durationSeconds <= 0) return "other";
-  if (durationSeconds >= MONTH_SECONDS) return "monthly";
-  if (durationSeconds >= WEEK_SECONDS) return "weekly";
-  if (durationSeconds <= SHORT_WINDOW_MAX_MINS * 60) return "session";
-  return "other";
-}
-
-function seriesKindFromMetadata(series: QuotaWindowSeries): "session" | "weekly" | "monthly" | "other" {
-  const id = series.windowId.toLowerCase();
-  if (SESSION_WINDOW_IDS.has(id) || id.endsWith("-5h")) return "session";
-  if (WEEKLY_WINDOW_IDS.has(id) || id.endsWith("-weekly")) return "weekly";
-  if (id === "monthly" || id.endsWith("-monthly")) return "monthly";
-  return seriesKindFromDuration(series.durationSeconds);
-}
-
-function seriesMatchesWindow(
-  provider: QuotaProvider,
-  window: LimitPoolWindow,
-  series: QuotaWindowSeries,
-): boolean {
-  if (series.provider !== provider) return false;
-  if (provider === "codex") {
-    if (isCodexScopedSeries(series)) return false;
-    const memberIds = new Set(window.members.map((m) => m.window.id.toLowerCase()));
-    if (memberIds.has(series.windowId.toLowerCase())) return true;
-    return seriesKindFromMetadata(series) === window.kind;
-  }
-  const targetId = normalizeQuotaWindowId(provider, window.id).toLowerCase();
-  const seriesId = normalizeQuotaWindowId(provider, series.windowId).toLowerCase();
-  if (seriesId === targetId) return true;
-  return window.members.some(
-    (member) =>
-      normalizeQuotaWindowId(provider, member.window.id).toLowerCase() === seriesId,
+export function isShortLimitWindow({ id, kind, members }: LimitPoolWindow): boolean {
+  const minutes = members[0]?.window.windowDurationMins ?? 0;
+  return (
+    kind === "session" ||
+    (minutes > 0 && minutes <= SHORT_WINDOW_MAX_MINS) ||
+    /^(five_hour|session)$|-5h$/.test(id.toLowerCase())
   );
 }
 
-function seriesEmail(series: QuotaWindowSeries): string | undefined {
-  const key = series.accountKey.trim().toLowerCase();
-  if (key.includes("@")) return key;
-  const fromLabel = accountEmail(series.accountLabel);
-  if (fromLabel) return fromLabel.toLowerCase();
-  const label = series.accountLabel.trim().toLowerCase();
-  return label.includes("@") ? label : undefined;
+function seriesKind({ windowId, durationSeconds }: QuotaWindowSeries): LimitWindowKind {
+  const id = windowId.toLowerCase();
+  if (/^(five_hour|session|primary)$|-5h$/.test(id)) return "session";
+  if (/^(weekly|seven_day|secondary)$|-weekly$/.test(id)) return "weekly";
+  if (/^monthly$|-monthly$/.test(id)) return "monthly";
+  const seconds = durationSeconds ?? 0;
+  if (seconds >= 28 * DAY_SECONDS) return "monthly";
+  if (seconds >= 6 * DAY_SECONDS) return "weekly";
+  return seconds > 0 && seconds <= SHORT_WINDOW_MAX_MINS * 60 ? "session" : "other";
 }
 
-function matchSeriesForAccount(
+function belongsToWindow(
+  series: QuotaWindowSeries,
   provider: QuotaProvider,
-  account: LimitAccount,
-  singleAccount: boolean,
+  { id, kind, members }: LimitPoolWindow,
+): boolean {
+  if (series.provider !== provider) return false;
+  const idOf = (windowId: string) => normalizeQuotaWindowId(provider, windowId).toLowerCase();
+  const isMember = members.some(({ window }) => idOf(window.id) === idOf(series.windowId));
+  if (provider !== "codex") return isMember || idOf(id) === idOf(series.windowId);
+  // Of a single model's limit, which the pool window does not show.
+  if (series.windowId.includes(":") || series.windowLabel.includes(" · ")) return false;
+  return isMember || seriesKind(series) === kind;
+}
+
+function seriesEmail({ accountKey, accountLabel }: QuotaWindowSeries): string | undefined {
+  const [key, label] = [plain(accountKey), plain(accountLabel)];
+  if (key.includes("@")) return key;
+  return accountEmail(accountLabel) ?? (label.includes("@") ? label : undefined);
+}
+
+function seriesOf(
+  { email, accountName, displayName, key }: LimitAccount,
+  provider: QuotaProvider,
+  alone: boolean,
   candidates: readonly QuotaWindowSeries[],
-): QuotaWindowSeries | null {
-  const email = account.email?.trim().toLowerCase();
-  if (email) {
-    const byEmail = candidates.find(
-      (s) => s.accountKey.trim().toLowerCase() === email || seriesEmail(s) === email,
-    );
-    if (byEmail) return byEmail;
-  }
-
-  const displayKey = (account.accountName ?? account.displayName).trim().toLowerCase();
-  const accountKey = account.key.trim().toLowerCase();
-  const byName = candidates.find((s) => {
-    const k = s.accountKey.trim().toLowerCase();
-    return k === displayKey || k === accountKey;
-  });
-  if (byName) return byName;
-
-  if (singleAccount) {
-    const genericKeys = new Set([provider, `${provider}-local`, "default"]);
-    const byGeneric = candidates.find((s) =>
-      genericKeys.has(s.accountKey.trim().toLowerCase()),
-    );
-    if (byGeneric) return byGeneric;
-  }
-
-  return null;
+): QuotaWindowSeries | undefined {
+  const owner = email && plain(email);
+  const keyed = (...keys: readonly string[]) =>
+    candidates.find(({ accountKey }) => keys.includes(plain(accountKey)));
+  return (
+    (owner
+      ? candidates.find(
+          (series) => plain(series.accountKey) === owner || seriesEmail(series) === owner,
+        )
+      : undefined) ??
+    keyed(plain(accountName ?? displayName), plain(key)) ??
+    (alone ? keyed(provider, `${provider}-local`, "default") : undefined)
+  );
 }
 
-function mergeResetEvents(
-  primary: readonly QuotaResetEvent[],
-  fallback: readonly QuotaResetEvent[],
-): QuotaResetEvent[] {
-  const merged = [...primary];
-  for (const event of fallback) {
-    const duplicate = merged.some(
-      (existing) => Math.abs(existing.detectedAtMs - event.detectedAtMs) <= 60_000,
-    );
-    if (!duplicate) merged.push(event);
-  }
-  return merged.sort((a, b) => a.detectedAtMs - b.detectedAtMs);
+function mergeBar(live: QuotaBarPoint, passive: QuotaBarPoint | undefined): QuotaBarPoint {
+  if (!passive) return live;
+  if (live.remainingPct === null) return passive;
+  if (!passive.hasReset) return live;
+  const resetReasons = [...new Set([...live.resetReasons, ...passive.resetReasons])];
+  return { ...live, hasReset: true, resetReasons };
 }
 
-function mergeBar(primary: QuotaBarPoint, fallback: QuotaBarPoint | undefined): QuotaBarPoint {
-  if (!fallback) return primary;
-  if (primary.remainingPct !== null) {
-    if (!fallback.hasReset) return primary;
-    const reasons = new Set([...primary.resetReasons, ...fallback.resetReasons]);
-    return { ...primary, hasReset: true, resetReasons: [...reasons] };
-  }
-  return fallback;
-}
-
-function shouldPreferPassiveReset(live: QuotaWindowSeries, passive: QuotaWindowSeries): boolean {
+function hasBetterReset(live: QuotaWindowSeries, passive: QuotaWindowSeries): boolean {
   if (passive.mostRecentResetAtMs === null) return false;
   if (live.mostRecentResetAtMs === null) return true;
-  if (live.mostRecentResetObserved !== passive.mostRecentResetObserved) {
-    return passive.mostRecentResetObserved;
-  }
-  return passive.mostRecentResetAtMs > live.mostRecentResetAtMs;
+  return live.mostRecentResetObserved === passive.mostRecentResetObserved
+    ? passive.mostRecentResetAtMs > live.mostRecentResetAtMs
+    : passive.mostRecentResetObserved;
 }
 
 /**
@@ -178,27 +116,49 @@ export function mergePassiveCodexBackfill(
   live: QuotaWindowSeries,
   passive: QuotaWindowSeries,
 ): QuotaWindowSeries {
-  const passiveByStart = new Map(passive.bars.map((bar) => [bar.bucketStartMs, bar]));
-  const bars = live.bars.map((bar) => mergeBar(bar, passiveByStart.get(bar.bucketStartMs)));
-  const resets = mergeResetEvents(live.resets, passive.resets);
-  const resetSource = shouldPreferPassiveReset(live, passive) ? passive : live;
-
-  const historyThroughMs =
-    live.historyThroughMs !== null && passive.historyThroughMs !== null
-      ? Math.max(live.historyThroughMs, passive.historyThroughMs)
-      : (live.historyThroughMs ?? passive.historyThroughMs);
-
+  const passiveBars = new Map(passive.bars.map((bar) => [bar.bucketStartMs, bar]));
+  const resets = [...live.resets];
+  for (const reset of passive.resets) {
+    const near = (other: typeof reset) =>
+      Math.abs(other.detectedAtMs - reset.detectedAtMs) <= 60_000;
+    if (!resets.some(near)) resets.push(reset);
+  }
+  const { mostRecentResetAtMs, mostRecentResetReason, mostRecentResetObserved } = hasBetterReset(
+    live,
+    passive,
+  )
+    ? passive
+    : live;
+  const through = [live.historyThroughMs, passive.historyThroughMs].filter((at) => at !== null);
   return {
     ...live,
     planLabel: live.planLabel ?? passive.planLabel,
-    historyThroughMs,
-    mostRecentResetAtMs: resetSource.mostRecentResetAtMs,
-    mostRecentResetReason: resetSource.mostRecentResetReason,
-    mostRecentResetObserved: resetSource.mostRecentResetObserved,
+    historyThroughMs: through.length > 0 ? Math.max(...through) : null,
+    mostRecentResetAtMs,
+    mostRecentResetReason,
+    mostRecentResetObserved,
     nextResetAtMs: live.nextResetAtMs ?? passive.nextResetAtMs,
-    bars,
-    resets,
+    bars: live.bars.map((bar) => mergeBar(bar, passiveBars.get(bar.bucketStartMs))),
+    resets: resets.sort((a, b) => a.detectedAtMs - b.detectedAtMs),
   };
+}
+
+function isPassiveCodex({ provider, accountKey }: QuotaWindowSeries): boolean {
+  const key = plain(accountKey);
+  return provider === "codex" && (key === PASSIVE_CODEX || key.startsWith(`${PASSIVE_CODEX}:`));
+}
+
+const loginEmail = ({ email, displayName }: LimitAccount) =>
+  email?.trim() || accountEmail(displayName);
+
+function hasOtherCodexHistory(account: LimitAccount, all: readonly QuotaWindowSeries[]): boolean {
+  const email = loginEmail(account)?.toLowerCase();
+  return all.some((series) => {
+    if (series.provider !== "codex") return false;
+    if (isPassiveCodex(series)) return series.accountKey !== PASSIVE_CODEX;
+    const owner = seriesEmail(series);
+    return owner !== undefined && owner !== email;
+  });
 }
 
 /**
@@ -206,72 +166,36 @@ export function mergePassiveCodexBackfill(
  * Only a single known Codex login can use the default home's anonymous rollout history.
  */
 export function matchWindowHistory(
-  pool: LimitPool,
+  { driver, accounts }: LimitPool,
   window: LimitPoolWindow,
-  allSeries: readonly QuotaWindowSeries[],
+  all: readonly QuotaWindowSeries[],
   codexAccountCount: number | null = 1,
 ): readonly MatchedAccountHistory[] {
-  const provider = knownProvider(pool.driver);
-  if (!provider) {
-    return window.columns.map((column, idx) => ({
-      account: column.account,
-      profileNumber: idx + 1,
-      series: null,
-    }));
-  }
-
-  const windowCandidates = allSeries.filter((s) => seriesMatchesWindow(provider, window, s));
-  const singleAccount = window.columns.length === 1;
-  const passiveCodex =
+  const provider = knownProvider(driver);
+  const alone = window.columns.length === 1;
+  const candidates = provider
+    ? all.filter((series) => belongsToWindow(series, provider, window))
+    : [];
+  const live = candidates.filter((series) => !isPassiveCodex(series));
+  const passive =
     provider === "codex" &&
-    singleAccount &&
-    pool.accounts.length === 1 &&
+    alone &&
+    accounts.length === 1 &&
     codexAccountCount === 1 &&
-    !hasOtherCodexHistory(pool.accounts[0]!, allSeries)
-      ? (windowCandidates.find((s) => s.accountKey.trim().toLowerCase() === "codex-passive") ??
-        null)
-      : null;
-  const liveCandidates = windowCandidates.filter((s) => !isPassiveCodex(s));
-
-  return window.columns.map((column, idx) => {
-    const matched = matchSeriesForAccount(provider, column.account, singleAccount, liveCandidates);
-    let series = matched;
-    if (passiveCodex) {
-      series = matched ? mergePassiveCodexBackfill(matched, passiveCodex) : passiveCodex;
-    }
+    !hasOtherCodexHistory(accounts[0]!, all)
+      ? candidates.find(({ accountKey }) => plain(accountKey) === PASSIVE_CODEX)
+      : undefined;
+  return window.columns.map(({ account }, index) => {
+    const own = provider && seriesOf(account, provider, alone, live);
     return {
-      account: column.account,
-      profileNumber: idx + 1,
-      series,
+      account,
+      profileNumber: index + 1,
+      series: own && passive ? mergePassiveCodexBackfill(own, passive) : (own ?? passive ?? null),
     };
   });
 }
 
-function isPassiveCodex(series: QuotaWindowSeries): boolean {
-  const key = series.accountKey.trim().toLowerCase();
-  return series.provider === "codex" && (key === "codex-passive" || key.startsWith("codex-passive:"));
-}
-
-function hasOtherCodexHistory(account: LimitAccount, series: readonly QuotaWindowSeries[]): boolean {
-  const email = accountEffectiveEmail(account)?.toLowerCase();
-  return series.some((item) => {
-    if (item.provider !== "codex") return false;
-    if (isPassiveCodex(item)) return item.accountKey !== "codex-passive";
-    const owner = seriesEmail(item);
-    return owner !== undefined && owner !== email;
-  });
-}
-
-function emailLocalPart(email: string): string {
-  const at = email.indexOf("@");
-  return at > 0 ? email.slice(0, at) : email;
-}
-
-function accountEffectiveEmail(account: LimitAccount): string | undefined {
-  const direct = account.email?.trim();
-  if (direct) return direct;
-  return accountEmail(account.displayName);
-}
+const localPart = (email = "") => /^[^@]+(?=@)/.exec(email)?.[0] ?? email;
 
 /**
  * Concise account label for history chart selector chips.
@@ -279,24 +203,18 @@ function accountEffectiveEmail(account: LimitAccount): string | undefined {
  * and falls back to `Profile N` when email masking is enabled.
  */
 export function accountChipLabel(
-  entry: Pick<MatchedAccountHistory, "account" | "profileNumber">,
-  allAccounts: readonly LimitAccount[],
+  { account, profileNumber }: Pick<MatchedAccountHistory, "account" | "profileNumber">,
+  everyone: readonly LimitAccount[],
   maskEmails: boolean,
 ): string {
-  if (maskEmails) return `Profile ${entry.profileNumber}`;
-  const email = accountEffectiveEmail(entry.account);
+  const numbered = `Profile ${profileNumber}`;
+  if (maskEmails) return numbered;
+  const email = loginEmail(account);
   if (email) {
-    const local = emailLocalPart(email);
-    const lowerLocal = local.toLowerCase();
-    const duplicateLocal =
-      allAccounts.filter((item) => {
-        const other = accountEffectiveEmail(item);
-        return other ? emailLocalPart(other).toLowerCase() === lowerLocal : false;
-      }).length > 1;
-    return duplicateLocal ? email : local;
+    const own = localPart(email).toLowerCase();
+    const sharing = everyone.filter((each) => localPart(loginEmail(each)).toLowerCase() === own);
+    return sharing.length > 1 ? email : localPart(email);
   }
-  const name = entry.account.displayName.trim();
-  const provider = entry.account.providerLabel.trim();
-  if (name && name.toLowerCase() !== provider.toLowerCase()) return name;
-  return `Profile ${entry.profileNumber}`;
+  const name = account.displayName.trim();
+  return name && plain(name) !== plain(account.providerLabel) ? name : numbered;
 }

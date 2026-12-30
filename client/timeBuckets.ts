@@ -1,52 +1,75 @@
+import { metricValue, type PeriodTotals, type UsageMetric } from "./aggregate.js";
+
 export type RowExtremum = "peak" | "lowest" | null;
 
-export interface PositiveBounds {
-  readonly peak: number;
-  readonly lowest: number;
-}
-
-export interface TimeBucketRow<Id extends string = string> {
+export interface TimeBucket<Id extends string = string> {
   readonly id: Id;
   readonly value: number;
+  readonly costUsd: number;
+  readonly totalTokens: number;
   readonly periodKeys: readonly string[];
 }
 
-const EMPTY_KEYS: ReadonlySet<string> = new Set();
+/** How a bucket stands among the others: its part of the total, and its size next to the largest. */
+export interface BucketRank {
+  readonly share: number;
+  readonly ratio: number;
+  readonly extremum: RowExtremum;
+}
 
-export function positiveBounds(values: readonly number[]): PositiveBounds {
-  let peak = 0;
-  let lowest = Number.POSITIVE_INFINITY;
-  for (const value of values) {
-    if (value <= 0) continue;
-    if (value > peak) peak = value;
-    if (value < lowest) lowest = value;
+export interface BucketSummary<Row> {
+  readonly total: number;
+  readonly peak: number;
+  readonly lowest: number;
+  readonly rows: readonly Row[];
+}
+
+/** Adds up the periods that `idOf` puts into each bucket, leaving out periods without use. */
+export function sumBuckets<Id extends string>(
+  ids: readonly Id[],
+  periods: readonly PeriodTotals[],
+  metric: UsageMetric,
+  idOf: (period: string) => Id | null,
+): readonly TimeBucket<Id>[] {
+  const buckets = ids.map((id) => ({
+    id,
+    value: 0,
+    costUsd: 0,
+    totalTokens: 0,
+    periodKeys: [] as string[],
+  }));
+  for (const entry of periods) {
+    const value = metricValue(entry, metric);
+    const id = value > 0 ? idOf(entry.period) : null;
+    const bucket = buckets.find((candidate) => candidate.id === id);
+    if (!bucket) continue;
+    bucket.value += value;
+    bucket.costUsd += entry.costUsd;
+    bucket.totalTokens += entry.totalTokens;
+    bucket.periodKeys.push(entry.period);
   }
-  return { peak, lowest: Number.isFinite(lowest) ? lowest : 0 };
+  return buckets;
 }
 
-export function rowExtremum(value: number, bounds: PositiveBounds): RowExtremum {
-  if (value <= 0 || bounds.peak <= bounds.lowest) return null;
-  if (value === bounds.peak) return "peak";
-  if (value === bounds.lowest) return "lowest";
-  return null;
-}
-
-export function bucketIdForKey<Id extends string>(
-  rows: readonly TimeBucketRow<Id>[],
-  key: string | null,
-): Id | null {
-  if (key === null) return null;
-  const direct = rows.find((row) => row.id === key && row.value > 0);
-  if (direct) return direct.id;
-  const member = rows.find((row) => row.periodKeys.includes(key));
-  return member ? member.id : null;
-}
-
-export function bucketItemKeys<Id extends string>(
-  rows: readonly TimeBucketRow<Id>[],
-  activeId: string | null,
-): ReadonlySet<string> {
-  if (activeId === null) return EMPTY_KEYS;
-  const row = rows.find((entry) => entry.id === activeId);
-  return row ? new Set(row.periodKeys) : new Set([activeId]);
+export function rankBuckets<Bucket extends TimeBucket>(
+  buckets: readonly Bucket[],
+): BucketSummary<Bucket & BucketRank> {
+  const used = buckets.map(({ value }) => value).filter((value) => value > 0);
+  if (used.length === 0) return { total: 0, peak: 0, lowest: 0, rows: [] };
+  const total = used.reduce((sum, value) => sum + value, 0);
+  const peak = Math.max(...used);
+  const lowest = Math.min(...used);
+  const extremum = (value: number) =>
+    peak === lowest ? null : value === peak ? "peak" : value === lowest ? "lowest" : null;
+  return {
+    total,
+    peak,
+    lowest,
+    rows: buckets.map((bucket) => ({
+      ...bucket,
+      share: bucket.value / total,
+      ratio: bucket.value / peak,
+      extremum: extremum(bucket.value),
+    })),
+  };
 }

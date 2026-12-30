@@ -6,294 +6,245 @@ import { Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation } from "@tanstack/react-query";
 import {
   createContext,
-  memo,
+  type ReactNode,
+  type RefObject,
   use,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type ReactNode,
-  type RefObject,
 } from "react";
-import { Platform, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
-import { floatingSurface } from "./surfaces.js";
-import { useUsageBackend } from "./usageBackend.js";
-import { RedactedText } from "./RedactedText.js";
-import type { LimitDisplayMode, LimitPoolMember, LimitPoolReset } from "./limits.js";
+import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
+import type { Point, Size } from "./chart.js";
+import { webDocument, webElement } from "./dom.js";
+import type { SegmentPayload } from "./limitCards.js";
+import { type LimitDisplayMode, paceDisplayPercent, shownPercent } from "./limits.js";
+import { formatResetsIn } from "./limitsCopy.js";
 import { knownProvider, ProviderMark } from "./providers.js";
+import { RedactedText } from "./RedactedText.js";
 import {
-  outcomeText,
-  resetCreditFailureText,
-  popoverPlacement,
-  type Rect,
+  formatUpcoming,
+  newRequestId,
+  OUTCOME_TEXT,
   type ResetCreditChoice,
+  resetCreditChoices,
+  resetCreditFailureText,
 } from "./resetCredits.js";
-import {
-  redeemAttempt,
-  segmentDetails,
-  type RedeemAttempt,
-  type SegmentDetailModel,
-} from "./segmentDetails.js";
-import { DELAY_MS, GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { DELAY_MS, GAP, ICON, RADIUS, roles, space } from "./scale.js";
+import { figures, font, row, spread } from "./style.js";
+import { floatingSurface } from "./surfaces.js";
+import { textStyles, useHover } from "./ui.js";
+import { useUsageBackend } from "./usageBackend.js";
+import type { LimitsData } from "./useLimitsData.js";
 
 const POPOVER_WIDTH = 288;
-/** Allow the pointer to cross the gap between a segment and its popover. */
-const INLINE_POPOVER = Platform.OS === "web";
-
-export interface SegmentPayload {
-  readonly member: LimitPoolMember;
-  readonly reset: LimitPoolReset | undefined;
-}
-
-/** Refreshes one account by its report id. */
-export interface AccountRefresh {
-  readonly pending: string | null;
-  /** A manual refresh is running, so no other can start. */
-  readonly busy: boolean;
-  readonly run: (reportId: string) => void;
-}
+const POPOVER_GAP = space(2);
+/** Native shows a sheet instead. */
+const INLINE = Platform.OS === "web";
 
 interface Anchored {
   readonly key: string;
   readonly payload: SegmentPayload;
-  readonly anchor: Rect;
-  readonly trigger: View | null;
+  readonly anchor: Point & Size;
+  readonly trigger: View;
+  /** Opened or kept by a press, so it stays when the pointer leaves. */
   readonly pinned: boolean;
 }
 
-interface PopoverActions {
-  hoverOpen(key: string, payload: SegmentPayload, trigger: View | null): void;
-  pressToggle(key: string, payload: SegmentPayload, trigger: View | null): void;
-  closeSoon(): void;
-  keepOpen(): void;
-}
-
-const PopoverActionsContext = createContext<PopoverActions | null>(null);
-const PopoverOpenKeyContext = createContext<string | null>(null);
-
-const payloadKey = ({ member }: SegmentPayload) =>
-  `${member.account.key}:${member.window.kind}:${member.window.id}`;
-
-function domNodeOf(view: View | null): Element | null {
-  if (!view || typeof Element === "undefined") return null;
-  return view instanceof Element ? view : null;
-}
-
-/** The one popover every segment shares: hover opens on web, click pins/toggles, outside click or Escape closes. */
-function usePopover(rootRef: RefObject<View | null>, floatingRef: RefObject<View | null>) {
+/** The one popover every segment shares: it opens on hover, and a press pins it or lets it go. */
+function usePopover(root: RefObject<View | null>, floating: RefObject<View | null>) {
   const [active, setActive] = useState<Anchored | null>(null);
-  const activeRef = useRef<Anchored | null>(null);
-  activeRef.current = active;
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelClose = useCallback(() => {
-    if (closeTimer.current) clearTimeout(closeTimer.current);
-    closeTimer.current = null;
-  }, []);
-  useEffect(() => cancelClose, [cancelClose]);
-
-  const close = useCallback(() => {
-    cancelClose();
-    setActive(null);
-  }, [cancelClose]);
-
-  useEffect(() => {
-    if (!active || !INLINE_POPOVER || typeof document === "undefined") return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      const floating = domNodeOf(floatingRef.current);
-      if (floating?.contains(target)) return;
-      const trigger = domNodeOf(active.trigger);
-      if (trigger?.contains(target)) return;
-      close();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [active, close, floatingRef]);
-
-  const openMeasured = useCallback(
-    (key: string, payload: SegmentPayload, trigger: View | null, pinned: boolean) => {
-      cancelClose();
-      if (!trigger || !rootRef.current) return;
-      trigger.measureLayout(rootRef.current, (x, y, width, height) =>
+  const latest = useRef(active);
+  latest.current = active;
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const actions = useMemo(() => {
+    const keepOpen = () => clearTimeout(timer.current);
+    const open = (key: string, payload: SegmentPayload, trigger: View | null, pinned: boolean) => {
+      keepOpen();
+      if (!trigger || !root.current) return;
+      trigger.measureLayout(root.current, (x, y, width, height) =>
         setActive({ key, payload, anchor: { x, y, width, height }, trigger, pinned }),
       );
-    },
-    [cancelClose, rootRef],
-  );
-
-  const actions = useMemo<PopoverActions>(
-    () => ({
-      hoverOpen(key, payload, trigger) {
-        if (!INLINE_POPOVER) return;
-        const current = activeRef.current;
-        if (current?.pinned) {
-          if (current.key === key) cancelClose();
-          return;
-        }
-        if (current?.key === key) {
-          cancelClose();
-          return;
-        }
-        openMeasured(key, payload, trigger, false);
+    };
+    return {
+      keepOpen,
+      close: () => {
+        keepOpen();
+        setActive(null);
       },
-      pressToggle(key, payload, trigger) {
-        cancelClose();
-        const current = activeRef.current;
-        if (current?.key === key) {
-          setActive(current.pinned ? null : { ...current, pinned: true });
-          return;
-        }
-        openMeasured(key, payload, trigger, true);
+      hover: (key: string, payload: SegmentPayload, trigger: View | null) => {
+        const current = latest.current;
+        if (current?.key === key) keepOpen();
+        else if (INLINE && !current?.pinned) open(key, payload, trigger, false);
       },
-      closeSoon() {
-        if (!INLINE_POPOVER || activeRef.current?.pinned) return;
-        cancelClose();
-        closeTimer.current = setTimeout(
-          () => setActive((prev) => (prev?.pinned ? prev : null)),
+      press: (key: string, payload: SegmentPayload, trigger: View | null) => {
+        const current = latest.current;
+        if (current?.key !== key) return open(key, payload, trigger, true);
+        keepOpen();
+        setActive(current.pinned ? null : { ...current, pinned: true });
+      },
+      /** The pointer may be crossing the gap between a segment and its popover. */
+      closeSoon: () => {
+        if (latest.current?.pinned) return;
+        keepOpen();
+        timer.current = setTimeout(
+          () => setActive((shown) => (shown?.pinned ? shown : null)),
           DELAY_MS.closePopover,
         );
       },
-      keepOpen: cancelClose,
-    }),
-    [cancelClose, openMeasured],
-  );
-  return { active, actions, close };
+    };
+  }, [root]);
+  useEffect(() => actions.keepOpen, [actions]);
+
+  useEffect(() => {
+    const page = active && webDocument();
+    if (!page) return;
+    const onPointerDown = ({ target }: PointerEvent) => {
+      const inside = (view: View | null) =>
+        target instanceof Node && webElement(view)?.contains(target);
+      if (!inside(floating.current) && !inside(active.trigger)) actions.close();
+    };
+    const onKeyDown = ({ key }: KeyboardEvent) => {
+      if (key === "Escape") actions.close();
+    };
+    page.addEventListener("pointerdown", onPointerDown, true);
+    page.addEventListener("keydown", onKeyDown);
+    return () => {
+      page.removeEventListener("pointerdown", onPointerDown, true);
+      page.removeEventListener("keydown", onKeyDown);
+    };
+  }, [active, actions, floating]);
+  return { active, actions };
 }
+
+type Popover = ReturnType<typeof usePopover>["actions"] & { readonly openKey: string | undefined };
+const PopoverContext = createContext<Popover | null>(null);
 
 /** Owns the shared segment popover and the reset-credit confirm. */
 export function SegmentPopoverRoot({
   theme,
   now,
-  displayMode = "remaining",
+  displayMode,
   refresh,
   onRedeemed,
   children,
 }: {
   readonly theme: PluginTheme;
   readonly now: number;
-  readonly displayMode?: LimitDisplayMode;
-  readonly refresh?: AccountRefresh;
-  readonly onRedeemed: (reportId?: string) => void;
+  readonly displayMode: LimitDisplayMode;
+  readonly refresh: LimitsData["accountRefresh"];
+  readonly onRedeemed: LimitsData["redeemed"];
   readonly children: ReactNode;
 }) {
-  const rootRef = useRef<View>(null);
-  const floatingRef = useRef<View>(null);
+  const root = useRef<View>(null);
+  const floating = useRef<View>(null);
   const [width, setWidth] = useState(0);
-  const { active, actions, close } = usePopover(rootRef, floatingRef);
-  const [confirming, setConfirming] = useState<Redemption | null>(null);
-  const handleRootLayout = useCallback((event: { nativeEvent: { layout: { width: number } } }) => {
-    const next = event.nativeEvent.layout.width;
-    setWidth((prev) => (prev === next ? prev : next));
-  }, []);
-  const handleCloseConfirm = useCallback(() => setConfirming(null), []);
-  const details = active ? (
+  const { active, actions } = usePopover(root, floating);
+  const [redemption, setRedemption] = useState<Redemption | null>(null);
+  const openKey = active?.key;
+  const popover = useMemo(() => ({ ...actions, openKey }), [actions, openKey]);
+  const account = active?.payload.member.account;
+  const reportId = account?.reportId;
+  const details = active && (
     <SegmentDetails
       theme={theme}
-      details={segmentDetails(active.payload.member, active.payload.reset, now, displayMode)}
-      driver={active.payload.member.account.driver}
-      busy={refresh?.busy ?? false}
+      payload={active.payload}
+      now={now}
+      displayMode={displayMode}
+      busy={refresh.busy}
       onRefresh={
-        refresh && active.payload.member.account.reportId
-          ? () => {
-              close();
-              refresh.run(active.payload.member.account.reportId!);
-            }
-          : undefined
+        reportId &&
+        (() => {
+          actions.close();
+          refresh.run(reportId);
+        })
       }
       onRedeem={(choice) => {
-        close();
-        setConfirming({ choice, reportId: active.payload.member.account.reportId });
+        actions.close();
+        setRedemption({ choice, reportId });
       }}
     />
-  ) : null;
+  );
   return (
-    <PopoverActionsContext value={actions}>
-      <PopoverOpenKeyContext value={active?.key ?? null}>
-        <View ref={rootRef} onLayout={handleRootLayout}>
-          {children}
-          {active && INLINE_POPOVER ? (
-            <Floating
-              floatingRef={floatingRef}
-              theme={theme}
-              anchor={active.anchor}
-              containerWidth={width}
-              onHover={actions.keepOpen}
-              onLeave={actions.closeSoon}
-            >
-              {details}
-            </Floating>
-          ) : null}
-        </View>
-        {active && !INLINE_POPOVER ? (
-          <Modal
-            title={active.payload.member.account.providerLabel}
-            open
-            onOpenChange={(open) => !open && close()}
+    <PopoverContext value={popover}>
+      <View ref={root} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
+        {children}
+        {active && INLINE ? (
+          <Floating
+            theme={theme}
+            view={floating}
+            anchor={active.anchor}
+            room={width}
+            onHoverIn={actions.keepOpen}
+            onHoverOut={actions.closeSoon}
           >
-            <Modal.Content>{details}</Modal.Content>
-          </Modal>
+            {details}
+          </Floating>
         ) : null}
-        <ResetCreditConfirm
-          theme={theme}
-          redemption={confirming}
-          onClose={handleCloseConfirm}
-          onRedeemed={onRedeemed}
-        />
-      </PopoverOpenKeyContext>
-    </PopoverActionsContext>
+      </View>
+      {account && !INLINE ? (
+        <Modal
+          title={account.providerLabel}
+          open
+          onOpenChange={(open) => (open ? undefined : actions.close())}
+        >
+          <Modal.Content>{details}</Modal.Content>
+        </Modal>
+      ) : null}
+      <ResetCreditConfirm
+        theme={theme}
+        redemption={redemption}
+        onClose={() => setRedemption(null)}
+        onRedeemed={onRedeemed}
+      />
+    </PopoverContext>
   );
 }
 
+/** Centred above the segment, or below it where there is no room, and within the cards. */
+function placeOf(anchor: Point & Size, { width, height }: Size, room: number) {
+  const centred = anchor.x + (anchor.width - width) / 2;
+  const above = anchor.y - POPOVER_GAP - height;
+  return {
+    left: Math.max(0, Math.min(centred, room - width)),
+    top: above >= 0 ? above : anchor.y + anchor.height + POPOVER_GAP,
+  };
+}
+
 function Floating({
-  floatingRef,
   theme,
+  view,
   anchor,
-  containerWidth,
-  onHover,
-  onLeave,
+  room,
+  onHoverIn,
+  onHoverOut,
   children,
 }: {
-  readonly floatingRef: RefObject<View | null>;
   readonly theme: PluginTheme;
-  readonly anchor: Rect;
-  readonly containerWidth: number;
-  readonly onHover: () => void;
-  readonly onLeave: () => void;
+  readonly view: RefObject<View | null>;
+  readonly anchor: Point & Size;
+  readonly room: number;
+  readonly onHoverIn: () => void;
+  readonly onHoverOut: () => void;
   readonly children: ReactNode;
 }) {
-  const role = roles(theme);
   const [height, setHeight] = useState(0);
-  const width = Math.min(POPOVER_WIDTH, containerWidth);
-  const place = popoverPlacement(anchor, { width, height }, containerWidth);
+  const width = Math.min(POPOVER_WIDTH, room);
   return (
     <Pressable
-      ref={floatingRef}
+      ref={view}
       testID="segment-popover"
-      onHoverIn={onHover}
-      onHoverOut={onLeave}
-      onLayout={(event) => {
-        const next = event.nativeEvent.layout.height;
-        setHeight((prev) => (prev === next ? prev : next));
-      }}
+      onHoverIn={onHoverIn}
+      onHoverOut={onHoverOut}
+      onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
       style={{
+        ...floatingSurface(roles(theme), "segment"),
         position: "absolute",
-        zIndex: 50,
-        left: place.left,
-        top: place.top,
+        ...placeOf(anchor, { width, height }, room),
         width,
         // Hidden for the first frame, until its height is known.
         opacity: height > 0 ? 1 : 0,
         padding: space(3),
-        ...floatingSurface(role, "segment"),
         cursor: "auto",
       }}
     >
@@ -302,103 +253,52 @@ function Floating({
   );
 }
 
-/** A progress-bar segment that opens the shared popover on hover (web) and pins/toggles on press. */
-export const SegmentTrigger = memo(function SegmentTrigger({
+/** A segment of a pool's bar, which opens the shared popover. */
+export function SegmentTrigger({
+  theme,
   payload,
   label,
-  style,
-  openStyle,
+  height,
+  onLayout,
   children,
 }: {
+  readonly theme: PluginTheme;
   readonly payload: SegmentPayload;
   readonly label: string;
-  readonly style: StyleProp<ViewStyle>;
-  readonly openStyle?: StyleProp<ViewStyle>;
+  readonly height: number;
+  readonly onLayout: (event: LayoutChangeEvent) => void;
   readonly children: ReactNode;
 }) {
-  const actions = use(PopoverActionsContext);
-  const openKey = use(PopoverOpenKeyContext);
-  const ref = useRef<View>(null);
-  const key = payloadKey(payload);
-  const isOpen = openKey === key;
-  const handleHoverIn = useCallback(
-    () => actions?.hoverOpen(key, payload, ref.current),
-    [actions, key, payload],
-  );
-  const handleHoverOut = useCallback(() => actions?.closeSoon(), [actions]);
-  const handlePress = useCallback(
-    () => actions?.pressToggle(key, payload, ref.current),
-    [actions, key, payload],
-  );
+  const { openKey, hover, press, closeSoon } = use(PopoverContext)!;
+  const trigger = useRef<View>(null);
+  const { account, window } = payload.member;
+  const key = `${account.key}:${window.kind}:${window.id}`;
+  const open = openKey === key;
   return (
     <Pressable
-      ref={ref}
+      ref={trigger}
       accessibilityRole="button"
       accessibilityLabel={label}
-      aria-expanded={isOpen}
-      onHoverIn={handleHoverIn}
-      onHoverOut={handleHoverOut}
-      onPress={handlePress}
-      style={[style, isOpen ? openStyle : null]}
-    >
-      {children}
-    </Pressable>
-  );
-});
-
-function Row({
-  theme,
-  label,
-  children,
-}: {
-  readonly theme: PluginTheme;
-  readonly label: string;
-  readonly children: ReactNode;
-}) {
-  const role = roles(theme);
-  return (
-    <View style={{ flexDirection: "row", columnGap: GAP.group }}>
-      <Text
-        style={{ width: 72, color: role.muted, ...TEXT.xs, lineHeight: 18 }}
-      >
-        {label}
-      </Text>
-      <Text
-        style={{
-          flex: 1,
-          minWidth: 0,
-          color: role.foreground,
-          ...TEXT.xs,
-          lineHeight: 18,
-          fontVariant: TABULAR,
-        }}
-      >
-        {children}
-      </Text>
-    </View>
-  );
-}
-
-function Section({
-  theme,
-  first = false,
-  children,
-}: {
-  readonly theme: PluginTheme;
-  readonly first?: boolean;
-  readonly children: ReactNode;
-}) {
-  return (
-    <View
+      aria-expanded={open}
+      onLayout={onLayout}
+      onHoverIn={() => hover(key, payload, trigger.current)}
+      onHoverOut={closeSoon}
+      onPress={() => press(key, payload, trigger.current)}
       style={{
-        gap: GAP.inline,
-        ...(first
-          ? {}
-          : { borderTopWidth: 1, borderTopColor: roles(theme).border, paddingTop: space(3) }),
+        flex: 1,
+        height,
+        borderRadius: RADIUS.md,
+        overflow: "hidden",
+        ...(open && {
+          outlineWidth: 1,
+          outlineStyle: "solid",
+          outlineColor: roles(theme).border,
+          outlineOffset: -1,
+        }),
       }}
     >
       {children}
-    </View>
+    </Pressable>
   );
 }
 
@@ -408,27 +308,22 @@ function SmallButton({
   onPress,
   disabled = false,
   primary = false,
-  push = false,
 }: {
   readonly theme: PluginTheme;
   readonly label: string;
   readonly onPress: () => void;
   readonly disabled?: boolean;
   readonly primary?: boolean;
-  /** Push to the end of its row. */
-  readonly push?: boolean;
 }) {
   const role = roles(theme);
-  const [hovered, setHovered] = useState(false);
+  const [hovered, hover] = useHover();
   return (
     <Pressable
       accessibilityRole="button"
       disabled={disabled}
       onPress={onPress}
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
+      {...hover}
       style={({ pressed }) => ({
-        marginLeft: push ? "auto" : 0,
         paddingHorizontal: space(2),
         paddingVertical: space(1),
         borderRadius: RADIUS.md,
@@ -442,93 +337,107 @@ function SmallButton({
         opacity: disabled ? 0.5 : 1,
       })}
     >
-      <Text
-        style={{
-          color: primary ? role.background : role.foreground,
-          ...TEXT.xs,
-          fontWeight: WEIGHT.medium,
-        }}
-      >
-        {label}
-      </Text>
+      <Text style={font(primary ? role.background : role.foreground, "xs", "medium")}>{label}</Text>
     </Pressable>
   );
 }
 
-/** T3's segment popover: who the account is, how much is left and when it comes back, and its banked resets. */
+type Detail = readonly [label: string, value: string | false | null | undefined];
+
+/** Who the account is, how much is left and when it comes back, and its banked resets. */
 function SegmentDetails({
   theme,
-  details,
-  driver,
+  payload,
+  now,
+  displayMode,
   busy,
   onRefresh,
   onRedeem,
 }: {
   readonly theme: PluginTheme;
-  readonly details: SegmentDetailModel;
-  readonly driver: string;
+  readonly payload: SegmentPayload;
+  readonly now: number;
+  readonly displayMode: LimitDisplayMode;
   readonly busy: boolean;
-  readonly onRefresh: (() => void) | undefined;
+  readonly onRefresh: (() => void) | "" | undefined;
   readonly onRedeem: (choice: ResetCreditChoice) => void;
 }) {
   const role = roles(theme);
-  const muted = { color: role.muted, ...TEXT.xs } as const;
+  const { label } = textStyles(theme);
+  const { account, window } = payload.member;
+  const { email, resetCredits } = account;
+  const { resetsAt } = window;
+  const restores = payload.reset?.restoresPercent ?? 0;
+  const pace = paceDisplayPercent(window, now, displayMode);
+  const used = displayMode === "used";
+  const accountRows: readonly Detail[] = [
+    ["Plan", account.planLabel],
+    ["Via", account.source],
+  ];
+  const windowRows: readonly Detail[] = [
+    [used ? "Used" : "Left", `${shownPercent(window, displayMode)}%`],
+    [
+      "Resets",
+      resetsAt && `${formatUpcoming(resetsAt, now)} · ${formatResetsIn(resetsAt, now, "in")}`,
+    ],
+    ["Even pace", pace !== null && `${pace}% ${used ? "used" : "left"} by now`],
+    ["Restores", restores > 0 && `+${restores}% of pool`],
+  ];
+  const section = {
+    gap: GAP.inline,
+    borderTopWidth: 1,
+    borderTopColor: role.border,
+    paddingTop: space(3),
+  } as const;
   return (
     <View style={{ gap: GAP.group }}>
-      <Section theme={theme} first>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related }}>
-          <ProviderMark provider={knownProvider(driver)} size={ICON["4"]} theme={theme} />
-          <Text
-            numberOfLines={1}
-            style={{
-              flexShrink: 1,
-              color: role.foreground,
-              ...TEXT.sm,
-              fontWeight: WEIGHT.medium,
-            }}
-          >
-            {details.title}
+      <View style={{ gap: GAP.inline }}>
+        <View style={row(GAP.related)}>
+          <ProviderMark provider={knownProvider(account.driver)} size={ICON["4"]} theme={theme} />
+          <Text numberOfLines={1} style={font(role.foreground, "sm", "medium", { flexShrink: 1 })}>
+            {/* The email gets its own line, so the title is the provider alone. */}
+            {email ? account.providerLabel : account.displayName}
           </Text>
         </View>
-        {details.email ? (
-          <Text numberOfLines={1} style={muted}>
-            <RedactedText key={details.email} value={details.email} />
+        {email ? (
+          <Text numberOfLines={1} style={label}>
+            <RedactedText key={email} value={email} />
           </Text>
         ) : null}
-      </Section>
-      {[details.account, details.window].map((rows) =>
-        rows.length > 0 ? (
-          <Section key={rows[0]!.label} theme={theme}>
-            {rows.map(({ label, value }) => (
-              <Row key={label} theme={theme} label={label}>
-                {value}
-              </Row>
+      </View>
+      {[accountRows, windowRows]
+        .map((rows) => rows.filter(([, value]) => value))
+        .filter((rows) => rows.length > 0)
+        .map((rows) => (
+          <View key={rows[0]![0]} style={section}>
+            {rows.map(([name, value]) => (
+              <View key={name} style={{ flexDirection: "row", gap: GAP.group }}>
+                <Text style={[label, { width: 72, lineHeight: 18 }]}>{name}</Text>
+                <Text
+                  style={figures(role.foreground, "xs", undefined, { flex: 1, lineHeight: 18 })}
+                >
+                  {value}
+                </Text>
+              </View>
             ))}
-          </Section>
-        ) : null,
-      )}
-      {details.choices.length > 0 ? (
-        <Section theme={theme}>
-          {details.choices.map((choice) => (
-            <View key={choice.key} style={{ flexDirection: "row", alignItems: "center", gap: GAP.group }}>
-              <Text style={[muted, { flexShrink: 1, fontVariant: TABULAR }]}>{choice.summary}</Text>
-              <SmallButton theme={theme} push label="Use" onPress={() => onRedeem(choice)} />
+          </View>
+        ))}
+      {resetCredits?.options.length ? (
+        <View style={section}>
+          {resetCreditChoices(resetCredits, now).map((choice) => (
+            <View key={choice.key} style={spread(GAP.group)}>
+              <Text style={figures(role.muted, "xs", undefined, { flexShrink: 1 })}>
+                {choice.summary}
+              </Text>
+              <SmallButton theme={theme} label="Use" onPress={() => onRedeem(choice)} />
             </View>
           ))}
-        </Section>
+        </View>
       ) : null}
       {onRefresh ? (
-        <Section theme={theme}>
-          <View style={{ flexDirection: "row" }}>
-            <SmallButton
-              theme={theme}
-              push
-              label="Refresh account"
-              disabled={busy}
-              onPress={onRefresh}
-            />
-          </View>
-        </Section>
+        <View style={[section, { alignItems: "flex-end" }]}>
+          <SmallButton theme={theme} label="Refresh account" disabled={busy} onPress={onRefresh} />
+        </View>
       ) : null}
     </View>
   );
@@ -550,52 +459,45 @@ function ResetCreditConfirm({
   readonly theme: PluginTheme;
   readonly redemption: Redemption | null;
   readonly onClose: () => void;
-  readonly onRedeemed: (reportId?: string) => void;
+  readonly onRedeemed: LimitsData["redeemed"];
 }) {
-  const choice = redemption?.choice ?? null;
-  const redeem = useUsageBackend().redeemResetCredit;
+  const { redeemResetCredit } = useUsageBackend();
   const toast = useToast();
-  const attempt = useRef<RedeemAttempt | null>(null);
+  const attempt = useRef<{ readonly key: string; readonly requestId: string } | null>(null);
   const mutation = useMutation({
-    mutationFn: ({ choice: target }: Redemption) => {
-      attempt.current = redeemAttempt(attempt.current, target, Math.random);
-      return redeem({
-        provider: target.provider,
-        email: target.email,
-        creditId: target.creditId,
-        requestId: attempt.current.requestId,
-      });
+    mutationFn: ({ choice: { key, provider, email, creditId } }: Redemption) => {
+      const credit = `${provider}:${email ?? ""}:${key}`;
+      // A retry after a failure sends the same idempotency key, so it cannot spend a second credit.
+      if (attempt.current?.key !== credit) {
+        attempt.current = { key: credit, requestId: newRequestId() };
+      }
+      const { requestId } = attempt.current;
+      return redeemResetCredit({ provider, email, creditId, requestId });
     },
     onSuccess: ({ outcome }, { reportId }) => {
       attempt.current = null;
-      toast.show(outcomeText(outcome), { variant: outcome === "reset" ? "success" : "info" });
+      toast.show(OUTCOME_TEXT[outcome], { variant: outcome === "reset" ? "success" : "info" });
       onClose();
       onRedeemed(reportId);
     },
     onError: (error) => toast.error(resetCreditFailureText(error)),
   });
+  const busy = mutation.isPending;
   return (
     <Modal
       title="Use a reset credit?"
       open={redemption !== null}
-      onOpenChange={(open) => !open && !mutation.isPending && onClose()}
+      onOpenChange={(open) => (open || busy ? undefined : onClose())}
     >
       <Modal.Content>
-        <Text style={{ color: roles(theme).foreground, ...TEXT.sm }}>
-          {choice?.confirmDescription}
-        </Text>
+        <Text style={textStyles(theme).body}>{redemption?.choice.confirmDescription}</Text>
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: GAP.related }}>
-          <SmallButton
-            theme={theme}
-            label="Cancel"
-            disabled={mutation.isPending}
-            onPress={onClose}
-          />
+          <SmallButton theme={theme} label="Cancel" disabled={busy} onPress={onClose} />
           <SmallButton
             theme={theme}
             primary
-            label={mutation.isPending ? "Using…" : "Use reset"}
-            disabled={mutation.isPending || redemption === null}
+            label={busy ? "Using…" : "Use reset"}
+            disabled={busy || redemption === null}
             onPress={() => redemption && mutation.mutate(redemption)}
           />
         </View>

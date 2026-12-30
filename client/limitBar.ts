@@ -37,9 +37,7 @@ export function hatchCanvasSide(width: number, height: number): number {
   return Math.ceil(Math.max(width, height, 1) / CANVAS_STEP) * CANVAS_STEP;
 }
 
-const fixed = (value: number) => Number(value.toFixed(2)).toString();
-const MAX_HATCHES = 64;
-const hatches = new Map<string, string>();
+const fixed = (value: number) => Number(value.toFixed(2));
 
 /**
  * 1px stripes rising to the right every 7px across the top of a square canvas. Both sizes are
@@ -48,20 +46,9 @@ const hatches = new Map<string, string>();
 export function hatchTemplateSvg(side: number, height: number): string {
   const canvas = hatchCanvasSide(side, 1);
   const filled = Math.min(canvas, hatchCanvasSide(height, 1));
-  const key = `${canvas}:${filled}`;
-  const cached = hatches.get(key);
-  if (cached !== undefined) return cached;
-  const segments: string[] = [];
-  for (let c = STRIPE_OFFSET; c - filled < canvas; c += STRIPE_PERIOD) {
-    segments.push(`M${fixed(c)} 0L${fixed(c - filled)} ${fixed(filled)}`);
+  let path = "";
+  for (let x = STRIPE_OFFSET; x - filled < canvas; x += STRIPE_PERIOD) {
+    path += `M${fixed(x)} 0L${fixed(x - filled)} ${filled}`;
   }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${canvas} ${canvas}"><path d="${segments.join("")}" fill="none" stroke="currentColor" stroke-width="1"/></svg>`;
-  if (hatches.size >= MAX_HATCHES) {
-    for (const oldest of hatches.keys()) {
-      hatches.delete(oldest);
-      break;
-    }
-  }
-  hatches.set(key, svg);
-  return svg;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${canvas} ${canvas}"><path d="${path}" fill="none" stroke="currentColor" stroke-width="1"/></svg>`;
 }

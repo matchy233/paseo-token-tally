@@ -1,35 +1,35 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useRef } from "react";
 import {
-  Platform,
-  Pressable,
-  Text,
-  View,
   type GestureResponderEvent,
   type PointerEvent,
-  type ViewStyle,
+  Pressable,
+  Text,
+  type TextStyle,
+  View,
 } from "react-native";
 import type { UsageMetric } from "./aggregate.js";
+import { useBreakdownWidth } from "./breakdownLayout.js";
+import type { Point } from "./chart.js";
 import {
   donutActiveSliceSvg,
+  type DonutGeometry,
+  type DonutSlice,
   donutSliceAt,
   donutSvg,
   resolveDonutPress,
-  type DonutGeometry,
-  type DonutSlice,
 } from "./donut.js";
 import { formatMetric, formatPercent } from "./format.js";
-import { webElement } from "./dom.js";
-import { drawsSvgImages } from "./platform.js";
-import { boundingRectOf, pressOffset } from "./pointer.js";
+import { Dot, useMouse } from "./plot.js";
+import { pressOffset } from "./pointer.js";
 import { donutLegendBeside } from "./responsive.js";
-import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { GAP, RADIUS, roles, space } from "./scale.js";
+import { COVER, figures, font, INSPECTABLE, row } from "./style.js";
 import { SvgIconLeaf } from "./SvgIconLeaf.js";
-import { useBreakdownWidth } from "./breakdownLayout.js";
-import { textStyles } from "./ui.js";
+import { CENTERED_STATE } from "./ui.js";
 
-const DONUT_SIZE = 184;
-const INNER_RATIO = 0.66;
+const RING = { size: 184, innerRatio: 0.66 };
+const READOUT_WIDTH = Math.floor(RING.size * RING.innerRatio) - 10;
 
 export type DonutNoun = "model" | "project";
 
@@ -45,382 +45,105 @@ export interface BreakdownDonutProps {
   readonly onSelectItem?: (key: string) => void;
 }
 
-const NOUN_LABELS: Readonly<Record<DonutNoun, string>> = {
-  model: "Model",
-  project: "Project",
-};
+const NOUN_LABELS: Readonly<Record<DonutNoun, string>> = { model: "Model", project: "Project" };
 
-function totalFontStyle(text: string): { readonly fontSize: number; readonly lineHeight: number } {
-  if (text.length >= 12) return TEXT.compactFigure;
-  if (text.length >= 10) return TEXT.figure;
-  return TEXT.lg;
+function isTouch({ nativeEvent }: GestureResponderEvent): boolean {
+  // A key press on the web comes as the DOM event itself, without a `nativeEvent`.
+  const native: object = nativeEvent ?? {};
+  return "touches" in native || ("pointerType" in native && native.pointerType === "touch");
 }
 
-function centerReadout({
-  theme,
-  metric,
-  total,
-  activeSlice,
-}: {
-  readonly theme: PluginTheme;
-  readonly metric: UsageMetric;
-  readonly total: number;
-  readonly activeSlice: DonutSlice | null;
-}) {
-  const role = roles(theme);
-  const innerWidth = Math.floor(DONUT_SIZE * INNER_RATIO) - 10;
-  const totalText = formatMetric(metric, total);
-  return (
-    <View
-      pointerEvents="none"
-      style={{
-        position: "absolute",
-        inset: 0,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      <View style={{ width: innerWidth, alignItems: "center", gap: GAP.inline }}>
-        {activeSlice ? (
-          <>
-            <Text
-              numberOfLines={1}
-              style={{
-                color: role.foreground,
-                ...TEXT.lg,
-                fontWeight: WEIGHT.semibold,
-                fontVariant: TABULAR,
-              }}
-            >
-              {formatPercent(activeSlice.share)}
-            </Text>
-            <Text
-              numberOfLines={1}
-              style={{
-                color: role.foreground,
-                ...TEXT.xs,
-                fontWeight: WEIGHT.medium,
-                fontVariant: TABULAR,
-              }}
-            >
-              {formatMetric(metric, activeSlice.value)}
-            </Text>
-            <Text
-              numberOfLines={1}
-              style={{ color: role.muted, ...TEXT["2xs"], maxWidth: innerWidth }}
-            >
-              {activeSlice.label}
-            </Text>
-          </>
-        ) : (
-          <>
-            <Text
-              numberOfLines={1}
-              style={{
-                color: role.foreground,
-                ...totalFontStyle(totalText),
-                fontWeight: WEIGHT.semibold,
-                fontVariant: TABULAR,
-              }}
-            >
-              {totalText}
-            </Text>
-            <Text numberOfLines={1} style={{ color: role.muted, ...TEXT["2xs"] }}>
-              {metric === "cost" ? "Total cost" : "Total tokens"}
-            </Text>
-          </>
-        )}
-      </View>
-    </View>
-  );
-}
-
-function isTouchEvent(event: unknown): boolean {
-  if (typeof event !== "object" || event === null || !("nativeEvent" in event)) return false;
-  const native = event.nativeEvent;
-  if (typeof native !== "object" || native === null) return false;
-  return ("pointerType" in native && native.pointerType === "touch") || "touches" in native;
-}
-
-function dispatchDonutAction(
-  action: ReturnType<typeof resolveDonutPress>,
-  onActiveChange: (id: string | null) => void,
-  onSelectItem?: (key: string) => void,
-) {
-  if (action.kind === "clear") onActiveChange(null);
-  else if (action.kind === "open") onSelectItem?.(action.itemKey);
-  else onActiveChange(action.id);
-}
-
-function useDonutPointer({
-  slices,
+/** A mouse highlights the slice under it, and a click opens it; a tap has to highlight it first. */
+function useRingPointer({
+  geometry: { slices },
   activeId,
   onActiveChange,
   onSelectItem,
-}: {
-  readonly slices: readonly DonutSlice[];
-  readonly activeId: string | null;
-  readonly onActiveChange: (id: string | null) => void;
-  readonly onSelectItem?: (key: string) => void;
-}) {
-  const ringRef = useRef<View>(null);
-  const hoveringRef = useRef(false);
-  const measureSeqRef = useRef(0);
-  const rectRef = useRef<{ readonly left: number; readonly top: number } | null>(null);
-  const listenersAttachedRef = useRef(false);
-  const measuringRef = useRef(false);
-  const latestPointRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
-  const lastEmittedRef = useRef<string | null>(activeId);
-  const prevActiveIdRef = useRef<string | null>(activeId);
-  if (prevActiveIdRef.current !== activeId) {
-    prevActiveIdRef.current = activeId;
-    lastEmittedRef.current = activeId;
-  }
-
-  const slicesRef = useRef(slices);
-  slicesRef.current = slices;
-  const activeIdRef = useRef(activeId);
-  activeIdRef.current = activeId;
-  const onActiveChangeRef = useRef(onActiveChange);
-  onActiveChangeRef.current = onActiveChange;
-  const onSelectItemRef = useRef(onSelectItem);
-  onSelectItemRef.current = onSelectItem;
-
-  const invalidateRect = useCallback(() => {
-    rectRef.current = null;
-  }, []);
-
-  const detachRectListeners = useCallback(() => {
-    if (!listenersAttachedRef.current) return;
-    listenersAttachedRef.current = false;
-    if (typeof window !== "undefined") {
-      window.removeEventListener("scroll", invalidateRect, true);
-      window.removeEventListener("resize", invalidateRect);
-    }
-  }, [invalidateRect]);
-
-  const attachRectListeners = useCallback(() => {
-    if (listenersAttachedRef.current || Platform.OS !== "web" || typeof window === "undefined") {
-      return;
-    }
-    listenersAttachedRef.current = true;
-    window.addEventListener("scroll", invalidateRect, { capture: true, passive: true });
-    window.addEventListener("resize", invalidateRect, { passive: true });
-  }, [invalidateRect]);
-
-  useEffect(() => detachRectListeners, [detachRectListeners]);
-
-  const emitActive = useCallback((nextId: string | null) => {
-    if (nextId === lastEmittedRef.current) return;
-    lastEmittedRef.current = nextId;
-    onActiveChangeRef.current(nextId);
-  }, []);
-
-  const handlePress = useCallback((event: GestureResponderEvent) => {
-    const coords = pressOffset(event, ringRef.current);
-    const hit = coords
-      ? donutSliceAt({
-          x: coords.x,
-          y: coords.y,
-          size: DONUT_SIZE,
-          innerRatio: INNER_RATIO,
-          slices: slicesRef.current,
-        })
-      : null;
-    dispatchDonutAction(
-      resolveDonutPress({
-        hit,
-        hoveringRing: hoveringRef.current && !isTouchEvent(event),
-        activeId: activeIdRef.current,
-      }),
-      onActiveChangeRef.current,
-      onSelectItemRef.current,
-    );
-  }, []);
-
-  const handlePointerMove = useCallback(
-    (event: PointerEvent) => {
-      const { pointerType, clientX, clientY } = event.nativeEvent;
-      if (pointerType !== "mouse") return;
-      hoveringRef.current = true;
-      if (Platform.OS === "web") {
-        let rect = rectRef.current;
-        if (!rect) {
-          const measured = boundingRectOf(ringRef.current);
-          if (measured && (measured.width > 0 || measured.height > 0)) {
-            rect = { left: measured.left, top: measured.top };
-            rectRef.current = rect;
-            attachRectListeners();
-          }
-        }
-        if (rect) {
-          const hit = donutSliceAt({
-            x: clientX - rect.left,
-            y: clientY - rect.top,
-            size: DONUT_SIZE,
-            innerRatio: INNER_RATIO,
-            slices: slicesRef.current,
-          });
-          emitActive(hit?.id ?? null);
-          return;
-        }
-      }
-      latestPointRef.current = { x: clientX, y: clientY };
-      if (measuringRef.current) return;
-      measuringRef.current = true;
-      const seq = (measureSeqRef.current += 1);
-      ringRef.current?.measureInWindow((left, top) => {
-        if (seq !== measureSeqRef.current) return;
-        measuringRef.current = false;
-        const point = latestPointRef.current;
-        latestPointRef.current = null;
-        if (!hoveringRef.current || !point) return;
-        const hit = donutSliceAt({
-          x: point.x - left,
-          y: point.y - top,
-          size: DONUT_SIZE,
-          innerRatio: INNER_RATIO,
-          slices: slicesRef.current,
-        });
-        emitActive(hit?.id ?? null);
-      });
-    },
-    [attachRectListeners, emitActive],
-  );
-
-  const handlePointerLeave = useCallback(
-    (event: PointerEvent) => {
-      if (event.nativeEvent.pointerType === "touch") return;
-      hoveringRef.current = false;
-      measuringRef.current = false;
-      latestPointRef.current = null;
-      rectRef.current = null;
-      detachRectListeners();
-      measureSeqRef.current += 1;
-      lastEmittedRef.current = null;
-      onActiveChangeRef.current(null);
-    },
-    [detachRectListeners],
-  );
-
-  return { ringRef, handlePress, handlePointerMove, handlePointerLeave };
-}
-
-function webCursor(pointer: boolean): ViewStyle | null {
-  return Platform.OS === "web" ? { cursor: pointer ? "pointer" : "auto" } : null;
-}
-
-const DonutRing = memo(function DonutRing({
-  theme,
-  metric,
-  geometry,
-  noun,
-  activeId,
-  activeSlice,
-  onActiveChange,
-  onSelectItem,
-}: BreakdownDonutProps & { readonly activeSlice: DonutSlice | null }) {
-  const role = roles(theme);
-  const pointer = useDonutPointer({
-    slices: geometry.slices,
-    activeId,
-    onActiveChange,
-    onSelectItem,
+}: BreakdownDonutProps) {
+  const ref = useRef<View>(null);
+  // What the mouse over the ring reported last. `activeId` alone may be older than the last event.
+  const hovered = useRef<string | null>(undefined);
+  const sliceAt = (point: Point | null) => point && donutSliceAt({ ...point, ...RING, slices });
+  const mouse = useMouse(ref, (point) => {
+    const id = sliceAt(point)?.id ?? null;
+    if (id === hovered.current && id === activeId) return;
+    hovered.current = id;
+    onActiveChange(id);
   });
-  const baseSvg = useMemo(
-    () =>
-      donutSvg({
-        slices: geometry.slices,
-        size: DONUT_SIZE,
-        innerRatio: INNER_RATIO,
-        separatorColor: role.background,
-        activeId: null,
-      }),
-    [geometry.slices, role.background],
-  );
-  const activeOverlaySvg = useMemo(
-    () =>
-      activeSlice
-        ? donutActiveSliceSvg({
-            slice: activeSlice,
-            size: DONUT_SIZE,
-            innerRatio: INNER_RATIO,
-            separatorColor: role.background,
-          })
-        : null,
-    [activeSlice, role.background],
-  );
-  const canClickActive = activeSlice?.kind === "item" && Boolean(onSelectItem);
+  return {
+    ref,
+    onPress: (event: GestureResponderEvent) => {
+      const action = resolveDonutPress({
+        hit: sliceAt(pressOffset(event, ref.current)),
+        hoveringRing: hovered.current !== undefined && !isTouch(event),
+        activeId,
+      });
+      if (action.kind === "open") onSelectItem?.(action.itemKey);
+      else onActiveChange(action.kind === "highlight" ? action.id : null);
+    },
+    onPointerMove: (event: PointerEvent) => {
+      if (event.nativeEvent.pointerType === "mouse") mouse.move(event);
+    },
+    onPointerLeave: (event: PointerEvent) => {
+      if (event.nativeEvent.pointerType === "touch") return;
+      hovered.current = undefined;
+      mouse.leave();
+      onActiveChange(null);
+    },
+  };
+}
+
+function DonutRing({
+  slice,
+  ...props
+}: BreakdownDonutProps & { readonly slice: DonutSlice | undefined }) {
+  const { theme, metric, geometry, noun, onSelectItem } = props;
+  const { foreground, muted, background } = roles(theme);
+  const pointer = useRingPointer(props);
+  const ring = { ...RING, separatorColor: background };
+  const drawing = (svg: string) => <SvgIconLeaf svg={svg} size={RING.size} color={foreground} />;
+  const total = formatMetric(metric, geometry.total);
+  const totalSize = total.length >= 12 ? "compactFigure" : total.length >= 10 ? "figure" : "lg";
+  const readout: readonly (readonly [text: string, style: TextStyle])[] = slice
+    ? [
+        [formatPercent(slice.share), figures(foreground, "lg", "semibold")],
+        [formatMetric(metric, slice.value), figures(foreground, "xs", "medium")],
+        [slice.label, font(muted, "2xs")],
+      ]
+    : [
+        [total, figures(foreground, totalSize, "semibold")],
+        [metric === "cost" ? "Total cost" : "Total tokens", font(muted, "2xs")],
+      ];
   return (
     <Pressable
-      ref={pointer.ringRef}
+      {...pointer}
       tabIndex={-1}
       accessibilityRole="image"
-      accessibilityLabel={`${NOUN_LABELS[noun]} share donut chart totaling ${formatMetric(metric, geometry.total)}.`}
-      onPress={pointer.handlePress}
-      onPointerMove={pointer.handlePointerMove}
-      onPointerLeave={pointer.handlePointerLeave}
+      accessibilityLabel={`${NOUN_LABELS[noun]} share donut chart totaling ${total}.`}
       style={[
-        { width: DONUT_SIZE, height: DONUT_SIZE, alignSelf: "center", flexShrink: 0 },
-        webCursor(canClickActive),
+        { width: RING.size, height: RING.size, alignSelf: "center" },
+        !(slice?.kind === "item" && onSelectItem) && INSPECTABLE,
       ]}
     >
-      <View pointerEvents="none" style={{ width: DONUT_SIZE, height: DONUT_SIZE }}>
-        <View style={{ opacity: activeSlice ? 0.35 : 1 }}>
-          <SvgIconLeaf svg={baseSvg} size={DONUT_SIZE} color={role.foreground} />
-        </View>
-        {activeOverlaySvg ? (
-          <View
-            style={{ position: "absolute", left: 0, top: 0, width: DONUT_SIZE, height: DONUT_SIZE }}
-          >
-            <SvgIconLeaf svg={activeOverlaySvg} size={DONUT_SIZE} color={role.foreground} />
-          </View>
-        ) : null}
+      <View pointerEvents="none" style={{ opacity: slice ? 0.35 : 1 }}>
+        {drawing(donutSvg({ ...ring, slices: geometry.slices, activeId: null }))}
       </View>
-      {centerReadout({ theme, metric, total: geometry.total, activeSlice })}
+      {slice ? (
+        <View pointerEvents="none" style={COVER}>
+          {drawing(donutActiveSliceSvg({ ...ring, slice }))}
+        </View>
+      ) : null}
+      <View pointerEvents="none" style={[COVER, CENTERED_STATE]}>
+        <View style={{ width: READOUT_WIDTH, alignItems: "center", gap: GAP.inline }}>
+          {readout.map(([text, style], index) => (
+            <Text key={index} numberOfLines={1} style={style}>
+              {text}
+            </Text>
+          ))}
+        </View>
+      </View>
     </Pressable>
   );
-});
-
-function DonutFallbackBar({ slices }: { readonly slices: readonly DonutSlice[] }) {
-  return (
-    <View
-      aria-hidden
-      style={{ flexDirection: "row", height: 10, gap: GAP.inline, borderRadius: 5, overflow: "hidden" }}
-    >
-      {slices.map((slice) => (
-        <View
-          key={slice.id}
-          style={{
-            flexGrow: slice.value,
-            flexBasis: 0,
-            minWidth: 4,
-            backgroundColor: slice.color,
-            borderRadius: RADIUS.xs,
-          }}
-        />
-      ))}
-    </View>
-  );
-}
-
-function legendRowStyle(
-  theme: PluginTheme,
-  compact: boolean,
-  highlighted: boolean,
-  dimmed: boolean,
-): ViewStyle {
-  return {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: GAP.related,
-    minHeight: compact ? 36 : 26,
-    paddingHorizontal: space(1),
-    paddingVertical: space(1),
-    borderRadius: RADIUS.md,
-    backgroundColor: highlighted ? roles(theme).hover : "transparent",
-    opacity: dimmed ? 0.52 : 1,
-  };
 }
 
 const LegendRow = memo(function LegendRow({
@@ -433,172 +156,106 @@ const LegendRow = memo(function LegendRow({
   onActiveChange,
   onClearActive,
   onSelectItem,
-}: {
-  readonly theme: PluginTheme;
-  readonly metric: UsageMetric;
+}: Pick<
+  BreakdownDonutProps,
+  "theme" | "metric" | "compact" | "onActiveChange" | "onClearActive" | "onSelectItem"
+> & {
   readonly slice: DonutSlice;
-  readonly compact: boolean;
   readonly highlighted: boolean;
   readonly dimmed: boolean;
-  readonly onActiveChange: (id: string | null) => void;
-  readonly onClearActive: (id: string) => void;
-  readonly onSelectItem?: (key: string) => void;
 }) {
-  const role = roles(theme);
-  const text = textStyles(theme);
-  const rowRef = useRef<View>(null);
-  // On touch, focus fires before click; snapshot highlighted on pressIn so tap #1 selects instead of toggling off.
+  const { foreground, muted, hover } = roles(theme);
+  const { id, label } = slice;
+  const share = formatPercent(slice.share);
+  const amount = formatMetric(metric, slice.value);
+  const opens = slice.kind === "item" && onSelectItem !== undefined;
+  // A tap moves the focus here before it presses, which already highlights the row.
   const highlightedAtPressIn = useRef<boolean | null>(null);
-  const clickable = slice.kind === "item" && Boolean(onSelectItem);
   const activate = (wasHighlighted: boolean) => {
     if (slice.kind === "item") onSelectItem?.(slice.itemKey);
-    else onActiveChange(wasHighlighted ? null : slice.id);
+    else onActiveChange(wasHighlighted ? null : id);
   };
-  const activateRef = useRef(activate);
-  activateRef.current = activate;
-  const highlightedRef = useRef(highlighted);
-  highlightedRef.current = highlighted;
-  useEffect(() => {
-    const node = webElement(rowRef.current);
-    if (!node) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== " ") return;
-      event.preventDefault();
-      activateRef.current(highlightedRef.current);
-    };
-    node.addEventListener("keydown", onKeyDown);
-    return () => node.removeEventListener("keydown", onKeyDown);
-  }, []);
-  const handlePress = () => {
-    const wasHighlighted = highlightedAtPressIn.current ?? highlighted;
-    highlightedAtPressIn.current = null;
-    activate(wasHighlighted);
-  };
+  const highlight = () => onActiveChange(id);
+  const clear = () => (onClearActive ? onClearActive(id) : onActiveChange(null));
   return (
     <Pressable
-      ref={rowRef}
       role="listitem"
-      aria-label={`${slice.label}, ${formatPercent(slice.share)}, ${formatMetric(metric, slice.value)}`}
-      accessibilityHint={clickable ? "Open details" : undefined}
+      aria-label={`${label}, ${share}, ${amount}`}
+      accessibilityHint={opens ? "Open details" : undefined}
       onPressIn={() => {
         highlightedAtPressIn.current = highlighted;
       }}
-      onPress={handlePress}
-      onHoverIn={() => onActiveChange(slice.id)}
-      onHoverOut={() => onClearActive(slice.id)}
-      onFocus={() => onActiveChange(slice.id)}
-      onBlur={() => onClearActive(slice.id)}
-      style={[legendRowStyle(theme, compact, highlighted, dimmed), webCursor(clickable)]}
+      onPress={() => {
+        activate(highlightedAtPressIn.current ?? highlighted);
+        highlightedAtPressIn.current = null;
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== " ") return;
+        event.preventDefault();
+        activate(highlighted);
+      }}
+      onHoverIn={highlight}
+      onHoverOut={clear}
+      onFocus={highlight}
+      onBlur={clear}
+      style={[
+        row(GAP.related, {
+          minHeight: compact ? 36 : 26,
+          padding: space(1),
+          borderRadius: RADIUS.md,
+          backgroundColor: highlighted ? hover : "transparent",
+          opacity: dimmed ? 0.52 : 1,
+        }),
+        !opens && INSPECTABLE,
+      ]}
     >
-      <View
-        aria-hidden
-        style={{
-          width: 8,
-          height: 8,
-          borderRadius: RADIUS.xs,
-          backgroundColor: slice.color,
-          flexShrink: 0,
-        }}
-      />
+      <Dot radius={RADIUS.xs} fill={slice.color} />
       <Text
         numberOfLines={1}
-        style={[
-          text.label,
-          {
-            flex: 1,
-            minWidth: 0,
-            color: highlighted ? role.foreground : role.muted,
-            fontWeight: highlighted ? WEIGHT.medium : WEIGHT.normal,
-          },
-        ]}
+        style={font(highlighted ? foreground : muted, "xs", highlighted ? "medium" : "normal", {
+          flex: 1,
+        })}
       >
-        {slice.label}
+        {label}
       </Text>
-      <Text style={[text.label, { fontVariant: TABULAR, flexShrink: 0 }]}>
-        {formatPercent(slice.share)}
-      </Text>
+      <Text style={figures(muted, "xs", undefined, { flexShrink: 0 })}>{share}</Text>
       <Text
-        style={[
-          text.label,
-          {
-            color: role.foreground,
-            fontWeight: WEIGHT.medium,
-            fontVariant: TABULAR,
-            minWidth: 52,
-            textAlign: "right",
-            flexShrink: 0,
-          },
-        ]}
+        style={figures(foreground, "xs", "medium", {
+          minWidth: 52,
+          textAlign: "right",
+          flexShrink: 0,
+        })}
       >
-        {formatMetric(metric, slice.value)}
+        {amount}
       </Text>
     </Pressable>
   );
 });
 
-const DONUT_LAYOUT = {
-  stacked: {
-    container: { gap: GAP.group },
-    legend: { gap: GAP.inline },
-  },
-  beside: {
-    container: { flexDirection: "row" as const, alignItems: "center" as const, gap: space(5) },
-    legend: { flex: 1, minWidth: 0, gap: GAP.inline },
-  },
-} as const;
-
 export const BreakdownDonut = memo(function BreakdownDonut(props: BreakdownDonutProps) {
-  const {
-    theme,
-    metric,
-    geometry,
-    compact = false,
-    activeId,
-    onActiveChange,
-    onClearActive,
-    onSelectItem,
-  } = props;
-  const fallbackClearActive = useCallback(() => onActiveChange(null), [onActiveChange]);
-  const clearActive = onClearActive ?? fallbackClearActive;
-  const empty = geometry.slices.length === 0 || geometry.total <= 0;
-  const [width, onContainerLayout, containerRef] = useBreakdownWidth(empty ? "empty" : "donut");
+  const { geometry, noun, activeId, ...shared } = props;
+  const { slices, total } = geometry;
+  const empty = slices.length === 0 || total <= 0;
+  const [width, onLayout, ref] = useBreakdownWidth(empty ? "empty" : "donut");
   if (empty) return null;
-  const activeSlice =
-    activeId === null ? null : (geometry.slices.find((slice) => slice.id === activeId) ?? null);
-  const layout = DONUT_LAYOUT[drawsSvgImages && donutLegendBeside(width) ? "beside" : "stacked"];
+  const beside = donutLegendBeside(width);
   return (
-    <View
-      ref={containerRef}
-      onLayout={onContainerLayout}
-      style={layout.container}
-    >
-      {drawsSvgImages ? (
-        <DonutRing {...props} activeSlice={activeSlice} />
-      ) : (
-        <DonutFallbackBar slices={geometry.slices} />
-      )}
+    <View ref={ref} onLayout={onLayout} style={beside ? row(space(5)) : { gap: GAP.group }}>
+      <DonutRing {...props} slice={slices.find(({ id }) => id === activeId)} />
       <View
         role="list"
-        aria-label={`${NOUN_LABELS[props.noun]} share breakdown`}
-        style={layout.legend}
+        aria-label={`${NOUN_LABELS[noun]} share breakdown`}
+        style={{ gap: GAP.inline, ...(beside && { flex: 1 }) }}
       >
-        {geometry.slices.map((slice) => {
-          const highlighted = activeId === slice.id;
-          return (
-            <LegendRow
-              key={slice.id}
-              theme={theme}
-              metric={metric}
-              slice={slice}
-              compact={compact}
-              highlighted={highlighted}
-              dimmed={activeId !== null && !highlighted}
-              onActiveChange={onActiveChange}
-              onClearActive={clearActive}
-              onSelectItem={onSelectItem}
-            />
-          );
-        })}
+        {slices.map((slice) => (
+          <LegendRow
+            key={slice.id}
+            {...shared}
+            slice={slice}
+            highlighted={slice.id === activeId}
+            dimmed={activeId !== null && slice.id !== activeId}
+          />
+        ))}
       </View>
     </View>
   );

@@ -20,6 +20,25 @@ export interface Size {
   readonly height: number;
 }
 
+/** A slice or bar of a breakdown chart, which stands for its own row or for those it names. */
+export interface ChartPart {
+  readonly id: string;
+  readonly memberKeys?: readonly string[];
+}
+
+/** The part to light up while `key`, a row or a part, is under the pointer. */
+export function partIdForKey(parts: readonly ChartPart[], key: string | null): string | null {
+  if (key === null) return null;
+  const part =
+    parts.find(({ id, memberKeys }) => id === key && memberKeys?.length !== 0) ??
+    parts.find(({ memberKeys }) => memberKeys?.includes(key));
+  return part?.id ?? null;
+}
+
+/** The rows to light up while `id`, a row or a part, is under the pointer. */
+export const partKeys = (parts: readonly ChartPart[], id: string | null): ReadonlySet<string> =>
+  new Set(id === null ? [] : (parts.find((part) => part.id === id)?.memberKeys ?? [id]));
+
 export function barGap(width: number, count: number): number {
   return width >= count * 2 * GAP.inline ? GAP.inline : 0;
 }

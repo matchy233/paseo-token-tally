@@ -9,7 +9,6 @@ import type {
 import { knownProvider } from "./aggregate.js";
 import type { LimitAccount } from "./limits.js";
 import { formatDuration } from "./limitsCopy.js";
-import { space } from "./scale.js";
 import type { ProviderUsage } from "./usageReports.js";
 
 /**
@@ -22,6 +21,11 @@ export function accountEmail(name: string): string | undefined {
   return label.includes("@") ? label.toLowerCase() : undefined;
 }
 
+export const reportEmail = ({
+  accountName,
+  displayName,
+}: Pick<ProviderUsage, "accountName" | "displayName">) => accountEmail(accountName ?? displayName);
+
 /** A Claude profile such as `claude-work` has its own driver id but is still Claude's credits' owner. */
 function ownerOf(
   entry: AccountResetCredits,
@@ -29,15 +33,14 @@ function ownerOf(
   reports: readonly ProviderUsage[],
 ): LimitAccount | undefined {
   const email = entry.email?.toLowerCase();
-  const matches = (driver: string, owner?: string) =>
+  const matches = (driver: string, owner: string | undefined) =>
     knownProvider(driver) === entry.provider && (email === undefined || email === owner);
   // A second organization may have no windows yet and still own the listed credit.
-  const possible = reports.filter((report) =>
-    matches(report.providerId, accountEmail(report.accountName ?? report.displayName)),
-  );
-  if (possible.length > 1) return undefined;
-  const candidates = accounts.filter((account) => matches(account.driver, account.email));
-  return candidates.length === 1 ? candidates[0] : undefined;
+  if (reports.filter((report) => matches(report.providerId, reportEmail(report))).length > 1) {
+    return undefined;
+  }
+  const owners = accounts.filter((account) => matches(account.driver, account.email));
+  return owners.length === 1 ? owners[0] : undefined;
 }
 
 /** Each daemon login's credits on the Paseo account it belongs to. */
@@ -82,28 +85,19 @@ export function resetCreditChoices(credits: AccountResetCredits, now: number): R
   });
 }
 
-const OUTCOME_TEXT: Record<ResetCreditOutcome, string> = {
+export const OUTCOME_TEXT: Record<ResetCreditOutcome, string> = {
   reset: "Reset applied. Your windows have cleared.",
   nothingToReset: "Nothing to reset right now.",
   noCredit: "No reset credit left.",
   alreadyRedeemed: "That credit was already redeemed.",
 };
 
-export function outcomeText(outcome: ResetCreditOutcome): string {
-  return OUTCOME_TEXT[outcome];
-}
-
-function failureReason(failure: unknown): unknown {
-  if (typeof failure === "string") return failure;
-  if (typeof failure === "object" && failure !== null && "message" in failure) {
-    return failure.message;
-  }
-  return undefined;
-}
-
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */
 export function resetCreditFailureText(failure: unknown): string {
-  const reason = failureReason(failure);
+  const reason =
+    typeof failure === "object" && failure !== null && "message" in failure
+      ? failure.message
+      : failure;
   return typeof reason === "string" && reason.trim() !== ""
     ? reason
     : "Could not use the reset credit.";
@@ -121,7 +115,6 @@ const dayIndex = (date: Date) =>
 /** "7:59 PM" today, "tomorrow at 7:59 PM", else "12/3 7:59 PM" (with the year when it differs). */
 export function formatUpcoming(iso: string, now: number): string {
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
   const today = new Date(now);
   const time = clockTime(date);
   const days = dayIndex(date) - dayIndex(today);
@@ -131,32 +124,6 @@ export function formatUpcoming(iso: string, now: number): string {
   return `${date.getMonth() + 1}/${date.getDate()}${year} ${time}`;
 }
 
-export interface Rect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
-
-const POPOVER_GAP = space(2);
-
-export function popoverPlacement(
-  anchor: Rect,
-  size: { readonly width: number; readonly height: number },
-  containerWidth: number,
-): { left: number; top: number } {
-  const centered = anchor.x + anchor.width / 2 - size.width / 2;
-  const left = Math.max(0, Math.min(centered, containerWidth - size.width));
-  const above = anchor.y - POPOVER_GAP - size.height;
-  return { left, top: above >= 0 ? above : anchor.y + anchor.height + POPOVER_GAP };
-}
-
-const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
-
 /** An idempotency key for one redemption attempt; React Native has no `crypto.randomUUID`. */
-export function newRequestId(random: () => number): string {
-  return Array.from(
-    { length: 32 },
-    () => ID_ALPHABET[Math.floor(random() * ID_ALPHABET.length)],
-  ).join("");
-}
+export const newRequestId = () =>
+  Array.from({ length: 32 }, () => Math.floor(Math.random() * 36).toString(36)).join("");

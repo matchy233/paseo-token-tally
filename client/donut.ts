@@ -1,13 +1,15 @@
 import type { UsageProvider } from "../shared/usage.js";
 import {
+  type Amount,
   metricValue,
   modelKey,
   type ModelTotals,
   type UsageMetric,
 } from "./aggregate.js";
-import { PROJECT_PALETTE } from "./palette.js";
 import { type ProjectRow, rankRows } from "./breakdown.js";
-import { parseRgb, type Rgb } from "./glass.js";
+import { partIdForKey, partKeys } from "./chart.js";
+import { parseRgb } from "./glass.js";
+import { PROJECT_PALETTE } from "./palette.js";
 
 export const DEFAULT_MAX_SLICES = 6;
 export const DONUT_PADDING = 4;
@@ -15,76 +17,57 @@ const ACTIVE_EXPAND = 3;
 const FULL_CIRCLE = Math.PI * 2;
 const FULL_CIRCLE_EPSILON = 1e-4;
 const ACCENT_COLLISION_DISTANCE = 0.14;
+const PROVIDER_STEP_WEIGHTS = [1, 0.85, 0.71, 0.58, 0.46, 0.35, 0.25];
 
-const PROVIDER_STEP_WEIGHTS = [1, 0.85, 0.71, 0.58, 0.46, 0.35, 0.25] as const;
-
-type Oklab = readonly [number, number, number];
-const EMPTY_KEYS: ReadonlySet<string> = new Set();
-
-interface RawSlice {
-  readonly kind: "item" | "other";
-  readonly id: string;
-  readonly itemKey: string | null;
-  readonly memberKeys: readonly string[];
+interface SliceFigures {
   readonly label: string;
-  readonly provider?: UsageProvider;
-  readonly count: number;
   readonly value: number;
+  readonly share: number;
   readonly costUsd: number;
   readonly totalTokens: number;
   readonly color: string;
+  readonly startAngle: number;
+  readonly endAngle: number;
 }
 
 export type DonutSlice =
-  | {
+  | (SliceFigures & {
       readonly kind: "item";
       readonly id: string;
       readonly itemKey: string;
-      readonly label: string;
       readonly provider?: UsageProvider;
-      readonly value: number;
-      readonly share: number;
-      readonly costUsd: number;
-      readonly totalTokens: number;
-      readonly color: string;
-      readonly startAngle: number;
-      readonly endAngle: number;
-    }
-  | {
+    })
+  | (SliceFigures & {
       readonly kind: "other";
       readonly id: "__other__";
-      readonly label: string;
       readonly count: number;
       readonly memberKeys: readonly string[];
-      readonly value: number;
-      readonly share: number;
-      readonly costUsd: number;
-      readonly totalTokens: number;
-      readonly color: string;
-      readonly startAngle: number;
-      readonly endAngle: number;
-    };
+    });
 
 export interface DonutGeometry {
   readonly total: number;
   readonly slices: readonly DonutSlice[];
 }
 
+type Oklab = readonly [number, number, number];
+
 function srgbToLinear(channel: number): number {
   const v = channel / 255;
   return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 }
 
-function linearToSrgbByte(linear: number): number {
-  const clamped = Math.min(1, Math.max(0, linear));
-  const v = clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * clamped ** (1 / 2.4) - 0.055;
-  return Math.round(Math.min(1, Math.max(0, v)) * 255);
+function linearToHexByte(linear: number): string {
+  const v = Math.min(1, Math.max(0, linear));
+  const srgb = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+  return Math.round(srgb * 255)
+    .toString(16)
+    .padStart(2, "0");
 }
 
-function rgbToOklab([r8, g8, b8]: Rgb): Oklab {
-  const r = srgbToLinear(r8);
-  const g = srgbToLinear(g8);
-  const b = srgbToLinear(b8);
+function oklabOf(color: string): Oklab | null {
+  const rgb = parseRgb(color);
+  if (!rgb) return null;
+  const [r, g, b] = [srgbToLinear(rgb[0]), srgbToLinear(rgb[1]), srgbToLinear(rgb[2])];
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
@@ -99,159 +82,121 @@ function oklabToHex([L, a, b]: Oklab): string {
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
   const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
   const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-  const r = linearToSrgbByte(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s);
-  const g = linearToSrgbByte(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s);
-  const bl = linearToSrgbByte(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s);
-  return `#${[r, g, bl].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+  return `#${[
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ]
+    .map(linearToHexByte)
+    .join("")}`;
 }
 
-function oklabDistance(left: Oklab, right: Oklab): number {
-  return Math.hypot(left[0] - right[0], left[1] - right[1], left[2] - right[2]);
-}
+const distance = (left: Oklab, right: Oklab) =>
+  Math.hypot(left[0] - right[0], left[1] - right[1], left[2] - right[2]);
 
 /** Perceptual OKLab mix (`weight` = 1 keeps `base`, 0 reaches `target`). */
 export function mixOklab(base: string, target: string, weight: number): string {
-  const t = Math.min(1, Math.max(0, weight));
-  const from = parseRgb(base);
-  const to = parseRgb(target);
+  const [from, to] = [oklabOf(base), oklabOf(target)];
   if (!from || !to) return base;
-  if (t === 1) return oklabToHex(rgbToOklab(from));
-  if (t === 0) return oklabToHex(rgbToOklab(to));
-  const labFrom = rgbToOklab(from);
-  const labTo = rgbToOklab(to);
-  return oklabToHex([
-    labTo[0] + (labFrom[0] - labTo[0]) * t,
-    labTo[1] + (labFrom[1] - labTo[1]) * t,
-    labTo[2] + (labFrom[2] - labTo[2]) * t,
-  ]);
+  const t = Math.min(1, Math.max(0, weight));
+  const mix = (index: 0 | 1 | 2) => to[index] + (from[index] - to[index]) * t;
+  return oklabToHex([mix(0), mix(1), mix(2)]);
 }
 
-function otherColor(mutedColor: string, surfaceColor: string): string {
-  return mixOklab(mutedColor, surfaceColor, 0.48);
-}
-
-function stepWeight(weights: readonly number[], index: number): number {
-  return weights[Math.min(index, weights.length - 1)] ?? 0.25;
-}
-
-function minLabDistance(candidate: Oklab, chosen: readonly Oklab[]): number {
-  let closest = Number.POSITIVE_INFINITY;
-  for (const lab of chosen) {
-    const distance = oklabDistance(candidate, lab);
-    if (distance < closest) closest = distance;
-  }
-  return closest;
-}
-
-function projectPaletteColors(accentColor: string, needed: number): readonly string[] {
-  const accentRgb = parseRgb(accentColor);
-  const accentLab = accentRgb ? rgbToOklab(accentRgb) : null;
-  const parsed = PROJECT_PALETTE.map((swatch) => {
-    const rgb = parseRgb(swatch);
-    return { swatch, lab: rgb ? rgbToOklab(rgb) : null };
-  });
-  const separated = parsed.filter(
-    (entry) =>
-      !accentLab || !entry.lab || oklabDistance(accentLab, entry.lab) >= ACCENT_COLLISION_DISTANCE,
+/** The accent and the palette, with colors too near the accent only where `needed`, farthest first. */
+function projectColors(accent: string, needed: number): readonly string[] {
+  const own = oklabOf(accent);
+  const palette = PROJECT_PALETTE.map((color) => ({ color, lab: oklabOf(color)! }));
+  const apart = palette.filter(
+    ({ lab }) => !own || distance(own, lab) >= ACCENT_COLLISION_DISTANCE,
   );
-  const colors = [accentColor, ...separated.map((entry) => entry.swatch)];
-  if (colors.length >= needed) return colors;
+  const colors = [accent, ...apart.map(({ color }) => color)];
+  if (!own || colors.length >= needed) return colors;
+  const closest = ({ lab }: { readonly lab: Oklab }) =>
+    Math.min(distance(own, lab), ...apart.map((other) => distance(other.lab, lab)));
+  const near = palette
+    .filter(({ color }) => !colors.includes(color))
+    .sort((left, right) => closest(right) - closest(left));
+  return [...colors, ...near.map(({ color }) => color)];
+}
 
-  const chosenLabs = [accentLab, ...separated.map((entry) => entry.lab)].filter(
-    (lab): lab is Oklab => lab !== null,
-  );
-  const skipped = parsed.filter((entry) => !colors.includes(entry.swatch));
-  skipped.sort((left, right) => {
-    const leftDist = left.lab ? minLabDistance(left.lab, chosenLabs) : 0;
-    const rightDist = right.lab ? minLabDistance(right.lab, chosenLabs) : 0;
-    return rightDist - leftDist;
+interface SliceLook {
+  readonly label: string;
+  readonly color: string;
+  readonly provider?: UsageProvider;
+}
+
+/** The largest items get a slice each, and those after `maxSlices` one together. */
+function donutGeometry<Item extends Amount>({
+  items,
+  keyOf,
+  looks,
+  metric,
+  surfaceColor,
+  mutedColor,
+  maxSlices = DEFAULT_MAX_SLICES,
+}: {
+  readonly items: readonly Item[];
+  readonly keyOf: (item: Item) => string;
+  /** How each item looks when `count` of them have their own slice. */
+  readonly looks: (count: number) => (item: Item, index: number) => SliceLook;
+  readonly metric: UsageMetric;
+  readonly surfaceColor: string;
+  readonly mutedColor: string;
+  readonly maxSlices?: number;
+}): DonutGeometry {
+  const ranked = rankRows(items, metric).filter((item) => metricValue(item, metric) > 0);
+  const own = ranked.length > maxSlices + 1 ? maxSlices : ranked.length;
+  const tail = ranked.slice(own);
+  const lookOf = looks(own);
+  const figures = ({ costUsd, totalTokens }: Amount) => ({
+    value: metricValue({ costUsd, totalTokens }, metric),
+    costUsd,
+    totalTokens,
   });
-  return [...colors, ...skipped.map((entry) => entry.swatch)];
-}
-
-function toDonutSlice(
-  entry: RawSlice,
-  share: number,
-  startAngle: number,
-  endAngle: number,
-): DonutSlice {
-  const base = {
-    label: entry.label,
-    value: entry.value,
-    share,
-    costUsd: entry.costUsd,
-    totalTokens: entry.totalTokens,
-    color: entry.color,
-    startAngle,
-    endAngle,
-  };
-  if (entry.kind === "other") {
-    return { kind: "other", id: "__other__", count: entry.count, memberKeys: entry.memberKeys, ...base };
-  }
-  return {
-    kind: "item",
-    id: entry.id,
-    itemKey: entry.itemKey ?? entry.id,
-    ...(entry.provider ? { provider: entry.provider } : {}),
-    ...base,
-  };
-}
-
-function assignAngles(raw: readonly RawSlice[]): DonutGeometry {
-  const total = raw.reduce((sum, slice) => sum + slice.value, 0);
-  if (total <= 0) return { total: 0, slices: [] };
-  let cursor = 0;
-  const slices: DonutSlice[] = raw.map((entry, index) => {
-    const share = entry.value / total;
-    const startAngle = cursor;
-    const endAngle = index === raw.length - 1 ? FULL_CIRCLE : cursor + share * FULL_CIRCLE;
-    cursor = endAngle;
-    return toDonutSlice(entry, share, startAngle, endAngle);
+  const parts = [
+    ...ranked.slice(0, own).map((item, index) => {
+      const key = keyOf(item);
+      return {
+        kind: "item" as const,
+        id: key,
+        itemKey: key,
+        ...lookOf(item, index),
+        ...figures(item),
+      };
+    }),
+    ...(tail.length === 0
+      ? []
+      : [
+          {
+            kind: "other" as const,
+            id: "__other__" as const,
+            label: `Other (${tail.length})`,
+            count: tail.length,
+            memberKeys: tail.map(keyOf),
+            color: mixOklab(mutedColor, surfaceColor, 0.48),
+            ...figures({
+              costUsd: tail.reduce((sum, { costUsd }) => sum + costUsd, 0),
+              totalTokens: tail.reduce((sum, { totalTokens }) => sum + totalTokens, 0),
+            }),
+          },
+        ]),
+  ];
+  const total = parts.reduce((sum, { value }) => sum + value, 0);
+  let angle = 0;
+  const slices = parts.map((part, index) => {
+    const share = part.value / total;
+    const startAngle = angle;
+    angle = index === parts.length - 1 ? FULL_CIRCLE : angle + share * FULL_CIRCLE;
+    return { ...part, share, startAngle, endAngle: angle };
   });
   return { total, slices };
 }
 
-function collapseTail<Item>(
-  ranked: readonly Item[],
-  maxSlices: number,
-  toItem: (item: Item, index: number) => RawSlice,
-  summarizeTail: (tail: readonly Item[]) => RawSlice,
-): readonly RawSlice[] {
-  const visibleCount = ranked.length > maxSlices + 1 ? maxSlices : ranked.length;
-  const head = ranked.slice(0, visibleCount).map(toItem);
-  const tail = ranked.slice(visibleCount);
-  return tail.length > 0 ? [...head, summarizeTail(tail)] : head;
-}
-
-function tailTotals<Item extends { readonly costUsd: number; readonly totalTokens: number }>(
-  tail: readonly Item[],
-  metric: UsageMetric,
-  color: string,
-  keyOf: (item: Item) => string,
-): RawSlice {
-  const costUsd = tail.reduce((sum, entry) => sum + entry.costUsd, 0);
-  const totalTokens = tail.reduce((sum, entry) => sum + entry.totalTokens, 0);
-  return {
-    kind: "other",
-    id: "__other__",
-    itemKey: null,
-    memberKeys: tail.map(keyOf),
-    label: `Other (${tail.length})`,
-    count: tail.length,
-    value: metricValue({ costUsd, totalTokens }, metric),
-    costUsd,
-    totalTokens,
-    color,
-  };
-}
-
 export function modelDonutGeometry({
   models,
-  metric,
   providerColors,
-  surfaceColor,
-  mutedColor,
-  maxSlices = DEFAULT_MAX_SLICES,
+  ...options
 }: {
   readonly models: readonly ModelTotals[];
   readonly metric: UsageMetric;
@@ -260,45 +205,23 @@ export function modelDonutGeometry({
   readonly mutedColor: string;
   readonly maxSlices?: number;
 }): DonutGeometry {
-  const ranked = rankRows(models, metric).filter((entry) => metricValue(entry, metric) > 0);
-  const seenByProvider = new Map<UsageProvider, number>();
-  const raw = collapseTail(
-    ranked,
-    maxSlices,
-    (entry) => {
-      const rankWithinProvider = seenByProvider.get(entry.provider) ?? 0;
-      seenByProvider.set(entry.provider, rankWithinProvider + 1);
-      const key = modelKey(entry);
-      return {
-        kind: "item",
-        id: key,
-        itemKey: key,
-        memberKeys: [],
-        label: entry.model,
-        provider: entry.provider,
-        count: 1,
-        value: metricValue(entry, metric),
-        costUsd: entry.costUsd,
-        totalTokens: entry.totalTokens,
-        color: mixOklab(
-          providerColors[entry.provider],
-          surfaceColor,
-          stepWeight(PROVIDER_STEP_WEIGHTS, rankWithinProvider),
-        ),
-      };
-    },
-    (tail) => tailTotals(tail, metric, otherColor(mutedColor, surfaceColor), modelKey),
-  );
-  return assignAngles(raw);
+  const looks = () => {
+    const seen = new Map<UsageProvider, number>();
+    return ({ model, provider }: ModelTotals) => {
+      const rank = seen.get(provider) ?? 0;
+      seen.set(provider, rank + 1);
+      const weight = PROVIDER_STEP_WEIGHTS[rank] ?? PROVIDER_STEP_WEIGHTS.at(-1)!;
+      const color = mixOklab(providerColors[provider], options.surfaceColor, weight);
+      return { label: model, provider, color };
+    };
+  };
+  return donutGeometry({ ...options, items: models, keyOf: modelKey, looks });
 }
 
 export function projectDonutGeometry({
   projects,
-  metric,
   accentColor,
-  surfaceColor,
-  mutedColor,
-  maxSlices = DEFAULT_MAX_SLICES,
+  ...options
 }: {
   readonly projects: readonly ProjectRow[];
   readonly metric: UsageMetric;
@@ -307,49 +230,20 @@ export function projectDonutGeometry({
   readonly mutedColor: string;
   readonly maxSlices?: number;
 }): DonutGeometry {
-  const ranked = rankRows(projects, metric).filter((entry) => metricValue(entry, metric) > 0);
-  const visibleCount = ranked.length > maxSlices + 1 ? maxSlices : ranked.length;
-  const palette = projectPaletteColors(accentColor, visibleCount);
-  const raw = collapseTail(
-    ranked,
-    maxSlices,
-    (entry, index) => ({
-      kind: "item",
-      id: entry.key,
-      itemKey: entry.key,
-      memberKeys: [],
-      label: entry.name,
-      count: 1,
-      value: metricValue(entry, metric),
-      costUsd: entry.costUsd,
-      totalTokens: entry.totalTokens,
-      color: palette[index % palette.length] ?? accentColor,
-    }),
-    (tail) =>
-      tailTotals(tail, metric, otherColor(mutedColor, surfaceColor), (entry) => entry.key),
-  );
-  return assignAngles(raw);
+  const looks = (count: number) => {
+    const colors = projectColors(accentColor, count);
+    return ({ name }: ProjectRow, index: number) => ({
+      label: name,
+      color: colors[index % colors.length]!,
+    });
+  };
+  return donutGeometry({ ...options, items: projects, keyOf: ({ key }) => key, looks });
 }
 
-function polarPoint(cx: number, cy: number, radius: number, angle: number): string {
-  const rad = angle - Math.PI / 2;
-  return `${(cx + radius * Math.cos(rad)).toFixed(2)},${(cy + radius * Math.sin(rad)).toFixed(2)}`;
-}
-
-function arcPath(
-  cx: number,
-  cy: number,
-  outerRadius: number,
-  innerRadius: number,
-  startAngle: number,
-  endAngle: number,
-): string {
-  const large = endAngle - startAngle > Math.PI ? 1 : 0;
-  const oStart = polarPoint(cx, cy, outerRadius, startAngle);
-  const oEnd = polarPoint(cx, cy, outerRadius, endAngle);
-  const iEnd = polarPoint(cx, cy, innerRadius, endAngle);
-  const iStart = polarPoint(cx, cy, innerRadius, startAngle);
-  return `M${oStart} A${outerRadius.toFixed(2)},${outerRadius.toFixed(2)} 0 ${large},1 ${oEnd} L${iEnd} A${innerRadius.toFixed(2)},${innerRadius.toFixed(2)} 0 ${large},0 ${iStart} Z`;
+function ringOf(size: number, innerRatio: number) {
+  const centre = size / 2;
+  const outer = centre - DONUT_PADDING;
+  return { centre, outer, inner: outer * innerRatio };
 }
 
 export function donutSvg({
@@ -365,52 +259,38 @@ export function donutSvg({
   readonly separatorColor: string;
   readonly activeId: string | null;
 }): string {
-  const cx = size / 2;
-  const cy = size / 2;
-  const outer = size / 2 - DONUT_PADDING;
-  const inner = outer * innerRatio;
-  const shapes = slices.map((slice) => {
-    const isActive = activeId !== null && slice.id === activeId;
-    const opacity = activeId === null || isActive ? 1 : 0.35;
-    const radius = isActive ? outer + ACTIVE_EXPAND : outer;
-    const sweep = slice.endAngle - slice.startAngle;
+  const { centre, outer, inner } = ringOf(size, innerRatio);
+  const at = (radius: number, angle: number) =>
+    [Math.cos(angle - Math.PI / 2), Math.sin(angle - Math.PI / 2)]
+      .map((side) => (centre + radius * side).toFixed(2))
+      .join(",");
+  const shapes = slices.map(({ id, color, startAngle, endAngle }) => {
+    const radius = id === activeId ? outer + ACTIVE_EXPAND : outer;
+    const opacity = activeId === null || id === activeId ? 1 : 0.35;
+    const sweep = endAngle - startAngle;
     if (sweep >= FULL_CIRCLE - FULL_CIRCLE_EPSILON) {
-      const mid = (radius + inner) / 2;
-      const strokeWidth = radius - inner;
-      return `<circle cx="${cx.toFixed(2)}" cy="${cy.toFixed(2)}" r="${mid.toFixed(2)}" fill="none" stroke="${slice.color}" stroke-width="${strokeWidth.toFixed(2)}" stroke-opacity="${opacity}"/>`;
+      const middle = centre.toFixed(2);
+      return `<circle cx="${middle}" cy="${middle}" r="${((radius + inner) / 2).toFixed(2)}" fill="none" stroke="${color}" stroke-width="${(radius - inner).toFixed(2)}" stroke-opacity="${opacity}"/>`;
     }
-    const d = arcPath(cx, cy, radius, inner, slice.startAngle, slice.endAngle);
-    return `<path d="${d}" fill="${slice.color}" fill-opacity="${opacity}" stroke="${separatorColor}" stroke-width="1.5" stroke-linejoin="round"/>`;
+    const arc = (r: number, direction: 0 | 1, end: number) =>
+      `A${r.toFixed(2)},${r.toFixed(2)} 0 ${sweep > Math.PI ? 1 : 0},${direction} ${at(r, end)}`;
+    const path = `M${at(radius, startAngle)} ${arc(radius, 1, endAngle)} L${at(inner, endAngle)} ${arc(inner, 0, startAngle)} Z`;
+    return `<path d="${path}" fill="${color}" fill-opacity="${opacity}" stroke="${separatorColor}" stroke-width="1.5" stroke-linejoin="round"/>`;
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${shapes.join("")}</svg>`;
 }
 
-/**
- * Single-path SVG for an expanded active slice drawn over a dimmed static base ring, avoiding
- * regenerating or remounting the entire donut ring SVG on hover.
- */
+/** One expanded slice to lie over a dimmed ring, so that a hover never draws the whole ring again. */
 export function donutActiveSliceSvg({
   slice,
-  size,
-  innerRatio,
-  separatorColor,
+  ...ring
 }: {
   readonly slice: DonutSlice;
   readonly size: number;
   readonly innerRatio: number;
   readonly separatorColor: string;
 }): string {
-  const cx = size / 2;
-  const cy = size / 2;
-  const outer = size / 2 - DONUT_PADDING;
-  const inner = outer * innerRatio;
-  const radius = outer + ACTIVE_EXPAND;
-  const sweep = slice.endAngle - slice.startAngle;
-  const shape =
-    sweep >= FULL_CIRCLE - FULL_CIRCLE_EPSILON
-      ? `<circle cx="${cx.toFixed(2)}" cy="${cy.toFixed(2)}" r="${((radius + inner) / 2).toFixed(2)}" fill="none" stroke="${slice.color}" stroke-width="${(radius - inner).toFixed(2)}"/>`
-      : `<path d="${arcPath(cx, cy, radius, inner, slice.startAngle, slice.endAngle)}" fill="${slice.color}" stroke="${separatorColor}" stroke-width="1.5" stroke-linejoin="round"/>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${shape}</svg>`;
+  return donutSvg({ ...ring, slices: [slice], activeId: slice.id });
 }
 
 export function donutSliceAt({
@@ -426,43 +306,27 @@ export function donutSliceAt({
   readonly innerRatio: number;
   readonly slices: readonly DonutSlice[];
 }): DonutSlice | null {
-  if (slices.length === 0 || size <= 0 || !Number.isFinite(x) || !Number.isFinite(y)) return null;
-  const cx = size / 2;
-  const cy = size / 2;
-  const outer = size / 2 - DONUT_PADDING;
-  const inner = outer * innerRatio;
-  const dx = x - cx;
-  const dy = y - cy;
-  const distance = Math.hypot(dx, dy);
-  if (distance < inner - 4 || distance > outer + 6) return null;
+  const { centre, outer, inner } = ringOf(size, innerRatio);
+  const [dx, dy] = [x - centre, y - centre];
+  const reach = Math.hypot(dx, dy);
+  if (size <= 0 || !(reach >= inner - 4 && reach <= outer + 6)) return null;
   const angle = (Math.atan2(dy, dx) + Math.PI / 2 + FULL_CIRCLE) % FULL_CIRCLE;
   return (
-    slices.find((slice) => angle >= slice.startAngle && angle < slice.endAngle) ??
+    slices.find(({ startAngle, endAngle }) => angle >= startAngle && angle < endAngle) ??
     slices.at(-1) ??
     null
   );
 }
 
 /** Maps a hovered breakdown row key to its donut slice ID, matching group/Other slices only when included. */
-export function sliceIdForKey(geometry: DonutGeometry, key: string | null): string | null {
-  if (key === null) return null;
-  if (geometry.slices.some((slice) => slice.id === key)) return key;
-  const member = geometry.slices.find(
-    (slice) => "memberKeys" in slice && slice.memberKeys.includes(key),
-  );
-  return member ? member.id : null;
-}
+export const sliceIdForKey = ({ slices }: DonutGeometry, key: string | null): string | null =>
+  partIdForKey(slices, key);
 
 /** Maps an active donut/table selection to the breakdown row keys that should highlight. */
-export function activeItemKeys(
+export const activeItemKeys = (
   geometry: DonutGeometry | null,
   activeId: string | null,
-): ReadonlySet<string> {
-  if (activeId === null) return EMPTY_KEYS;
-  const slice = geometry?.slices.find((entry) => entry.id === activeId);
-  if (slice && "memberKeys" in slice) return new Set(slice.memberKeys);
-  return new Set([activeId]);
-}
+): ReadonlySet<string> => partKeys(geometry?.slices ?? [], activeId);
 
 export type DonutPressAction =
   | { readonly kind: "clear" }

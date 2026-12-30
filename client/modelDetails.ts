@@ -1,72 +1,40 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/web/src/components/usage/usageBreakdown.ts and UsageModelDialog.tsx.
-import type { CacheSavingsStatus, ModelTotals, TokenSplit, UsageOverview } from "./aggregate.js";
-import { formatPercent, formatTokens, formatUsd } from "./format.js";
+import type { UsageOverview } from "./aggregate.js";
+import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js";
 
-export interface ModelStat {
-  readonly label: string;
-  readonly value: string;
-}
+/** "1 session", "3 sessions" */
+export const counted = (count: number, noun: string) =>
+  `${formatCount(count)} ${noun}${count === 1 ? "" : "s"}`;
 
-export interface StatAmount {
-  readonly costUsd: number;
-  readonly totalTokens: number;
-  readonly unpriced: boolean;
-  readonly unpricedTokens: number;
-}
+export const isAllUnpriced = ({ records, unpricedRecords }: UsageOverview) =>
+  records > 0 && unpricedRecords === records;
 
-function cacheHitRate(tokens: TokenSplit): number | null {
-  const input = tokens.uncachedInputTokens + tokens.cachedInputTokens + tokens.cacheCreationTokens;
-  return input === 0 ? null : tokens.cachedInputTokens / input;
-}
-
-/** Effective USD per million priced tokens, or `null` when none were priced. */
-function costPerMillionTokens(amount: StatAmount): number | null {
-  const pricedTokens = amount.totalTokens - amount.unpricedTokens;
-  return pricedTokens <= 0 || amount.unpriced ? null : (amount.costUsd / pricedTokens) * 1_000_000;
-}
-
-export function isAllUnpriced(
-  usage: Pick<UsageOverview, "records" | "unpricedRecords">,
-): boolean {
-  return usage.records > 0 && usage.unpricedRecords === usage.records;
-}
-
-/** The figures across the top of a detail dialog; a figure that cannot be known is left out. */
-export function usageStats(amount: StatAmount, tokens: TokenSplit): readonly ModelStat[] {
-  const perMillion = costPerMillionTokens(amount);
-  const hitRate = cacheHitRate(tokens);
+/** The figures across the top of a dialog; one that cannot be known is left out. */
+export function usageStats(
+  usage: UsageOverview,
+): readonly (readonly [label: string, value: string])[] {
+  const { costUsd, totalTokens, uncachedInputTokens, cachedInputTokens, cacheCreationTokens } =
+    usage;
+  const unpriced = isAllUnpriced(usage);
+  const pricedTokens =
+    totalTokens - usage.models.reduce((sum, { unpricedTokens }) => sum + unpricedTokens, 0);
+  const input = uncachedInputTokens + cachedInputTokens + cacheCreationTokens;
   return [
-    { label: "Cost", value: amount.unpriced ? "Unpriced" : formatUsd(amount.costUsd) },
-    { label: "Tokens", value: formatTokens(amount.totalTokens) },
-    perMillion === null ? null : { label: "Per 1M tokens", value: formatUsd(perMillion) },
-    hitRate === null ? null : { label: "Cache hit", value: formatPercent(hitRate) },
-  ].filter((stat) => stat !== null);
-}
-
-export function modelStats(model: ModelTotals, tokens: TokenSplit): readonly ModelStat[] {
-  return usageStats(model, tokens);
-}
-
-export function projectStats(usage: UsageOverview): readonly ModelStat[] {
-  const unpricedTokens = usage.models.reduce((sum, entry) => sum + entry.unpricedTokens, 0);
-  return usageStats(
-    {
-      costUsd: usage.costUsd,
-      totalTokens: usage.totalTokens,
-      unpriced: isAllUnpriced(usage),
-      unpricedTokens,
-    },
-    usage,
-  );
+    ["Cost", unpriced ? "Unpriced" : formatUsd(costUsd)],
+    ["Tokens", formatTokens(totalTokens)],
+    ...(unpriced || pricedTokens <= 0
+      ? []
+      : [["Per 1M tokens", formatUsd((costUsd / pricedTokens) * 1_000_000)] as const]),
+    ...(input === 0 ? [] : [["Cache hit", formatPercent(cachedInputTokens / input)] as const]),
+  ];
 }
 
 /** Unknown savings read Unavailable, never $0.00; savings missing some cached tokens say so. */
-export function cacheSavingsText(usage: {
-  readonly cacheSavingsUsd: number;
-  readonly cacheSavingsStatus: CacheSavingsStatus;
-}): string {
-  if (usage.cacheSavingsStatus === "unavailable") return "Unavailable";
-  const amount = formatUsd(usage.cacheSavingsUsd);
-  return usage.cacheSavingsStatus === "partial" ? `${amount} (partial)` : amount;
+export function cacheSavingsText({
+  cacheSavingsUsd,
+  cacheSavingsStatus,
+}: Pick<UsageOverview, "cacheSavingsUsd" | "cacheSavingsStatus">): string {
+  if (cacheSavingsStatus === "unavailable") return "Unavailable";
+  return `${formatUsd(cacheSavingsUsd)}${cacheSavingsStatus === "partial" ? " (partial)" : ""}`;
 }

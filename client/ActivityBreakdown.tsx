@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { memo, useMemo, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import type { ActivityKind } from "../shared/activity.js";
 import {
   ACTIVITY_KIND_LABELS,
@@ -13,47 +13,27 @@ import {
   filterActivityRows,
   formatDurationMs,
 } from "./activity.js";
-import { formatCount, formatPercent, formatTokens } from "./format.js";
-import { chartPalette } from "./palette.js";
-import { Pager } from "./Pager.js";
-import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.js";
-import { ProviderMark } from "./providers.js";
-import { BreakdownHeader, figureStyle, ShareLine } from "./BreakdownCells.js";
+import { share } from "./aggregate.js";
 import { useTableColumns } from "./breakdownLayout.js";
-import { GAP, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { HoverRow, Segmented, textStyles } from "./ui.js";
+import { formatCount, formatPercent, formatTokens } from "./format.js";
+import { counted } from "./modelDetails.js";
+import type { BreakdownPaging } from "./pagination.js";
+import { chartPalette } from "./palette.js";
+import { Dot } from "./plot.js";
+import { ProviderMark } from "./providers.js";
+import type { TableColumns } from "./responsive.js";
+import { GAP, RADIUS, roles, space } from "./scale.js";
+import { figures, font, row, spread } from "./style.js";
+import { Chip, type FigureColumn, Table, TableRow } from "./table.js";
+import { Segmented, textStyles } from "./ui.js";
 
-const POINTER = Platform.OS === "web" ? ({ cursor: "pointer" } as const) : null;
+const activityKindColor = (theme: PluginTheme, kind: ActivityKind) =>
+  chartPalette(theme).activity[kind];
 
-export function activityKindColor(theme: PluginTheme, kind: ActivityKind): string {
-  return chartPalette(theme).activity[kind];
-}
+const formatEstTokens = (tokens: number) => (tokens > 0 ? `~${formatTokens(tokens)}` : "—");
 
-function KindBadge({ theme, kind }: { readonly theme: PluginTheme; readonly kind: ActivityKind }) {
-  const role = roles(theme);
-  const accent = activityKindColor(theme, kind);
-  return (
-    <View
-      style={{
-        paddingHorizontal: space(2),
-        paddingVertical: 0,
-        borderRadius: RADIUS.full,
-        borderWidth: 1,
-        borderColor: role.border,
-        backgroundColor: role.container,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: GAP.inline,
-        flexShrink: 0,
-      }}
-    >
-      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: accent }} />
-      <Text style={[textStyles(theme).label, { ...TEXT["2xs"] }]}>
-        {ACTIVITY_KIND_SINGULAR[kind]}
-      </Text>
-    </View>
-  );
-}
+const parted = (parts: readonly (string | false)[], separator = " · ") =>
+  parts.filter(Boolean).join(separator);
 
 export interface ActivityKindSummaryProps {
   readonly theme: PluginTheme;
@@ -63,111 +43,89 @@ export interface ActivityKindSummaryProps {
   readonly sortBy?: ActivitySortBy;
 }
 
-function formatEstTokens(tokens: number): string {
-  return tokens > 0 ? `~${formatTokens(tokens)}` : "—";
-}
-
 /** Aside bar breakdown of Tools / Skills / MCP / Subagents; clicking a row filters the table. */
 export const ActivityKindSummary = memo(function ActivityKindSummary({
   theme,
-  summary,
+  summary: { byKind, totalCalls, totalErrors, totalEstTokens },
   activeKind,
   onSelectKind,
   sortBy = "calls",
 }: ActivityKindSummaryProps) {
   const role = roles(theme);
   const text = textStyles(theme);
-  const byTokens = sortBy === "tokens" && summary.totalEstTokens > 0;
-  const peak = ACTIVITY_KIND_ORDER.reduce(
-    (max, kind) => Math.max(max, byTokens ? summary.byKind[kind].estTokens : summary.byKind[kind].calls),
-    0,
-  );
-  const errorRate = summary.totalCalls > 0 ? summary.totalErrors / summary.totalCalls : 0;
-
-  const subtitleParts = byTokens
-    ? [
-        `~${formatTokens(summary.totalEstTokens)} est. tokens`,
-        `${formatCount(summary.totalCalls)} calls`,
-      ]
-    : [
-        `${formatCount(summary.totalCalls)} calls`,
-        ...(summary.totalEstTokens > 0 ? [`~${formatTokens(summary.totalEstTokens)} tok`] : []),
-        ...(summary.totalErrors > 0
-          ? [`${formatCount(summary.totalErrors)} errors (${formatPercent(errorRate)})`]
-          : []),
-      ];
-
+  const byTokens = sortBy === "tokens" && totalEstTokens > 0;
+  const valueOf = (kind: ActivityKind) => byKind[kind][byTokens ? "estTokens" : "calls"];
+  const peak = Math.max(...ACTIVITY_KIND_ORDER.map(valueOf));
+  const calls = `${formatCount(totalCalls)} calls`;
+  const tokens = `~${formatTokens(totalEstTokens)}`;
+  const errorRate = formatPercent(share(totalErrors, totalCalls));
   return (
     <View style={{ gap: GAP.group }}>
       <View style={{ gap: GAP.inline }}>
-        <Text style={[text.body, { fontWeight: WEIGHT.medium }]}>By category</Text>
-        <Text style={text.label}>{subtitleParts.join(" · ")}</Text>
+        <Text style={font(role.foreground, "sm", "medium")}>By category</Text>
+        <Text style={text.label}>
+          {byTokens
+            ? `${tokens} est. tokens · ${calls}`
+            : parted([
+                calls,
+                totalEstTokens > 0 && `${tokens} tok`,
+                totalErrors > 0 && `${formatCount(totalErrors)} errors (${errorRate})`,
+              ])}
+        </Text>
       </View>
       <View accessibilityRole="list" aria-label="Activity by category" style={{ gap: GAP.group }}>
         {ACTIVITY_KIND_ORDER.map((kind) => {
-          const entry = summary.byKind[kind];
+          const entry = byKind[kind];
+          const value = valueOf(kind);
           const selected = activeKind === kind;
           const color = activityKindColor(theme, kind);
-          const metricValue = byTokens ? entry.estTokens : entry.calls;
-          const ratio = peak > 0 ? metricValue / peak : 0;
-          const figureLabel = byTokens
-            ? entry.estTokens > 0
-              ? `~${formatTokens(entry.estTokens)} · ${formatPercent(entry.tokenShare)}`
-              : "—"
-            : `${formatCount(entry.calls)} · ${formatPercent(entry.share)}`;
+          const label = ACTIVITY_KIND_LABELS[kind];
+          const est = formatEstTokens(entry.estTokens);
           return (
             <Pressable
               key={kind}
               accessibilityRole="button"
               accessibilityState={{ selected }}
-              accessibilityLabel={`${ACTIVITY_KIND_LABELS[kind]}: ${formatCount(entry.calls)} calls${
-                entry.estTokens > 0 ? `, ~${formatTokens(entry.estTokens)} estimated tokens` : ""
+              accessibilityLabel={`${label}: ${formatCount(entry.calls)} calls${
+                entry.estTokens > 0 ? `, ${est} estimated tokens` : ""
               }`}
               onPress={() => onSelectKind(selected ? "all" : kind)}
-              style={[
-                POINTER,
-                {
-                  gap: GAP.inline,
-                  paddingHorizontal: space(2),
-                  paddingVertical: space(2),
-                  borderRadius: RADIUS.md,
-                  borderWidth: 1,
-                  borderColor: selected ? color : "transparent",
-                  backgroundColor: selected ? role.hover : "transparent",
-                },
-              ]}
+              style={{
+                gap: GAP.inline,
+                padding: space(2),
+                borderRadius: RADIUS.md,
+                borderWidth: 1,
+                borderColor: selected ? color : "transparent",
+                backgroundColor: selected ? role.hover : "transparent",
+              }}
             >
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: GAP.related,
-                }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline }}>
-                  <View style={{ width: 8, height: 8, borderRadius: RADIUS.sm, backgroundColor: color }} />
-                  <Text style={text.body}>{ACTIVITY_KIND_LABELS[kind]}</Text>
+              <View style={spread(GAP.related)}>
+                <View style={row(GAP.inline)}>
+                  <Dot fill={color} />
+                  <Text style={text.body}>{label}</Text>
                 </View>
-                <Text style={[text.label, { fontVariant: TABULAR }]}>{figureLabel}</Text>
+                <Text style={figures(role.muted, "xs")}>
+                  {!byTokens
+                    ? `${formatCount(entry.calls)} · ${formatPercent(entry.share)}`
+                    : parted([est, entry.estTokens > 0 && formatPercent(entry.tokenShare)])}
+                </Text>
               </View>
               <View
                 aria-hidden
                 style={{
-                  width: "100%",
                   height: 6,
                   borderRadius: RADIUS.full,
                   backgroundColor: role.container,
                   overflow: "hidden",
                 }}
               >
-                {metricValue > 0 ? (
+                {value > 0 ? (
                   <View
                     style={{
                       height: 6,
                       borderRadius: RADIUS.full,
                       minWidth: 6,
-                      width: `${Math.max(0, Math.min(100, ratio * 100))}%`,
+                      width: `${(value / peak) * 100}%`,
                       backgroundColor: color,
                     }}
                   />
@@ -181,6 +139,115 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
   );
 });
 
+type ActivityFigure = "Calls" | "~Tokens" | "Share" | "Errors";
+
+const MEDIUM_COLUMNS: readonly FigureColumn<ActivityFigure>[] = [
+  ["Calls", 72],
+  ["~Tokens", 80],
+];
+const WIDE_COLUMNS: readonly FigureColumn<ActivityFigure>[] = [
+  ["Calls", 76],
+  ["~Tokens", 84],
+  ["Share", 68],
+  ["Errors", 64],
+];
+
+function activityColumns(
+  layout: TableColumns,
+  sortBy: ActivitySortBy,
+): readonly FigureColumn<ActivityFigure>[] {
+  if (layout.mode === "narrow") return [[sortBy === "tokens" ? "~Tokens" : "Calls", layout.figure]];
+  return layout.mode === "medium" ? MEDIUM_COLUMNS : WIDE_COLUMNS;
+}
+
+const ActivityItem = memo(function ActivityItem({
+  theme,
+  layout,
+  number,
+  entry,
+  sortBy,
+  peak,
+  showKind,
+}: {
+  readonly theme: PluginTheme;
+  readonly layout: TableColumns;
+  readonly number: number;
+  readonly entry: ActivityRow;
+  readonly sortBy: ActivitySortBy;
+  readonly peak: number;
+  readonly showKind: boolean;
+}) {
+  const role = roles(theme);
+  const { displayName, kind, calls, errors, estInputTokens, estOutputTokens, estTokens } = entry;
+  const byTokens = sortBy === "tokens";
+  const value = byTokens ? estTokens : calls;
+  const color = activityKindColor(theme, kind);
+  const est = formatEstTokens(estTokens);
+  const detail = parted([
+    parted(
+      [
+        estInputTokens > 0 && `~${formatTokens(estInputTokens)} in`,
+        estOutputTokens > 0 && `~${formatTokens(estOutputTokens)} out`,
+      ],
+      " / ",
+    ),
+    errors > 0 && `${counted(errors, "error")} (${formatPercent(entry.errorRate)})`,
+    entry.avgDurationMs !== null && `avg ${formatDurationMs(entry.avgDurationMs)}`,
+  ]);
+  return (
+    <TableRow
+      theme={theme}
+      layout={layout}
+      number={number}
+      name={displayName}
+      columns={activityColumns(layout, sortBy)}
+      values={{
+        Calls: {
+          text: formatCount(calls),
+          strong: !byTokens,
+          below: estTokens > 0 ? est : formatPercent(entry.share),
+        },
+        "~Tokens": { text: est, strong: byTokens, below: `${formatCount(calls)} calls` },
+        Share: { text: formatPercent(byTokens ? entry.tokenShare : entry.share) },
+        Errors: errors > 0 ? { text: formatCount(errors), color: role.destructive } : { text: "—" },
+      }}
+      bar={value > 0 ? { value, peak, color } : null}
+    >
+      <View style={row(GAP.inline, { flexWrap: "wrap", minWidth: 0 })}>
+        <View style={row(GAP.inline, { flexShrink: 0 })}>
+          {entry.providers.map((provider) => (
+            <ProviderMark key={provider} provider={provider} size={13} theme={theme} />
+          ))}
+        </View>
+        <Text
+          numberOfLines={1}
+          style={font(role.foreground, "sm", undefined, { flexShrink: 1, minWidth: 0 })}
+        >
+          {displayName}
+        </Text>
+        {showKind ? (
+          <Chip theme={theme} label={ACTIVITY_KIND_SINGULAR[kind]} color={color} />
+        ) : null}
+      </View>
+      {detail ? (
+        <Text numberOfLines={1} style={textStyles(theme).label}>
+          {detail}
+        </Text>
+      ) : null}
+    </TableRow>
+  );
+});
+
+const FILTER_OPTIONS = [
+  { value: "all", label: "All" },
+  ...ACTIVITY_KIND_ORDER.map((kind) => ({ value: kind, label: ACTIVITY_KIND_LABELS[kind] })),
+] as const;
+
+const SORT_OPTIONS = [
+  { value: "calls", label: "Calls" },
+  { value: "tokens", label: "~Tokens" },
+] as const;
+
 export interface ActivityBreakdownTableProps {
   readonly theme: PluginTheme;
   readonly compact: boolean;
@@ -193,293 +260,85 @@ export interface ActivityBreakdownTableProps {
   readonly modelFiltered?: boolean;
 }
 
-function rowDetail(row: ActivityRow): string {
-  const parts: string[] = [];
-  if (row.estInputTokens > 0 && row.estOutputTokens > 0) {
-    parts.push(`~${formatTokens(row.estInputTokens)} in / ~${formatTokens(row.estOutputTokens)} out`);
-  } else if (row.estInputTokens > 0) {
-    parts.push(`~${formatTokens(row.estInputTokens)} in`);
-  } else if (row.estOutputTokens > 0) {
-    parts.push(`~${formatTokens(row.estOutputTokens)} out`);
-  }
-  if (row.errors > 0) {
-    parts.push(`${formatCount(row.errors)} ${row.errors === 1 ? "error" : "errors"} (${formatPercent(row.errorRate)})`);
-  }
-  if (row.avgDurationMs !== null) {
-    parts.push(`avg ${formatDurationMs(row.avgDurationMs)}`);
-  }
-  return parts.join(" · ");
-}
-
-const WIDE_CALLS_WIDTH = 76;
-const WIDE_TOKENS_WIDTH = 84;
-const WIDE_SHARE_WIDTH = 68;
-const WIDE_ERRORS_WIDTH = 64;
-const MEDIUM_CALLS_WIDTH = 72;
-const MEDIUM_TOKENS_WIDTH = 80;
-
-const ACTIVITY_FILTER_OPTIONS: readonly {
-  readonly value: ActivityKindFilter;
-  readonly label: string;
-}[] = [
-  { value: "all", label: "All" },
-  ...ACTIVITY_KIND_ORDER.map((kind) => ({
-    value: kind,
-    label: ACTIVITY_KIND_LABELS[kind],
-  })),
-];
-
-const ACTIVITY_SORT_OPTIONS: readonly {
-  readonly value: ActivitySortBy;
-  readonly label: string;
-}[] = [
-  { value: "calls", label: "Calls" },
-  { value: "tokens", label: "~Tokens" },
-];
-
 export const ActivityBreakdownTable = memo(function ActivityBreakdownTable({
   theme,
   compact,
   summary,
   kindFilter,
   onKindFilterChange,
-  sortBy: controlledSortBy,
+  sortBy: givenSortBy,
   onSortByChange,
   paging,
   modelFiltered = false,
 }: ActivityBreakdownTableProps) {
-  const role = roles(theme);
-  const [columns, tableProps] = useTableColumns(compact);
-  const [uncontrolledSortBy, setUncontrolledSortBy] = useState<ActivitySortBy>("calls");
-  const sortBy = controlledSortBy ?? uncontrolledSortBy;
-  const setSortBy = onSortByChange ?? setUncontrolledSortBy;
-  const text = textStyles(theme);
+  const { label } = textStyles(theme);
+  const [layout, measured] = useTableColumns(compact);
+  const [ownSortBy, setOwnSortBy] = useState<ActivitySortBy>("calls");
   const hasTokens = summary.totalEstTokens > 0;
-  const effectiveSortBy: ActivitySortBy = hasTokens ? sortBy : "calls";
+  const sortBy = hasTokens ? (givenSortBy ?? ownSortBy) : "calls";
   const rows = useMemo(
-    () => filterActivityRows(summary.rows, kindFilter, effectiveSortBy),
-    [summary.rows, kindFilter, effectiveSortBy],
+    () => filterActivityRows(summary.rows, kindFilter, sortBy),
+    [summary.rows, kindFilter, sortBy],
   );
-  const peak = useMemo(
-    () =>
-      rows.reduce(
-        (max, row) => Math.max(max, effectiveSortBy === "tokens" ? row.estTokens : row.calls),
-        0,
-      ),
-    [rows, effectiveSortBy],
-  );
-  const page = paging?.page ?? 1;
-  const pageSize = paging?.pageSize ?? DEFAULT_PAGE_SIZE;
-  const slice = useMemo(() => paginate(rows, page, pageSize), [rows, page, pageSize]);
-
+  const figure = sortBy === "tokens" ? "estTokens" : "calls";
+  const peak = rows.reduce((max, entry) => Math.max(max, entry[figure]), 0);
   return (
-    <View {...tableProps} style={{ gap: GAP.group, flexGrow: 1 }}>
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: GAP.related,
-        }}
-      >
+    <View style={{ gap: GAP.group, flexGrow: 1 }}>
+      <View style={spread(GAP.related, { flexWrap: "wrap" })}>
         <Segmented
           theme={theme}
           label="Activity category"
           value={kindFilter}
           onChange={onKindFilterChange}
-          options={ACTIVITY_FILTER_OPTIONS}
+          options={FILTER_OPTIONS}
         />
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: GAP.related }}>
+        <View style={row(GAP.related, { flexWrap: "wrap" })}>
           {hasTokens ? (
             <Segmented
               theme={theme}
               label="Sort activity"
-              value={effectiveSortBy}
-              onChange={setSortBy}
-              options={ACTIVITY_SORT_OPTIONS}
+              value={sortBy}
+              onChange={onSortByChange ?? setOwnSortBy}
+              options={SORT_OPTIONS}
             />
           ) : null}
-          {modelFiltered ? (
-            <Text style={text.label}>Not filtered by model.</Text>
-          ) : null}
+          {modelFiltered ? <Text style={label}>Not filtered by model.</Text> : null}
         </View>
       </View>
-
-      <View style={{ flexGrow: 1 }}>
-        <BreakdownHeader
-          theme={theme}
-          columns={columns}
-          name={kindFilter === "all" ? "Tool / Skill" : ACTIVITY_KIND_LABELS[kindFilter]}
-          figures={
-            columns.mode === "narrow"
-              ? [[effectiveSortBy === "tokens" ? "~Tokens" : "Calls", columns.figure]]
-              : columns.mode === "medium"
-                ? [["Calls", MEDIUM_CALLS_WIDTH], ["~Tokens", MEDIUM_TOKENS_WIDTH]]
-                : [
-                    ["Calls", WIDE_CALLS_WIDTH],
-                    ["~Tokens", WIDE_TOKENS_WIDTH],
-                    ["Share", WIDE_SHARE_WIDTH],
-                    ["Errors", WIDE_ERRORS_WIDTH],
-                  ]
-          }
-        />
-
-        {!summary.available ? (
-          <Text style={[text.muted, { textAlign: "center", paddingVertical: space(6) }]}>
-            Tool and skill activity requires an updated host daemon.
-          </Text>
-        ) : rows.length === 0 ? (
-          <Text style={[text.muted, { textAlign: "center", paddingVertical: space(6) }]}>
-            No tool, skill, or MCP activity in this window.
-          </Text>
-        ) : (
-          slice.rows.map((row, index) => {
-            const detail = rowDetail(row);
-            const color = activityKindColor(theme, row.kind);
-            const hasErrors = row.errors > 0;
-            const barValue = effectiveSortBy === "tokens" ? row.estTokens : row.calls;
-            const activeShare = effectiveSortBy === "tokens" ? row.tokenShare : row.share;
-            return (
-              <HoverRow
-                key={row.key}
-                theme={theme}
-                accessibilityLabel={row.displayName}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  paddingHorizontal: space(2),
-                  paddingVertical: space(2),
-                  borderBottomWidth: 1,
-                  borderBottomColor: role.border,
-                }}
-              >
-                <Text
-                  style={[text.label, { width: columns.index, flexShrink: 0, fontVariant: TABULAR }]}
-                >
-                  {slice.start + index}
-                </Text>
-                <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: space(2), gap: GAP.inline }}>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      flexWrap: "wrap",
-                      gap: GAP.inline,
-                      minWidth: 0,
-                    }}
-                  >
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: GAP.inline,
-                        flexShrink: 0,
-                      }}
-                    >
-                      {row.providers.map((provider) => (
-                        <ProviderMark key={provider} provider={provider} size={13} theme={theme} />
-                      ))}
-                    </View>
-                    <Text numberOfLines={1} style={[text.body, { flexShrink: 1, minWidth: 0 }]}>
-                      {row.displayName}
-                    </Text>
-                    {kindFilter === "all" ? <KindBadge theme={theme} kind={row.kind} /> : null}
-                  </View>
-                  {detail ? (
-                    <Text numberOfLines={1} style={text.label}>
-                      {detail}
-                    </Text>
-                  ) : null}
-                  {barValue > 0 && peak > 0 ? (
-                    <ShareLine value={barValue} peak={peak} color={color} />
-                  ) : null}
-                </View>
-
-                {columns.mode === "narrow" ? (
-                  <View style={{ width: columns.figure, flexShrink: 0, alignItems: "flex-end", gap: GAP.inline }}>
-                    <Text
-                      numberOfLines={1}
-                      style={[text.body, { color: role.foreground, fontVariant: TABULAR }]}
-                    >
-                      {effectiveSortBy === "tokens"
-                        ? formatEstTokens(row.estTokens)
-                        : formatCount(row.calls)}
-                    </Text>
-                    <Text numberOfLines={1} style={[text.label, { fontVariant: TABULAR }]}>
-                      {effectiveSortBy === "tokens"
-                        ? `${formatCount(row.calls)} calls`
-                        : row.estTokens > 0
-                          ? formatEstTokens(row.estTokens)
-                          : formatPercent(row.share)}
-                    </Text>
-                  </View>
-                ) : columns.mode === "medium" ? (
-                  <>
-                    <Text
-                      numberOfLines={1}
-                      style={figureStyle(theme, MEDIUM_CALLS_WIDTH, effectiveSortBy === "calls")}
-                    >
-                      {formatCount(row.calls)}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={figureStyle(theme, MEDIUM_TOKENS_WIDTH, effectiveSortBy === "tokens")}
-                    >
-                      {formatEstTokens(row.estTokens)}
-                    </Text>
-                  </>
-                ) : (
-                  <>
-                    <Text
-                      numberOfLines={1}
-                      style={figureStyle(theme, WIDE_CALLS_WIDTH, effectiveSortBy === "calls")}
-                    >
-                      {formatCount(row.calls)}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={figureStyle(theme, WIDE_TOKENS_WIDTH, effectiveSortBy === "tokens")}
-                    >
-                      {formatEstTokens(row.estTokens)}
-                    </Text>
-                    <Text numberOfLines={1} style={figureStyle(theme, WIDE_SHARE_WIDTH)}>
-                      {formatPercent(activeShare)}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        figureStyle(theme, WIDE_ERRORS_WIDTH),
-                        hasErrors ? { color: role.destructive } : null,
-                      ]}
-                    >
-                      {hasErrors ? formatCount(row.errors) : "—"}
-                    </Text>
-                  </>
-                )}
-              </HoverRow>
-            );
-          })
-        )}
-
-        {hasTokens && rows.length > 0 ? (
-          <Text style={[text.label, { paddingHorizontal: space(2), paddingTop: space(2) }]}>
-            ~Tokens estimates tool input and output payload size (~chars / 4).
-          </Text>
-        ) : null}
-
-        {paging ? (
-          <Pager
+      <Table
+        theme={theme}
+        measured={measured}
+        layout={layout}
+        name={kindFilter === "all" ? "Tool / Skill" : ACTIVITY_KIND_LABELS[kindFilter]}
+        columns={activityColumns(layout, sortBy)}
+        rows={rows}
+        empty={
+          summary.available
+            ? "No tool, skill, or MCP activity in this window."
+            : "Tool and skill activity requires an updated host daemon."
+        }
+        note={
+          hasTokens && rows.length > 0 ? (
+            <Text style={[label, { paddingHorizontal: space(2), paddingTop: space(2) }]}>
+              ~Tokens estimates tool input and output payload size (~chars / 4).
+            </Text>
+          ) : null
+        }
+        paging={paging}
+      >
+        {(entry, number) => (
+          <ActivityItem
+            key={entry.key}
             theme={theme}
-            page={paging.page}
-            slice={slice}
-            pageSize={paging.pageSize}
-            showPageSize={!paging.hidePageSize}
-            onPageChange={paging.onPageChange}
-            onPageSizeChange={paging.onPageSizeChange}
+            layout={layout}
+            number={number}
+            entry={entry}
+            sortBy={sortBy}
+            peak={peak}
+            showKind={kindFilter === "all"}
           />
-        ) : null}
-      </View>
+        )}
+      </Table>
     </View>
   );
 });

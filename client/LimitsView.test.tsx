@@ -1,15 +1,16 @@
 /** @vitest-environment jsdom */
-import type { ComponentProps } from "react";
 import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ALL_PROVIDERS } from "./aggregate.js";
-import { LimitsView, type QuotaHistoryByDays } from "./LimitsView.js";
+import type { LimitDisplayMode } from "./limits.js";
+import { LimitsView } from "./LimitsView.js";
 import { bucket, monthlyBars } from "./quotaHistory.fixtures.js";
 import { RedactionProvider, SensitiveText } from "./RedactedText.js";
 import type { ProviderUsage } from "./usageReports.js";
 import { theme } from "./theme.fixtures.js";
+import type { LimitsData } from "./useLimitsData.js";
 
 vi.mock("./usageBackend.js", () => ({
   useUsageBackend: () => ({ redeemResetCredit: async () => ({ outcome: "nothingToReset" }) }),
@@ -23,22 +24,43 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
 
 const now = Date.parse("2026-12-20T12:00:00Z");
 
-type LimitsOptions = Partial<ComponentProps<typeof LimitsView>> & { masked?: boolean };
+type LimitsHistory = LimitsData["history"];
+
+const NOT_READ = { data: undefined, loading: false, error: null };
+const NO_HISTORY: LimitsHistory["byDays"] = { 7: NOT_READ, 30: NOT_READ };
+
+interface LimitsOptions extends Partial<LimitsHistory> {
+  compact?: boolean;
+  displayMode?: LimitDisplayMode;
+  masked?: boolean;
+}
 
 function renderLimits(providers: ProviderUsage[], initial: LimitsOptions = {}) {
   const client = new QueryClient();
-  function view({ masked, ...props }: LimitsOptions) {
+  function view({
+    masked,
+    compact = false,
+    displayMode = "remaining",
+    byDays = NO_HISTORY,
+    request = () => {},
+    prefetch = () => {},
+  }: LimitsOptions) {
     const limits = (
       <LimitsView
         theme={theme}
-        compact={false}
-        providers={providers}
-        credits={{ accounts: [], errors: [] }}
-        logins={[]}
+        compact={compact}
+        reading={{ providers, now }}
+        limits={{
+          credits: { accounts: [], errors: [] },
+          logins: [],
+          antigravityLogins: [],
+          history: { byDays, request, prefetch },
+          accountRefresh: { pending: null, busy: false, run: () => {} },
+          redeemed: () => {},
+        }}
+        machine="Desk"
         visible={ALL_PROVIDERS}
-        now={now}
-        onRedeemed={() => {}}
-        {...props}
+        displayMode={displayMode}
       />
     );
     return (
@@ -111,9 +133,10 @@ function weeklySeries(
 function history(
   series: QuotaWindowSeries[],
   options: { days?: 7 | 30; bucketHours?: number; passiveScanPending?: boolean; error?: Error } = {},
-): QuotaHistoryByDays {
+): LimitsHistory["byDays"] {
   const { days = 7, bucketHours = 4, error = null, passiveScanPending } = options;
   return {
+    ...NO_HISTORY,
     [days]: {
       loading: false,
       error,
@@ -265,21 +288,21 @@ describe("LimitsView balances", () => {
       weeklyAccount("claude", "beta", 55, "2026-12-25T12:00:00Z"),
     ];
 
-    const onRequestHistoryDays = vi.fn();
+    const request = vi.fn();
     const bars = [fourHourBucket("2026-12-19T08:00:00Z", 80), fourHourBucket("2026-12-19T12:00:00Z", 70)];
     const through = Date.parse("2026-12-19T16:00:00Z");
     const update = renderLimits(providers, {
       masked: false,
-      quotaHistoryByDays: history([
+      byDays: history([
         weeklySeries(providers[0]!, bars, through),
         weeklySeries(providers[1]!, bars.map((b) => ({ ...b, remainingPct: 45 })), through),
       ]),
-      onRequestHistoryDays,
+      request,
     });
 
     // Switch Weekly card to Line mode -> requests 7d, shows short account labels (no All overlay), and preserves selection across Line/Bar.
     fireEvent.click(screen.getByRole("tab", { name: "Line" }));
-    expect(onRequestHistoryDays).toHaveBeenCalledWith(7);
+    expect(request).toHaveBeenCalledWith(7);
     expect(screen.queryByRole("tab", { name: "All" })).toBeNull();
     expect(screen.getByRole("tab", { name: "alpha" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: "beta" })).toBeTruthy();
@@ -316,7 +339,7 @@ describe("LimitsView balances", () => {
 
     renderLimits(providers, {
       compact: true,
-      quotaHistoryByDays: history([weeklySeries(providers[0]!, bars, base + 12 * 12 * 3_600_000)], {
+      byDays: history([weeklySeries(providers[0]!, bars, base + 12 * 12 * 3_600_000)], {
         bucketHours: 12,
       }),
     });
@@ -365,7 +388,7 @@ describe("LimitsView balances", () => {
       const pcts = [95, 62, 31, 14];
       const bars = pcts.map((pct, idx) => fourHourBucket(base + idx * 4 * 3_600_000, pct));
       renderLimits(providers, {
-        quotaHistoryByDays: history([weeklySeries(providers[0]!, bars, base + 16 * 3_600_000)]),
+        byDays: history([weeklySeries(providers[0]!, bars, base + 16 * 3_600_000)]),
       });
 
       const triggerResize = async () => {
@@ -491,7 +514,7 @@ describe("LimitsView balances", () => {
       },
     ];
 
-    renderLimits(providers, { onRequestHistoryDays: (key) => requested.push(key) });
+    renderLimits(providers, { request: (key) => requested.push(key) });
 
     expect(screen.getByText("80%")).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Session view" })).toBeNull();
@@ -518,9 +541,9 @@ describe("LimitsView balances", () => {
     ];
 
     const update = renderLimits(providers, {
-      quotaHistoryByDays: { 7: { loading: true, error: null } },
-      onRequestHistoryDays: (key) => requested.push(key),
-      onPrefetchHistoryDays: (key) => prefetched.push(key),
+      byDays: { ...NO_HISTORY, 7: { ...NOT_READ, loading: true } },
+      request: (key) => requested.push(key),
+      prefetch: (key) => prefetched.push(key),
     });
 
     const lineTab = screen.getByRole("tab", { name: "Line" });
@@ -537,7 +560,7 @@ describe("LimitsView balances", () => {
     expect(screen.queryByText(/Pace 50% \(-12%\)/)).toBeNull();
 
     // While Codex passive backfill is pending with no Codex bars yet, hold the loading frame.
-    update({ quotaHistoryByDays: history([], { passiveScanPending: true }) });
+    update({ byDays: history([], { passiveScanPending: true }) });
     expect(screen.getByTestId("window-history-loading-weekly")).toBeTruthy();
 
     // Even when a single populated current bucket exists alongside empty allocated buckets,
@@ -546,18 +569,18 @@ describe("LimitsView balances", () => {
       fourHourBucket("2026-12-17T08:00:00Z", null),
       fourHourBucket(now - 4 * 3_600_000, 38),
     ], now);
-    update({ quotaHistoryByDays: history([live], { passiveScanPending: true }) });
+    update({ byDays: history([live], { passiveScanPending: true }) });
     expect(screen.getByTestId("window-history-loading-weekly")).toBeTruthy();
 
     // Once backfill settles with still only that single live bucket, allow live-only fallback.
-    update({ quotaHistoryByDays: history([live]) });
+    update({ byDays: history([live]) });
     expect(screen.queryByTestId("window-history-loading-weekly")).toBeNull();
     expect(screen.getByText(/Pace 50% \(-12%\)/)).toBeTruthy();
 
     // Query failure with stale passiveScanPending=true and no populated bars surfaces an error
     // instead of staying stuck in loading or flashing live-only fallback.
     update({
-      quotaHistoryByDays: history([], { passiveScanPending: true, error: new Error("DB offline") }),
+      byDays: history([], { passiveScanPending: true, error: new Error("DB offline") }),
     });
     expect(screen.getByRole("alert").textContent).toContain("Unable to load quota history");
     expect(screen.queryByText(/Pace 50% \(-12%\)/)).toBeNull();
@@ -565,7 +588,7 @@ describe("LimitsView balances", () => {
     // Once history arrives, the full cycle chart renders immediately.
     const cycleBars = [fourHourBucket("2026-12-17T08:00:00Z", 92), fourHourBucket("2026-12-19T08:00:00Z", 64)];
     const cycle = weeklySeries(providers[0]!, cycleBars, Date.parse("2026-12-19T12:00:00Z"));
-    update({ quotaHistoryByDays: history([cycle]) });
+    update({ byDays: history([cycle]) });
     expect(screen.queryByTestId("window-history-loading-weekly")).toBeNull();
     expect(screen.getByText(/Pace 50% \(-12%\)/)).toBeTruthy();
   });
@@ -582,7 +605,7 @@ describe("LimitsView balances", () => {
       });
     };
 
-    const update = renderLimits(providers, { quotaHistoryByDays: makeHistory(false) });
+    const update = renderLimits(providers, { byDays: makeHistory(false) });
 
     fireEvent.click(screen.getByRole("tab", { name: "Line" }));
     fireEvent.click(screen.getByRole("tab", { name: "30d" }));
@@ -590,7 +613,7 @@ describe("LimitsView balances", () => {
     expect(screen.getByTestId("reset-line-scheduled-8")).toBeTruthy();
     expect(screen.queryByTestId("reset-reason-legend")).toBeNull();
 
-    update({ quotaHistoryByDays: makeHistory(true) });
+    update({ byDays: makeHistory(true) });
 
     const scheduledLine = screen.getByTestId("reset-line-scheduled-8");
     const reboundLine = screen.getByTestId("reset-line-rebound-28");

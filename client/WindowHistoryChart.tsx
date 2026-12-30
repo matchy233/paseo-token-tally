@@ -1,7 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { memo, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { QuotaWindowSeries } from "../shared/contracts/quota.js";
 import type { ChartStyle } from "./chart.js";
 import { cycleChartGeometry } from "./cycleChart.js";
 import { CycleHistoryPlot } from "./CycleHistoryPlot.js";
@@ -20,6 +19,7 @@ import { useMaskEmails } from "./RedactedText.js";
 import { GAP, RADIUS, roles, space } from "./scale.js";
 import { figures, font, row, spread } from "./style.js";
 import { CENTERED_STATE, LoadingState, Segmented, useMeasuredWidth } from "./ui.js";
+import type { LimitsData } from "./useLimitsData.js";
 import {
   accountChipLabel,
   type MatchedAccountHistory,
@@ -39,11 +39,7 @@ interface WindowHistoryChartProps {
   readonly range: WindowHistoryRange;
   readonly hasActiveCycle: boolean;
   readonly onRangeChange: (range: WindowHistoryRange) => void;
-  readonly series: readonly QuotaWindowSeries[];
-  readonly codexAccountCount: number | null | undefined;
-  readonly loading: boolean;
-  readonly passiveScanPending: boolean;
-  readonly error: unknown;
+  readonly history: LimitsData["history"]["byDays"][7];
 }
 
 const PLOT_HEIGHT = historyPlotHeight(LOOK);
@@ -148,11 +144,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
   range,
   hasActiveCycle,
   onRangeChange,
-  series,
-  codexAccountCount,
-  loading,
-  passiveScanPending,
-  error,
+  history: { data: recording, loading, error },
 }: WindowHistoryChartProps) {
   const role = roles(theme);
   const provider = knownProvider(pool.driver);
@@ -160,8 +152,9 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
   const [selected, setSelected] = useState<number | null>(null);
   const [width, onLayout] = useMeasuredWidth(`window-history:${pool.driver}:${limitWindow.id}`);
   const matched = useMemo(
-    () => matchWindowHistory(pool, limitWindow, series, codexAccountCount),
-    [pool, limitWindow, series, codexAccountCount],
+    () =>
+      matchWindowHistory(pool, limitWindow, recording?.series ?? [], recording?.codexAccountCount),
+    [pool, limitWindow, recording],
   );
   const color = useMemo(
     () =>
@@ -171,14 +164,6 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
         role.foreground,
       ),
     [provider, theme],
-  );
-  const options = useMemo(
-    () =>
-      windowHistoryRangeOptions(hasActiveCycle).map(({ value, label }) => ({
-        value: String(value),
-        label,
-      })),
-    [hasActiveCycle],
   );
 
   const memberOf = ({ account }: MatchedAccountHistory) =>
@@ -218,7 +203,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
   const recorded = history?.bars.some((bar) => finitePct(bar.remainingPct) !== null) ?? false;
   const hasHistory = isCycle ? (cycle?.observedRuns.length ?? 0) > 0 : recorded;
   const waiting =
-    !hasHistory && (loading || (provider === "codex" && passiveScanPending && !error));
+    !hasHistory && (loading || (provider === "codex" && recording?.passiveScanPending && !error));
   const failed = error && (isCycle ? !recorded : !plotted);
 
   const through = isCycle ? history?.historyThroughMs : plotted?.historyThroughMs;
@@ -323,9 +308,9 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
         <Segmented
           theme={theme}
           label={`${limitWindow.label} history range`}
-          options={options}
-          value={String(range)}
-          onChange={(next) => onRangeChange(next === "cycle" ? next : next === "7" ? 7 : 30)}
+          options={windowHistoryRangeOptions(hasActiveCycle)}
+          value={range}
+          onChange={onRangeChange}
         />
       </View>
       {plot()}

@@ -1,27 +1,16 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): packages/shared/src/usageLimits.ts
 // (pooling, pace and reset clocks). Paseo driver ids stand in for T3's ("claude" for "claudeAgent").
-
 import type { AccountResetCredits } from "../shared/resetCredits.js";
+import type { UsageBalanceReading } from "./usageReports.js";
 
 const MINUTE = 60_000;
 
-export type LimitWindowKind = "session" | "weekly" | "monthly" | "other";
+const WINDOW_KINDS = ["session", "weekly", "monthly", "other"] as const;
+export type LimitWindowKind = (typeof WINDOW_KINDS)[number];
 
-export type LimitBalanceUnit = "usd" | "credits" | "requests" | "tokens";
-export type LimitTone = "default" | "ok" | "warning" | "danger";
-
-/** One structured metered balance, such as credits or extra usage. */
-export interface LimitBalanceEntry {
-  readonly id: string;
-  readonly label: string;
-  readonly shortLabel?: string | undefined;
-  readonly used?: number | null | undefined;
-  readonly remaining?: number | null | undefined;
-  readonly limit?: number | null | undefined;
-  readonly unit: LimitBalanceUnit;
-  readonly resetsAt?: string | null | undefined;
-  readonly tone?: LimitTone | undefined;
-}
+/** A metered balance, such as credits or extra usage, with figures that are numbers or missing. */
+export type LimitBalanceEntry = Omit<UsageBalanceReading, "used" | "remaining" | "limit"> &
+  Readonly<Record<"used" | "remaining" | "limit", number | null>>;
 
 /** One usage window, as T3's `ServerProviderUsageWindow`. */
 export interface LimitWindow {
@@ -35,18 +24,22 @@ export interface LimitWindow {
   readonly windowDurationMins?: number | undefined;
 }
 
-/** One signed-in account of a provider and the windows it reports. */
-export interface LimitAccount {
+/** The login a card or a segment stands for. */
+export interface LimitLogin {
   readonly key: string;
   readonly driver: string;
   /** Provider name for the section header, e.g. "Claude". */
   readonly providerLabel: string;
   /** Segment name, e.g. "Claude (Work)". */
   readonly displayName: string;
-  /** What history keys this account on when `displayName` carries provider aliases. */
-  readonly accountName?: string | undefined;
   /** The `usage.list` id a refresh names; absent for logins this plugin read itself. */
   readonly reportId?: string | undefined;
+}
+
+/** One signed-in account of a provider and the windows it reports. */
+export interface LimitAccount extends LimitLogin {
+  /** What history keys this account on when `displayName` carries provider aliases. */
+  readonly accountName?: string | undefined;
   /** Lowercased login email, when the account label names one. */
   readonly email: string | undefined;
   /** Plan tier for the capacity multipliers, e.g. "Max" (Claude) or "Pro 200" (Codex). */
@@ -76,8 +69,7 @@ export interface LimitPoolReset {
 }
 
 export type LimitPoolColumn =
-  | LimitPoolMember
-  | { readonly account: LimitAccount; readonly window: null };
+  LimitPoolMember | { readonly account: LimitAccount; readonly window: null };
 
 export interface LimitPoolWindow {
   readonly id: string;
@@ -103,26 +95,21 @@ export interface LimitPool {
 
 export type LimitPace = "ahead" | "on" | "under";
 
-const WINDOW_KIND_ORDER: Record<LimitWindowKind, number> = {
-  session: 0,
-  weekly: 1,
-  monthly: 2,
-  other: 3,
-};
-
 const byKind = (left: { kind: LimitWindowKind }, right: { kind: LimitWindowKind }) =>
-  WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind];
+  WINDOW_KINDS.indexOf(left.kind) - WINDOW_KINDS.indexOf(right.kind);
+
+function addTo<Value>(lists: Map<string, Value[]>, key: string, value: Value) {
+  const list = lists.get(key);
+  if (list) list.push(value);
+  else lists.set(key, [value]);
+}
 
 export function collectLimitPools(
   accounts: readonly LimitAccount[],
   now: number,
 ): readonly LimitPool[] {
   const byDriver = new Map<string, LimitAccount[]>();
-  for (const account of accounts) {
-    const list = byDriver.get(account.driver);
-    if (list) list.push(account);
-    else byDriver.set(account.driver, [account]);
-  }
+  for (const account of accounts) addTo(byDriver, account.driver, account);
   return [...byDriver].map(([driver, members]) => {
     const sorted = sortAccounts(driver, members, now);
     return {
@@ -147,26 +134,21 @@ function sortAccounts(
   members: readonly LimitAccount[],
   now: number,
 ): LimitAccount[] {
-  const orderWindow = members.flatMap((account) => account.windows).sort(byKind)[0];
-  const orderReset = (account: LimitAccount) => {
-    const found = account.windows.find(
-      (candidate) => orderWindow && poolKey(driver, candidate) === poolKey(driver, orderWindow),
+  const [first] = members.flatMap(({ windows }) => windows).sort(byKind);
+  const resetOf = (account: LimitAccount) => {
+    const window = account.windows.find(
+      (candidate) => first && poolKey(driver, candidate) === poolKey(driver, first),
     );
-    return (
-      (found ? resetMillis(poolMember(account, found, now).window) : null) ??
-      Number.POSITIVE_INFINITY
-    );
+    return (window && parseTime(poolMember(account, window, now).window.resetsAt)) ?? Infinity;
   };
+  const nameOf = ({ displayName }: LimitAccount) => displayName.toLowerCase();
   return [...members].sort(
     (left, right) =>
-      orderReset(left) - orderReset(right) ||
-      accountSortName(left).localeCompare(accountSortName(right)) ||
+      // Two missing resets are Infinity - Infinity, which is NaN and so falls through.
+      resetOf(left) - resetOf(right) ||
+      nameOf(left).localeCompare(nameOf(right)) ||
       left.key.localeCompare(right.key),
   );
-}
-
-function accountSortName(account: LimitAccount): string {
-  return account.displayName.toLowerCase();
 }
 
 const CODEX_PLAN_CAPACITY: Record<string, number> = { Plus: 1, "Pro 100": 5, "Pro 200": 20 };
@@ -205,28 +187,17 @@ function poolMember(account: LimitAccount, reported: LimitWindow, now: number): 
   const spentWeekly = spentWeeklyOf(account, reported);
   if (!spentWeekly) return { account, window: reported, refillPercent: reported.usedPercent };
 
-  const weeklyReset = resetMillis(spentWeekly);
-  const sessionReset = resetMillis(reported);
+  const weeklyReset = parseTime(spentWeekly.resetsAt);
+  const sessionReset = parseTime(reported.resetsAt);
   const cutoff = Math.max(now, Date.parse(account.checkedAt));
   let resetsAt: string | undefined;
   let refillPercent = 0;
   // A stale or missing clock cannot tell us when blocked quota becomes usable.
-  if (
-    weeklyReset !== null &&
-    sessionReset !== null &&
-    weeklyReset > cutoff &&
-    sessionReset > cutoff
-  ) {
-    if (sessionReset <= weeklyReset) {
-      resetsAt = spentWeekly.resetsAt;
-      refillPercent = 100;
-    } else if (reported.usedPercent >= 100) {
-      resetsAt = reported.resetsAt;
-      refillPercent = 100;
-    } else {
-      resetsAt = spentWeekly.resetsAt;
-      refillPercent = 100 - Math.max(0, Math.min(100, reported.usedPercent));
-    }
+  if (weeklyReset && sessionReset && weeklyReset > cutoff && sessionReset > cutoff) {
+    const spent = reported.usedPercent >= 100;
+    const sessionLast = sessionReset > weeklyReset;
+    resetsAt = sessionLast && spent ? reported.resetsAt : spentWeekly.resetsAt;
+    refillPercent = sessionLast && !spent ? 100 - Math.max(0, reported.usedPercent) : 100;
   }
   return {
     account,
@@ -260,75 +231,48 @@ function groupMembers(
       const key = byKey.get(pooled)?.some((seen) => seen.account === account)
         ? `${member.window.kind}:${member.window.id}`
         : pooled;
-      const list = byKey.get(key);
-      if (list) list.push(member);
-      else byKey.set(key, [member]);
+      addTo(byKey, key, member);
     }
   }
   return byKey;
 }
 
-/** One unknown plan makes the pool incomparable by plan, so every member then counts once. */
-function memberWeights(
-  members: readonly LimitPoolMember[],
-  kind: LimitWindowKind,
-): Map<LimitPoolMember, number> {
-  const capacities = members.map((member) => planCapacity(member.account, kind));
-  const weights = capacities.every((capacity) => capacity !== undefined)
-    ? capacities
-    : members.map(() => 1);
-  return new Map(members.map((member, index) => [member, weights[index]!]));
-}
-
-/** Judge pace only for windows with reset clocks; others add spend without elapsed time. */
-function pooledPace(
-  members: readonly LimitPoolMember[],
-  weightOf: Map<LimitPoolMember, number>,
-  now: number,
-): LimitPace | null {
-  const timed = members.flatMap((member) => {
-    const share = elapsedShare(member.window, now);
-    return share === null
-      ? []
-      : [{ used: member.window.usedPercent, elapsed: share, weight: weightOf.get(member)! }];
-  });
-  if (timed.length === 0) return null;
-  const timedWeight = timed.reduce((sum, entry) => sum + entry.weight, 0);
-  const timedUsed = timed.reduce((sum, entry) => sum + entry.used * entry.weight, 0) / timedWeight;
-  const meanElapsed =
-    timed.reduce((sum, entry) => sum + entry.elapsed * entry.weight, 0) / timedWeight;
-  return paceOfShares(timedUsed, meanElapsed);
-}
-
-interface TimedBurnSample {
-  readonly used: number;
-  readonly durationMs: number;
-  readonly elapsedMs: number;
-  readonly remainingWindowMs: number;
+interface Weighted {
   readonly weight: number;
 }
 
-function collectTimedBurnSamples(
+interface WeightedMember extends Weighted {
+  readonly member: LimitPoolMember;
+}
+
+/** One unknown plan makes the pool incomparable by plan, so every member then counts once. */
+function weighMembers(
   members: readonly LimitPoolMember[],
-  weightOf: Map<LimitPoolMember, number>,
-  now: number,
-): TimedBurnSample[] {
-  return members.flatMap((member) => {
-    const resetsAt = resetMillis(member.window);
-    const mins = member.window.windowDurationMins;
-    if (resetsAt === null || mins === undefined || mins <= 0 || resetsAt <= now) return [];
-    const durationMs = mins * MINUTE;
-    const remainingWindowMs = resetsAt - now;
-    return [
-      {
-        used: member.window.usedPercent,
-        durationMs,
-        elapsedMs: Math.max(0, durationMs - remainingWindowMs),
-        remainingWindowMs,
-        weight: weightOf.get(member)!,
-      },
-    ];
+  kind: LimitWindowKind,
+): WeightedMember[] {
+  const capacities = members.map(({ account }) => planCapacity(account, kind));
+  const comparable = capacities.every((capacity) => capacity !== undefined);
+  return members.map((member, index) => ({ member, weight: comparable ? capacities[index]! : 1 }));
+}
+
+const totalWeight = (entries: readonly Weighted[]) =>
+  entries.reduce((sum, { weight }) => sum + weight, 0);
+
+const weightedMean = <Entry extends Weighted>(
+  entries: readonly Entry[],
+  pick: (entry: Entry) => number,
+) => entries.reduce((sum, entry) => sum + pick(entry) * entry.weight, 0) / totalWeight(entries);
+
+/** Judge pace only for windows with reset clocks; others add spend without elapsed time. */
+function pooledPace(members: readonly WeightedMember[], now: number): LimitPace | null {
+  const timed = members.flatMap(({ member: { window }, weight }) => {
+    const elapsed = elapsedShare(window, now);
+    return elapsed === null ? [] : [{ used: window.usedPercent, elapsed, weight }];
   });
+  if (timed.length === 0) return null;
+  const gap =
+    weightedMean(timed, ({ used }) => used) - weightedMean(timed, ({ elapsed }) => elapsed) * 100;
+  return gap > 5 ? "ahead" : gap < -5 ? "under" : "on";
 }
 
 export interface CycleBounds {
@@ -337,79 +281,72 @@ export interface CycleBounds {
   readonly durationMs: number;
 }
 
-/** Active cycle bounds `[resetsAt - duration, resetsAt]`, or null if no active cycle clock exists. */
+type Clock = Pick<LimitWindow, "resetsAt" | "windowDurationMins">;
+
+function cycleOf({ resetsAt, windowDurationMins = 0 }: Clock): CycleBounds | null {
+  const endMs = parseTime(resetsAt);
+  const durationMs = windowDurationMins * MINUTE;
+  return endMs === null || durationMs <= 0
+    ? null
+    : { startMs: endMs - durationMs, endMs, durationMs };
+}
+
+/** The running cycle `[resetsAt - duration, resetsAt]`, or null when no clock says there is one. */
 export function memberCycleBounds(window: Clock, now: number): CycleBounds | null {
-  const resetsAt = resetMillis(window);
-  const mins = window.windowDurationMins;
-  if (resetsAt === null || mins === undefined || mins <= 0 || resetsAt <= now) return null;
-  const durationMs = mins * MINUTE;
-  return { startMs: resetsAt - durationMs, endMs: resetsAt, durationMs };
+  const cycle = cycleOf(window);
+  return cycle && cycle.endMs > now ? cycle : null;
+}
+
+/** What the spending so far makes of a whole cycle, in percent; null while too little has passed. */
+function projectedUse(used: number, elapsedMs: number, durationMs: number): number | null {
+  const least = Math.max(MINUTE, Math.min(durationMs * 0.01, 60 * MINUTE));
+  if (used <= 0 || used >= 100 || elapsedMs < least) return null;
+  return (used / elapsedMs) * durationMs;
+}
+
+/** Projects time until exhaustion when the average burn rate would run out before reset. */
+function pooledRunsOutInMs(members: readonly WeightedMember[], now: number): number | null {
+  const timed = members.flatMap(({ member: { window }, weight }) => {
+    const cycle = memberCycleBounds(window, now);
+    return cycle ? [{ ...cycle, used: window.usedPercent, weight }] : [];
+  });
+  if (timed.length === 0) return null;
+  const used = weightedMean(timed, (entry) => entry.used);
+  const elapsedMs = weightedMean(timed, ({ startMs }) => Math.max(0, now - startMs));
+  const projected = projectedUse(
+    used,
+    elapsedMs,
+    weightedMean(timed, (entry) => entry.durationMs),
+  );
+  if (projected === null || projected <= 100) return null;
+  const runsOutInMs = ((100 - used) / used) * elapsedMs;
+  const resetsInMs = weightedMean(timed, ({ endMs }) => endMs - now);
+  return runsOutInMs < resetsInMs ? Math.round(runsOutInMs) : null;
 }
 
 /** Projects time until exhaustion for a single account using the same rate formula as pool totals. */
 export function memberRunsOutInMs(member: LimitPoolMember, now: number): number | null {
-  return pooledRunsOutInMs([member], new Map([[member, 1]]), now);
+  return pooledRunsOutInMs([{ member, weight: 1 }], now);
 }
 
-/**
- * Projects remaining allowance at reset when a single account's burn rate will not exhaust before
- * reset. Returns null if the account is projected to run out early, has 0%/100% usage, or has too
- * little elapsed time in the cycle.
- */
+/** What an account has left at its reset, or null when it runs out before or it is too early to say. */
 export function memberProjectedRemainingAtReset(
-  member: LimitPoolMember,
+  { window }: LimitPoolMember,
   now: number,
 ): number | null {
-  const bounds = memberCycleBounds(member.window, now);
-  if (!bounds) return null;
-  const used = member.window.usedPercent;
-  if (used <= 0 || used >= 100) return null;
-  const elapsedMs = Math.max(0, now - bounds.startMs);
-  const minimumElapsed = Math.max(MINUTE, Math.min(bounds.durationMs * 0.01, 60 * MINUTE));
-  if (elapsedMs < minimumElapsed) return null;
-  const projectedUsed = (used / elapsedMs) * bounds.durationMs;
-  if (!Number.isFinite(projectedUsed) || projectedUsed >= 100) return null;
-  return Math.round(Math.max(0, Math.min(100, 100 - projectedUsed)));
+  const cycle = memberCycleBounds(window, now);
+  const projected =
+    cycle && projectedUse(window.usedPercent, Math.max(0, now - cycle.startMs), cycle.durationMs);
+  return projected === null || projected >= 100 ? null : Math.round(100 - projected);
 }
 
-/** Projects time until exhaustion when average burn rate would run out before reset. */
-function pooledRunsOutInMs(
-  members: readonly LimitPoolMember[],
-  weightOf: Map<LimitPoolMember, number>,
-  now: number,
-): number | null {
-  const timed = collectTimedBurnSamples(members, weightOf, now);
-  if (timed.length === 0) return null;
-  const timedWeight = timed.reduce((sum, entry) => sum + entry.weight, 0);
-  const avg = (pick: (entry: TimedBurnSample) => number) =>
-    timed.reduce((sum, entry) => sum + pick(entry) * entry.weight, 0) / timedWeight;
-  const used = avg((entry) => entry.used);
-  if (used <= 0 || used >= 100) return null;
-  const durationMs = avg((entry) => entry.durationMs);
-  const elapsedMs = avg((entry) => entry.elapsedMs);
-  const remainingWindowMs = avg((entry) => entry.remainingWindowMs);
-  const minimumElapsed = Math.max(MINUTE, Math.min(durationMs * 0.01, 60 * MINUTE));
-  if (elapsedMs < minimumElapsed || (used / elapsedMs) * durationMs <= 100) return null;
-  const runsOutInMs = ((100 - used) / used) * elapsedMs;
-  if (!Number.isFinite(runsOutInMs) || runsOutInMs <= 0 || runsOutInMs >= remainingWindowMs) {
-    return null;
-  }
-  return Math.round(runsOutInMs);
-}
-
-function pooledResets(
-  members: readonly LimitPoolMember[],
-  weightOf: Map<LimitPoolMember, number>,
-  totalWeight: number,
-): LimitPoolReset[] {
+function pooledResets(members: readonly WeightedMember[]): LimitPoolReset[] {
+  const total = totalWeight(members);
   return members
-    .flatMap((member) => {
-      const at = resetMillis(member.window);
-      if (at === null) return [];
-      const restoresPercent = Math.round(
-        (member.refillPercent * weightOf.get(member)!) / totalWeight,
-      );
-      return [{ member, at, restoresPercent }];
+    .flatMap(({ member, weight }) => {
+      const at = parseTime(member.window.resetsAt);
+      const restoresPercent = Math.round((member.refillPercent * weight) / total);
+      return at === null ? [] : [{ member, at, restoresPercent }];
     })
     .sort((left, right) => left.at - right.at);
 }
@@ -421,30 +358,26 @@ function poolWindow(
   now: number,
 ): LimitPoolWindow {
   const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
-  const first = members[0]!;
-  const weightOf = memberWeights(members, first.window.kind);
-  const totalWeight = [...weightOf.values()].reduce((sum, weight) => sum + weight, 0);
+  const { account, window } = members[0]!;
+  const { kind, label, shortLabel } = window;
+  const weighted = weighMembers(members, kind);
   // Sum in value order so reset order cannot change the rounded result.
-  const usedPercent =
-    compensatedSum(
-      members
-        .map((member) => member.window.usedPercent * weightOf.get(member)!)
-        .sort((a, b) => a - b),
-    ) / totalWeight;
+  const used = weighted.map(({ member, weight }) => member.window.usedPercent * weight);
+  const usedPercent = compensatedSum(used.sort((a, b) => a - b)) / totalWeight(weighted);
   return {
-    id: first.account.driver === "codex" ? key : first.window.id,
-    kind: first.window.kind,
-    label: first.window.label,
-    shortLabel: first.window.shortLabel,
+    id: account.driver === "codex" ? key : window.id,
+    kind,
+    label,
+    shortLabel,
     members,
     columns: accounts.map(
       (account) => memberByAccount.get(account.key) ?? { account, window: null },
     ),
     usedPercent: Math.round(usedPercent),
     remainingPercent: Math.round(100 - usedPercent),
-    pace: pooledPace(members, weightOf, now),
-    runsOutInMs: pooledRunsOutInMs(members, weightOf, now),
-    resets: pooledResets(members, weightOf, totalWeight),
+    pace: pooledPace(weighted, now),
+    runsOutInMs: pooledRunsOutInMs(weighted, now),
+    resets: pooledResets(weighted),
   };
 }
 
@@ -478,20 +411,18 @@ export function limitDisplayPercent(remainingPct: number, mode: LimitDisplayMode
   return Math.round(mode === "used" ? 100 - clamped : clamped);
 }
 
-function resetMillis(window: Pick<LimitWindow, "resetsAt">): number | null {
-  if (window.resetsAt === undefined) return null;
-  const at = Date.parse(window.resetsAt);
+/** What a window has left or used, as the setting asks. */
+export const shownPercent = (window: LimitWindow, mode: LimitDisplayMode) =>
+  limitDisplayPercent(remainingPercent(window), mode);
+
+export function parseTime(iso: string | null | undefined): number | null {
+  const at = Date.parse(iso ?? "");
   return Number.isFinite(at) ? at : null;
 }
 
-type Clock = Pick<LimitWindow, "resetsAt" | "windowDurationMins">;
-
 export function elapsedShare(window: Clock, now: number): number | null {
-  const resetsAt = resetMillis(window);
-  if (resetsAt === null || window.windowDurationMins === undefined) return null;
-  const length = window.windowDurationMins * MINUTE;
-  if (length <= 0) return null;
-  return Math.max(0, Math.min(1, (length - (resetsAt - now)) / length));
+  const cycle = cycleOf(window);
+  return cycle && Math.max(0, Math.min(1, (now - cycle.startMs) / cycle.durationMs));
 }
 
 /** Even pace position on the 0–100% bar in either remaining or used display mode. */
@@ -503,27 +434,4 @@ export function paceDisplayPercent(
   const elapsed = elapsedShare(window, now);
   if (elapsed === null) return null;
   return Math.round((mode === "used" ? elapsed : 1 - elapsed) * 100);
-}
-
-function paceOfShares(usedPercent: number, elapsed: number): LimitPace {
-  const gap = usedPercent - elapsed * 100;
-  if (gap > 5) return "ahead";
-  if (gap < -5) return "under";
-  return "on";
-}
-
-export type ResetCountdown =
-  | { readonly kind: "now" }
-  | { readonly kind: "momentarily" }
-  | { readonly kind: "in"; readonly ms: number };
-
-export function resetCountdown(
-  window: Pick<LimitWindow, "resetsAt">,
-  now: number,
-): ResetCountdown | null {
-  const resetsAt = resetMillis(window);
-  if (resetsAt === null) return null;
-  if (resetsAt <= now) return { kind: "now" };
-  if (resetsAt - now < MINUTE) return { kind: "momentarily" };
-  return { kind: "in", ms: resetsAt - now };
 }

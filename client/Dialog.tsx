@@ -14,11 +14,12 @@ import {
   useState,
 } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
-import { IconButton } from "./IconButton.js";
-import { floatingSurface } from "./surfaces.js";
-import { withAlpha } from "./glass.js";
 import { webDocument, webElement } from "./dom.js";
-import { GAP, roles, space, TEXT, WEIGHT } from "./scale.js";
+import { withAlpha } from "./glass.js";
+import { IconButton } from "./IconButton.js";
+import { GAP, roles, space } from "./scale.js";
+import { COVER, font, row, spread } from "./style.js";
+import { floatingSurface } from "./surfaces.js";
 
 interface Layer {
   readonly id: string;
@@ -44,30 +45,15 @@ export function OverlayHost({ children }: { readonly children: ReactNode }) {
       <WidthContext.Provider value={width}>
         <View style={{ flex: 1 }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
           {children}
-          {layer ? <View key={layer.id} style={FILL}>{layer.node}</View> : null}
+          {layer ? (
+            <View key={layer.id} style={COVER}>
+              {layer.node}
+            </View>
+          ) : null}
         </View>
       </WidthContext.Provider>
     </LayerContext.Provider>
   );
-}
-
-const FILL = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 } as const;
-
-function usePushLayer(node: ReactNode | null) {
-  const setLayer = useContext(LayerContext);
-  const id = useId();
-  useEffect(() => {
-    if (!setLayer) return;
-    if (node) {
-      setLayer(() => ({ id, node }));
-    } else {
-      setLayer((layer) => (layer?.id === id ? null : layer));
-    }
-  }, [setLayer, id, node]);
-  useEffect(() => {
-    if (!setLayer) return;
-    return () => setLayer((layer) => (layer?.id === id ? null : layer));
-  }, [setLayer, id]);
 }
 
 export interface DialogProps {
@@ -86,10 +72,16 @@ export interface DialogProps {
 
 /** T3's `Dialog` + `DialogPopup` + `DialogHeader`, drawn over the screen by `OverlayHost`. */
 export function Dialog(props: DialogProps) {
+  const setLayer = useContext(LayerContext);
   const width = useContext(WidthContext);
-  const overlay = useContext(LayerContext) !== null && width >= props.overlayFrom;
-  usePushLayer(overlay ? <DialogLayer {...props} /> : null);
-  if (overlay) return null;
+  const id = useId();
+  const show = width >= props.overlayFrom ? setLayer : null;
+  useEffect(() => {
+    if (!show) return;
+    show(() => ({ id, node: <DialogLayer {...props} /> }));
+    return () => show((layer) => (layer?.id === id ? null : layer));
+  });
+  if (show) return null;
   return (
     <Modal
       title={props.title}
@@ -100,7 +92,7 @@ export function Dialog(props: DialogProps) {
       }}
     >
       <Modal.Content>
-        <Text style={{ color: roles(props.theme).muted, ...TEXT.sm }}>{props.description}</Text>
+        <Text style={font(roles(props.theme).muted, "sm")}>{props.description}</Text>
         {props.children}
       </Modal.Content>
     </Modal>
@@ -119,24 +111,22 @@ function DialogLayer({
   children,
 }: DialogProps) {
   const role = roles(theme);
-  const close = useRef(onClose);
-  close.current = onClose;
-  const card = useWebFocus(close);
+  const card = useWebFocus(onClose);
   return (
     <OverlayContext.Provider value>
       <Pressable
         accessibilityLabel="Close dialog"
         tabIndex={-1}
-        onPress={() => close.current()}
+        onPress={() => onClose()}
         style={[
-          FILL,
+          COVER,
           { backgroundColor: withAlpha(role.background, 0.64) },
           web ? { backdropFilter: "blur(4px)" } : null,
         ]}
       />
       <View
         pointerEvents="box-none"
-        style={[FILL, { padding: space(4), alignItems: "center", justifyContent: "center" }]}
+        style={{ ...COVER, padding: space(4), alignItems: "center", justifyContent: "center" }}
       >
         <View
           ref={card}
@@ -150,25 +140,25 @@ function DialogLayer({
           ]}
         >
           <View style={{ gap: GAP.related, padding: space(6), paddingBottom: space(3) }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.related }}>
+            <View style={row(GAP.related)}>
               {icon}
               <Text
                 role="heading"
-                style={{
-                  flexShrink: 1,
-                  color: role.foreground,
-                  ...TEXT.xl,
-                  lineHeight: 27.5,
-                  fontWeight: WEIGHT.semibold,
-                }}
+                style={font(role.foreground, "xl", "semibold", { flexShrink: 1, lineHeight: 27.5 })}
               >
                 {title}
               </Text>
             </View>
-            <Text style={{ color: role.muted, ...TEXT.sm }}>{description}</Text>
+            <Text style={font(role.muted, "sm")}>{description}</Text>
           </View>
           {children}
-          <IconButton variant="close" icon="X" label="Close" theme={theme} onPress={() => close.current()} />
+          <IconButton
+            variant="close"
+            icon="X"
+            label="Close"
+            theme={theme}
+            onPress={() => onClose()}
+          />
         </View>
       </View>
     </OverlayContext.Provider>
@@ -179,8 +169,10 @@ function DialogLayer({
  * T3's dialog focus on web: focus moves into the dialog unless a field there took it, Tab stays
  * inside it, Esc closes, and focus returns to where it was on close.
  */
-function useWebFocus(close: { readonly current: () => void }) {
+function useWebFocus(onClose: () => void) {
   const card = useRef<View>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   // Layout effect: a key pressed right after the dialog appears must already find it focused and
   // listening, or Esc goes to the element that opened it and the dialog stays open.
   useLayoutEffect(() => {
@@ -189,43 +181,33 @@ function useWebFocus(close: { readonly current: () => void }) {
     const node = webElement(card.current);
     const previous = webElement(page.activeElement);
     if (node && !node.contains(page.activeElement)) node.focus();
-    const onKey = (event: KeyboardEvent) => handleDialogKey(node, event, close);
-    page.addEventListener("keydown", onKey);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Tab" && node) trapTab(node, event);
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      close.current();
+    };
+    page.addEventListener("keydown", onKeyDown);
     return () => {
-      page.removeEventListener("keydown", onKey);
+      page.removeEventListener("keydown", onKeyDown);
       if (previous?.isConnected) previous.focus();
     };
-  }, [close]);
+  }, []);
   return card;
 }
 
-function handleDialogKey(
-  node: HTMLElement | null,
-  event: KeyboardEvent,
-  close: { readonly current: () => void },
-) {
-  if (event.key === "Tab" && node) trapTab(node, event);
-  if (event.key !== "Escape" || event.defaultPrevented) return;
-  event.preventDefault();
-  close.current();
-}
-
 const TABBABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), ' +
+  "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), " +
   'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Wraps Tab from the last control to the first and Shift+Tab from the first to the last. */
 function trapTab(card: HTMLElement, event: KeyboardEvent) {
   const stops = Array.from(card.querySelectorAll<HTMLElement>(TABBABLE));
-  const first = stops[0];
-  if (!first) return;
-  const last = stops[stops.length - 1] ?? first;
   const active = card.ownerDocument.activeElement;
   const inside = active !== card && card.contains(active);
-  const edge = event.shiftKey ? first : last;
-  if (inside && active !== edge) return;
+  if (stops.length === 0 || (inside && active !== stops.at(event.shiftKey ? 0 : -1))) return;
   event.preventDefault();
-  (event.shiftKey ? last : first).focus();
+  stops.at(event.shiftKey ? -1 : 0)?.focus();
 }
 
 /** T3's `DialogPanel`: the scrolling body. `beforeFooter` trims its bottom as T3 does. */
@@ -245,7 +227,7 @@ export function DialogPanel({
         gap: GAP.section,
         padding: space(6),
         paddingTop: space(1),
-        paddingBottom: beforeFooter ? space(1) : space(6),
+        paddingBottom: space(beforeFooter ? 1 : 6),
       }}
     >
       {children}
@@ -258,14 +240,10 @@ export function DialogFooter({ children }: { readonly children: ReactNode }) {
   const overlay = useContext(OverlayContext);
   return (
     <View
-      style={{
-        flexDirection: "row",
+      style={spread(GAP.related, {
         flexWrap: "wrap",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: GAP.related,
-        ...(overlay ? { paddingHorizontal: space(6), paddingVertical: space(4) } : null),
-      }}
+        ...(overlay && { paddingHorizontal: space(6), paddingVertical: space(4) }),
+      })}
     >
       {children}
     </View>

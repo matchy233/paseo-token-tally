@@ -25,12 +25,12 @@ import {
   collectLimitPools,
   elapsedShare,
   remainingPercent,
-  resetCountdown,
   type LimitAccount,
   type LimitPool,
   type LimitPoolWindow,
   type LimitWindow,
 } from "./limits.js";
+import { formatResetsIn } from "./limitsCopy.js";
 import {
   contrastRatio,
   ensureChartContrast,
@@ -495,10 +495,7 @@ describe("pace, projections, bar geometry, and window history matching", () => {
     };
     expect(elapsedShare(win, NOW)).toBeCloseTo(0.6);
     expect(remainingPercent({ usedPercent: 33.6 })).toBe(66);
-    expect(resetCountdown({ resetsAt: "2026-09-03T12:01:00.000Z" }, NOW)).toEqual({
-      kind: "in",
-      ms: 60_000,
-    });
+    expect(formatResetsIn("2026-09-03T12:01:00.000Z", NOW)).toBe("resets in 1m");
 
     const acct: LimitAccount = {
       key: "fast",

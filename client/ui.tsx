@@ -94,25 +94,12 @@ export function useHover() {
 }
 
 /** A tooltip that opens while the pointer is over its trigger, and stays open after a press. */
-export function useTooltipTrigger(onOpenChange?: (open: boolean) => void) {
-  const [hovered, setHovered] = useState(false);
+export function useTooltipTrigger() {
+  const [hovered, hover] = useHover();
   const [pinned, setPinned] = useState(false);
-  // React Native Web calls the onHoverOut it saw when the pointer came in, so neither may set
-  // `pinned` from the value of its own render.
-  const hover = (next: boolean) => () => {
-    setHovered(next);
-    onOpenChange?.(next || pinned);
-  };
   return {
     open: hovered || pinned,
-    trigger: {
-      onHoverIn: hover(true),
-      onHoverOut: hover(false),
-      onPress: () => {
-        setPinned((value) => !value);
-        onOpenChange?.(hovered || !pinned);
-      },
-    },
+    trigger: { ...hover, onPress: () => setPinned((value) => !value) },
   };
 }
 

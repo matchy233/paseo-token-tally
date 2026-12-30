@@ -42,6 +42,24 @@ export interface ProviderUsage {
   readonly stale?: boolean;
 }
 
+/** What this plugin read of a login itself, as a report of Paseo's. */
+export const loginReport = (
+  providerId: string,
+  sourceLabel: string,
+  login: Pick<ProviderUsage, "planLabel" | "fetchedAt" | "windows"> & { readonly email: string },
+  error: string | null,
+): ProviderUsage => ({
+  providerId,
+  displayName: `${sourceLabel} (${login.email})`,
+  accountName: login.email,
+  sourceLabel,
+  status: login.windows.length === 0 && error ? "error" : "available",
+  planLabel: login.planLabel,
+  fetchedAt: login.fetchedAt,
+  windows: login.windows,
+  error,
+});
+
 function retryText(retryAt: string | undefined, now: number): string {
   const wait = retryAt ? Date.parse(retryAt) - now : Number.NaN;
   return wait > 0 ? ` Retrying in ${formatDuration(wait)}.` : "";

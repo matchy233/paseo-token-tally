@@ -2,803 +2,537 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { metricValue, modelKey, type ModelTotals, sortModels, type UsageMetric } from "./aggregate.js";
+import type { UsageResolution } from "../shared/usage.js";
 import {
-  type BreakdownAmount,
-  type MachineAmount,
-  type ProjectRow,
-  rankRows,
-} from "./breakdown.js";
+  type Amount,
+  breakdownPeriods,
+  metricValue,
+  modelKey,
+  type ModelTotals,
+  type PeriodTotals,
+  sortModels,
+  type UsageMetric,
+  type UsageOverview,
+} from "./aggregate.js";
+import { type BreakdownAmount, type ProjectRow, rankRows } from "./breakdown.js";
+import { useBreakdownWidth, useTableColumns } from "./breakdownLayout.js";
 import { type ComparedChange, type Comparison, modelChange, rowChange } from "./comparison.js";
-import { formatCount, formatPercent, formatTokens, formatUsd } from "./format.js";
-import { Pager } from "./Pager.js";
-import { type BreakdownPaging, DEFAULT_PAGE_SIZE, paginate } from "./pagination.js";
-import { ProviderMark, providerColors } from "./providers.js";
-import { BreakdownHeader, figureStyle, ShareLine } from "./BreakdownCells.js";
-import { useTableColumns } from "./breakdownLayout.js";
-import type { TableColumns } from "./responsive.js";
-import { GAP, ICON, roles, space, TABULAR, TEXT } from "./scale.js";
+import { formatPercent, formatPeriod, formatTokens, formatUsd } from "./format.js";
+import { counted } from "./modelDetails.js";
+import {
+  type BreakdownPaging,
+  type PageSize,
+  periodPageSizes,
+  resolvePageSize,
+} from "./pagination.js";
+import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
+import { periodColumns, type TableColumns } from "./responsive.js";
+import { GAP, ICON, roles, space, TEXT } from "./scale.js";
+import { font, row } from "./style.js";
+import {
+  Chip,
+  type Figure,
+  type FigureColumn,
+  Figures,
+  figureStyle,
+  Table,
+  TableRow,
+} from "./table.js";
 import { ChangeNote, HoverRow, textStyles } from "./ui.js";
 
-export interface ProjectTableProps {
+interface AmountTableProps {
   readonly theme: PluginTheme;
   readonly compact: boolean;
   readonly metric: UsageMetric;
-  readonly projects: readonly ProjectRow[];
-  /** The machines the screen reads; rows name machines only when there is more than one. */
-  readonly machines: readonly { readonly serverId: string; readonly label: string }[];
   /** The window before under the same filter; absent until every machine has answered for it. */
   readonly comparison?: Comparison;
   readonly paging?: BreakdownPaging;
   readonly highlightedKeys?: ReadonlySet<string>;
   readonly onHoverKeyChange?: (key: string, hovered: boolean) => void;
-  readonly expandedProjects?: ReadonlySet<string>;
-  readonly onToggleProject?: (key: string) => void;
-  readonly onOpenProject?: (key: string) => void;
 }
 
-export interface ModelBreakdownTableProps {
-  readonly theme: PluginTheme;
-  readonly compact: boolean;
-  readonly metric: UsageMetric;
-  readonly models: readonly ModelTotals[];
-  readonly comparison?: Comparison;
-  readonly paging?: BreakdownPaging;
-  readonly highlightedKeys?: ReadonlySet<string>;
-  readonly onHoverKeyChange?: (key: string, hovered: boolean) => void;
-  readonly onOpenModel?: (key: string) => void;
+interface AmountRowProps extends Pick<
+  AmountTableProps,
+  "theme" | "metric" | "comparison" | "onHoverKeyChange"
+> {
+  readonly layout: TableColumns;
+  readonly number: number;
+  /** The largest value of all rows. */
+  readonly peak: number;
+  readonly highlighted: boolean;
+  readonly onOpen?: (key: string) => void;
 }
 
-const countLabel = (count: number, one: string, many: string) =>
-  `${formatCount(count)} ${count === 1 ? one : many}`;
+type AmountFigure = "Cost" | "Share" | "Tokens";
 
-function detailLine(parts: readonly (string | null)[]): string {
-  return parts.filter(Boolean).join(" · ");
+function amountColumns(
+  layout: TableColumns,
+  metric: UsageMetric,
+): readonly FigureColumn<AmountFigure>[] {
+  if (layout.mode === "narrow") return [[metric === "tokens" ? "Tokens" : "Cost", layout.figure]];
+  const cost = ["Cost", layout.cost] as const;
+  const tokens = ["Tokens", layout.tokens] as const;
+  return layout.mode === "medium" ? [cost, tokens] : [cost, ["Share", layout.share], tokens];
 }
 
-function NarrowFigures({
-  theme,
-  width,
-  metric,
-  costText,
-  tokensText,
+function amountFigures(
+  amount: Amount & Partial<BreakdownAmount>,
+  metric: UsageMetric,
+  layout: TableColumns,
+  unpriced = false,
+): Record<AmountFigure, Figure> {
+  const cost = unpriced ? "Unpriced" : formatUsd(amount.costUsd);
+  const tokens = formatTokens(amount.totalTokens);
+  // An unknown cost has no share, and neither has one machine's part of a project.
+  const share = metric === "tokens" ? amount.tokenShare : unpriced ? undefined : amount.costShare;
+  return {
+    Cost: { text: cost, strong: !unpriced, below: tokens },
+    Share: { text: share === undefined ? "" : formatPercent(share) },
+    Tokens: { text: tokens, strong: layout.mode === "narrow", below: cost },
+  };
+}
+
+function AmountRow({
+  id,
+  name,
+  leading,
+  trailing,
+  detail,
+  change,
+  amount,
   unpriced,
-}: {
-  readonly theme: PluginTheme;
-  readonly width: number;
-  readonly metric: UsageMetric;
-  readonly costText: string;
-  readonly tokensText: string;
-  readonly unpriced: boolean;
+  color,
+  theme,
+  layout,
+  metric,
+  number,
+  peak,
+  highlighted,
+  onHoverKeyChange,
+  onOpen,
+}: AmountRowProps & {
+  readonly id: string;
+  readonly name: string;
+  readonly leading?: ReactNode;
+  /** Stands beside the name in a wide table, else under it. */
+  readonly trailing?: ReactNode;
+  readonly detail?: string;
+  readonly change: ComparedChange | null;
+  readonly amount: BreakdownAmount;
+  readonly unpriced?: boolean;
+  readonly color: string;
 }) {
-  const role = roles(theme);
-  const text = textStyles(theme);
-  const tokensPrimary = metric === "tokens";
-  const primary = tokensPrimary ? tokensText : costText;
-  const secondary = tokensPrimary ? costText : tokensText;
-  const primaryColor =
-    tokensPrimary || !unpriced ? role.foreground : role.muted;
-  return (
-    <View style={{ width, flexShrink: 0, alignItems: "flex-end", gap: GAP.inline }}>
-      <Text numberOfLines={1} style={[text.body, { color: primaryColor, fontVariant: TABULAR }]}>
-        {primary}
-      </Text>
-      <Text numberOfLines={1} style={[text.label, { fontVariant: TABULAR }]}>
-        {secondary}
+  const { foreground, muted } = roles(theme);
+  const title = (
+    <View style={row(GAP.inline, { flexShrink: 1, minWidth: 0 })}>
+      {leading}
+      <Text
+        numberOfLines={1}
+        style={font(foreground, "sm", undefined, { flexShrink: 1, minWidth: 0 })}
+      >
+        {name}
       </Text>
     </View>
   );
-}
-
-function shareOf(
-  amount: BreakdownAmount | MachineAmount,
-  metric: UsageMetric,
-  unpriced: boolean,
-): number | null {
-  if (!("costShare" in amount)) return null;
-  if (metric === "tokens") return amount.tokenShare;
-  return unpriced ? null : amount.costShare;
-}
-
-function Figures({
-  theme,
-  columns,
-  metric,
-  amount,
-  unpriced = false,
-}: {
-  readonly theme: PluginTheme;
-  readonly columns: TableColumns;
-  readonly metric: UsageMetric;
-  readonly amount: BreakdownAmount | MachineAmount;
-  readonly unpriced?: boolean;
-}) {
-  const costText = unpriced ? "Unpriced" : formatUsd(amount.costUsd);
-  const tokensText = formatTokens(amount.totalTokens);
-  if (columns.mode === "narrow") {
-    return (
-      <NarrowFigures
-        theme={theme}
-        width={columns.figure}
-        metric={metric}
-        costText={costText}
-        tokensText={tokensText}
-        unpriced={unpriced}
-      />
-    );
-  }
-  const share = shareOf(amount, metric, unpriced);
+  const line = row(GAP.inline, { flexWrap: "wrap", minWidth: 0 });
   return (
-    <>
-      <Text numberOfLines={1} style={figureStyle(theme, columns.cost, !unpriced)}>
-        {costText}
-      </Text>
-      {columns.mode === "wide" ? (
-        <Text numberOfLines={1} style={figureStyle(theme, columns.share)}>
-          {share === null ? "" : formatPercent(share)}
-        </Text>
-      ) : null}
-      <Text numberOfLines={1} style={figureStyle(theme, columns.tokens)}>
-        {tokensText}
-      </Text>
-    </>
+    <TableRow
+      theme={theme}
+      layout={layout}
+      number={number}
+      name={name}
+      columns={amountColumns(layout, metric)}
+      values={amountFigures(amount, metric, layout, unpriced)}
+      bar={{ value: metricValue(amount, metric), peak, color }}
+      highlighted={highlighted}
+      onHoverChange={(hovered) => onHoverKeyChange?.(id, hovered)}
+      onPress={onOpen && (() => onOpen(id))}
+    >
+      {!trailing ? (
+        title
+      ) : layout.mode === "wide" ? (
+        <View style={line}>
+          {title}
+          {trailing}
+        </View>
+      ) : (
+        <>
+          {title}
+          <View style={line}>{trailing}</View>
+        </>
+      )}
+      <View
+        style={{
+          minHeight: TEXT.xs.lineHeight,
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          columnGap: GAP.related,
+          rowGap: GAP.inline,
+        }}
+      >
+        {detail ? (
+          <Text numberOfLines={1} style={font(muted, "xs", undefined, { flexShrink: 1 })}>
+            {detail}
+          </Text>
+        ) : null}
+        <ChangeNote theme={theme} change={change} />
+      </View>
+    </TableRow>
   );
 }
 
-const TableHeader = memo(function TableHeader({
+/** `rows` with a cost and tokens each, and a bar that compares them with the largest one. */
+function AmountTable<Row extends BreakdownAmount>({
   theme,
-  columns,
+  compact,
   metric,
+  comparison,
+  paging,
+  highlightedKeys,
+  onHoverKeyChange,
   name,
-  interactive = false,
-}: {
-  readonly theme: PluginTheme;
-  readonly columns: TableColumns;
-  readonly metric: UsageMetric;
+  rows,
+  pageSize,
+  keyOf,
+  onOpen,
+  children,
+}: AmountTableProps & {
   readonly name: string;
-  readonly interactive?: boolean;
+  readonly rows: readonly Row[];
+  readonly pageSize?: PageSize;
+  readonly keyOf: (row: Row) => string;
+  readonly onOpen?: (key: string) => void;
+  readonly children: (row: Row, props: AmountRowProps) => ReactNode;
 }) {
+  const [layout, measured] = useTableColumns(compact);
+  const peak = rows.reduce((max, row) => Math.max(max, metricValue(row, metric)), 0);
   return (
-    <BreakdownHeader
+    <Table
       theme={theme}
-      columns={columns}
+      measured={measured}
+      layout={layout}
       name={name}
-      interactive={interactive}
-      figures={
-        columns.mode === "narrow"
-          ? [[metric === "tokens" ? "Tokens" : "Cost", columns.figure]]
-          : columns.mode === "medium"
-            ? [["Cost", columns.cost], ["Tokens", columns.tokens]]
-            : [["Cost", columns.cost], ["Share", columns.share], ["Tokens", columns.tokens]]
+      columns={amountColumns(layout, metric)}
+      interactive={onOpen !== undefined}
+      rows={rows}
+      paging={paging}
+      pageSize={pageSize}
+    >
+      {(row, number) =>
+        children(row, {
+          theme,
+          layout,
+          metric,
+          comparison,
+          number,
+          peak,
+          highlighted: highlightedKeys?.has(keyOf(row)) ?? false,
+          onHoverKeyChange,
+          onOpen,
+        })
       }
+    </Table>
+  );
+}
+
+const ModelRow = memo(function ModelRow({
+  model,
+  color,
+  ...props
+}: AmountRowProps & { readonly model: ModelTotals; readonly color: string }) {
+  const { theme, metric, comparison } = props;
+  return (
+    <AmountRow
+      {...props}
+      id={modelKey(model)}
+      name={model.model}
+      leading={<ProviderMark provider={model.provider} size={ICON["3.5"]} theme={theme} />}
+      change={modelChange(comparison, model, metric)}
+      amount={model}
+      unpriced={model.unpriced}
+      color={color}
     />
   );
 });
 
-function MachineChip({ theme, label }: { readonly theme: PluginTheme; readonly label: string }) {
-  const role = roles(theme);
+export interface ModelBreakdownTableProps extends AmountTableProps {
+  readonly models: readonly ModelTotals[];
+  readonly onOpenModel?: (key: string) => void;
+}
+
+export const ModelBreakdownTable = memo(function ModelBreakdownTable({
+  models,
+  onOpenModel,
+  ...props
+}: ModelBreakdownTableProps) {
+  const { theme, metric, paging } = props;
+  const colors = useMemo(() => providerColors(theme), [theme]);
+  const rows = useMemo(() => sortModels(models, metric), [models, metric]);
   return (
-    <View
-      style={{
-        maxWidth: "100%",
-        flexShrink: 1,
-        paddingHorizontal: space(2),
-        paddingVertical: 0,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: role.border,
-        backgroundColor: role.container,
-      }}
+    <AmountTable
+      {...props}
+      name="Model"
+      rows={rows}
+      pageSize={paging?.pageSize ?? "all"}
+      keyOf={modelKey}
+      onOpen={onOpenModel}
     >
-      <Text
-        numberOfLines={1}
-        style={[textStyles(theme).label, { ...TEXT["2xs"], flexShrink: 1, maxWidth: 160 }]}
-      >
-        {label}
-      </Text>
-    </View>
-  );
-}
-
-interface RowFrame {
-  readonly index: number;
-  readonly title: string;
-  readonly leading?: ReactNode;
-  readonly trailing?: ReactNode;
-  readonly detail: string;
-  readonly change: ComparedChange | null;
-  readonly amount: BreakdownAmount;
-  readonly unpriced?: boolean;
-  readonly barColor: string;
-  readonly peak: number;
-  readonly highlighted?: boolean;
-  readonly onHoverChange?: (hovered: boolean) => void;
-  readonly onPress?: () => void;
-}
-
-function RowCue({
-  theme,
-  width,
-  hovered,
-}: {
-  readonly theme: PluginTheme;
-  readonly width: number;
-  readonly hovered: boolean;
-}) {
-  const role = roles(theme);
-  return (
-    <View
-      aria-hidden
-      style={{
-        width,
-        flexShrink: 0,
-        alignItems: "flex-end",
-        justifyContent: "center",
-        opacity: hovered ? 1 : 0.28,
-      }}
-    >
-      <Icon
-        name="ChevronRight"
-        size={ICON["3.5"]}
-        color={hovered ? role.foreground : role.muted}
-      />
-    </View>
-  );
-}
-
-function DetailLine({
-  theme,
-  detail,
-  change,
-}: {
-  readonly theme: PluginTheme;
-  readonly detail: string;
-  readonly change: ComparedChange | null;
-}) {
-  return (
-    <View
-      style={{
-        minHeight: TEXT.xs.lineHeight,
-        flexDirection: "row",
-        flexWrap: "wrap",
-        alignItems: "center",
-        columnGap: GAP.related,
-        rowGap: GAP.inline,
-      }}
-    >
-      {detail ? (
-        <Text numberOfLines={1} style={[textStyles(theme).label, { flexShrink: 1 }]}>
-          {detail}
-        </Text>
-      ) : null}
-      <ChangeNote theme={theme} change={change} />
-    </View>
-  );
-}
-
-function RowTitleBlock({
-  theme,
-  inlineTrailing,
-  leading,
-  title,
-  trailing,
-}: {
-  readonly theme: PluginTheme;
-  readonly inlineTrailing: boolean;
-  readonly leading?: ReactNode;
-  readonly title: string;
-  readonly trailing?: ReactNode;
-}) {
-  const text = textStyles(theme);
-  const titleNode = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: GAP.inline, flexShrink: 1, minWidth: 0 }}>
-      {leading}
-      <Text numberOfLines={1} style={[text.body, { flexShrink: 1, minWidth: 0 }]}>
-        {title}
-      </Text>
-    </View>
-  );
-  if (inlineTrailing || !trailing) {
-    return (
-      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: GAP.inline, minWidth: 0 }}>
-        {titleNode}
-        {trailing}
-      </View>
-    );
-  }
-  return (
-    <View style={{ gap: GAP.inline, minWidth: 0 }}>
-      {titleNode}
-      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: GAP.inline, minWidth: 0, maxWidth: "100%" }}>
-        {trailing}
-      </View>
-    </View>
-  );
-}
-
-const BreakdownRow = memo(function BreakdownRow({
-  theme,
-  columns,
-  metric,
-  row,
-}: Pick<ProjectTableProps, "theme" | "metric"> & {
-  readonly columns: TableColumns;
-  readonly row: RowFrame;
-}) {
-  const text = textStyles(theme);
-  return (
-    <HoverRow
-      theme={theme}
-      accessibilityLabel={row.title}
-      highlighted={row.highlighted}
-      onHoverChange={row.onHoverChange}
-      onPress={row.onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        paddingHorizontal: space(2),
-        paddingVertical: space(2),
-        borderBottomWidth: 1,
-        borderBottomColor: roles(theme).border,
-      }}
-    >
-      {(hovered) => (
-        <>
-          <Text style={[text.label, { width: columns.index, flexShrink: 0, fontVariant: TABULAR }]}>
-            {row.index}
-          </Text>
-          <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: space(2), gap: GAP.inline }}>
-            <RowTitleBlock
-              theme={theme}
-              inlineTrailing={columns.mode === "wide"}
-              leading={row.leading}
-              title={row.title}
-              trailing={row.trailing}
-            />
-            <DetailLine theme={theme} detail={row.detail} change={row.change} />
-            <ShareLine value={metricValue(row.amount, metric)} peak={row.peak} color={row.barColor} />
-          </View>
-          <Figures
-            theme={theme}
-            columns={columns}
-            metric={metric}
-            amount={row.amount}
-            unpriced={row.unpriced}
-          />
-          {row.onPress ? <RowCue theme={theme} width={columns.cue} hovered={hovered} /> : null}
-        </>
+      {(model, row) => (
+        <ModelRow key={modelKey(model)} {...row} model={model} color={colors[model.provider]} />
       )}
-    </HoverRow>
+    </AmountTable>
   );
 });
 
-const MachineRows = memo(function MachineRows({
-  theme,
-  columns,
-  metric,
-  machines,
-  machineLabel,
-  interactive,
-}: Pick<ProjectTableProps, "theme" | "metric"> & {
-  readonly columns: TableColumns;
-  readonly machineLabel: (serverId: string) => string;
-  readonly machines: readonly MachineAmount[];
-  readonly interactive: boolean;
-}) {
-  const role = roles(theme);
-  const text = textStyles(theme);
-  return (
-    <>
-      {machines.map((machine) => (
-        <View
-          key={machine.serverId}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            paddingLeft: space(2) + columns.index,
-            paddingRight: space(2),
-            paddingVertical: space(2),
-            borderBottomWidth: 1,
-            borderBottomColor: role.border,
-            backgroundColor: role.container,
-          }}
-        >
-          <View style={{ flex: 1, minWidth: 0, overflow: "hidden", paddingRight: space(2) }}>
-            <Text numberOfLines={1} style={text.body}>
-              {machineLabel(machine.serverId)}
-            </Text>
-            {machine.root ? (
-              <Text numberOfLines={1} style={text.label}>
-                {machine.root}
-              </Text>
-            ) : null}
-          </View>
-          <Figures theme={theme} columns={columns} metric={metric} amount={machine} />
-          {interactive ? <View aria-hidden style={{ width: columns.cue, flexShrink: 0 }} /> : null}
-        </View>
-      ))}
-    </>
-  );
-});
-
-const sessionsPart = (sessions: number | null) =>
-  sessions === null ? null : countLabel(sessions, "session", "sessions");
-
-const projectDetail = (project: ProjectRow) =>
-  detailLine([
-    project.agents > 0 ? countLabel(project.agents, "agent", "agents") : null,
-    sessionsPart(project.sessions),
-  ]);
-
-/** A chip per machine; `open` is null when the project has no per-machine split to show. */
-function Machines({
-  theme,
+const ProjectItem = memo(function ProjectItem({
   project,
-  machineLabel,
+  machines,
   open,
-  onExpand,
-}: Pick<ProjectTableProps, "theme"> & {
-  readonly machineLabel: (serverId: string) => string;
+  onToggle,
+  ...props
+}: AmountRowProps & {
   readonly project: ProjectRow;
-  readonly open: boolean | null;
-  readonly onExpand: () => void;
+  readonly machines: ReadonlyMap<string, string>;
+  readonly open: boolean;
+  readonly onToggle: (key: string) => void;
 }) {
+  const { theme, layout, metric, comparison, onOpen } = props;
+  const { key, name, agents, sessions } = project;
+  const { accent, border, container, muted } = roles(theme);
+  const several = machines.size > 1;
+  const split = several && project.machines.length > 1;
+  const labelOf = (serverId: string) => machines.get(serverId) ?? serverId;
+  const details = [
+    agents > 0 ? counted(agents, "agent") : null,
+    sessions === null ? null : counted(sessions, "session"),
+  ];
   return (
-    <>
-      {project.machines.map((machine) => (
-        <MachineChip key={machine.serverId} theme={theme} label={machineLabel(machine.serverId)} />
-      ))}
-      {open === null ? null : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${open ? "Hide" : "Show"} machines for ${project.name}`}
-          aria-expanded={open}
-          hitSlop={6}
-          onPress={(event) => {
-            event.stopPropagation();
-            onExpand();
-          }}
-        >
-          <Icon
-            name={open ? "ChevronUp" : "ChevronDown"}
-            size={ICON["3.5"]}
-            color={roles(theme).muted}
-          />
-        </Pressable>
-      )}
-    </>
+    <View>
+      <AmountRow
+        {...props}
+        id={key}
+        name={name}
+        trailing={
+          several ? (
+            <>
+              {project.machines.map(({ serverId }) => (
+                <Chip key={serverId} theme={theme} label={labelOf(serverId)} />
+              ))}
+              {split ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${open ? "Hide" : "Show"} machines for ${name}`}
+                  aria-expanded={open}
+                  hitSlop={6}
+                  onPress={(event) => {
+                    event.stopPropagation();
+                    onToggle(key);
+                  }}
+                >
+                  <Icon
+                    name={open ? "ChevronUp" : "ChevronDown"}
+                    size={ICON["3.5"]}
+                    color={muted}
+                  />
+                </Pressable>
+              ) : null}
+            </>
+          ) : null
+        }
+        detail={details.filter(Boolean).join(" · ")}
+        change={rowChange(comparison, "projects", key, project, metric)}
+        amount={project}
+        color={accent}
+      />
+      {split && open
+        ? project.machines.map((machine) => (
+            <View
+              key={machine.serverId}
+              style={row(0, {
+                padding: space(2),
+                paddingLeft: space(2) + layout.index,
+                borderBottomWidth: 1,
+                borderBottomColor: border,
+                backgroundColor: container,
+              })}
+            >
+              <View style={{ flex: 1, overflow: "hidden", paddingRight: space(2) }}>
+                <Text numberOfLines={1} style={textStyles(theme).body}>
+                  {labelOf(machine.serverId)}
+                </Text>
+                {machine.root ? (
+                  <Text numberOfLines={1} style={textStyles(theme).label}>
+                    {machine.root}
+                  </Text>
+                ) : null}
+              </View>
+              <Figures
+                theme={theme}
+                columns={amountColumns(layout, metric)}
+                values={amountFigures(machine, metric, layout)}
+              />
+              {onOpen ? <View style={{ width: layout.cue, flexShrink: 0 }} /> : null}
+            </View>
+          ))
+        : null}
+    </View>
   );
-}
+});
 
-function peakOf(rows: readonly BreakdownAmount[], metric: UsageMetric): number {
-  return rows.reduce((max, row) => Math.max(max, metricValue(row, metric)), 0);
-}
-
-function useToggleSet(): [ReadonlySet<string>, (key: string) => void] {
-  const [members, setMembers] = useState<ReadonlySet<string>>(() => new Set());
+/** A set of keys, and a stable function that puts a key in or takes it out. */
+export function useToggleSet() {
+  const [keys, setKeys] = useState<ReadonlySet<string>>(() => new Set());
   const toggle = useCallback(
     (key: string) =>
-      setMembers((current) => {
+      setKeys((current) => {
         const next = new Set(current);
         if (!next.delete(key)) next.add(key);
         return next;
       }),
     [],
   );
-  return [members, toggle];
+  return [keys, toggle] as const;
 }
 
-function NoRows({ theme }: Pick<ProjectTableProps, "theme">) {
+export interface ProjectTableProps extends AmountTableProps {
+  readonly projects: readonly ProjectRow[];
+  /** The machines the screen reads; rows name machines only when there is more than one. */
+  readonly machines: readonly { readonly serverId: string; readonly label: string }[];
+  readonly expandedProjects?: ReadonlySet<string>;
+  readonly onToggleProject?: (key: string) => void;
+  readonly onOpenProject?: (key: string) => void;
+}
+
+export const ProjectTable = memo(function ProjectTable({
+  projects,
+  machines,
+  expandedProjects,
+  onToggleProject,
+  onOpenProject,
+  ...props
+}: ProjectTableProps) {
+  const [ownExpanded, toggleOwn] = useToggleSet();
+  const labels = useMemo(
+    () => new Map(machines.map(({ serverId, label }) => [serverId, label])),
+    [machines],
+  );
+  const rows = useMemo(() => rankRows(projects, props.metric), [projects, props.metric]);
   return (
-    <Text style={[textStyles(theme).muted, { textAlign: "center", paddingVertical: space(6) }]}>
-      No activity in this window.
-    </Text>
+    <AmountTable
+      {...props}
+      name="Project"
+      rows={rows}
+      keyOf={({ key }) => key}
+      onOpen={onOpenProject}
+    >
+      {(project, row) => (
+        <ProjectItem
+          key={project.key}
+          {...row}
+          project={project}
+          machines={labels}
+          open={(expandedProjects ?? ownExpanded).has(project.key)}
+          onToggle={onToggleProject ?? toggleOwn}
+        />
+      )}
+    </AmountTable>
   );
-}
-
-const ModelTableRow = memo(function ModelTableRow({
-  itemKey,
-  theme,
-  columns,
-  metric,
-  model,
-  index,
-  barColor,
-  peak,
-  comparison,
-  highlighted,
-  onHoverKeyChange,
-  onOpenModel,
-}: {
-  readonly itemKey: string;
-  readonly theme: PluginTheme;
-  readonly columns: TableColumns;
-  readonly metric: UsageMetric;
-  readonly model: ModelTotals;
-  readonly index: number;
-  readonly barColor: string;
-  readonly peak: number;
-  readonly comparison?: Comparison;
-  readonly highlighted: boolean;
-  readonly onHoverKeyChange?: (key: string, hovered: boolean) => void;
-  readonly onOpenModel?: (key: string) => void;
-}) {
-  const handleHoverChange = useCallback(
-    (hovered: boolean) => onHoverKeyChange?.(itemKey, hovered),
-    [onHoverKeyChange, itemKey],
-  );
-  const handlePress = useCallback(() => onOpenModel?.(itemKey), [onOpenModel, itemKey]);
-  const leading = useMemo(
-    () => <ProviderMark provider={model.provider} size={ICON["3.5"]} theme={theme} />,
-    [model.provider, theme],
-  );
-  const row = useMemo<RowFrame>(
-    () => ({
-      index,
-      title: model.model,
-      leading,
-      detail: "",
-      change: modelChange(comparison, model, metric),
-      amount: model,
-      unpriced: model.unpriced,
-      barColor,
-      peak,
-      highlighted,
-      onHoverChange: onHoverKeyChange ? handleHoverChange : undefined,
-      onPress: onOpenModel ? handlePress : undefined,
-    }),
-    [
-      index,
-      model,
-      leading,
-      comparison,
-      metric,
-      barColor,
-      peak,
-      highlighted,
-      onHoverKeyChange,
-      handleHoverChange,
-      onOpenModel,
-      handlePress,
-    ],
-  );
-  return <BreakdownRow theme={theme} columns={columns} metric={metric} row={row} />;
 });
 
-export const ModelBreakdownTable = memo(function ModelBreakdownTable({
+type PeriodRowProps = Pick<AmountRowProps, "theme" | "highlighted" | "onHoverKeyChange"> & {
+  readonly entry: PeriodTotals;
+  readonly resolution: UsageResolution;
+  /** Every period of the window, which decides how much of a date each one must name. */
+  readonly periods: readonly string[];
+  readonly providers: readonly (keyof PeriodTotals["byProvider"])[];
+  readonly layout: ReturnType<typeof periodColumns>;
+};
+
+const PeriodRow = memo(function PeriodRow({
   theme,
-  compact,
-  metric,
-  models,
-  comparison,
+  entry,
+  resolution,
+  periods,
+  providers,
+  layout,
+  highlighted,
+  onHoverKeyChange,
+}: PeriodRowProps) {
+  const first = { minWidth: layout.firstMin, flexGrow: 1 };
+  return (
+    <HoverRow
+      theme={theme}
+      highlighted={highlighted}
+      onHoverChange={(hovered) => onHoverKeyChange?.(entry.period, hovered)}
+      style={{
+        flexDirection: "row",
+        padding: space(2),
+        borderBottomWidth: 1,
+        borderBottomColor: roles(theme).border,
+      }}
+    >
+      <Text style={[textStyles(theme).body, first]}>
+        {formatPeriod(resolution, entry.period, periods)}
+      </Text>
+      {providers.map((provider) => (
+        <Text key={provider} style={figureStyle(theme, layout.provider)}>
+          {formatUsd(entry.byProvider[provider]?.costUsd ?? 0)}
+        </Text>
+      ))}
+      <Text style={figureStyle(theme, layout.cost, true)}>{formatUsd(entry.costUsd)}</Text>
+      <Text style={figureStyle(theme, layout.tokens)}>{formatTokens(entry.totalTokens)}</Text>
+    </HoverRow>
+  );
+});
+
+export const PeriodTable = memo(function PeriodTable({
+  theme,
+  overview,
+  resolution,
   paging,
   highlightedKeys,
   onHoverKeyChange,
-  onOpenModel,
-}: ModelBreakdownTableProps) {
-  const [columns, tableProps] = useTableColumns(compact);
-  const colors = useMemo(() => providerColors(theme), [theme]);
-  const sorted = useMemo(() => sortModels(models, metric), [models, metric]);
-  const peak = useMemo(() => peakOf(sorted, metric), [sorted, metric]);
-  const page = paging?.page ?? 1;
-  const pageSize = paging?.pageSize ?? "all";
-  const slice = useMemo(() => paginate(sorted, page, pageSize), [sorted, page, pageSize]);
-  const interactive = Boolean(onOpenModel);
-  return (
-    <View {...tableProps} style={{ flexGrow: 1 }}>
-      <TableHeader
-        theme={theme}
-        columns={columns}
-        metric={metric}
-        name="Model"
-        interactive={interactive}
-      />
-      {sorted.length === 0 ? <NoRows theme={theme} /> : null}
-      {slice.rows.map((model, index) => {
-        const key = modelKey(model);
-        return (
-          <ModelTableRow
-            key={key}
-            itemKey={key}
-            theme={theme}
-            columns={columns}
-            metric={metric}
-            model={model}
-            index={slice.start + index}
-            barColor={colors[model.provider]}
-            peak={peak}
-            comparison={comparison}
-            highlighted={highlightedKeys?.has(key) ?? false}
-            onHoverKeyChange={onHoverKeyChange}
-            onOpenModel={onOpenModel}
-          />
-        );
-      })}
-      {paging ? (
-        <Pager
-          theme={theme}
-          page={paging.page}
-          slice={slice}
-          pageSize={paging.pageSize}
-          showPageSize={!paging.hidePageSize}
-          onPageChange={paging.onPageChange}
-          onPageSizeChange={paging.onPageSizeChange}
-        />
-      ) : null}
-    </View>
-  );
-});
-
-const ProjectItem = memo(function ProjectItem({
-  theme,
-  columns,
-  metric,
-  project,
-  index,
-  peak,
-  showMachines,
-  open,
-  highlighted,
-  comparison,
-  machineLabel,
-  onToggleProject,
-  onHoverKeyChange,
-  onOpenProject,
-}: Pick<ProjectTableProps, "theme" | "metric" | "comparison" | "onOpenProject"> & {
-  readonly columns: TableColumns;
-  readonly project: ProjectRow;
-  readonly index: number;
-  readonly peak: number;
-  readonly showMachines: boolean;
-  readonly open: boolean;
-  readonly highlighted: boolean;
-  readonly machineLabel: (serverId: string) => string;
-  readonly onToggleProject: (key: string) => void;
-  readonly onHoverKeyChange?: (key: string, hovered: boolean) => void;
+}: Pick<AmountTableProps, "theme" | "highlightedKeys" | "onHoverKeyChange"> & {
+  readonly overview: UsageOverview;
+  readonly resolution: UsageResolution;
+  readonly paging: BreakdownPaging;
 }) {
-  const split = showMachines && project.machines.length > 1;
-  const handleToggle = useCallback(
-    () => onToggleProject(project.key),
-    [onToggleProject, project.key],
-  );
-  const handleHoverChange = useCallback(
-    (hovered: boolean) => onHoverKeyChange?.(project.key, hovered),
-    [onHoverKeyChange, project.key],
-  );
-  const handlePress = useCallback(
-    () => onOpenProject?.(project.key),
-    [onOpenProject, project.key],
-  );
-  const row = useMemo<RowFrame>(
-    () => ({
-      index,
-      title: project.name,
-      trailing: showMachines ? (
-        <Machines
-          theme={theme}
-          project={project}
-          machineLabel={machineLabel}
-          open={split ? open : null}
-          onExpand={handleToggle}
-        />
-      ) : null,
-      detail: projectDetail(project),
-      change: rowChange(comparison, "projects", project.key, project, metric),
-      amount: project,
-      barColor: roles(theme).accent,
-      peak,
-      highlighted,
-      onHoverChange: onHoverKeyChange ? handleHoverChange : undefined,
-      onPress: onOpenProject ? handlePress : undefined,
-    }),
-    [
-      index,
-      project,
-      showMachines,
-      theme,
-      machineLabel,
-      split,
-      open,
-      handleToggle,
-      comparison,
-      metric,
-      peak,
-      highlighted,
-      onHoverKeyChange,
-      handleHoverChange,
-      onOpenProject,
-      handlePress,
-    ],
-  );
+  const [width, onLayout, ref] = useBreakdownWidth("period");
+  const layout = periodColumns(width);
+  const rows = useMemo(() => breakdownPeriods(overview.periods), [overview]);
+  const periods = useMemo(() => overview.periods.map(({ period }) => period), [overview]);
+  const providers = useMemo(() => overview.providers.map(({ provider }) => provider), [overview]);
+  const pageSizes = periodPageSizes(periods.length);
   return (
-    <View>
-      <BreakdownRow theme={theme} columns={columns} metric={metric} row={row} />
-      {split && open ? (
-        <MachineRows
+    <Table
+      theme={theme}
+      measured={{ ref, onLayout }}
+      layout={layout}
+      name={resolution === "hour" ? "Hour" : "Day"}
+      columns={[
+        ...providers.map((provider) => [PROVIDER_LABELS[provider], layout.provider, true] as const),
+        ["Total", layout.cost],
+        ["Tokens", layout.tokens],
+      ]}
+      rows={rows}
+      paging={pageSizes ? paging : undefined}
+      pageSize={resolvePageSize(paging.pageSize, pageSizes)}
+      pageSizes={pageSizes ?? undefined}
+    >
+      {(entry) => (
+        <PeriodRow
+          key={entry.period}
           theme={theme}
-          columns={columns}
-          metric={metric}
-          machines={project.machines}
-          machineLabel={machineLabel}
-          interactive={Boolean(onOpenProject)}
-        />
-      ) : null}
-    </View>
-  );
-});
-
-export const ProjectTable = memo(function ProjectTable(props: ProjectTableProps) {
-  const {
-    theme,
-    compact,
-    metric,
-    projects,
-    machines,
-    paging,
-    highlightedKeys,
-    onHoverKeyChange,
-    expandedProjects,
-    onToggleProject,
-    onOpenProject,
-  } = props;
-  const [columns, tableProps] = useTableColumns(compact);
-  const showMachines = machines.length > 1;
-  const machineLabelMap = useMemo(
-    () => new Map(machines.map((machine) => [machine.serverId, machine.label])),
-    [machines],
-  );
-  const machineLabel = useCallback(
-    (serverId: string) => machineLabelMap.get(serverId) ?? serverId,
-    [machineLabelMap],
-  );
-  const [localExpanded, toggleLocal] = useToggleSet();
-  const expanded = expandedProjects ?? localExpanded;
-  const toggleExpanded = onToggleProject ?? toggleLocal;
-  const rows = useMemo(() => rankRows(projects, metric), [projects, metric]);
-  const peak = useMemo(() => peakOf(rows, metric), [rows, metric]);
-  const page = paging?.page ?? 1;
-  const pageSize = paging?.pageSize ?? DEFAULT_PAGE_SIZE;
-  const slice = useMemo(() => paginate(rows, page, pageSize), [rows, page, pageSize]);
-  return (
-    <View {...tableProps} style={{ flexGrow: 1 }}>
-      <TableHeader
-        theme={theme}
-        columns={columns}
-        metric={metric}
-        name="Project"
-        interactive={Boolean(onOpenProject)}
-      />
-      {rows.length === 0 ? <NoRows theme={theme} /> : null}
-      {slice.rows.map((project, index) => (
-        <ProjectItem
-          key={project.key}
-          theme={theme}
-          columns={columns}
-          metric={metric}
-          project={project}
-          index={slice.start + index}
-          peak={peak}
-          showMachines={showMachines}
-          open={expanded.has(project.key)}
-          highlighted={highlightedKeys?.has(project.key) ?? false}
-          comparison={props.comparison}
-          machineLabel={machineLabel}
-          onToggleProject={toggleExpanded}
+          entry={entry}
+          resolution={resolution}
+          periods={periods}
+          providers={providers}
+          layout={layout}
+          highlighted={highlightedKeys?.has(entry.period) ?? false}
           onHoverKeyChange={onHoverKeyChange}
-          onOpenProject={onOpenProject}
         />
-      ))}
-      {paging ? (
-        <Pager
-          theme={theme}
-          page={paging.page}
-          slice={slice}
-          pageSize={paging.pageSize}
-          showPageSize={!paging.hidePageSize}
-          onPageChange={paging.onPageChange}
-          onPageSizeChange={paging.onPageSizeChange}
-        />
-      ) : null}
-    </View>
+      )}
+    </Table>
   );
 });

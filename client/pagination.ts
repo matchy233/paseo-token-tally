@@ -1,28 +1,20 @@
 export const PAGE_SIZES = [5, 10, 20, 50, "all"] as const;
 export type PageSize = (typeof PAGE_SIZES)[number];
 
-export const PERIOD_30D_PAGE_SIZES: readonly PageSize[] = [5, 10, "all"];
-
-export const MIN_PAGE_SIZE = 5;
 export const DEFAULT_PAGE_SIZE = 10;
 
-export function shouldShowPager(total: number): boolean {
-  return total > MIN_PAGE_SIZE;
-}
+const MONTH_PAGE_SIZES: readonly PageSize[] = [5, 10, "all"];
+
+export const shouldShowPager = (total: number) => total > PAGE_SIZES[0];
 
 /** The page sizes for a table of periods; null when all of them are always shown. */
 export function periodPageSizes(periodCount: number): readonly PageSize[] | null {
   if (periodCount <= 24) return null;
-  if (periodCount <= 31) return PERIOD_30D_PAGE_SIZES;
-  return PAGE_SIZES;
+  return periodCount <= 31 ? MONTH_PAGE_SIZES : PAGE_SIZES;
 }
 
-export function resolvePageSize(
-  pageSize: PageSize,
-  options: readonly PageSize[] | null,
-): PageSize {
-  if (options === null) return "all";
-  return options.includes(pageSize) ? pageSize : "all";
+export function resolvePageSize(pageSize: PageSize, options: readonly PageSize[] | null): PageSize {
+  return options?.includes(pageSize) ? pageSize : "all";
 }
 
 export interface PageSlice<Row> {
@@ -48,27 +40,17 @@ export function paginate<Row>(
   pageSize: PageSize,
 ): PageSlice<Row> {
   const total = rows.length;
-  if (pageSize === "all") {
-    return {
-      rows,
-      page: 1,
-      pageCount: 1,
-      total,
-      start: total === 0 ? 0 : 1,
-      end: total,
-    };
-  }
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  const normalized = Number.isFinite(page) ? Math.floor(page) : 1;
-  const clamped = Math.max(1, Math.min(normalized, pageCount));
-  const offset = (clamped - 1) * pageSize;
-  const sliced = rows.slice(offset, offset + pageSize);
+  const size = pageSize === "all" ? Math.max(1, total) : pageSize;
+  const pageCount = Math.max(1, Math.ceil(total / size));
+  const shown = Number.isFinite(page) ? Math.max(1, Math.min(Math.floor(page), pageCount)) : 1;
+  const offset = (shown - 1) * size;
+  const slice = pageCount === 1 ? rows : rows.slice(offset, offset + size);
   return {
-    rows: sliced,
-    page: clamped,
+    rows: slice,
+    page: shown,
     pageCount,
     total,
     start: total === 0 ? 0 : offset + 1,
-    end: offset + sliced.length,
+    end: offset + slice.length,
   };
 }

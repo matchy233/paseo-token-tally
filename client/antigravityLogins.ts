@@ -1,17 +1,20 @@
 import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimits.js";
 import { knownProvider } from "./aggregate.js";
-import { accountEmail } from "./resetCredits.js";
-import type { ProviderUsage } from "./usageReports.js";
+import { reportEmail } from "./resetCredits.js";
+import { loginReport, type ProviderUsage } from "./usageReports.js";
+
+const isAntigravity = ({ providerId }: ProviderUsage) =>
+  knownProvider(providerId) === "antigravity";
 
 export function antigravityTarget(
   reports: readonly ProviderUsage[],
   reportId: string,
 ): string | null | undefined {
-  const entries = reports.filter((usage) => knownProvider(usage.providerId) === "antigravity");
+  const entries = reports.filter(isAntigravity);
   const selected = entries.find((entry) => entry.reportId === reportId);
   if (!selected) return undefined;
-  const emailOf = (entry: ProviderUsage) => accountEmail(entry.accountName ?? entry.displayName);
-  return emailOf(selected) ?? (entries.filter((entry) => !emailOf(entry)).length === 1 ? null : undefined);
+  const unnamed = entries.filter((entry) => !reportEmail(entry));
+  return reportEmail(selected) ?? (unnamed.length === 1 ? null : undefined);
 }
 
 export function updateAntigravityLogins(
@@ -28,83 +31,26 @@ export function updateAntigravityLogins(
   return [...updated.values()];
 }
 
-function loginCard({ email, planLabel, fetchedAt, windows, error }: AntigravityLoginLimits) {
-  return {
-    providerId: "antigravity",
-    displayName: `Antigravity (${email})`,
-    accountName: email,
-    sourceLabel: "Antigravity",
-    status: windows.length === 0 && error ? "error" : "available",
-    planLabel,
-    fetchedAt,
-    windows,
-    error,
-  } satisfies ProviderUsage;
-}
+const readAt = ({ fetchedAt }: ProviderUsage) => Date.parse(fetchedAt ?? "");
 
-function isNewerReading(candidate: ProviderUsage, existing: ProviderUsage): boolean {
-  if (candidate.windows.length === 0) return false;
-  if (existing.windows.length === 0) return true;
-  const candidateMs = candidate.fetchedAt ? Date.parse(candidate.fetchedAt) : Number.NaN;
-  const existingMs = existing.fetchedAt ? Date.parse(existing.fetchedAt) : Number.NaN;
-  return Number.isFinite(candidateMs) && Number.isFinite(existingMs) && candidateMs > existingMs;
-}
+/** A comparison with an unknown time is false, so the reading in place stays. */
+const isNewer = (candidate: ProviderUsage, current: ProviderUsage) =>
+  candidate.windows.length > 0 &&
+  (current.windows.length === 0 || readAt(candidate) > readAt(current));
 
+/** The newer of two readings, under the name and id of `base`. */
 function mergeReading(base: ProviderUsage, incoming: ProviderUsage): ProviderUsage {
-  const incomingWins = isNewerReading(incoming, base);
-  const primary = incomingWins ? incoming : base;
-  const fallback = incomingWins ? base : incoming;
-  const planLabel = primary.planLabel || fallback.planLabel;
-  const balances = base.balances?.length ? base.balances : incoming.balances;
+  const [reading, other] = isNewer(incoming, base) ? [incoming, base] : [base, incoming];
+  const { providerId, displayName, accountName, reportId } = base;
   return {
-    ...primary,
-    providerId: base.providerId,
-    displayName: base.displayName,
-    accountName: base.accountName,
-    reportId: base.reportId,
-    ...(planLabel ? { planLabel } : {}),
-    ...(balances?.length ? { balances } : {}),
+    ...reading,
+    providerId,
+    displayName,
+    accountName,
+    reportId,
+    planLabel: reading.planLabel || other.planLabel,
+    balances: base.balances?.length ? base.balances : incoming.balances,
   };
-}
-
-function defaultLoginEmail(logins: readonly AntigravityLoginLimits[]): string | undefined {
-  const target =
-    logins.find((login) => login.isDefault) ??
-    (logins.length === 1 && logins[0]?.isDefault !== false ? logins[0] : undefined);
-  return target?.email.toLowerCase();
-}
-
-function mergeBareAntigravity(
-  result: ProviderUsage[],
-  bareIndices: readonly number[],
-  defaultEmail: string | undefined,
-  own: Map<string, { login: AntigravityLoginLimits; card: ProviderUsage }>,
-  matchedIndex: Map<string, number>,
-): Set<number> {
-  const dropped = new Set<number>();
-  if (defaultEmail === undefined || bareIndices.length !== 1) return dropped;
-  const index = bareIndices[0]!;
-  const usage = result[index]!;
-  const existingIndex = matchedIndex.get(defaultEmail);
-  if (existingIndex !== undefined) {
-    result[existingIndex] = mergeReading(result[existingIndex]!, usage);
-    dropped.add(index);
-    return dropped;
-  }
-  const defaultEntry = own.get(defaultEmail);
-  if (!defaultEntry) return dropped;
-  own.delete(defaultEmail);
-  matchedIndex.set(defaultEmail, index);
-  const { card } = defaultEntry;
-  result[index] = mergeReading(
-    {
-      ...usage,
-      displayName: `${usage.displayName} (${defaultEntry.login.email})`,
-      accountName: card.accountName,
-    },
-    card,
-  );
-  return dropped;
 }
 
 /**
@@ -117,46 +63,47 @@ export function withAntigravityLogins(
   providers: readonly ProviderUsage[],
   logins: readonly AntigravityLoginLimits[],
 ): ProviderUsage[] {
-  if (logins.length === 0) return [...providers];
   const own = new Map(
-    logins.map((login) => [login.email.toLowerCase(), { login, card: loginCard(login) }]),
+    logins.map((login) => [
+      login.email.toLowerCase(),
+      loginReport("antigravity", "Antigravity", login, login.error),
+    ]),
   );
-
-  const result: ProviderUsage[] = [];
-  const matchedIndex = new Map<string, number>();
-  const bareIndices: number[] = [];
-
-  for (const usage of providers) {
-    if (knownProvider(usage.providerId) !== "antigravity") {
-      result.push(usage);
-      continue;
-    }
-    const email = accountEmail(usage.accountName ?? usage.displayName);
-    if (!email) {
-      bareIndices.push(result.length);
-      result.push(usage);
-      continue;
-    }
-    const entry = own.get(email);
-    if (!entry) {
-      result.push(usage);
-      continue;
-    }
+  const result = [...providers];
+  const placeOf = new Map<string, number>();
+  const bare: number[] = [];
+  providers.forEach((usage, index) => {
+    if (!isAntigravity(usage)) return;
+    const email = reportEmail(usage);
+    const login = email && own.get(email);
+    if (!email) bare.push(index);
+    if (!email || !login) return;
     own.delete(email);
-    matchedIndex.set(email, result.length);
-    result.push(mergeReading(usage, entry.card));
+    placeOf.set(email, index);
+    result[index] = mergeReading(usage, login);
+  });
+
+  const main =
+    logins.find(({ isDefault }) => isDefault) ??
+    (logins.length === 1 && logins[0]!.isDefault !== false ? logins[0] : undefined);
+  const [index] = bare;
+  // Several bare reports can be different accounts, so none of them is taken for the default one.
+  if (main && index !== undefined && bare.length === 1) {
+    const email = main.email.toLowerCase();
+    const usage = providers[index]!;
+    const place = placeOf.get(email);
+    if (place === undefined) {
+      const login = own.get(email)!;
+      own.delete(email);
+      const displayName = `${usage.displayName} (${main.email})`;
+      result[index] = mergeReading(
+        { ...usage, displayName, accountName: login.accountName },
+        login,
+      );
+    } else {
+      result[place] = mergeReading(result[place]!, usage);
+      result.splice(index, 1);
+    }
   }
-
-  const dropped = mergeBareAntigravity(
-    result,
-    bareIndices,
-    defaultLoginEmail(logins),
-    own,
-    matchedIndex,
-  );
-
-  return [
-    ...result.filter((_, index) => !dropped.has(index)),
-    ...[...own.values()].map((item) => item.card),
-  ];
+  return [...result, ...own.values()];
 }

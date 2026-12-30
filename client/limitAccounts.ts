@@ -2,16 +2,17 @@
 // limit probes produce (apps/server/src/provider/{codex,claude}UsageLimits.ts, the Antigravity
 // quota summary) and its notices (packages/shared/src/usageLimitsCopy.ts), applied to the usage
 // reports Paseo has read.
-import type {
-  LimitAccount,
-  LimitBalanceEntry,
-  LimitWindow,
-  LimitWindowKind,
+import {
+  type LimitAccount,
+  type LimitBalanceEntry,
+  type LimitLogin,
+  type LimitWindow,
+  type LimitWindowKind,
+  parseTime,
 } from "./limits.js";
-import { accountEmail } from "./resetCredits.js";
+import { reportEmail } from "./resetCredits.js";
 import type { ProviderUsage, UsageBalanceReading } from "./usageReports.js";
 
-export type { ProviderUsage } from "./usageReports.js";
 type ProviderUsageWindow = ProviderUsage["windows"][number];
 
 const SESSION_SECONDS = 5 * 60 * 60;
@@ -50,10 +51,6 @@ function kindForDuration(mins: number | undefined): LimitWindowKind {
   return "session";
 }
 
-function labelForKind(kind: LimitWindowKind): string {
-  return kind === "session" ? "Session" : kind === "weekly" ? "Weekly" : "Monthly";
-}
-
 function antigravityFamily(id: string, group: string | undefined): string {
   if (id.startsWith("gemini-argon-")) return group ?? "Gemini Argon";
   if (id.startsWith("gemini-carbon-")) return group ?? "Gemini Carbon";
@@ -74,8 +71,10 @@ function antigravityLabel(window: ProviderUsageWindow, kind: LimitWindowKind): s
   return `${antigravityFamily(window.id, group)} · ${period}`;
 }
 
+const capitalized = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+
 function windowLabel(driver: string, window: ProviderUsageWindow, kind: LimitWindowKind): string {
-  if (driver === "codex" && kind !== "other") return labelForKind(kind);
+  if (driver === "codex" && kind !== "other") return capitalized(kind);
   if (driver === "antigravity") return antigravityLabel(window, kind);
   return window.label;
 }
@@ -86,11 +85,8 @@ function windowId(driver: string, id: string): string {
 }
 
 /** A missing, unreadable or epoch reset is no reset, as T3's probes drop non-positive times. */
-function resetTime(resetsAt: string | null | undefined): string | undefined {
-  if (!resetsAt) return undefined;
-  const at = Date.parse(resetsAt);
-  return Number.isFinite(at) && at > 0 ? resetsAt : undefined;
-}
+const resetTime = (resetsAt: string | null | undefined) =>
+  resetsAt && (parseTime(resetsAt) ?? 0) > 0 ? resetsAt : undefined;
 
 function usedPercent(window: ProviderUsageWindow): number | null {
   const used = window.usedPct ?? (window.remainingPct == null ? null : 100 - window.remainingPct);
@@ -128,81 +124,34 @@ function planOf(driver: string, planLabel: string | null): string | undefined {
   if (!planLabel) return undefined;
   if (driver === "codex") return CODEX_PLANS[planLabel.trim().toLowerCase()];
   if (driver !== "claude") return undefined;
-  const word = planLabel.trim().split(/\s+/)[0]!;
-  return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+  return capitalized(planLabel.trim().split(/\s+/)[0]!.toLowerCase());
 }
 
 /** "Claude (me@example.com)" names the Claude provider. */
 const providerLabelOf = (displayName: string) =>
   displayName.replace(/\s*\([^)]*\)\s*$/, "") || displayName;
 
-/** Finite numeric reading, or null when missing or non-finite. */
-function finiteBalanceValue(value: number | null | undefined): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
+const finite = (value: number | null | undefined) =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
 
-function limitBalance(balance: UsageBalanceReading): LimitBalanceEntry {
-  return {
-    id: balance.id,
-    label: balance.label,
-    ...(balance.shortLabel === undefined ? {} : { shortLabel: balance.shortLabel }),
-    used: finiteBalanceValue(balance.used),
-    remaining: finiteBalanceValue(balance.remaining),
-    limit: finiteBalanceValue(balance.limit),
-    unit: balance.unit,
-    resetsAt: resetTime(balance.resetsAt) ?? null,
-    ...(balance.tone === undefined ? {} : { tone: balance.tone }),
-  };
-}
+const limitBalance = (balance: UsageBalanceReading): LimitBalanceEntry => ({
+  ...balance,
+  used: finite(balance.used),
+  remaining: finite(balance.remaining),
+  limit: finite(balance.limit),
+  resetsAt: resetTime(balance.resetsAt) ?? null,
+});
 
 /** A login that reports a balance instead of limit windows, such as a prepaid API key. */
-export interface LimitBalance {
-  readonly key: string;
-  readonly driver: string;
-  readonly providerLabel: string;
-  readonly displayName: string;
-  readonly reportId?: string;
-  readonly balances?: readonly LimitBalanceEntry[];
+export interface LimitBalance extends LimitLogin {
+  readonly balances: readonly LimitBalanceEntry[];
   readonly details: NonNullable<ProviderUsage["details"]>;
 }
 
 /** A login whose limits could not be read, or that reports none. */
-export interface LimitProblem {
-  readonly key: string;
-  readonly driver: string;
-  readonly providerLabel: string;
-  readonly displayName: string;
-  readonly reportId?: string;
+export interface LimitProblem extends LimitLogin {
   readonly status: ProviderUsage["status"];
   readonly message: string;
-}
-
-function readProblem(usage: ProviderUsage, windows: readonly LimitWindow[]): string | null {
-  if (usage.status !== "available") return usage.error ?? "Could not read limits.";
-  return windows.length === 0 ? "No limits reported." : null;
-}
-
-function limitAccount(
-  usage: ProviderUsage,
-  key: string,
-  windows: readonly LimitWindow[],
-  accountBalances: readonly LimitBalanceEntry[],
-): LimitAccount {
-  return {
-    key,
-    driver: usage.providerId,
-    providerLabel: providerLabelOf(usage.displayName),
-    displayName: usage.displayName,
-    accountName: usage.accountName,
-    reportId: usage.reportId,
-    email: accountEmail(usage.accountName ?? usage.displayName),
-    plan: planOf(usage.providerId, usage.planLabel),
-    planLabel: usage.planLabel?.trim() || undefined,
-    source: usage.sourceLabel?.trim() || undefined,
-    ...(accountBalances.length > 0 ? { balances: accountBalances } : {}),
-    checkedAt: usage.fetchedAt ?? new Date(0).toISOString(),
-    windows,
-  };
 }
 
 /** Cards that would read alike show the tag their history is keyed on. */
@@ -224,40 +173,39 @@ export function limitAccounts(providers: readonly ProviderUsage[]): {
   readonly problems: LimitProblem[];
 } {
   const accounts: LimitAccount[] = [];
-  const balances: LimitBalance[] = [];
+  const cards: LimitBalance[] = [];
   const problems: LimitProblem[] = [];
   tellApart(providers).forEach((usage, index) => {
-    const driver = usage.providerId;
+    const { providerId: driver, displayName, reportId, status, details = [] } = usage;
     const windows = usage.windows.flatMap((window) => limitWindow(driver, window) ?? []);
-    const accountBalances = (usage.balances ?? []).map(limitBalance);
-    const details = usage.details ?? [];
-    const key = usage.reportId ?? `${driver}:${index}`;
-    const { reportId } = usage;
-    if (
-      usage.status === "available" &&
-      windows.length === 0 &&
-      (accountBalances.length > 0 || details.length > 0)
-    ) {
-      balances.push({
-        key,
-        reportId,
-        driver,
-        providerLabel: providerLabelOf(usage.displayName),
-        displayName: usage.displayName,
-        ...(accountBalances.length > 0 ? { balances: accountBalances } : {}),
-        details,
+    const balances = (usage.balances ?? []).map(limitBalance);
+    const login: LimitLogin = {
+      key: reportId ?? `${driver}:${index}`,
+      driver,
+      providerLabel: providerLabelOf(displayName),
+      displayName,
+      reportId,
+    };
+    if (status !== "available") {
+      problems.push({ ...login, status, message: usage.error || "Could not read limits." });
+    } else if (windows.length > 0) {
+      accounts.push({
+        ...login,
+        accountName: usage.accountName,
+        email: reportEmail(usage),
+        plan: planOf(driver, usage.planLabel),
+        planLabel: usage.planLabel?.trim() || undefined,
+        source: usage.sourceLabel?.trim() || undefined,
+        balances,
+        checkedAt: usage.fetchedAt ?? new Date(0).toISOString(),
+        windows,
       });
-      return;
+    } else if (balances.length + details.length > 0) {
+      cards.push({ ...login, balances, details });
+    } else {
+      problems.push({ ...login, status, message: "No limits reported." });
     }
-    const message = readProblem(usage, windows);
-    if (message) {
-      const { displayName, status } = usage;
-      const providerLabel = providerLabelOf(displayName);
-      problems.push({ key, reportId, driver, providerLabel, displayName, status, message });
-      return;
-    }
-    accounts.push(limitAccount(usage, key, windows, accountBalances));
   });
   accounts.sort((left, right) => providerRank(left.driver) - providerRank(right.driver));
-  return { accounts, balances, problems };
+  return { accounts, balances: cards, problems };
 }

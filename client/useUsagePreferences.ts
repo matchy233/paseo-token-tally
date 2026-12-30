@@ -1,5 +1,5 @@
 import { useSettings } from "@getpaseo/plugin/client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   pendingSave,
   readPreferences,
@@ -16,13 +16,20 @@ const DEFAULTS = readPreferences(undefined);
  */
 export function useUsagePreferences() {
   const settings = useSettings(USAGE_PREFERENCES);
+  const revision = "revision" in settings ? settings.revision : null;
+  // `settings` is a new object each render; its status and revision say when the stored copy changes.
+  const stored = useMemo(() => storedPreferences(settings), [settings.status, revision]);
   const [local, setLocal] = useState<UsagePreferences | null>(null);
-  const preferences = local ?? storedPreferences(settings) ?? DEFAULTS;
+  const preferences = local ?? stored ?? DEFAULTS;
   const pending = pendingSave(local, settings);
   useEffect(() => {
     if (pending && !settings.saving) void settings.save(pending.values, pending.revision);
-    // `settings` and `pending` are new objects each render; listing them would save every render.
   }, [local, pending?.revision, settings.saving]);
-  const update = (patch: Partial<UsagePreferences>) => setLocal({ ...preferences, ...patch });
+  const shown = useRef(preferences);
+  shown.current = preferences;
+  const update = useCallback((patch: Partial<UsagePreferences>) => {
+    shown.current = { ...shown.current, ...patch };
+    setLocal(shown.current);
+  }, []);
   return { preferences, update };
 }

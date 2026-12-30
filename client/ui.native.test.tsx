@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { forwardRef, useImperativeHandle, type ComponentProps, type ReactNode } from "react";
 import type { TextStyle } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { drawsSvgImages } from "./platform.js";
 import { FilterMenu, SelectMenu } from "./menu.js";
 import { singleLineInputStyle } from "./ui.js";
 import { theme } from "./theme.fixtures.js";
@@ -144,6 +143,5 @@ describe("native mobile menus, Android text input, and SVG charts", () => {
       includeFontPadding: false,
       textAlignVertical: "center",
     });
-    expect(drawsSvgImages).toBe(true);
   });
 });

@@ -19,14 +19,6 @@ import { UsageOverview } from "./UsageOverview.js";
 import type { BreakdownView, ChartStyle } from "./usagePreferences.js";
 import type { UsageRange } from "./window.js";
 
-const platformState = vi.hoisted(() => ({ drawsSvgImages: true }));
-
-vi.mock("./platform.js", () => ({
-  get drawsSvgImages() {
-    return platformState.drawsSvgImages;
-  },
-}));
-
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: ({ icon, name }: { icon?: { svg: string }; name?: string }) => (
     <span data-testid={icon ? "svg-icon" : `icon-${name ?? "unknown"}`} data-svg={icon?.svg} />
@@ -156,10 +148,7 @@ function Harness({
   );
 }
 
-afterEach(() => {
-  platformState.drawsSvgImages = true;
-  cleanup();
-});
+afterEach(cleanup);
 
 describe("UsageOverview, ShareBar, ActivityBreakdown, and ProjectDialog", () => {
   it("renders donut, model dialog via Space key, speed cost, unavailable/partial cache savings, and Thinking split", () => {

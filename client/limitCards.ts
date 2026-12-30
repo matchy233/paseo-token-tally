@@ -9,121 +9,108 @@ import { GAP } from "./scale.js";
 import { knownProvider } from "./aggregate.js";
 import { withAntigravityLogins } from "./antigravityLogins.js";
 import { withClaudeLogins } from "./claudeLogins.js";
-import { limitAccounts, type ProviderUsage } from "./limitAccounts.js";
+import { limitAccounts } from "./limitAccounts.js";
 import {
   collectLimitPools,
-  limitDisplayPercent,
-  paceDisplayPercent,
-  remainingPercent,
   type LimitDisplayMode,
-  type LimitPoolColumn,
+  type LimitLogin,
   type LimitPoolMember,
   type LimitPoolReset,
   type LimitPoolWindow,
+  paceDisplayPercent,
+  parseTime,
+  shownPercent,
 } from "./limits.js";
 import { formatAgo, formatResetsIn } from "./limitsCopy.js";
 import { withResetCredits } from "./resetCredits.js";
+import type { ProviderUsage } from "./usageReports.js";
 
 /** Tailwind `@2xl` container width, where segments grow and show names. */
 const ROOMY_POOL_WIDTH = 672;
 const MIN_SEGMENT_WIDTH = 140;
 const MIN_ROOMY_SEGMENT_WIDTH = 200;
 
-export interface PoolBarSlot {
-  readonly column: LimitPoolColumn;
-  readonly position: number;
+/** What a segment and its popover show. */
+export interface SegmentPayload {
+  readonly member: LimitPoolMember;
+  readonly reset: LimitPoolReset | undefined;
+}
+
+/** One account's place in a pool's bar, empty when the account has no such window. */
+export interface PoolSlot {
+  readonly key: string;
+  readonly number: number;
+  readonly payload: SegmentPayload | null;
 }
 
 /** The refill line under the headline: only pooled bars have one. */
-export function nextRefill(pool: LimitPoolWindow, now: number): LimitPoolReset | null {
-  if (pool.columns.length <= 1) return null;
-  return pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0) ?? null;
-}
-
-function poolBarRows(
-  columns: readonly LimitPoolColumn[],
-  columnsPerRow: number,
-): (readonly PoolBarSlot[])[] {
-  const slots: PoolBarSlot[] = columns.map((column, position) => ({ column, position }));
-  if (columnsPerRow === 1) {
-    return slots.filter((slot) => slot.column.window !== null).map((slot) => [slot]);
-  }
-  return slots.some((slot) => slot.column.window !== null) ? [slots] : [];
+export function nextRefill(pool: LimitPoolWindow, now: number): LimitPoolReset | undefined {
+  return pool.columns.length > 1
+    ? pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0)
+    : undefined;
 }
 
 export function poolBarLayout(pool: LimitPoolWindow, width: number) {
-  const roomy = width >= ROOMY_POOL_WIDTH;
-  const minSegmentWidth = roomy ? MIN_ROOMY_SEGMENT_WIDTH : MIN_SEGMENT_WIDTH;
   const count = pool.columns.length;
-  const fitsSingleRow =
-    width === 0 || width >= count * minSegmentWidth + (count - 1) * GAP.inline;
-  const columnsPerRow = count > 1 && fitsSingleRow ? count : 1;
-  const numbered = pool.columns.flatMap((column, position) =>
-    column.window ? [{ member: column, index: position + 1 }] : [],
-  );
+  const roomy = width >= ROOMY_POOL_WIDTH;
+  const least = roomy ? MIN_ROOMY_SEGMENT_WIDTH : MIN_SEGMENT_WIDTH;
+  const beside = count > 1 && (width === 0 || width >= count * least + (count - 1) * GAP.inline);
+  const slots = pool.columns.map((column, index): PoolSlot => ({
+    key: column.account.key,
+    number: index + 1,
+    payload: column.window && {
+      member: column,
+      reset: pool.resets.find(({ member }) => member === column),
+    },
+  }));
+  const filled = slots.filter(({ payload }) => payload);
   return {
     roomy,
     height: roomy ? 32 : 20,
     // A single-account bar repeats the headline percentage.
     showAccountName: count > 1,
-    columnsPerRow,
-    rows: poolBarRows(pool.columns, columnsPerRow),
-    legend: roomy || width === 0 ? [] : numbered,
+    columnsPerRow: beside ? count : 1,
+    rows: beside ? [slots] : filled.map((slot) => [slot]),
+    legend: roomy || width === 0 ? [] : filled,
   };
 }
 
 /** Banked reset credits, for the ticket on a segment's reset chip. */
-export const creditCount = (member: LimitPoolMember) =>
-  member.account.resetCredits?.availableCount ?? 0;
+export const creditCount = ({ account }: LimitPoolMember) =>
+  account.resetCredits?.availableCount ?? 0;
 
-export function segmentLabel(
-  member: LimitPoolMember,
-  now: number,
-  displayMode: LimitDisplayMode = "remaining",
-): string {
-  const pacePct = paceDisplayPercent(member.window, now, displayMode);
-  const pct = limitDisplayPercent(remainingPercent(member.window), displayMode);
+export function segmentLabel(member: LimitPoolMember, now: number, mode: LimitDisplayMode): string {
+  const { account, window } = member;
+  const pace = paceDisplayPercent(window, now, mode);
   const credits = creditCount(member);
-  const used = displayMode === "used";
+  const used = mode === "used";
   return [
-    `${member.account.displayName}: ${pct}% ${used ? "used" : "left"}`,
-    formatResetsIn(member.window, now),
-    pacePct === null
-      ? null
-      : `${pacePct}% of the window ${used ? "elapsed" : "left"}`,
-    credits ? `${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : null,
+    `${account.displayName}: ${shownPercent(window, mode)}% ${used ? "used" : "left"}`,
+    formatResetsIn(window.resetsAt, now),
+    pace !== null && `${pace}% of the window ${used ? "elapsed" : "left"}`,
+    credits > 0 && `${credits} reset ${credits === 1 ? "credit" : "credits"} banked`,
   ]
     .filter(Boolean)
     .join(", ");
 }
 
-/** T3's `md:grid-cols-[11rem_minmax(0,1fr)]`: figures beside the bar, stacked when compact. */
-const STACKED = {
-  flexDirection: "column",
-  alignItems: "stretch",
-  figuresWidth: undefined,
-  barFlex: undefined,
-} as const;
-const SIDE_BY_SIDE = {
-  flexDirection: "row",
-  alignItems: "center",
-  figuresWidth: 176,
-  barFlex: 1,
-} as const;
-
-export function cardLayout(compact: boolean): typeof STACKED | typeof SIDE_BY_SIDE {
-  return compact ? STACKED : SIDE_BY_SIDE;
-}
-
 export type ResetCreditList = RpcOutput<typeof listResetCredits>;
 
-/** Says why a card shows an earlier read, and how old it is; null for a fresh card. */
-function staleNotice({ status, displayName, error, fetchedAt }: ProviderUsage, now: number) {
-  if (status !== "available" || !error) return null;
+/** Says why a card shows an earlier read, and how old it is unless the page says so. */
+function staleNotice(
+  { status, displayName, error, fetchedAt }: ProviderUsage,
+  now: number,
+  readAt: number | null,
+) {
+  if (status !== "available" || !error) return [];
   const failure = `${displayName}: ${error.replace(/\.$/, "")}`;
-  if (!fetchedAt) return failure;
-  return `${failure} — showing limits read ${formatAgo(Math.max(0, now - Date.parse(fetchedAt)))}`;
+  return fetchedAt && readAt === null
+    ? `${failure} — showing limits read ${formatAgo(now - Date.parse(fetchedAt))}`
+    : failure;
 }
+
+const byName = (left: LimitLogin, right: LimitLogin) =>
+  left.displayName.localeCompare(right.displayName);
 
 /**
  * Pools and read problems of the providers the filter shows; providers it cannot name always show.
@@ -147,17 +134,18 @@ export function limitsModel(
     const provider = knownProvider(usage.providerId);
     return provider === null || visible.has(provider);
   });
-  const read = limitAccounts(shown);
-  const pools = collectLimitPools(withResetCredits(read.accounts, credits.accounts, shown), now);
-  const { balances, problems } = read;
+  const { accounts, balances, problems } = limitAccounts(shown);
+  const pools = collectLimitPools(withResetCredits(accounts, credits.accounts, shown), now);
+  const reads = providers.flatMap(({ fetchedAt }) => parseTime(fetchedAt) ?? []);
+  const readAt = reads.length > 0 ? Math.max(...reads) : null;
   // Windows kept from an earlier read hide the failure unless it is said here.
-  const notices = [...credits.errors, ...shown.flatMap((usage) => staleNotice(usage, now) ?? [])];
+  const stale = shown.flatMap((usage) => staleNotice(usage, now, readAt));
   return {
     pools,
-    balances,
-    problems,
-    notices,
-    empty:
-      pools.length === 0 && balances.length === 0 && problems.length === 0 && notices.length === 0,
+    balances: balances.sort(byName),
+    problems: problems.sort(byName),
+    notices: [...new Set([...credits.errors, ...stale])],
+    /** When Paseo last read any of the reports. */
+    readAt,
   };
 }
