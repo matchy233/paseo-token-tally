@@ -60,7 +60,7 @@ function LimitCard({
         <View style={{ ...CENTERED_STATE, width: 20, height: 20 }}>
           <ProviderMark provider={knownProvider(driver)} size={ICON["4"]} theme={theme} />
         </View>
-        <Text style={font(role.foreground, "sm", "medium", { flexShrink: 1 })}>
+        <Text style={font(role.foreground, "sm", "medium", { flexShrink: 1, minWidth: 0 })}>
           <SensitiveText text={displayName} />
         </Text>
         <View style={row(GAP.group, { marginLeft: "auto" })}>

@@ -111,7 +111,7 @@ export function FilterBar({
   const models = showModels && offersModels(menu.summary, menu.filter);
   if (!machines && !models) return null;
   return (
-    <View style={row(GAP.group, { flexWrap: "wrap" })}>
+    <View style={row(GAP.group)}>
       {machines}
       {models ? <DimensionMenu {...menu} dimension="models" /> : null}
     </View>

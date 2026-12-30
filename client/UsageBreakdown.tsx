@@ -318,7 +318,7 @@ export const UsageBreakdown = memo(function UsageBreakdown({
             />
           ) : null}
         </View>
-        <View style={row(GAP.related, { flexWrap: "wrap" })}>
+        <View style={row(GAP.related, { flexWrap: "wrap", maxWidth: "100%" })}>
           {only ? (
             <Segmented
               theme={theme}
