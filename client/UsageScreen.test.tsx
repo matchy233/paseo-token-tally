@@ -321,6 +321,39 @@ it("shows the days picked in the calendar, both ends included, and opens on them
   expect(asked).toContainEqual(expect.objectContaining(oneDay));
 });
 
+it("applies the days that the calendar names, and keeps the focus, for the keyboard", async () => {
+  setTime(new Date(2026, 10, 28, 9, 0));
+  renderMachines(["desk"], async (_, input) => answer(input, 10));
+  fireEvent.click(await screen.findByRole("tab", { name: "Custom" }));
+  const day = (name: string) => screen.getByRole("button", { name });
+  press("button", "Previous month");
+  press("button", "Next month");
+  expect(document.activeElement).toBe(day("Nov 1, 2026"));
+
+  const point = (name: string, pointerType = "mouse") =>
+    fireEvent.pointerMove(day(name), { pointerType });
+  // The day under the pointer ends the period as long as the pointer is what moves.
+  point("Nov 5, 2026");
+  press("button", "Nov 2, 2026");
+  shows("Nov 2 · 1 day");
+  point("Nov 5, 2026");
+  shows("Nov 2 – Nov 5 · 4 days");
+  fireEvent.keyDown(day("Nov 2, 2026"), { key: "Tab" });
+  shows("Nov 2 · 1 day");
+  point("Nov 5, 2026");
+  press("button", "Previous month");
+  press("button", "Next month");
+  shows("Nov 2 · 1 day");
+  // The calendar scrolls under the pointer, and a finger or a day not on offer names no end either.
+  fireEvent.pointerEnter(day("Nov 9, 2026"), { pointerType: "mouse" });
+  point("Nov 9, 2026", "touch");
+  point("Nov 29, 2026");
+  shows("Nov 2 · 1 day");
+  point("Nov 5, 2026");
+  press("button", "Apply");
+  expect(isSelected("Nov 2 – Nov 5")).toBe(true);
+});
+
 it("says that usage may be missing when the days picked are older than the history kept", async () => {
   setTime(new Date(2026, 10, 28, 9, 0));
   renderMachines(["desk"], async (_, input) => answer(input, 10));
