@@ -85,10 +85,10 @@ Implemented in `server/quota/historyStore.ts`, `server/quota/service.ts`, `serve
 
 | Table | Primary key / unique constraint | Columns & purpose |
 | --- | --- | --- |
-| `quota_snapshots` | PK `(provider, account_key, window_id, captured_at_ms)` | Time-series samples: `account_label`, `plan_label`, `window_label`, `duration_seconds`, `used_pct`, `remaining_pct`, `resets_at_ms`, `source` (`"paseo" \| "oauth" \| "rpc" \| "cli" \| "codex_rollout"`). Indexed by `(provider, account_key, window_id, captured_at_ms DESC)` and `captured_at_ms`. |
-| `quota_resets` | `id` AUTOINCREMENT; UNIQUE `(provider, account_key, window_id, detected_at_ms)` | Detected window resets: `previous_used_pct`, `new_used_pct`, `previous_resets_at_ms`, `new_resets_at_ms`, `reason` (`"scheduled" \| "credit_redeemed" \| "rebound"`). |
+| `quota_snapshots` | PK `(provider, account_key, window_id, captured_at_ms)` | Time-series samples: `account_label`, `plan_label`, `window_label`, `duration_seconds`, `used_pct`, `remaining_pct`, `resets_at_ms`, `source` (`"passive" \| "paseo" \| "cli" \| "oauth" \| "hub"`). Indexed by `(provider, account_key, window_id, captured_at_ms)` and `captured_at_ms`. |
+| `quota_resets` | `id` AUTOINCREMENT; UNIQUE `(provider, account_key, window_id, detected_at_ms)` | Detected window resets: `before_remaining_pct`, `after_remaining_pct`, `previous_resets_at_ms`, `new_resets_at_ms`, `reason` (`"scheduled" \| "credit_redeemed" \| "rebound"`). |
 | `quota_credit_redemptions` | PK `(provider, account_key, at_ms)` | Explicit or inferred credit redemption markers (`provider`, `account_key`, `at_ms`) used to attribute subsequent usage drops. |
-| `quota_credit_balances` | PK `(provider, account_key)` | Last observed reset-credit count (`remaining`, `updated_at_ms`). When the balance drops outside `reset-credits.use` (for example redeemed in another client), a marker is inserted into `quota_credit_redemptions`. |
+| `quota_credit_balances` | PK `(provider, account_key)` | Last observed reset-credit count (`available_count`, `earliest_expires_at_ms`, `observed_at_ms`). When the balance drops outside `reset-credits.use` (for example redeemed in another client), a marker is inserted into `quota_credit_redemptions`. |
 
 ### Startup migrations
 
@@ -101,7 +101,7 @@ Implemented in `server/quota/historyStore.ts`, `server/quota/service.ts`, `serve
 
 When recording a new snapshot for `(provider, account_key, window_id)`, the store uses an O(1) incremental append path for chronological inserts without nearby credit markers, falling back to full reset reconstruction for out-of-order backfills or redemption-correlated windows. Credit redemption markers and all affected reset reconstructions commit inside a single SQLite transaction, and retention pruning runs periodically on write paths as well as reads:
 
-- **`credit_redeemed`**: Usage dropped significantly and a `quota_credit_redemptions` row exists within the redemption correlation window (or `creditRedeemed: true` was passed by `reset-credits.use`).
+- **`credit_redeemed`**: Usage dropped significantly and a `quota_credit_redemptions` row exists within the redemption correlation window (or `quota.record-snapshots` named the redemption in `creditRedeemed`).
 - **`scheduled`**: `resets_at_ms` advanced to a later cycle boundary (or `detected_at_ms` passed `previous_resets_at_ms`) and usage dropped.
 - **`rebound`**: Usage dropped before the scheduled `previous_resets_at_ms` with no credit redemption marker (for example quota adjustment or rolling-window decay).
 

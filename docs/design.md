@@ -155,7 +155,7 @@ When **Mask emails** (`usage-page.maskEmails`) is enabled, account emails render
 
 All components exported from `paseo-token-tally/ui` (`client/publicUi.ts`) read host data exclusively through `useUsageBackend()` (`client/usageBackend.ts`):
 
-- `UsageBackend` abstracts `host`, `machines`, `summarize(serverId, input)`, `callRpc`, `limitsReader`, and `settings` transports (`pricing`, `history`, `limits`, `preferences`).
+- `UsageBackend` holds `machines`, `summarize(serverId, input)`, `readLimits`, one function per other RPC (`listResetCredits`, `readQuotaHistory`, …), and the `settings` transports (`history`, `limits`, `prices`).
 - `PluginUsageBackend` (`client/PluginUsageBackend.tsx`) bridges Paseo's `usePaseo`, `useRpc`, `useHosts`, and settings hooks into `UsageBackendContext`.
 - Components under `client/publicUi.ts` must never import Paseo runtime hooks directly; `server/publicUiBoundary.test.ts` walks the TypeScript import graph to enforce this rule.
 - `UsageRangeControl` is the period selector with its calendar popup; `DateRangePicker` is the calendar alone. The caller holds the `UsageRange` and passes it to `usageWindow()`.
