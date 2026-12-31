@@ -29,7 +29,8 @@ export const ScrollView = ({
   <div data-taps={keyboardShouldPersistTaps}>{children}</div>
 );
 
-export const SettingsCard = ({ children }: Holder) => <section>{children}</section>;
+export const SettingsSection = ({ children }: Holder) => <section>{children}</section>;
+export const SettingsCard = SettingsSection;
 
 export const SettingsRow = ({
   label,
@@ -47,6 +48,30 @@ export const SettingsRow = ({
     <span>{error}</span>
     {children}
   </div>
+);
+
+export const SettingsSwitch = ({
+  label,
+  error,
+  value,
+  disabled,
+  onValueChange,
+}: {
+  readonly label: string;
+  readonly error?: string | null;
+  readonly value: boolean;
+  readonly disabled?: boolean;
+  readonly onValueChange: (value: boolean) => void;
+}) => (
+  <SettingsRow label="" error={error}>
+    <button
+      role="switch"
+      aria-label={label}
+      aria-checked={value}
+      disabled={disabled}
+      onClick={() => onValueChange(!value)}
+    />
+  </SettingsRow>
 );
 
 export const SidebarRow = () => null;

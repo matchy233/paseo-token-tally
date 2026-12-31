@@ -61,7 +61,7 @@ They work on real folders and databases from `tempFolder()` (`server/files.fixtu
 | `client/PlanUsageHistoryChart.test.tsx` | Quota history Line/Bar/Cycle Pace plots and reset markers. |
 | `client/AgentUsagePanel.test.tsx` | The usage of one agent in its panel. |
 | `client/LimitsView.test.tsx` | Plan limits cards, extra logins, reset credits, redemptions that are sent once and retried as the same one, and email masking. |
-| `client/UsageScreen.test.tsx` | Full Usage screen tabs, filters, breakdowns, and dialogs through a mock `UsageBackend`. |
+| `client/UsageScreen.test.tsx` | Full Usage screen tabs, filters, breakdowns, and dialogs through a mock `UsageBackend`; saves of settings that outlive a change of layout or leaving the settings. |
 
 ### Public UI boundary test
 
@@ -85,7 +85,7 @@ They work on real folders and databases from `tempFolder()` (`server/files.fixtu
 | Spec | Scenarios verified |
 | --- | --- |
 | `e2e/usage-screen.spec.ts` | Opening Usage via sidebar and Command Center; Cost/Tokens/Limits tabs; Model/Project/Hour/Day breakdowns; pagination and `pageSize` persistence across reload; provider/project/model filters; Line/Bar toggle; donut click/hover & two-tap touch; `DaypartEditor`; responsive mobile (`375px` / `320px`) and desktop (`800px`, `1080px`, `1100px`) layouts, first-frame stability and Cost → Tokens → Cost before hover; 7-day sparse node dots and hover day bands; instant-Escape dialog close. |
-| `e2e/dialogs-and-settings.spec.ts` | Model detail dialog -> **Set price** -> `PriceEditorModal` persistence across reload; Escape ordering (inner popover before dialog, also in Paseo's sheet), Escape from a text field, but not while an input method composes, and Tab/Shift+Tab focus trapping; behind another page, a menu that closes and a dialog that stays as it was without taking keys; retention days, kept while typed when the dialog turns into a sheet, and limits switches kept across reload in Plugin settings; Project detail dialog stats and per-model breakdown. |
+| `e2e/dialogs-and-settings.spec.ts` | Model detail dialog -> **Set price** -> `PriceEditorModal` persistence across reload; Escape ordering (inner popover before dialog, also in Paseo's sheet), Escape from a text field, but not while an input method composes, and Tab/Shift+Tab focus trapping; behind another page, a menu that closes and a dialog that stays as it was without taking keys; retention days, kept while typed when the dialog turns into a sheet, and limits switches, two clicked at once and neither clickable again before it is saved, kept across reload in Plugin settings; Project detail dialog stats and per-model breakdown. |
 
 ## Writing reliable tests
 

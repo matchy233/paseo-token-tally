@@ -53,9 +53,9 @@ export function HostSettings<Values extends WireValues & object>({
   const { stored, save, reset } = useHostSettings(document, schema, serverId, {
     enabled: unavailable === null,
   });
-  const settled = () => {
-    void client.invalidateQueries({ queryKey: settingsKey(document, serverId) });
+  const reread = () => {
     onSaved();
+    return client.invalidateQueries({ queryKey: settingsKey(document, serverId) });
   };
   if (unavailable !== null) {
     return (
@@ -80,7 +80,8 @@ export function HostSettings<Values extends WireValues & object>({
       stored: stored.values,
       save: async (change) => {
         const result = await save((values) => ({ ...values, ...change }));
-        settled();
+        // The form shows what is stored, so it is not done before it shows the change.
+        await reread();
         return result;
       },
     });
@@ -97,7 +98,7 @@ export function HostSettings<Values extends WireValues & object>({
             label={resetLabel}
             warning={warning}
             reset={() => reset(stored.revision)}
-            onReset={settled}
+            onReset={reread}
           />
         ) : null}
       </SettingsRow>

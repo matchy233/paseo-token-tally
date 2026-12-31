@@ -59,26 +59,26 @@ const LIMITS_TOGGLES: readonly {
 ];
 
 function LimitsForm({ stored, save }: FormProps<LimitsSettings>) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // By switch: null while it is being saved, and afterwards why it could not be.
+  const [states, setStates] = useState<Partial<Record<keyof LimitsSettings, string | null>>>({});
   const toggle = async (key: keyof LimitsSettings, on: boolean) => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
+    setStates((others) => ({ ...others, [key]: null }));
     const written = await save({ [key]: on });
-    setBusy(false);
-    if (written.status !== "saved") setError(resultText(written, "Not saved"));
+    const error = written.status === "saved" ? undefined : resultText(written, "Not saved");
+    setStates((others) => ({ ...others, [key]: error }));
   };
   return (
     <SettingsCard>
-      {LIMITS_TOGGLES.map(({ key, label, hint }, index) => (
+      {LIMITS_TOGGLES.map(({ key, label, hint }) => (
         <SettingsSwitch
           key={key}
           label={label}
           hint={hint}
-          error={index === 0 ? error : null}
+          error={states[key] ?? undefined}
           value={stored[key]}
-          disabled={key === "passiveCodexScan" && !stored.quotaHistoryEnabled}
+          disabled={
+            states[key] === null || (key === "passiveCodexScan" && !stored.quotaHistoryEnabled)
+          }
           onValueChange={(on) => void toggle(key, on)}
         />
       ))}

@@ -7,10 +7,12 @@ import { listAntigravityLoginLimits } from "../shared/antigravityLimits.js";
 import { listClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { QuotaHistoryOutput } from "../shared/contracts/quota.js";
 import { usageReportToQuotaSnapshots } from "../shared/contracts/quotaSnapshots.js";
+import { DEFAULT_LIMITS_SETTINGS } from "../shared/limitsSettings.js";
 import { vibeReportChangedEvent } from "../shared/mistralVibe.fixtures.js";
 import { getQuotaHistory, recordQuotaSnapshots } from "../shared/quotaHistory.js";
 import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, type UsageSummary, type UsageSummaryInput } from "../shared/usage.js";
+import { HistorySettingsScreen } from "./HistorySettingsScreen.js";
 import { withPluginUsageBackend } from "./PluginUsageBackend.js";
 import { bucket as quotaBucket, quotaSeries } from "./quotaHistory.fixtures.js";
 import { dialogIsSheet, headerIsStacked, modelFilterInBreadcrumb } from "./responsive.js";
@@ -393,6 +395,42 @@ it("keeps a running save of the days of history, and why it failed, when its dia
   resolve();
   await screen.findByText(/^Not saved · changed elsewhere/);
   expect((await days()).value).toBe("213");
+});
+
+it("saves every switch, also those clicked before the settings were left", async () => {
+  const { promise, resolve } = deferred();
+  const { document, transport } = settingsDocument(DEFAULT_LIMITS_SETTINGS, promise);
+  const settings = { history: transport, limits: transport, prices: transport };
+  const client = new QueryClient();
+  const open = () =>
+    render(
+      <QueryClientProvider client={client}>
+        <UsageBackendContext.Provider
+          value={{ settings, machines: null } as Partial<UsageBackend> as UsageBackend}
+        >
+          <HistorySettingsScreen
+            theme={theme}
+            host={HOST}
+            layout={{ compact: false, platform: "web" }}
+          />
+        </UsageBackendContext.Provider>
+      </QueryClientProvider>,
+    );
+  open();
+  fireEvent.click(await screen.findByRole("switch", { name: "Pi API-key balances" }));
+  press("switch", "Extra Claude logins");
+  cleanup();
+  open();
+  fireEvent.click(await screen.findByRole("switch", { name: "Quota history" }));
+  resolve();
+  await waitFor(() =>
+    expect(document.values).toEqual({
+      ...DEFAULT_LIMITS_SETTINGS,
+      piBalances: !DEFAULT_LIMITS_SETTINGS.piBalances,
+      claudeExtraLogins: !DEFAULT_LIMITS_SETTINGS.claudeExtraLogins,
+      quotaHistoryEnabled: !DEFAULT_LIMITS_SETTINGS.quotaHistoryEnabled,
+    }),
+  );
 });
 
 it("keeps a price that could not be read when Save was pressed for a mapping of its model", async () => {

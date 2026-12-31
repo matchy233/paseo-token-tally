@@ -100,6 +100,7 @@ test("keeps what is set in the settings of the plugin", async ({ page, usage }) 
   const days = page.getByLabel(/Days of history on/);
   const quotaHistory = page.getByRole("switch", { name: "Quota history" });
   const backfill = page.getByRole("switch", { name: "Backfill Codex local history" });
+  const balances = page.getByRole("switch", { name: "Pi API-key balances" });
   const openSettings = async () => {
     await usage.button("Settings").click();
     await page.getByText("Plugins", { exact: true }).first().click();
@@ -113,13 +114,25 @@ test("keeps what is set in the settings of the plugin", async ({ page, usage }) 
   await usage.button(/Save history on/).click();
   await expect(page.getByText(/Keeps 120 days/i)).toBeVisible();
   await expect(backfill).toBeEnabled();
-  await quotaHistory.click();
+  // The second is clicked while the first is being saved. Neither can be clicked again before
+  // it is saved.
+  const balancesWere = await balances.isChecked();
+  const busy = await page
+    .getByRole("switch", { name: /^(Pi API-key balances|Quota history)$/ })
+    .evaluateAll(async (switches) => {
+      for (const one of switches) (one as HTMLElement).click();
+      await Promise.resolve();
+      return switches.map((one) => one.getAttribute("aria-disabled"));
+    });
+  expect(busy).toEqual(["true", "true"]);
+  await expect(balances).toBeChecked({ checked: !balancesWere });
   await expect(backfill).toBeDisabled();
 
   await usage.open();
   await openSettings();
   await expect(days).toHaveValue("120");
   await expect(quotaHistory).not.toBeChecked();
+  await expect(balances).toBeChecked({ checked: !balancesWere });
   await expect(backfill).toBeDisabled();
 });
 
