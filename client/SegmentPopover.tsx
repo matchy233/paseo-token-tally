@@ -3,7 +3,7 @@
 // UsageLimits.tsx. Paseo gives plugin screens no anchored popover, so this one is drawn in place.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -25,8 +25,8 @@ import { knownProvider, ProviderMark } from "./providers.js";
 import { RedactedText } from "./RedactedText.js";
 import {
   formatUpcoming,
-  newRequestId,
   OUTCOME_TEXT,
+  redeemCredit,
   type ResetCreditChoice,
   resetCreditChoices,
   resetCreditFailureText,
@@ -400,6 +400,8 @@ interface Redemption {
   readonly reportId: string | undefined;
 }
 
+const REDEEMING = { mutationKey: ["redeem-reset-credit"] };
+
 /** Redemption spends a credit, so it always asks first. */
 function ResetCreditConfirm({
   theme,
@@ -414,26 +416,19 @@ function ResetCreditConfirm({
 }) {
   const { redeemResetCredit } = useUsageBackend();
   const toast = useToast();
-  const attempt = useRef<{ readonly key: string; readonly requestId: string } | null>(null);
+  const client = useQueryClient();
   const mutation = useMutation({
-    mutationFn: ({ choice: { key, provider, email, creditId } }: Redemption) => {
-      const credit = `${provider}:${email ?? ""}:${key}`;
-      // A retry after a failure sends the same idempotency key, so it cannot spend a second credit.
-      if (attempt.current?.key !== credit) {
-        attempt.current = { key: credit, requestId: newRequestId() };
-      }
-      const { requestId } = attempt.current;
-      return redeemResetCredit({ provider, email, creditId, requestId });
-    },
+    ...REDEEMING,
+    mutationFn: ({ choice }: Redemption) => redeemCredit(choice, redeemResetCredit),
     onSuccess: ({ outcome }, { reportId }) => {
-      attempt.current = null;
       toast.show(OUTCOME_TEXT[outcome], { variant: outcome === "reset" ? "success" : "info" });
       onClose();
       onRedeemed(reportId);
     },
     onError: (error) => toast.error(resetCreditFailureText(error)),
   });
-  const busy = mutation.isPending;
+  // Also true for one that was started before the page was left.
+  const busy = useIsMutating(REDEEMING) > 0;
   if (!redemption) return null;
   return (
     <Dialog
@@ -457,7 +452,10 @@ function ResetCreditConfirm({
             theme={theme}
             label={busy ? "Using…" : "Use reset"}
             disabled={busy}
-            onPress={() => mutation.mutate(redemption)}
+            onPress={() => {
+              // A second press can come before `busy` is drawn.
+              if (!client.isMutating(REDEEMING)) mutation.mutate(redemption);
+            }}
           />
         </View>
       </DialogFooter>

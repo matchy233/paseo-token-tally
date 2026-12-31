@@ -9,6 +9,7 @@ import type {
 import { knownProvider } from "./aggregate.js";
 import type { LimitAccount } from "./limits.js";
 import { formatDuration } from "./limitsCopy.js";
+import type { UsageBackend } from "./usageBackend.js";
 import type { ProviderUsage } from "./usageReports.js";
 
 /**
@@ -61,6 +62,10 @@ export function withResetCredits(
 }
 
 export interface ResetCreditChoice {
+  /**
+   * The same for a retry. A credit's id changes when the daemon restarts, and Codex lists its next
+   * credit only, under the title of that one.
+   */
   readonly key: string;
   readonly provider: ResetCreditProvider;
   /** The account the credit belongs to, so redeeming spends from that account. */
@@ -75,7 +80,7 @@ export function resetCreditChoices(credits: AccountResetCredits, now: number): R
     const expires = option.expiresAt ? formatDuration(Date.parse(option.expiresAt) - now) : null;
     const summary = `${option.label} · ${option.availableCount} left`;
     return {
-      key: option.creditId ?? "next",
+      key: credits.provider === "codex" ? "next" : option.label,
       provider: credits.provider,
       email: credits.email,
       creditId: option.creditId,
@@ -83,6 +88,28 @@ export function resetCreditChoices(credits: AccountResetCredits, now: number): R
       confirmDescription: `${option.label}: ${option.description} This cannot be undone.`,
     };
   });
+}
+
+/** React Native has no `crypto.randomUUID`. */
+const newRequestId = () =>
+  Array.from({ length: 32 }, () => Math.floor(Math.random() * 36).toString(36)).join("");
+
+/**
+ * The request id of each credit whose redemption has no answer yet. It outlives the page, because
+ * a retry with another id could spend a second credit.
+ */
+const unanswered = new Map<string, string>();
+
+export async function redeemCredit(
+  { provider, email, creditId, key }: ResetCreditChoice,
+  send: UsageBackend["redeemResetCredit"],
+) {
+  const credit = `${provider}:${email ?? ""}:${key}`;
+  const requestId = unanswered.get(credit) ?? newRequestId();
+  unanswered.set(credit, requestId);
+  const answer = await send({ provider, email, creditId, requestId });
+  unanswered.delete(credit);
+  return answer;
 }
 
 export const OUTCOME_TEXT: Record<ResetCreditOutcome, string> = {
@@ -123,7 +150,3 @@ export function formatUpcoming(iso: string, now: number): string {
   const year = date.getFullYear() === today.getFullYear() ? "" : `/${date.getFullYear()}`;
   return `${date.getMonth() + 1}/${date.getDate()}${year} ${time}`;
 }
-
-/** An idempotency key for one redemption attempt; React Native has no `crypto.randomUUID`. */
-export const newRequestId = () =>
-  Array.from({ length: 32 }, () => Math.floor(Math.random() * 36).toString(36)).join("");

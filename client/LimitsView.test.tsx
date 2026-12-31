@@ -18,16 +18,16 @@ import {
   shows,
 } from "./screen.fixtures.js";
 import { theme } from "./theme.fixtures.js";
+import { type UsageBackend, UsageBackendContext } from "./usageBackend.js";
 import type { ProviderUsage } from "./usageReports.js";
 import type { LimitsData } from "./useLimitsData.js";
-
-vi.mock("./usageBackend.js", () => ({
-  useUsageBackend: () => ({ redeemResetCredit: async () => ({ outcome: "nothingToReset" }) }),
-}));
 
 const HOUR = 3_600_000;
 const now = Date.parse("2026-12-20T12:00:00Z");
 const MOUSE = { pointerType: "mouse" };
+
+const redeem = vi.fn<UsageBackend["redeemResetCredit"]>();
+const backend = { redeemResetCredit: redeem } as Partial<UsageBackend> as UsageBackend;
 
 type LimitsHistory = LimitsData["history"];
 type HistoryRead = LimitsHistory["byDays"][7];
@@ -35,6 +35,7 @@ type HistoryRead = LimitsHistory["byDays"][7];
 const NOT_READ: HistoryRead = { data: undefined, loading: false, error: null };
 
 interface LimitsOptions extends Partial<LimitsHistory> {
+  credits?: LimitsData["credits"];
   compact?: boolean;
   displayMode?: LimitDisplayMode;
   masked?: boolean;
@@ -43,6 +44,7 @@ interface LimitsOptions extends Partial<LimitsHistory> {
 function renderLimits(providers: ProviderUsage[], initial: LimitsOptions = {}) {
   const client = new QueryClient();
   const view = ({
+    credits = { accounts: [], errors: [] },
     masked = false,
     compact = false,
     displayMode = "remaining",
@@ -51,24 +53,26 @@ function renderLimits(providers: ProviderUsage[], initial: LimitsOptions = {}) {
     prefetch = () => {},
   }: LimitsOptions) => (
     <QueryClientProvider client={client}>
-      <RedactionProvider value={masked}>
-        <LimitsView
-          theme={theme}
-          compact={compact}
-          reading={{ providers, now }}
-          limits={{
-            credits: { accounts: [], errors: [] },
-            logins: [],
-            antigravityLogins: [],
-            history: { byDays, request, prefetch },
-            accountRefresh: { pending: null, busy: false, run: () => {} },
-            redeemed: () => {},
-          }}
-          machine="Desk"
-          visible={ALL_PROVIDERS}
-          displayMode={displayMode}
-        />
-      </RedactionProvider>
+      <UsageBackendContext.Provider value={backend}>
+        <RedactionProvider value={masked}>
+          <LimitsView
+            theme={theme}
+            compact={compact}
+            reading={{ providers, now }}
+            limits={{
+              credits,
+              logins: [],
+              antigravityLogins: [],
+              history: { byDays, request, prefetch },
+              accountRefresh: { pending: null, busy: false, run: () => {} },
+              redeemed: () => {},
+            }}
+            machine="Desk"
+            visible={ALL_PROVIDERS}
+            displayMode={displayMode}
+          />
+        </RedactionProvider>
+      </UsageBackendContext.Provider>
     </QueryClientProvider>
   );
   const { rerender } = render(view(initial));
@@ -186,6 +190,29 @@ it("opens a segment on hover, keeps it open under the mouse, and pins it on a cl
   expect(isOpenAfter(200)).toBe(true);
   fireEvent.keyDown(document, { key: "Escape" });
   expect(isOpenAfter(0)).toBe(false);
+});
+
+it("sends a redemption once, and until it is answered again as the same one", async () => {
+  redeem.mockRejectedValueOnce(new Error("connection lost"));
+  redeem.mockResolvedValue({ outcome: "reset" });
+  const owner = { provider: "codex", email: "dev@example.com", availableCount: 2 } as const;
+  const option = { description: "Clears it.", availableCount: 2 };
+  for (const sent of [1, 2, 3]) {
+    // The daemon was restarted, which gives the credit another id. The first one was spent, though
+    // its answer got lost, so Codex names the next.
+    const options = [{ ...option, creditId: `listed-${sent}`, label: `Reset ${sent}` }];
+    const credits = { accounts: [{ ...owner, options }], errors: [] };
+    renderLimits([login("codex", "dev", 90, "2026-12-24T12:00:00Z")], { credits });
+    press("button", /left/);
+    fireEvent.click(await screen.findByRole("button", { name: "Use" }));
+    for (let click = 0; click < 2; click += 1) press("button", "Use reset");
+    await screen.findByRole("button", { name: sent === 1 ? "Use reset" : /left/ });
+    expect(redeem).toHaveBeenCalledTimes(sent);
+    cleanup();
+  }
+  const [unanswered, again, next] = redeem.mock.calls.map(([{ requestId }]) => requestId);
+  expect(again).toBe(unanswered);
+  expect(next).not.toBe(again);
 });
 
 it("says when an account runs out and explains its pace on a click", () => {

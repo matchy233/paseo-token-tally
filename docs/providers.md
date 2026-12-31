@@ -144,7 +144,7 @@ Paseo's built-in `mistral-vibe` usage source (`mistral-vibe-provider`) reports u
   - The client passes the listed `creditId` back unchanged. It binds the choice to this plugin session, home, email and the workspace `accountId`. A missing workspace ID prevents redemption without interrupting quota history. A card from before a plugin reload needs a refresh.
   - `use` checks the setting again and requires exactly one matching email across all logins. The consuming connection rechecks the email and workspace before asking Codex to spend its next credit. The local choice ID stays inside the plugin.
   - Errors sent to the client carry no paths; the daemon log does.
-- **Double-spend protection** (`service.ts`): requests are serialized per provider, cached for 5 minutes (`RESET_CREDITS_FRESH_MS`), and keyed by a caller-supplied `requestId`. Successful redemptions write a marker row to `quota_credit_redemptions` so quota history classifies the drop as `credit_redeemed` rather than `scheduled`.
+- **Double-spend protection** (`service.ts`): requests are serialized per provider, cached for 5 minutes (`RESET_CREDITS_FRESH_MS`), and keyed by a caller-supplied `requestId`. The client keeps the `requestId` of a redemption that got no answer, by account and, for Claude, kind of reset. A retry sends it again, also after the page was left or the credits were listed anew. Neither the `creditId` nor Codex's title may name it: the title is that of the next credit, so it changes once a credit is spent. Successful redemptions write a marker row to `quota_credit_redemptions` so quota history classifies the drop as `credit_redeemed` rather than `scheduled`.
 
 ### 5. Pi API-key balances (`server/piUsageSource.ts`)
 

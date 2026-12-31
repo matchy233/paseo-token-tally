@@ -60,7 +60,7 @@ They work on real folders and databases from `tempFolder()` (`server/files.fixtu
 | `client/UsageChart.test.tsx` | Line/Bar trend rendering, 7-day node dots, and hover bands. |
 | `client/PlanUsageHistoryChart.test.tsx` | Quota history Line/Bar/Cycle Pace plots and reset markers. |
 | `client/AgentUsagePanel.test.tsx` | The usage of one agent in its panel. |
-| `client/LimitsView.test.tsx` | Plan limits cards, extra logins, reset credits UI, and email masking. |
+| `client/LimitsView.test.tsx` | Plan limits cards, extra logins, reset credits, redemptions that are sent once and retried as the same one, and email masking. |
 | `client/UsageScreen.test.tsx` | Full Usage screen tabs, filters, breakdowns, and dialogs through a mock `UsageBackend`. |
 
 ### Public UI boundary test

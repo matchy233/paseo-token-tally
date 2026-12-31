@@ -73,4 +73,4 @@ export const TextInput = ({
   />
 );
 
-export const useToast = () => ({ success() {}, error() {}, info() {} });
+export const useToast = () => ({ show() {}, error() {} });
