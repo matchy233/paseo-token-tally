@@ -279,6 +279,9 @@ it("compares every machine over the period just before the one shown, also while
   shows("+25.0% vs the previous 24 hours");
 });
 
+const cannotPick = (name: string) =>
+  screen.getByRole("button", { name }).getAttribute("aria-disabled") === "true";
+
 it("shows the days picked in the calendar, both ends included, and opens on them again", async () => {
   setTime(new Date(2026, 10, 28, 15, 30));
   const october = (day: number) => new Date(2026, 9, day).toISOString();
@@ -287,8 +290,6 @@ it("shows the days picked in the calendar, both ends included, and opens on them
     asked.push(input);
     return answer(input, input.until <= october(20) ? 8 : 10);
   });
-  const cannotPick = (name: string) =>
-    screen.getByRole("button", { name }).getAttribute("aria-disabled") === "true";
 
   fireEvent.click(await screen.findByRole("tab", { name: "Custom" }));
   shows("Nov 27 – Nov 28 · 2 days");
@@ -352,6 +353,35 @@ it("applies the days that the calendar names, and keeps the focus, for the keybo
   point("Nov 5, 2026");
   press("button", "Apply");
   expect(isSelected("Nov 2 – Nov 5")).toBe(true);
+});
+
+it("goes to a month of any year on offer from the calendar's title", async () => {
+  setTime(new Date(2026, 10, 28, 9, 0));
+  renderMachines(["desk"], async (_, input) => answer(input, 10));
+  fireEvent.click(await screen.findByRole("tab", { name: "Custom" }));
+  press("button", "Nov 2026");
+  expect(["Nov 2026", "Dec 2026", "Next year"].map(cannotPick)).toEqual([false, true, true]);
+  for (const name of ["Previous year", "Previous year", "Previous year"]) press("button", name);
+  expect(["Oct 2023", "Nov 2023", "Previous year"].map(cannotPick)).toEqual([true, false, true]);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Nov 2023" }));
+  press("button", "Nov 2023");
+  const first = screen.getByRole("button", { name: "Nov 29, 2023" });
+  expect(document.activeElement).toBe(first);
+  fireEvent.click(first);
+  shows("Nov 29, 2023 · 1 day");
+
+  // The first day picked is kept on the way to the month of the second.
+  press("button", "Nov 2023");
+  press("button", "Next year");
+  const march = screen.getByRole("button", { name: "Mar 2024" });
+  fireEvent.pointerMove(march, { pointerType: "mouse" });
+  shows("Nov 29, 2023 · 1 day");
+  fireEvent.click(march);
+  press("button", "Mar 4, 2024");
+  shows("Nov 29, 2023 – Mar 4, 2024 · 97 days");
+  press("button", "Mar 2024");
+  press("button", "2024");
+  screen.getByRole("group", { name: "Mar 2024" });
 });
 
 it("says that usage may be missing when the days picked are older than the history kept", async () => {

@@ -437,9 +437,16 @@ test("opens again on the days picked in the calendar with mouse and keyboard", a
 }) => {
   await usage.open();
   await usage.tab("Custom").click();
-  await usage.button("Previous month").click();
   const calendar = usage.dialog("Custom period");
   const days = calendar.getByRole("group").getByRole("button");
+  // The title leads to the months of a year, which take the same room as the days.
+  const { width, height } = await boxOf(calendar);
+  await calendar.getByRole("button", { expanded: false }).press("Enter");
+  await expect(days).toHaveCount(12);
+  expect(await boxOf(calendar)).toMatchObject({ width, height });
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Enter");
+  await expect(days.first()).toBeFocused();
   await days.nth(2).click();
   await days.nth(5).hover();
   await expect(calendar.getByText(/ · 4 days$/)).toBeVisible();

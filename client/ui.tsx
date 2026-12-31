@@ -373,12 +373,15 @@ export function Button({
   size = "default",
   before,
   after,
+  expanded,
   accessibilityLabel = label,
 }: {
   readonly theme: PluginTheme;
   readonly label: string;
   readonly onPress: () => void;
   readonly disabled?: boolean;
+  /** For a button that shows or hides something. */
+  readonly expanded?: boolean;
   readonly variant?: "default" | "ghost" | "outline";
   readonly size?: keyof typeof CONTROL;
   readonly before?: ReactNode;
@@ -398,6 +401,7 @@ export function Button({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
+      aria-expanded={expanded}
       disabled={disabled}
       onPress={onPress}
       {...hover}

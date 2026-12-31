@@ -10,7 +10,7 @@ Opened from the sidebar footer (**Token Tally**) or Command Center (**Open usage
 
 - **Cost** and **Tokens**:
   - **Header & breadcrumb**: Period selector (`Past 24h`, `7 days`, `30 days`, `90 days`, `Custom`), metric switcher (`Cost`, `Tokens`, `Limits`), refresh button, and **Custom model prices** button. Inline breadcrumb menus filter by provider, machine (when multiple hosts exist), project, and model.
-  - **Custom period** (`client/UsageRangeControl.tsx`, `client/DateRangePicker.tsx`): a calendar for a first and a last day, both included, up to three years back. Up to two days are shown by hour, longer periods by day. The change is measured against the same number of days before. The chosen days are kept on the device as dates, so they do not move with today.
+  - **Custom period** (`client/UsageRangeControl.tsx`, `client/DateRangePicker.tsx`): a calendar for a first and a last day, both included, up to three years back. Its title opens the months of a year, and there the arrows turn the year. Up to two days are shown by hour, longer periods by day. The change is measured against the same number of days before. The chosen days are kept on the device as dates, so they do not move with today.
   - **History limit**: when a counted machine keeps less history than the period needs, a link to the history setting takes the place of the change. It says that older usage may be missing if the period itself starts too early, or how many days to keep if only the days it is compared with do.
   - **Hero section**: Multi-provider `UsageChart` (`Line` or `Bar` mode; `7 days` adds static hollow node dots and hover day bands) paired with `UsageOverview` (headline total, period-over-period delta vs the preceding window, cache hit rate, estimated cache savings, and `ShareBar` split across uncached input, cache read, cache write, and output).
   - **Breakdown section**: Switchable between **Model**, **Project**, **Activity** (Tools, Skills, MCP, Subagents), and **Hour** (24h dayparts with inline `DaypartEditor`) or **Day** (periods shown by day: weekday/date bars with highest/lowest badges). Model and Project tabs pair an interactive `BreakdownDonut` (hover/click bidirectional highlight, two-tap open on touch) with paginated tables (`Pager`: `5 / 10 / 20 / 50 / All`, capped on shorter ranges).
@@ -146,7 +146,7 @@ Heights and paddings are in px. A padding leaves room for the 1px border.
 | `header` | 28 | 14 | `lg` | Prices and refresh in the header |
 | `row` | 24 | 14 | `lg` | Actions of a table row |
 | `inline` | 20 | 14 | `sm` | Beside a text: refresh an account, pace of a limit |
-| `month` | 28 | 16 | `md` | Previous and next month |
+| `month` | 28 | 16 | `md` | Previous and next month or year |
 
 [`Field`](../client/Field.tsx) is the one text field: 32px in settings, 30px in the price table, without a box in the search of a menu. Rows that react to a press are at least 28px high, in the legend of the donut 26px, and 36px in a compact layout. For a finger a menu item and a day of the calendar are 40px high and the sidebar item 44px. A control that is off keeps 64% of its opacity (`DISABLED_OPACITY`), a day or month that the calendar does not offer 40% (`NOT_OFFERED_OPACITY`).
 
