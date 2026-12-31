@@ -286,6 +286,24 @@ it("reads a database that its owner set to answer with BigInts", () => {
   expect(reasonsOf(series[0])).toEqual(["rebound"]);
 });
 
+it("reads a history as of one moment, whatever another connection writes meanwhile", async () => {
+  const path = join(await tempFolder(), "quota-history.sqlite");
+  const other = openStore(path);
+  other.recordSnapshots([reading({ capturedAtMs: at("15T10:00") })]);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  const store = new QuotaHistoryStore({ db });
+  const prepare = db.prepare.bind(db);
+  let usedPct = 0;
+  vi.spyOn(db, "prepare").mockImplementation((sql) => {
+    other.recordSnapshots([reading({ capturedAtMs: at("15T11:00") + ++usedPct, usedPct })]);
+    return prepare(sql);
+  });
+  const { series } = store.queryHistory({ nowMs: at("15T12:00"), days: 1 });
+  expect(usedPct).toBeGreaterThan(1);
+  expect(balancesOf(series[0]).at(-1)).toBe(series[0]!.currentRemainingPct);
+});
+
 it("closes a database it cannot set up", () => {
   const close = vi.fn();
   class Broken {

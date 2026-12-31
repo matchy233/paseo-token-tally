@@ -337,14 +337,15 @@ export class QuotaHistoryStore {
     return Number(this.prepared(sql).run(...values).changes);
   }
 
-  private transaction<T>(write: () => T): T {
-    this.db.exec("BEGIN");
+  /** A savepoint, unlike `BEGIN`, also works in a transaction that the database's owner has open. */
+  private transaction<T>(work: () => T): T {
+    this.db.exec("SAVEPOINT quota");
     try {
-      const result = write();
-      this.db.exec("COMMIT");
+      const result = work();
+      this.db.exec("RELEASE quota");
       return result;
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      this.db.exec("ROLLBACK TO quota; RELEASE quota");
       throw error;
     }
   }
@@ -690,68 +691,68 @@ export class QuotaHistoryStore {
     const endMs = Math.ceil(nowMs / bucketMs) * bucketMs;
     const count = Math.max(1, Math.ceil((history.days * DAY_MS) / bucketMs));
     const range = [endMs - count * bucketMs, endMs] as const;
-    const listed = this.all<Series>(
-      `SELECT DISTINCT ${SERIES_COLUMNS} FROM quota_snapshots
-       WHERE captured_at_ms BETWEEN ? AND ? AND (? IS NULL OR provider = ?)
-       ORDER BY provider, account_key, window_id`,
-      ...range,
-      input.provider ?? null,
-      input.provider ?? null,
-    );
-    const series: QuotaWindowSeries[] = [];
-    for (const found of listed) {
-      const key = seriesKey(found);
-      const latest = this.get<LatestSnapshot>(
-        `SELECT ${POINT_COLUMNS}, account_label AS accountLabel, plan_label AS planLabel,
-                window_label AS windowLabel, duration_seconds AS durationSeconds
-         FROM quota_snapshots WHERE ${IN_SERIES} ORDER BY captured_at_ms DESC LIMIT 1`,
-        ...key,
-      );
-      // Another connection can prune a series between two of these queries.
-      if (latest === undefined) continue;
-      const points = this.all<Point>(
-        `SELECT ${POINT_COLUMNS} FROM quota_snapshots
-         WHERE ${IN_SERIES} AND captured_at_ms BETWEEN ? AND ? ORDER BY captured_at_ms`,
-        ...key,
+    return this.transaction(() => {
+      const listed = this.all<Series>(
+        `SELECT DISTINCT ${SERIES_COLUMNS} FROM quota_snapshots
+         WHERE captured_at_ms BETWEEN ? AND ? AND (? IS NULL OR provider = ?)
+         ORDER BY provider, account_key, window_id`,
         ...range,
+        input.provider ?? null,
+        input.provider ?? null,
       );
-      const resets = this.all<QuotaResetEvent>(
-        `SELECT ${RESET_COLUMNS} FROM quota_resets
-         WHERE ${IN_SERIES} AND detected_at_ms BETWEEN ? AND ? ORDER BY detected_at_ms`,
-        ...key,
-        ...range,
-      ).map((reset) => ({ ...reset }));
-      const observed = this.get<Pick<QuotaResetEvent, "detectedAtMs" | "reason">>(
-        `SELECT detected_at_ms AS detectedAtMs, reason FROM quota_resets
-         WHERE ${IN_SERIES} ORDER BY detected_at_ms DESC LIMIT 1`,
-        ...key,
-      );
-      const scheduledAtMs = lastScheduledReset(latest, nowMs);
-      const { accountLabel, planLabel, windowLabel, durationSeconds, resetsAtMs } = latest;
-      series.push({
-        provider: found.provider,
-        accountKey: found.accountKey,
-        accountLabel: accountLabel?.trim() ? accountLabel : defaultAccountLabel(found.accountKey),
-        planLabel,
-        windowId: found.windowId,
-        windowLabel,
-        durationSeconds,
-        currentRemainingPct: latest.remainingPct,
-        historyThroughMs: latest.capturedAtMs,
-        mostRecentResetAtMs: observed?.detectedAtMs ?? scheduledAtMs,
-        mostRecentResetReason: observed?.reason ?? (scheduledAtMs === null ? null : "scheduled"),
-        mostRecentResetObserved: observed !== undefined,
-        nextResetAtMs: resetsAtMs !== null && resetsAtMs > nowMs ? resetsAtMs : null,
-        bars: historyBars(points, resets, { startMs: range[0], bucketMs, count }),
-        resets,
-      });
-    }
-    return {
-      ...history,
-      ...(series.some(({ accountKey }) => accountKey === CODEX_PASSIVE_ACCOUNT_KEY) && {
-        codexAccountCount: this.codexAccountCount(),
-      }),
-      series,
-    };
+      const series: QuotaWindowSeries[] = [];
+      for (const found of listed) {
+        const key = seriesKey(found);
+        const latest = this.get<LatestSnapshot>(
+          `SELECT ${POINT_COLUMNS}, account_label AS accountLabel, plan_label AS planLabel,
+                  window_label AS windowLabel, duration_seconds AS durationSeconds
+           FROM quota_snapshots WHERE ${IN_SERIES} ORDER BY captured_at_ms DESC LIMIT 1`,
+          ...key,
+        )!;
+        const points = this.all<Point>(
+          `SELECT ${POINT_COLUMNS} FROM quota_snapshots
+           WHERE ${IN_SERIES} AND captured_at_ms BETWEEN ? AND ? ORDER BY captured_at_ms`,
+          ...key,
+          ...range,
+        );
+        const resets = this.all<QuotaResetEvent>(
+          `SELECT ${RESET_COLUMNS} FROM quota_resets
+           WHERE ${IN_SERIES} AND detected_at_ms BETWEEN ? AND ? ORDER BY detected_at_ms`,
+          ...key,
+          ...range,
+        ).map((reset) => ({ ...reset }));
+        const observed = this.get<Pick<QuotaResetEvent, "detectedAtMs" | "reason">>(
+          `SELECT detected_at_ms AS detectedAtMs, reason FROM quota_resets
+           WHERE ${IN_SERIES} ORDER BY detected_at_ms DESC LIMIT 1`,
+          ...key,
+        );
+        const scheduledAtMs = lastScheduledReset(latest, nowMs);
+        const { accountLabel, planLabel, windowLabel, durationSeconds, resetsAtMs } = latest;
+        series.push({
+          provider: found.provider,
+          accountKey: found.accountKey,
+          accountLabel: accountLabel?.trim() ? accountLabel : defaultAccountLabel(found.accountKey),
+          planLabel,
+          windowId: found.windowId,
+          windowLabel,
+          durationSeconds,
+          currentRemainingPct: latest.remainingPct,
+          historyThroughMs: latest.capturedAtMs,
+          mostRecentResetAtMs: observed?.detectedAtMs ?? scheduledAtMs,
+          mostRecentResetReason: observed?.reason ?? (scheduledAtMs === null ? null : "scheduled"),
+          mostRecentResetObserved: observed !== undefined,
+          nextResetAtMs: resetsAtMs !== null && resetsAtMs > nowMs ? resetsAtMs : null,
+          bars: historyBars(points, resets, { startMs: range[0], bucketMs, count }),
+          resets,
+        });
+      }
+      return {
+        ...history,
+        ...(series.some(({ accountKey }) => accountKey === CODEX_PASSIVE_ACCOUNT_KEY) && {
+          codexAccountCount: this.codexAccountCount(),
+        }),
+        series,
+      };
+    });
   }
 }
