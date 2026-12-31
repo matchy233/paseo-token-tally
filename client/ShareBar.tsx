@@ -100,7 +100,7 @@ function Legend({
           >
             <Dot radius={RADIUS.xs} fill={foreground} opacity={ink} />
             <Text style={textStyles(theme).label}>{label}</Text>
-            <Text style={figures(foreground, "xs")}>{amount}</Text>
+            <Text style={figures(foreground, "label")}>{amount}</Text>
           </View>
         );
       })}
@@ -124,7 +124,7 @@ export function SpeedCostBar({
       aside={
         <Text style={textStyles(theme).label}>
           {"Premium "}
-          <Text style={figures(roles(theme).foreground, "xs")}>{formatUsd(cost.premium)}</Text>
+          <Text style={figures(roles(theme).foreground, "label")}>{formatUsd(cost.premium)}</Text>
         </Text>
       }
     />

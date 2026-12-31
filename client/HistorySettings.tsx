@@ -1,16 +1,17 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { SettingsCard, SettingsRow, TextInput } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsRow } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { type ComponentType, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import type { ZodType } from "zod";
 import { DEFAULT_RETENTION_DAYS, HistorySettings } from "../shared/historySettings.js";
+import { Field } from "./Field.js";
 import type { SettingsTarget } from "./machines.js";
 import { ResetInvalid } from "./ResetInvalid.js";
-import { GAP, RADIUS, roles, space, TEXT } from "./scale.js";
+import { GAP, roles } from "./scale.js";
 import { resultText, type WireValues, type WriteResult } from "./settingsApi.js";
 import { row } from "./style.js";
-import { Button, Segmented, singleLineInputStyle } from "./ui.js";
+import { Button, Segmented } from "./ui.js";
 import { settingsKey, useHostSettings } from "./useHostSettings.js";
 import { usageSummaryKey } from "./useMachineUsage.js";
 
@@ -117,7 +118,6 @@ function HistoryForm({
   stored: { retentionDays },
   save,
 }: FormProps<HistorySettings>) {
-  const role = roles(theme);
   // Until the user edits, the form follows the stored value.
   const [typed, setTyped] = useState<{ unlimited: boolean; days: string } | null>(null);
   const [invalid, setInvalid] = useState(false);
@@ -165,24 +165,16 @@ function HistoryForm({
             onChange={(keep) => edit({ unlimited: keep === "unlimited" })}
           />
           {unlimited ? null : (
-            <TextInput
-              accessibilityLabel={`Days of history on ${machine}`}
+            <Field
+              theme={theme}
+              size="default"
+              label={`Days of history on ${machine}`}
               value={days}
-              underlineColorAndroid="transparent"
+              invalid={invalid}
               inputMode="numeric"
               onChangeText={(next) => edit({ days: next })}
               onSubmitEditing={() => void submit()}
-              style={{
-                ...singleLineInputStyle(TEXT.sm.fontSize, space(7.5)),
-                color: role.foreground,
-                width: 80,
-                height: space(8),
-                paddingHorizontal: space(3) - 1,
-                borderRadius: RADIUS.lg,
-                borderWidth: 1,
-                borderColor: invalid ? role.destructive : role.border,
-                backgroundColor: role.background,
-              }}
+              style={{ width: 80 }}
             />
           )}
           <Button

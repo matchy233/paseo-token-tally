@@ -17,7 +17,7 @@ import { ensureChartContrast } from "./quotaChart.js";
 import { finitePct } from "./quotaPlot.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
 import { useMaskEmails } from "./RedactedText.js";
-import { GAP, RADIUS, roles, space } from "./scale.js";
+import { GAP, RADIUS, roles, space, WEIGHT } from "./scale.js";
 import { figures, font, row, spread } from "./style.js";
 import { CENTERED_STATE, LoadingState, Segmented, useMeasuredWidth } from "./ui.js";
 import type { LimitsData } from "./useLimitsData.js";
@@ -107,12 +107,10 @@ const ProfileChips = memo(function ProfileChips({
             <Text
               numberOfLines={1}
               ellipsizeMode="tail"
-              style={figures(
-                active ? role.foreground : role.muted,
-                "2xs",
-                active ? "semibold" : "medium",
-                { flexShrink: 1 },
-              )}
+              style={figures(active ? role.foreground : role.muted, "caption", {
+                fontWeight: WEIGHT[active ? "semibold" : "medium"],
+                flexShrink: 1,
+              })}
             >
               {label}
             </Text>
@@ -225,7 +223,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
     if (failed) {
       return (
         <View accessibilityRole="alert" style={MESSAGE}>
-          <Text style={font(role.muted, "xs", undefined, CENTERED)}>
+          <Text style={font(role.muted, "label", CENTERED)}>
             Unable to load quota history for this window.
           </Text>
         </View>
@@ -267,10 +265,10 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
     }
     return (
       <View style={MESSAGE}>
-        <Text style={font(role.foreground, "sm", "medium", CENTERED)}>
+        <Text style={font(role.foreground, "bodyStrong", CENTERED)}>
           {isCycle ? "No active cycle for this account" : "No history recorded yet"}
         </Text>
-        <Text style={font(role.muted, "xs", undefined, CENTERED)}>
+        <Text style={font(role.muted, "label", CENTERED)}>
           {isCycle
             ? "Select another range to view recorded history."
             : "Snapshots build up automatically as you view Limits or finish turns."}
@@ -291,7 +289,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
             onSelect={setSelected}
           />
         ) : (
-          <Text numberOfLines={1} style={figures(role.muted, "2xs")}>
+          <Text numberOfLines={1} style={figures(role.muted, "caption")}>
             {throughText}
           </Text>
         )}

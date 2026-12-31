@@ -27,6 +27,33 @@ export const WEIGHT = {
   semibold: "600",
 } as const satisfies Record<string, TextStyle["fontWeight"]>;
 
+const type = <Size extends keyof typeof TEXT, Weight extends keyof typeof WEIGHT>(
+  size: Size,
+  weight: Weight,
+) => ({ ...TEXT[size], fontWeight: WEIGHT[weight] });
+
+/** The style of every text, named after what the text is for: see the table in docs/design.md. */
+export const TYPE = {
+  pageFigure: type("4xl", "semibold"),
+  cardFigure: type("3xl", "semibold"),
+  dialogFigure: type("2xl", "semibold"),
+  /** `leading-snug`. */
+  dialogTitle: { ...type("xl", "semibold"), lineHeight: 27.5 },
+  ringFigure: type("lg", "semibold"),
+  ringFigureLong: type("figure", "semibold"),
+  ringFigureLongest: type("compactFigure", "semibold"),
+  total: type("base", "medium"),
+  bodyStrong: type("sm", "medium"),
+  body: type("sm", "normal"),
+  labelStrong: type("xs", "medium"),
+  label: type("xs", "normal"),
+  detail: { ...type("xs", "normal"), lineHeight: 18 },
+  caption: type("2xs", "normal"),
+  axis: type("3xs", "normal"),
+};
+
+export type TextRole = keyof typeof TYPE;
+
 /** `font-mono`, T3's `--font-mono` stack: system fonts only. */
 export const MONO =
   'ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace';
@@ -49,11 +76,69 @@ export const GAP = {
 
 export const DELAY_MS = { closePopover: 150, pending: 300, sidebarTooltip: 500 } as const;
 
-/** `rounded-*`, from `--radius: 0.5rem`. */
-export const RADIUS = { xs: 2, sm: 4, md: 6, lg: 8, xl: 12, "2xl": 16, full: 9999 } as const;
+/** `rounded-*`, from `--radius: 0.5rem`. T3 has no `bar`. */
+export const RADIUS = {
+  xs: 2,
+  bar: 3,
+  sm: 4,
+  md: 6,
+  lg: 8,
+  xl: 12,
+  "2xl": 16,
+  full: 9999,
+} as const;
+
+/** T3's sizes of buttons and of menus drawn as buttons. Their paddings leave room for the border. */
+export const CONTROL = {
+  default: {
+    height: space(8),
+    gap: space(2),
+    paddingHorizontal: space(3) - 1,
+    borderRadius: RADIUS.lg,
+    text: "bodyStrong",
+  },
+  sm: {
+    height: space(7),
+    gap: space(1.5),
+    paddingHorizontal: space(2.5) - 1,
+    borderRadius: RADIUS.lg,
+    text: "bodyStrong",
+  },
+  compact: {
+    height: space(7),
+    gap: space(1.5),
+    paddingHorizontal: space(2) - 1,
+    borderRadius: RADIUS.md,
+    text: "labelStrong",
+  },
+  xs: {
+    height: space(6),
+    gap: space(1.5),
+    paddingHorizontal: space(2) - 1,
+    borderRadius: RADIUS.lg,
+    text: "labelStrong",
+  },
+  /** Not T3's: the details of an account. */
+  detail: {
+    height: space(6.5),
+    gap: space(1.5),
+    paddingHorizontal: space(2),
+    borderRadius: RADIUS.md,
+    text: "labelStrong",
+  },
+} as const;
 
 /** Icon `size-*`. */
-export const ICON = { "3": 12, "3.5": 14, "4": 16, "4.5": 18 } as const;
+export const ICON = { "3": 12, "3.5": 14, "4": 16, "4.5": 18, "5": 20 } as const;
+
+/** Square buttons of one icon: T3's `icon`, `icon-sm`, `icon-xs` and `icon-micro`, and the calendar's. */
+export const ICON_BUTTON = {
+  close: { size: space(8), icon: ICON["4"], borderRadius: RADIUS.lg },
+  header: { size: space(7), icon: ICON["3.5"], borderRadius: RADIUS.lg },
+  row: { size: space(6), icon: ICON["3.5"], borderRadius: RADIUS.lg },
+  inline: { size: space(5), icon: ICON["3.5"], borderRadius: RADIUS.sm },
+  month: { size: space(7), icon: ICON["4"], borderRadius: RADIUS.md },
+} as const;
 
 /** T3's colour roles in Paseo's theme. */
 export function roles(theme: PluginTheme) {

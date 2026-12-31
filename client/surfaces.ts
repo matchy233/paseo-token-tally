@@ -40,6 +40,14 @@ export function floatingSurface(role: Colors, kind: keyof typeof FLOATING): View
   };
 }
 
+/** T3's `dialog-backdrop`: the page behind a dialog, washed out and out of focus. */
+export function backdropSurface(role: Colors): ViewStyle {
+  return {
+    backgroundColor: withAlpha(role.background, 0.64),
+    ...(Platform.OS === "web" ? { backdropFilter: "blur(4px)" } : null),
+  };
+}
+
 export function menuSurface(role: Colors): ViewStyle {
   return {
     position: "absolute",

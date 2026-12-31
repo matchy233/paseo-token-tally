@@ -5,7 +5,7 @@ import { webElement } from "./dom.js";
 import { formatDayLong, formatDayRange, formatMonth } from "./format.js";
 import { IconButton } from "./IconButton.js";
 import { GAP, RADIUS, roles, space } from "./scale.js";
-import { figures, spread } from "./style.js";
+import { figures, NOT_OFFERED_OPACITY, row, spread } from "./style.js";
 import { Button, CENTERED_STATE, textStyles } from "./ui.js";
 import { periodWeekday, WEEKDAY_ORDER } from "./weekday.js";
 import { addDays, type DayRange, daysOf } from "./window.js";
@@ -79,11 +79,11 @@ function DayCell({
         height: CELL_HEIGHT,
         borderRadius: isEnd || !inside ? RADIUS.md : 0,
         backgroundColor: isEnd ? role.accent : inside || hovered ? role.highlight : "transparent",
-        opacity: disabled ? 0.4 : 1,
+        opacity: disabled ? NOT_OFFERED_OPACITY : 1,
       }}
     >
       <Text
-        style={figures(isEnd ? role.onAccent : role.foreground, "xs", isEnd ? "medium" : "normal")}
+        style={figures(isEnd ? role.onAccent : role.foreground, isEnd ? "labelStrong" : "label")}
       >
         {Number(day.slice(8))}
       </Text>
@@ -166,7 +166,7 @@ export function DateRangePicker({
         {turnButton(1)}
       </View>
       <View>
-        <View aria-hidden style={{ flexDirection: "row", paddingBottom: space(1) }}>
+        <View aria-hidden style={row(0, { paddingBottom: space(1) })}>
           {WEEKDAY_INITIALS.map((initials) => (
             <Text key={initials} style={[text.label, { flex: 1, textAlign: "center" }]}>
               {initials}

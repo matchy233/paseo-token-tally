@@ -354,7 +354,7 @@ function SegmentDetails({
       <View style={{ gap: GAP.inline }}>
         <View style={row(GAP.related)}>
           <ProviderMark provider={knownProvider(account.driver)} size={ICON["4"]} theme={theme} />
-          <Text numberOfLines={1} style={font(role.foreground, "sm", "medium", { flexShrink: 1 })}>
+          <Text numberOfLines={1} style={font(role.foreground, "bodyStrong", { flexShrink: 1 })}>
             {/* The email gets its own line, so the title is the provider alone. */}
             {email ? account.providerLabel : account.displayName}
           </Text>
@@ -372,12 +372,8 @@ function SegmentDetails({
           <View key={rows[0]![0]} style={section}>
             {rows.map(([name, value]) => (
               <View key={name} style={{ flexDirection: "row", gap: GAP.group }}>
-                <Text style={[label, { width: 72, lineHeight: 18 }]}>{name}</Text>
-                <Text
-                  style={figures(role.foreground, "xs", undefined, { flex: 1, lineHeight: 18 })}
-                >
-                  {value}
-                </Text>
+                <Text style={font(role.muted, "detail", { width: 72 })}>{name}</Text>
+                <Text style={figures(role.foreground, "detail", { flex: 1 })}>{value}</Text>
               </View>
             ))}
           </View>
@@ -386,9 +382,7 @@ function SegmentDetails({
         <View style={section}>
           {resetCreditChoices(resetCredits, now).map((choice) => (
             <View key={choice.key} style={spread(GAP.group)}>
-              <Text style={figures(role.muted, "xs", undefined, { flexShrink: 1 })}>
-                {choice.summary}
-              </Text>
+              <Text style={figures(role.muted, "label", { flexShrink: 1 })}>{choice.summary}</Text>
               <Button {...button} label="Use" onPress={() => onRedeem(choice)} />
             </View>
           ))}

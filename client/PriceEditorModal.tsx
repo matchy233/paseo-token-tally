@@ -125,7 +125,7 @@ export function PriceEditor({
     >
       <DialogPanel beforeFooter={!loading}>
         {target && stored && stored.status !== "ready" ? (
-          <Text style={font(role.destructive, "xs")}>
+          <Text style={font(role.destructive, "label")}>
             {`${target.label}: ${stored.status === "error" ? "could not read prices" : "stored prices are invalid"} · ${stored.error}`}
           </Text>
         ) : null}
@@ -146,7 +146,7 @@ export function PriceEditor({
           <>
             <View style={spread(GAP.related, { zIndex: 20, flexWrap: "wrap" })}>
               <View style={row(GAP.related)}>
-                <Text style={font(role.foreground, "sm", "medium")}>Apply to</Text>
+                <Text style={font(role.foreground, "bodyStrong")}>Apply to</Text>
                 <FilterMenu
                   theme={theme}
                   label={machines}
@@ -167,7 +167,7 @@ export function PriceEditor({
                   }))}
                 />
               </View>
-              <Text style={font(role.muted, "xs")}>USD / million tokens</Text>
+              <Text style={font(role.muted, "label")}>USD / million tokens</Text>
             </View>
             {selected ? (
               <PriceTable
@@ -184,7 +184,7 @@ export function PriceEditor({
                 onRemove={(draft) => change(drafts.filter(({ id }) => id !== draft.id))}
               />
             ) : (
-              <Text style={font(role.muted, "sm")}>
+              <Text style={font(role.muted, "body")}>
                 {target
                   ? "Select a machine to see and change its model prices."
                   : "Connect a machine to set model prices."}
@@ -195,14 +195,11 @@ export function PriceEditor({
                 role="status"
                 style={{ flexDirection: "row", justifyContent: "space-between", gap: GAP.group }}
               >
-                <Text
-                  numberOfLines={1}
-                  style={font(role.muted, "xs", undefined, { flexShrink: 1 })}
-                >
+                <Text numberOfLines={1} style={font(role.muted, "label", { flexShrink: 1 })}>
                   {selected.label}
                 </Text>
                 <Text
-                  style={font(refused ? role.destructive : role.muted, "xs", undefined, {
+                  style={font(refused ? role.destructive : role.muted, "label", {
                     textAlign: "right",
                   })}
                 >
@@ -215,7 +212,7 @@ export function PriceEditor({
       </DialogPanel>
       {loading ? null : (
         <DialogFooter>
-          <Text style={font(role.muted, "xs", undefined, { flex: 1 })}>
+          <Text style={font(role.muted, "label", { flex: 1 })}>
             {staged.length > 0 ? `Changes apply to ${selected?.label ?? "0 machines"}` : ""}
           </Text>
           <View style={row(GAP.related)}>

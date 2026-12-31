@@ -5,7 +5,6 @@ import { expect, it, vi } from "vitest";
 import { FilterMenu, SelectMenu } from "./menu.js";
 import { hides, press, shows } from "./screen.fixtures.js";
 import { theme } from "./theme.fixtures.js";
-import { singleLineInputStyle } from "./ui.js";
 
 /** What a ref holds in React Native: no element of a page, so nothing to measure. */
 class NativeElement {
@@ -68,14 +67,13 @@ it("opens menus in Paseo's sheets on a phone and filters them there", () => {
     "handled",
     "transparent",
   ]);
-  fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "beta" } });
-  hides("alpha");
-  shows("beta");
   // Android pads and aligns text on its own unless told not to.
-  expect(singleLineInputStyle(13, 18)).toEqual({
-    fontSize: 13,
+  expect(JSON.parse(read("style")!)).toMatchObject({
     paddingVertical: 0,
     includeFontPadding: false,
     textAlignVertical: "center",
   });
+  fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "beta" } });
+  hides("alpha");
+  shows("beta");
 });

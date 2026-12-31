@@ -31,7 +31,7 @@ import {
 } from "./pagination.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { periodColumns, type TableColumns } from "./responsive.js";
-import { GAP, ICON, roles, space, TEXT } from "./scale.js";
+import { GAP, ICON, roles, space, TYPE } from "./scale.js";
 import { row } from "./style.js";
 import {
   Chip,
@@ -162,7 +162,7 @@ function AmountRow({
       )}
       <View
         style={{
-          minHeight: TEXT.xs.lineHeight,
+          minHeight: TYPE.label.lineHeight,
           flexDirection: "row",
           flexWrap: "wrap",
           alignItems: "center",

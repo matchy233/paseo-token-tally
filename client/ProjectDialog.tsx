@@ -44,17 +44,19 @@ function AgentRow({
     <>
       <View style={row(GAP.related, { flex: 1 })}>
         <ProviderMark provider={agent.provider} size={ICON["3.5"]} theme={theme} />
-        <Text numberOfLines={1} style={font(foreground, "sm", "medium", { flexShrink: 1 })}>
+        <Text numberOfLines={1} style={font(foreground, "bodyStrong", { flexShrink: 1 })}>
           {name}
         </Text>
         {agent.archived ? (
-          <Text style={font(muted, "2xs", undefined, { flexShrink: 0 })}>Archived</Text>
+          <Text style={font(muted, "caption", { flexShrink: 0 })}>Archived</Text>
         ) : null}
       </View>
       <View style={row(GAP.related)}>
         <View style={{ alignItems: "flex-end", gap: space(0.5) }}>
-          <Text style={figures(foreground, "sm", "medium")}>{amount(metric)}</Text>
-          <Text style={figures(muted, "2xs")}>{amount(metric === "cost" ? "tokens" : "cost")}</Text>
+          <Text style={figures(foreground, "bodyStrong")}>{amount(metric)}</Text>
+          <Text style={figures(muted, "caption")}>
+            {amount(metric === "cost" ? "tokens" : "cost")}
+          </Text>
         </View>
         {onOpen ? <Icon name="ChevronRight" size={ICON["3"]} color={muted} /> : null}
       </View>

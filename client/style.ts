@@ -1,6 +1,6 @@
 // Styles that most screens repeat, as short functions.
 import { Platform, type TextStyle, type ViewStyle } from "react-native";
-import { TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { TABULAR, type TextRole, TYPE } from "./scale.js";
 
 /** Children side by side, centred on the cross axis. */
 export const row = (gap: number, more?: ViewStyle): ViewStyle => ({
@@ -32,23 +32,16 @@ export const INSPECTABLE: ViewStyle | null = Platform.OS === "web" ? { cursor: "
 /** T3's `disabled:opacity-64`. */
 export const DISABLED_OPACITY = 0.64;
 
-/** Text of a colour, a `text-*` size and a `font-*` weight. */
-export const font = (
-  color: string,
-  size: keyof typeof TEXT,
-  weight?: keyof typeof WEIGHT,
-  more?: TextStyle,
-): TextStyle => ({
+/** What a calendar does not offer. It is fainter, because it can be most of a month. */
+export const NOT_OFFERED_OPACITY = 0.4;
+
+/** Text of a colour in one of the text styles. */
+export const font = (color: string, role: TextRole, more?: TextStyle): TextStyle => ({
   color,
-  ...TEXT[size],
-  ...(weight && { fontWeight: WEIGHT[weight] }),
+  ...TYPE[role],
   ...more,
 });
 
 /** `font` with digits of equal width. */
-export const figures = (
-  color: string,
-  size: keyof typeof TEXT,
-  weight?: keyof typeof WEIGHT,
-  more?: TextStyle,
-): TextStyle => font(color, size, weight, { fontVariant: TABULAR, ...more });
+export const figures = (color: string, role: TextRole, more?: TextStyle): TextStyle =>
+  font(color, role, { fontVariant: TABULAR, ...more });

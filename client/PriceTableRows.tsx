@@ -1,11 +1,10 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.)
 // Source: apps/web/src/components/usage/UsagePriceOverrides.tsx (the table rows) and
-// apps/web/src/components/ui/table.tsx, input.tsx (`size="compact"`), button.tsx (`icon-xs`).
+// apps/web/src/components/ui/table.tsx.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { TextInput } from "@getpaseo/plugin/client/ui";
-import type { ComponentProps } from "react";
 import { Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
 import type { PriceSettings } from "../shared/priceSettings.js";
+import { Field } from "./Field.js";
 import { IconButton } from "./IconButton.js";
 import {
   entryOf,
@@ -16,67 +15,19 @@ import {
   withAlias,
   withPrice,
 } from "./priceTable.js";
-import { MONO, RADIUS, roles, space, TABULAR, TEXT } from "./scale.js";
-import { DISABLED_OPACITY, font } from "./style.js";
-import { singleLineInputStyle, useHover } from "./ui.js";
+import { MONO, RADIUS, roles, space, TABULAR } from "./scale.js";
+import { font } from "./style.js";
+import { useHover } from "./ui.js";
 
 const CELL: ViewStyle = { padding: space(2), justifyContent: "center" };
 const MODEL: ViewStyle = { ...CELL, flexBasis: "22%" };
 const ALIAS: ViewStyle = { ...CELL, flexBasis: "18%" };
 const FIELD: ViewStyle = { ...CELL, flexGrow: 1, flexShrink: 1, flexBasis: 0 };
 const ACTION: ViewStyle = { ...CELL, width: space(10) };
+const PRICE_TEXT = { fontFamily: MONO, fontVariant: TABULAR };
 
 /** T3's `min-w-180`. */
 export const TABLE_MIN_WIDTH = 720;
-
-/** T3's `Input size="compact"`. */
-function CompactInput({
-  theme,
-  label,
-  invalid = false,
-  mono = false,
-  locked,
-  ...input
-}: Pick<
-  ComponentProps<typeof TextInput>,
-  "value" | "placeholder" | "autoFocus" | "onChangeText"
-> & {
-  readonly theme: PluginTheme;
-  readonly label: string;
-  readonly invalid?: boolean;
-  readonly mono?: boolean;
-  readonly locked: boolean;
-}) {
-  const role = roles(theme);
-  return (
-    <TextInput
-      {...input}
-      accessibilityLabel={label}
-      aria-invalid={invalid || undefined}
-      placeholderTextColor={role.muted}
-      underlineColorAndroid="transparent"
-      autoCapitalize="none"
-      autoCorrect={false}
-      autoComplete="off"
-      spellCheck={false}
-      inputMode={mono ? "decimal" : "text"}
-      editable={!locked}
-      style={{
-        height: space(7.5),
-        minWidth: 0,
-        paddingHorizontal: space(2.5) - 1,
-        borderRadius: RADIUS.md,
-        borderWidth: 1,
-        borderColor: invalid ? role.destructive : role.border,
-        backgroundColor: role.background,
-        color: role.foreground,
-        ...singleLineInputStyle(TEXT.xs.fontSize, space(7)),
-        opacity: locked ? DISABLED_OPACITY : 1,
-        ...(mono && { fontFamily: MONO, fontVariant: TABULAR }),
-      }}
-    />
-  );
-}
 
 interface TableProps {
   readonly theme: PluginTheme;
@@ -110,10 +61,10 @@ function PriceRow({
   const aliasText = row.alias ?? savedAlias;
   const alias = aliasText.trim();
   const name = model || "new model";
-  const input = { theme, locked };
+  const input = { theme, locked, size: "compact" } as const;
   const note = (text: string, style: ViewStyle) => (
     <View style={[style, { flexGrow: 4 }]}>
-      <Text style={font(role.muted, "xs")}>{text}</Text>
+      <Text style={font(role.muted, "label")}>{text}</Text>
     </View>
   );
   const prices = () =>
@@ -122,9 +73,10 @@ function PriceRow({
       const value = values[key] ?? (isNew ? "" : stored);
       return (
         <View key={key} style={FIELD}>
-          <CompactInput
+          <Field
             {...input}
-            mono
+            inputMode="decimal"
+            style={PRICE_TEXT}
             label={`${label} price for ${name}`}
             value={value}
             placeholder={!isNew && !price ? "Automatic" : optional ? "Input rate" : "0.00"}
@@ -149,7 +101,7 @@ function PriceRow({
     >
       <View style={MODEL}>
         {isNew ? (
-          <CompactInput
+          <Field
             {...input}
             label="New model ID"
             value={model}
@@ -160,7 +112,7 @@ function PriceRow({
           />
         ) : (
           <Text
-            style={font(removed ? role.muted : role.foreground, "xs", undefined, {
+            style={font(removed ? role.muted : role.foreground, "label", {
               textDecorationLine: removed ? "line-through" : "none",
             })}
           >
@@ -170,7 +122,7 @@ function PriceRow({
         {error ? (
           <Text
             accessibilityRole="alert"
-            style={font(role.destructive, "xs", undefined, { marginTop: space(1) })}
+            style={font(role.destructive, "label", { marginTop: space(1) })}
           >
             {error}
           </Text>
@@ -181,7 +133,7 @@ function PriceRow({
       ) : (
         <>
           <View style={ALIAS}>
-            <CompactInput
+            <Field
               {...input}
               label={`Map ${name} to model`}
               value={aliasText}
@@ -244,7 +196,7 @@ export function PriceTable({
             <View style={{ flexDirection: "row", borderBottomWidth: 1, borderColor: role.border }}>
               {heads.map(([label, style]) => (
                 <View key={label} style={[style, { height: space(10), paddingVertical: 0 }]}>
-                  <Text numberOfLines={1} style={font(role.foreground, "xs", "medium")}>
+                  <Text numberOfLines={1} style={font(role.foreground, "labelStrong")}>
                     {label}
                   </Text>
                 </View>
@@ -261,7 +213,7 @@ export function PriceTable({
             </View>
             {rows.length === 0 ? (
               <Text
-                style={font(role.muted, "xs", undefined, {
+                style={font(role.muted, "label", {
                   textAlign: "center",
                   paddingVertical: space(6),
                 })}
@@ -283,7 +235,7 @@ export function PriceTable({
           </View>
         </ScrollView>
       </View>
-      <Text style={font(role.muted, "xs")}>
+      <Text style={font(role.muted, "label")}>
         Blank cache rates use the input price. Enter 0 for free tokens. A mapped model’s usage
         counts as the model it maps to.
       </Text>

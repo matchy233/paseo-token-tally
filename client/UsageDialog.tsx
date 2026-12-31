@@ -83,7 +83,7 @@ export function UsageDialog({
                 }}
               >
                 <Text style={textStyles(theme).label}>{label}</Text>
-                <Text style={figures(roles(theme).foreground, "2xl", "semibold")}>{value}</Text>
+                <Text style={figures(roles(theme).foreground, "dialogFigure")}>{value}</Text>
               </View>
             ))}
           </View>

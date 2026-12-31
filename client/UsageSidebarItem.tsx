@@ -11,7 +11,7 @@ import { parseRgb, withAlpha } from "./glass.js";
 import { limitsModel } from "./limitCards.js";
 import { limitsReader, readUsageReports, USAGE_REPORTS_KEY } from "./limitsReader.js";
 import { ProviderMark } from "./providers.js";
-import { DELAY_MS, GAP, ICON, RADIUS, roles, space, TABULAR, TEXT } from "./scale.js";
+import { DELAY_MS, GAP, ICON, RADIUS, roles, space, TABULAR, TYPE } from "./scale.js";
 import { sidebarAccessibilityLabel, type SidebarSource, sidebarSources } from "./sidebarSummary.js";
 import { row } from "./style.js";
 import { useDelayedFlag } from "./ui.js";
@@ -75,7 +75,7 @@ const ICON_SIZE = ICON["3.5"];
 const METER_WIDTH = 24;
 
 const windowName = (shortLabel: string) => (shortLabel === "wk" ? "Wk" : shortLabel);
-const fontSizeOf = (theme: PluginTheme) => theme.fontSize?.sm ?? TEXT.xs.fontSize;
+const fontSizeOf = (theme: PluginTheme) => theme.fontSize?.sm ?? TYPE.label.fontSize;
 
 function SummaryText({
   theme,
@@ -170,7 +170,7 @@ const SummaryLine = memo(function SummaryLine({
                       flex: 1,
                       marginRight: GAP.inline,
                       height: 5,
-                      borderRadius: 3,
+                      borderRadius: RADIUS.full,
                       backgroundColor: track,
                       overflow: "hidden",
                     }}
@@ -179,7 +179,7 @@ const SummaryLine = memo(function SummaryLine({
                       style={{
                         width: percent,
                         height: "100%",
-                        borderRadius: 3,
+                        borderRadius: RADIUS.full,
                         backgroundColor: fill,
                       }}
                     />
@@ -302,7 +302,7 @@ function SidebarSummary({
             flexDirection: "row",
             alignItems: "center",
             overflow: "hidden",
-            minHeight: touch ? 44 : 28,
+            minHeight: space(touch ? 11 : 7),
             paddingVertical: space(1),
             paddingHorizontal: space(2),
             borderRadius: RADIUS.lg,

@@ -35,17 +35,20 @@ export const TextInput = ({
   accessibilityLabel,
   value = "",
   underlineColorAndroid,
+  style,
   onChangeText,
 }: {
   readonly accessibilityLabel?: string;
   readonly value?: string;
   readonly underlineColorAndroid?: string;
+  readonly style?: object;
   readonly onChangeText?: (value: string) => void;
 }) => (
   <input
     aria-label={accessibilityLabel}
     value={value}
     data-underline={underlineColorAndroid}
+    data-style={JSON.stringify(style)}
     onChange={(event) => onChangeText?.(event.target.value)}
   />
 );

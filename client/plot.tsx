@@ -19,7 +19,7 @@ import {
   tooltipPlacement,
 } from "./chart.js";
 import { boundingRectOf, pressOffset } from "./pointer.js";
-import { GAP, roles, space } from "./scale.js";
+import { GAP, RADIUS, roles, space } from "./scale.js";
 import { COVER, font, INSPECTABLE, row, spread } from "./style.js";
 import { floatingSurface } from "./surfaces.js";
 import { SvgIconLeaf } from "./SvgIconLeaf.js";
@@ -205,11 +205,7 @@ export const TooltipDate = ({
 }: {
   readonly theme: PluginTheme;
   readonly children: string;
-}) => (
-  <Text style={font(roles(theme).muted, "xs", undefined, { marginBottom: space(1) })}>
-    {children}
-  </Text>
-);
+}) => <Text style={font(roles(theme).muted, "label", { marginBottom: space(1) })}>{children}</Text>;
 
 /** One line of a tooltip: a mark and a name, and the value at the other end. */
 export function TooltipRow({
@@ -225,7 +221,7 @@ export function TooltipRow({
   readonly style?: ViewStyle;
   readonly children: ReactNode;
 }) {
-  const name = <Text style={font(roles(theme).muted, "xs")}>{label}</Text>;
+  const name = <Text style={font(roles(theme).muted, "label")}>{label}</Text>;
   return (
     <View style={spread(GAP.group, style)}>
       {mark ? (
@@ -245,7 +241,7 @@ export function TooltipRow({
 export function Dot({
   at,
   size = 8,
-  radius = size / 2,
+  radius = RADIUS.full,
   opacity,
   fill,
   edge,

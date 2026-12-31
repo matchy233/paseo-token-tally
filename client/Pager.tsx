@@ -83,7 +83,7 @@ export const Pager = memo(function Pager({
         paddingHorizontal: space(2),
       })}
     >
-      <Text style={figures(muted, "xs")}>
+      <Text style={figures(muted, "label")}>
         {`Showing ${formatCount(start)}\u2013${formatCount(end)} of ${formatCount(total)}`}
       </Text>
       <View style={row(GAP.related, { flexWrap: "wrap", maxWidth: "100%" })}>

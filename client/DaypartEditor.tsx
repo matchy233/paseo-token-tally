@@ -68,7 +68,7 @@ export function DaypartEditor({
             gap: GAP.related,
           }}
         >
-          <Text style={font(role.muted, "2xs")}>Start hour (24h, local)</Text>
+          <Text style={font(role.muted, "caption")}>Start hour (24h, local)</Text>
           {daypartRanges(boundaries).map((range) => {
             const stepButton = (hours: 1 | -1) => (
               <Button
@@ -86,10 +86,10 @@ export function DaypartEditor({
                 <View style={row(space(1.5), { flex: 1 })}>
                   <Dot radius={RADIUS.xs} fill={range.color} />
                   <View>
-                    <Text numberOfLines={1} style={font(role.foreground, "xs", "medium")}>
+                    <Text numberOfLines={1} style={font(role.foreground, "labelStrong")}>
                       {range.label}
                     </Text>
-                    <Text numberOfLines={1} style={figures(role.muted, "2xs")}>
+                    <Text numberOfLines={1} style={figures(role.muted, "caption")}>
                       {range.rangeLabel}
                     </Text>
                   </View>
@@ -97,7 +97,7 @@ export function DaypartEditor({
                 <View style={row(GAP.inline)}>
                   {stepButton(-1)}
                   <Text
-                    style={figures(role.foreground, "xs", undefined, {
+                    style={figures(role.foreground, "label", {
                       width: 38,
                       textAlign: "center",
                     })}

@@ -42,6 +42,7 @@ A test stands beside the module it is named after. Data and helpers that several
 | `server/resetCredits/*.test.ts` | Limits of each login, and redemptions, with every case that must be refused. |
 | `server/{antigravityHomes,codexHomes,piUsageSource}.test.ts` | Homes that Paseo and ZeroSub select, and Pi balances. |
 | `server/publicUiBoundary.test.ts` | The [boundary of `./ui`](#public-ui-boundary-test). |
+| `server/designTokens.test.ts` | The token tables of [design.md](design.md#design-tokens) against `client/scale.ts`, and components without sizes, corners or shadows of their own. |
 
 They work on real folders and databases from `tempFolder()` (`server/files.fixtures.ts`). A Paseo with several accounts comes from `server/instanceHomes.fixtures.ts`, and transcripts from the `*.fixtures.ts` of a provider.
 

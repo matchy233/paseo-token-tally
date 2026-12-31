@@ -24,7 +24,7 @@ import { cacheSavingsText, counted } from "./modelDetails.js";
 import { Dot } from "./plot.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { overviewDimensions, overviewLayout } from "./responsive.js";
-import { GAP, ICON, roles, space, TEXT } from "./scale.js";
+import { GAP, ICON, roles, space, TYPE } from "./scale.js";
 import { ShareBar, SpeedCostBar } from "./ShareBar.js";
 import { figures, font, grid, row, spread } from "./style.js";
 import { floatingSurface } from "./surfaces.js";
@@ -58,7 +58,7 @@ const CHART_STYLE_OPTIONS = [
 ] as const;
 
 /** Keeps its height while there is no change to show. */
-const CHANGE_LINE = { minHeight: TEXT.xs.lineHeight, justifyContent: "center" } as const;
+const CHANGE_LINE = { minHeight: TYPE.label.lineHeight, justifyContent: "center" } as const;
 
 const sessionsLabel = (count: number | null) => (count === null ? "" : counted(count, "session"));
 
@@ -89,7 +89,7 @@ function UnpricedInfo({ theme, share }: { readonly theme: PluginTheme; readonly 
           }}
         >
           <View style={floatingSurface(role, "tooltip")}>
-            <Text style={font(role.foreground, "xs")}>
+            <Text style={font(role.foreground, "label")}>
               {`API estimate excludes ${formatPercent(share)} unpriced records.`}
             </Text>
           </View>
@@ -112,7 +112,7 @@ const Headline = memo(function Headline({
   const cost = metric === "cost";
   return (
     <View style={{ gap: GAP.inline }}>
-      <Text style={figures(roles(theme).foreground, "4xl", "semibold")}>
+      <Text style={figures(roles(theme).foreground, "pageFigure")}>
         {formatMetric(metric, metricValue(overview, metric))}
       </Text>
       <View style={CHANGE_LINE}>
@@ -156,14 +156,14 @@ const ProviderRows = memo(function ProviderRows({
           <View style={row(GAP.related, { flexShrink: 1 })}>
             <Dot fill={colors[provider]} />
             <ProviderMark provider={provider} size={ICON["4"]} theme={theme} />
-            <Text numberOfLines={1} style={font(foreground, "sm", undefined, { flexShrink: 1 })}>
+            <Text numberOfLines={1} style={font(foreground, "body", { flexShrink: 1 })}>
               {PROVIDER_LABELS[provider]}
-              <Text style={figures(muted, "2xs")}>
+              <Text style={figures(muted, "caption")}>
                 {sessions === null ? "" : `  ${sessionsLabel(sessions)}`}
               </Text>
             </Text>
           </View>
-          <Text style={figures(foreground, "sm", "medium")}>
+          <Text style={figures(foreground, "bodyStrong")}>
             {formatMetric(metric, metricValue(entry, metric))}
           </Text>
         </View>

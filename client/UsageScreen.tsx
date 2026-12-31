@@ -194,7 +194,7 @@ function ScreenHeader({
     labelOf: (dimension: FilterDimension, value: string) =>
       valueLabel(dimension, value, hosts, summary),
   };
-  const crumb = font(role.muted, "sm", "medium", { flexShrink: 0 });
+  const crumb = font(role.muted, "bodyStrong", { flexShrink: 0 });
   const title = (
     <Text accessibilityRole="header" style={crumb}>
       Usage
@@ -320,7 +320,7 @@ function ScreenDialog({
       <Modal.Content>
         {/* On a narrow screen Paseo renders this outside the screen's own providers. */}
         <UsageBackendContext.Provider value={backend}>
-          <Text style={font(roles(theme).muted, "sm")}>{HISTORY_INFO}</Text>
+          <Text style={font(roles(theme).muted, "body")}>{HISTORY_INFO}</Text>
           <HistorySettingsCard theme={theme} target={shownTarget} />
         </UsageBackendContext.Provider>
       </Modal.Content>

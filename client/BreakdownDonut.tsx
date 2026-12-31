@@ -28,7 +28,7 @@ import { COVER, figures, font, INSPECTABLE, row } from "./style.js";
 import { SvgIconLeaf } from "./SvgIconLeaf.js";
 import { CENTERED_STATE } from "./ui.js";
 
-const RING = { size: 184, innerRatio: 0.66 };
+const RING = { size: space(46), innerRatio: 0.66 };
 const READOUT_WIDTH = Math.floor(RING.size * RING.innerRatio) - 10;
 
 export type DonutNoun = "model" | "project";
@@ -103,16 +103,18 @@ function DonutRing({
   const ring = { ...RING, separatorColor: background };
   const drawing = (svg: string) => <SvgIconLeaf svg={svg} size={RING.size} color={foreground} />;
   const total = formatMetric(metric, geometry.total);
-  const totalSize = total.length >= 12 ? "compactFigure" : total.length >= 10 ? "figure" : "lg";
+  // A long total is drawn smaller, so that it stays inside the ring.
+  const totalStyle =
+    total.length >= 12 ? "ringFigureLongest" : total.length >= 10 ? "ringFigureLong" : "ringFigure";
   const readout: readonly (readonly [text: string, style: TextStyle])[] = slice
     ? [
-        [formatPercent(slice.share), figures(foreground, "lg", "semibold")],
-        [formatMetric(metric, slice.value), figures(foreground, "xs", "medium")],
-        [slice.label, font(muted, "2xs")],
+        [formatPercent(slice.share), figures(foreground, "ringFigure")],
+        [formatMetric(metric, slice.value), figures(foreground, "labelStrong")],
+        [slice.label, font(muted, "caption")],
       ]
     : [
-        [total, figures(foreground, totalSize, "semibold")],
-        [metric === "cost" ? "Total cost" : "Total tokens", font(muted, "2xs")],
+        [total, figures(foreground, totalStyle)],
+        [metric === "cost" ? "Total cost" : "Total tokens", font(muted, "caption")],
       ];
   return (
     <Pressable
@@ -200,7 +202,7 @@ const LegendRow = memo(function LegendRow({
       onBlur={clear}
       style={[
         row(GAP.related, {
-          minHeight: compact ? 36 : 26,
+          minHeight: space(compact ? 9 : 6.5),
           padding: space(1),
           borderRadius: RADIUS.md,
           backgroundColor: highlighted ? hover : "transparent",
@@ -212,15 +214,15 @@ const LegendRow = memo(function LegendRow({
       <Dot radius={RADIUS.xs} fill={slice.color} />
       <Text
         numberOfLines={1}
-        style={font(highlighted ? foreground : muted, "xs", highlighted ? "medium" : "normal", {
+        style={font(highlighted ? foreground : muted, highlighted ? "labelStrong" : "label", {
           flex: 1,
         })}
       >
         {label}
       </Text>
-      <Text style={figures(muted, "xs", undefined, { flexShrink: 0 })}>{share}</Text>
+      <Text style={figures(muted, "label", { flexShrink: 0 })}>{share}</Text>
       <Text
-        style={figures(foreground, "xs", "medium", {
+        style={figures(foreground, "labelStrong", {
           minWidth: 52,
           textAlign: "right",
           flexShrink: 0,

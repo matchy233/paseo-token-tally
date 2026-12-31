@@ -22,7 +22,7 @@ import {
 } from "./limits.js";
 import { formatResetsIn } from "./limitsCopy.js";
 import { SensitiveText } from "./RedactedText.js";
-import { GAP, ICON, RADIUS, roles, space } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, WEIGHT } from "./scale.js";
 import { SegmentTrigger } from "./SegmentPopover.js";
 import { COVER, figures, font, row } from "./style.js";
 import { HatchFill } from "./SvgIconLeaf.js";
@@ -47,10 +47,12 @@ function AccountShare({ theme, member, displayMode }: MemberProps) {
   const { foreground } = roles(theme);
   return (
     <>
-      <Text numberOfLines={1} style={font(foreground, "xs", "medium", { flexShrink: 1 })}>
+      <Text numberOfLines={1} style={font(foreground, "labelStrong", { flexShrink: 1 })}>
         <SensitiveText text={member.account.displayName} />
       </Text>
-      <Text style={figures(foreground, "xs", "semibold", { flexShrink: 0 })}>
+      <Text
+        style={figures(foreground, "labelStrong", { fontWeight: WEIGHT.semibold, flexShrink: 0 })}
+      >
         {shownPercent(member.window, displayMode)}%
       </Text>
     </>
@@ -59,7 +61,12 @@ function AccountShare({ theme, member, displayMode }: MemberProps) {
 
 function SlotNumber({ theme, slot }: { readonly theme: PluginTheme; readonly slot: PoolSlot }) {
   return (
-    <Text style={figures(roles(theme).foreground, "3xs", "semibold", { opacity: 0.8 })}>
+    <Text
+      style={figures(roles(theme).foreground, "axis", {
+        fontWeight: WEIGHT.semibold,
+        opacity: 0.8,
+      })}
+    >
       {slot.number}
     </Text>
   );
@@ -85,15 +92,17 @@ function Refill({ theme, member, now, chip = false }: MemberProps & { readonly c
       })}
     >
       {refillIn ? (
-        <Text numberOfLines={1} style={figures(chip ? role.foreground : role.muted, "2xs")}>
+        <Text numberOfLines={1} style={figures(chip ? role.foreground : role.muted, "caption")}>
           {refillIn}
         </Text>
       ) : null}
-      {refillIn && credits ? <Text style={figures(role.muted, "2xs")}>·</Text> : null}
+      {refillIn && credits ? <Text style={figures(role.muted, "caption")}>·</Text> : null}
       {credits ? (
         <View style={row(space(0.5))}>
           <Icon name="Ticket" size={ICON["3"]} color={role.foreground} />
-          <Text style={figures(role.foreground, "2xs", "semibold")}>{credits}</Text>
+          <Text style={figures(role.foreground, "caption", { fontWeight: WEIGHT.semibold })}>
+            {credits}
+          </Text>
         </View>
       ) : null}
     </View>
@@ -167,7 +176,7 @@ function PoolSegment({
               bottom: 2,
               left: pace.at - 1,
               width: 2,
-              borderRadius: 1,
+              borderRadius: RADIUS.full,
               backgroundColor: role.foreground,
             }}
           />
@@ -192,7 +201,7 @@ function LegendRow({ slot, member, ...look }: MemberProps & { readonly slot: Poo
   const { theme, color } = look;
   return (
     <View style={row(space(1.5), { minHeight: space(7), paddingHorizontal: space(2) })}>
-      <View style={{ ...CENTERED_STATE, width: 16, height: 16 }}>
+      <View style={{ ...CENTERED_STATE, width: space(4), height: space(4) }}>
         <View
           style={{
             ...COVER,

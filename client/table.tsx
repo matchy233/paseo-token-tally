@@ -32,7 +32,7 @@ export interface Figure {
 export function figureStyle(theme: PluginTheme, width: number, strong = false): TextStyle {
   const { foreground, muted } = roles(theme);
   const layout = { width, flexShrink: 0, textAlign: "right" } as const;
-  return figures(strong ? foreground : muted, "sm", undefined, layout);
+  return figures(strong ? foreground : muted, "body", layout);
 }
 
 /** The line under a row, and the padding of its cells. */
@@ -55,10 +55,7 @@ export const RowName = ({
 }) => (
   <View style={row(GAP.related, { flexShrink: 1 })}>
     {marks}
-    <Text
-      numberOfLines={1}
-      style={font(roles(theme).foreground, "sm", undefined, { flexShrink: 1 })}
-    >
+    <Text numberOfLines={1} style={font(roles(theme).foreground, "body", { flexShrink: 1 })}>
       {children}
     </Text>
   </View>
@@ -84,10 +81,10 @@ export function Figures<Name extends string>({ theme, columns, values }: FigureR
       </Text>
     ) : (
       <View key={name} style={{ width, alignItems: "flex-end", gap: space(0.5) }}>
-        <Text numberOfLines={1} style={figures(strong ? foreground : muted, "sm")}>
+        <Text numberOfLines={1} style={figures(strong ? foreground : muted, "body")}>
           {text}
         </Text>
-        <Text numberOfLines={1} style={figures(muted, "xs")}>
+        <Text numberOfLines={1} style={figures(muted, "label")}>
           {below}
         </Text>
       </View>
@@ -131,8 +128,7 @@ export function Table<Row>({
   const page = paging?.page ?? 1;
   const slice = useMemo(() => paginate(rows, page, pageSize), [rows, page, pageSize]);
   const { muted, border } = roles(theme);
-  const heading = (more: TextStyle) =>
-    font(muted, "xs", undefined, { ...more, paddingVertical: space(2) });
+  const heading = (more: TextStyle) => font(muted, "label", { ...more, paddingVertical: space(2) });
   const numbered = "index" in layout;
   const content = (
     <>
@@ -218,7 +214,7 @@ export function TableRow<Name extends string>({
     <HoverRow theme={theme} accessibilityLabel={name} {...press} style={row(0, rowStyle(theme))}>
       {(active) => (
         <>
-          <Text style={figures(muted, "xs", undefined, { width: layout.index, flexShrink: 0 })}>
+          <Text style={figures(muted, "label", { width: layout.index, flexShrink: 0 })}>
             {number}
           </Text>
           <View style={{ flex: 1, overflow: "hidden", paddingRight: space(2), gap: space(0.5) }}>
@@ -232,7 +228,7 @@ export function TableRow<Name extends string>({
                   <View
                     style={{
                       height: 2,
-                      borderRadius: 1,
+                      borderRadius: RADIUS.full,
                       minWidth: 8,
                       width: `${(bar.value / bar.peak) * 100}%`,
                       backgroundColor: bar.color,
@@ -285,7 +281,7 @@ export function Chip({
       })}
     >
       {color === undefined ? null : <Dot size={6} fill={color} />}
-      <Text numberOfLines={1} style={font(muted, "xs", "medium", { flexShrink: 1, maxWidth: 160 })}>
+      <Text numberOfLines={1} style={font(muted, "labelStrong", { flexShrink: 1, maxWidth: 160 })}>
         {label}
       </Text>
     </View>

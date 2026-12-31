@@ -62,7 +62,7 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
   return (
     <View style={{ gap: GAP.group }}>
       <View style={{ gap: GAP.inline }}>
-        <Text style={font(role.foreground, "sm", "medium")}>By category</Text>
+        <Text style={font(role.foreground, "bodyStrong")}>By category</Text>
         <Text style={text.label}>
           {byTokens
             ? `${tokens} est. tokens · ${calls}`
@@ -104,7 +104,7 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
                   <Dot fill={color} />
                   <Text style={text.body}>{label}</Text>
                 </View>
-                <Text style={figures(role.muted, "xs")}>
+                <Text style={figures(role.muted, "label")}>
                   {!byTokens
                     ? `${formatCount(entry.calls)} · ${formatPercent(entry.share)}`
                     : parted([est, entry.estTokens > 0 && formatPercent(entry.tokenShare)])}

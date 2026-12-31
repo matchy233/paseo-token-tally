@@ -1,6 +1,6 @@
 // T3's `Menu` and `Select` with their popups.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Modal, ScrollView as SheetScrollView, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, ScrollView as SheetScrollView } from "@getpaseo/plugin/client/ui";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -21,11 +21,12 @@ import {
   type ViewStyle,
 } from "react-native";
 import { isComposing, webDocument, webElement } from "./dom.js";
-import { GAP, ICON, RADIUS, roles, space, TEXT } from "./scale.js";
+import { Field } from "./Field.js";
+import { CONTROL, GAP, ICON, RADIUS, roles, space, TYPE } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
 import { DISABLED_OPACITY, font, row } from "./style.js";
 import { menuSurface } from "./surfaces.js";
-import { type ChoiceProps, singleLineInputStyle, useHover } from "./ui.js";
+import { type ChoiceProps, useHover } from "./ui.js";
 
 const web = Platform.OS === "web";
 const EDGE = space(2);
@@ -248,6 +249,7 @@ function MenuTrigger({
   const [hovered, hover] = useHover();
   const role = roles(theme);
   const lit = hovered || open;
+  const { text, ...box } = CONTROL[small ? "compact" : "sm"];
   return (
     <Pressable
       ref={triggerRef}
@@ -258,11 +260,10 @@ function MenuTrigger({
       disabled={disabled}
       onPress={onPress}
       {...hover}
-      style={row(space(outline && !small ? 1.5 : 1), {
+      style={row(GAP.inline, {
         ...((outline || small) && {
-          height: space(7),
-          paddingHorizontal: space(small ? 2 : 2.5) - 1,
-          borderRadius: small ? RADIUS.md : RADIUS.lg,
+          ...box,
+          ...(small && { gap: GAP.inline }),
           borderWidth: 1,
           borderColor: outline ? role.border : "transparent",
           backgroundColor: lit ? role.highlight : outline ? role.popover : "transparent",
@@ -273,7 +274,7 @@ function MenuTrigger({
       {leading}
       <Text
         numberOfLines={1}
-        style={font(role.foreground, small ? "xs" : "sm", small ? "normal" : "medium", {
+        style={font(role.foreground, small ? "label" : text, {
           flexShrink: 1,
           textDecorationLine: !outline && !small && lit ? "underline" : "none",
         })}
@@ -418,10 +419,7 @@ export function SelectMenu<Value extends string>({
               >
                 <CheckColumn theme={theme} checked={selected} size={ICON["3.5"]} />
                 {option.leading}
-                <Text
-                  numberOfLines={1}
-                  style={font(roles(theme).foreground, "sm", undefined, SHRINK)}
-                >
+                <Text numberOfLines={1} style={font(roles(theme).foreground, "body", SHRINK)}>
                   {option.label}
                 </Text>
               </MenuRow>
@@ -512,7 +510,7 @@ export function FilterMenu({
           label={accessibilityLabel}
           role="menu"
           minWidth={options.some(({ detail }) => detail) ? 240 : 180}
-          triggerHeight={outline ? space(7) : TEXT.sm.lineHeight}
+          triggerHeight={outline ? CONTROL.sm.height : TYPE.bodyStrong.lineHeight}
           onClose={close}
           header={
             <>
@@ -538,7 +536,7 @@ export function FilterMenu({
                   <View style={{ opacity: 0.8 }}>
                     <Icon name={footer.icon} size={ICON["4"]} color={role.muted} />
                   </View>
-                  <Text numberOfLines={1} style={font(role.foreground, "sm", undefined, SHRINK)}>
+                  <Text numberOfLines={1} style={font(role.foreground, "body", SHRINK)}>
                     {footer.label}
                   </Text>
                 </MenuRow>
@@ -550,9 +548,7 @@ export function FilterMenu({
             <MenuCheckboxItem key={option.key} theme={theme} option={option} />
           ))}
           {shown.length === 0 ? (
-            <Text style={font(role.muted, "xs", undefined, { padding: space(2) })}>
-              No matches.
-            </Text>
+            <Text style={font(role.muted, "label", { padding: space(2) })}>No matches.</Text>
           ) : null}
         </PopupSurface>
       ) : null}
@@ -592,11 +588,11 @@ function MenuCheckboxItem({
       <View style={{ flex: 1, gap: GAP.inline }}>
         <View style={row(GAP.related)}>
           {leading}
-          <Text numberOfLines={1} style={font(role.foreground, "sm", undefined, SHRINK)}>
+          <Text numberOfLines={1} style={font(role.foreground, "body", SHRINK)}>
             {label}
           </Text>
         </View>
-        {detail ? <Text style={font(role.muted, "xs")}>{detail}</Text> : null}
+        {detail ? <Text style={font(role.muted, "label")}>{detail}</Text> : null}
       </View>
     </MenuRow>
   );
@@ -627,23 +623,14 @@ function MenuSearch({
         <View style={{ opacity: 0.55 }}>
           <Icon name="Search" size={ICON["4"]} color={role.muted} />
         </View>
-        <TextInput
-          accessibilityLabel={label}
+        <Field
+          theme={theme}
+          size="bare"
+          label={label}
           value={value}
           placeholder="Search"
-          placeholderTextColor={role.muted}
-          underlineColorAndroid="transparent"
-          autoCapitalize="none"
-          autoCorrect={false}
           onChangeText={onChange}
-          style={{
-            flex: 1,
-            minWidth: 0,
-            height: space(web ? 6.5 : 9),
-            paddingHorizontal: 0,
-            color: role.foreground,
-            ...singleLineInputStyle(TEXT.sm.fontSize, space(6.5)),
-          }}
+          style={{ flex: 1 }}
         />
       </View>
     </View>

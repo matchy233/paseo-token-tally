@@ -101,7 +101,69 @@ Paseo's `border` is see-through and already as faint as T3 Code's borders at hal
 
 [palette.ts](../client/palette.ts) owns categorical colors. `providerColors(theme)` preserves theme ink for Codex and Grok. `chartPalette(theme)` chooses activity and peak/low colors by background luminance. Keep project and account swatches in order. The donut separates projects from the accent, and quota plots check contrast against the current surface. Provider glyphs keep their original SVG artwork in `glyphs.ts`.
 
-The `./ui` entry point exposes `roles`, `providerColors`, `DAYPART_COLORS` and the scale without a host runtime dependency. Use `TEXT` for paired type sizes and line heights, `WEIGHT` for emphasis, `TABULAR` for aligned figures, `MONO` for code, `ICON` for glyph sizes and `RADIUS` for corners.
+The `./ui` entry point exposes `roles`, `providerColors`, `DAYPART_COLORS` and the scale without a host runtime dependency. `MONO` is the font of prices.
+
+### Type
+
+T3 Code's text styles. Draw every text with `font` or `figures` from [style.ts](../client/style.ts) and name the style by what the text is for; `figures` gives digits equal width. Pass another `WEIGHT` only to set one text apart from its neighbours, such as the active cycle. [designTokens.test.ts](../server/designTokens.test.ts) keeps the tables of this section equal to the code. It also fails on a text style, corner, shadow or blur that a component writes out, and on a size from 16px on that is neither a token nor a step of `space`.
+
+| `TYPE` | Size / line | Weight | Use |
+| --- | --- | --- | --- |
+| `pageFigure` | 36 / 40 | 600 | Cost or tokens of the whole period |
+| `cardFigure` | 30 / 36 | 600 | Percent on a limit card, balance in its details |
+| `dialogFigure` | 24 / 32 | 600 | Figures at the top of a dialog and in the agent panel |
+| `dialogTitle` | 20 / 27.5 | 600 | Title of a dialog |
+| `ringFigure` | 18 / 28 | 600 | Figure inside the donut |
+| `ringFigureLong` | 15 / 20 | 600 | The same with 10 or 11 characters |
+| `ringFigureLongest` | 13 / 18 | 600 | The same with 12 characters or more |
+| `total` | 16 / 24 | 500 | Figures of the totals row |
+| `bodyStrong` | 14 / 20 | 500 | Titles of sections and cards, names in rows, breadcrumbs, buttons |
+| `body` | 14 / 20 | 400 | Sentences, menu items, fields |
+| `labelStrong` | 12 / 16 | 500 | Segments, column headings of dialogs, chips, small buttons |
+| `label` | 12 / 16 | 400 | Labels, hints, legends, tooltips, days of the calendar |
+| `detail` | 12 / 18 | 400 | Rows in the details of an account |
+| `caption` | 11 / 16 | 400 | Second line of a row, dates below quota plots |
+| `axis` | 10 / 14 | 400 | Chart axes |
+
+The sidebar item takes its size from Paseo's `theme.fontSize`, so it matches the rows around it.
+
+### Controls, corners and icons
+
+Heights and paddings are in px. A padding leaves room for the 1px border.
+
+| `CONTROL` | Height | Padding | Gap | Corner | Text | Use |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| `default` | 32 | 11 | 8 | `lg` | `bodyStrong` | Buttons |
+| `sm` | 28 | 9 | 6 | `lg` | `bodyStrong` | Menus in the header and the filter row |
+| `compact` | 28 | 7 | 6 | `md` | `labelStrong` | Pager, menus inside a table |
+| `xs` | 24 | 7 | 6 | `lg` | `labelStrong` | Buttons inside a row |
+| `detail` | 26 | 8 | 6 | `md` | `labelStrong` | Buttons in the details of an account |
+
+| `ICON_BUTTON` | Size | Icon | Corner | Use |
+| --- | ---: | ---: | --- | --- |
+| `close` | 32 | 16 | `lg` | Close a dialog |
+| `header` | 28 | 14 | `lg` | Prices and refresh in the header |
+| `row` | 24 | 14 | `lg` | Actions of a table row |
+| `inline` | 20 | 14 | `sm` | Beside a text: refresh an account, pace of a limit |
+| `month` | 28 | 16 | `md` | Previous and next month |
+
+[`Field`](../client/Field.tsx) is the one text field: 32px in settings, 30px in the price table, without a box in the search of a menu. Rows that react to a press are at least 28px high, in the legend of the donut 26px, and 36px in a compact layout. For a finger a menu item and a day of the calendar are 40px high and the sidebar item 44px. A control that is off keeps 64% of its opacity (`DISABLED_OPACITY`), a day or month that the calendar does not offer 40% (`NOT_OFFERED_OPACITY`).
+
+| Token | px | Use |
+| --- | ---: | --- |
+| `RADIUS.xs` | 2 | Parts of a bar, color squares |
+| `RADIUS.bar` | 3 | Top of a bar in the history of limits |
+| `RADIUS.sm` | 4 | Menu items, table rows, chart bars |
+| `RADIUS.md` | 6 | Tooltips, small controls, rows of a list |
+| `RADIUS.lg` | 8 | Buttons, fields, menus, popovers, inner cards |
+| `RADIUS.xl` | 12 | Outer cards, chart tooltips |
+| `RADIUS.2xl` | 16 | Dialogs |
+| `RADIUS.full` | 9999 | Dots and round ends |
+| `ICON.3` | 12 | Icons in small controls |
+| `ICON.3.5` | 14 | Icons in buttons and rows |
+| `ICON.4` | 16 | Icons beside a title |
+| `ICON.4.5` | 18 | For pages that embed `./ui` |
+| `ICON.5` | 20 | Provider in the title of a model |
 
 ### Spacing and timing
 

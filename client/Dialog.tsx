@@ -15,11 +15,10 @@ import {
 } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { isComposing, webDocument, webElement } from "./dom.js";
-import { withAlpha } from "./glass.js";
 import { IconButton } from "./IconButton.js";
 import { GAP, roles, space } from "./scale.js";
 import { COVER, font, row, spread } from "./style.js";
-import { floatingSurface } from "./surfaces.js";
+import { backdropSurface, floatingSurface } from "./surfaces.js";
 
 interface Layer {
   readonly id: string;
@@ -94,7 +93,7 @@ export function Dialog(props: DialogProps) {
       }}
     >
       <Modal.Content>
-        <Text style={font(roles(props.theme).muted, "sm")}>{props.description}</Text>
+        <Text style={font(roles(props.theme).muted, "body")}>{props.description}</Text>
         {props.children}
       </Modal.Content>
     </Modal>
@@ -120,11 +119,7 @@ function DialogLayer({
         accessibilityLabel="Close dialog"
         tabIndex={-1}
         onPress={() => onClose()}
-        style={[
-          COVER,
-          { backgroundColor: withAlpha(role.background, 0.64) },
-          web ? { backdropFilter: "blur(4px)" } : null,
-        ]}
+        style={[COVER, backdropSurface(role)]}
       />
       <View
         pointerEvents="box-none"
@@ -144,14 +139,11 @@ function DialogLayer({
           <View style={{ gap: GAP.related, padding: space(6), paddingBottom: space(3) }}>
             <View style={row(GAP.related)}>
               {icon}
-              <Text
-                role="heading"
-                style={font(role.foreground, "xl", "semibold", { flexShrink: 1, lineHeight: 27.5 })}
-              >
+              <Text role="heading" style={font(role.foreground, "dialogTitle", { flexShrink: 1 })}>
                 {title}
               </Text>
             </View>
-            <Text style={font(role.muted, "sm")}>{description}</Text>
+            <Text style={font(role.muted, "body")}>{description}</Text>
           </View>
           {children}
           <IconButton

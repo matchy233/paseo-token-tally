@@ -5,6 +5,7 @@ import type { ModelTotals } from "./aggregate.js";
 import { DialogFooter } from "./Dialog.js";
 import { formatPercent, formatTokenCount } from "./format.js";
 import { PROVIDER_LABELS, ProviderMark } from "./providers.js";
+import { ICON } from "./scale.js";
 import { Button, textStyles } from "./ui.js";
 import { UsageDialog, type UsageDialogProps } from "./UsageDialog.js";
 
@@ -24,7 +25,7 @@ export function ModelDialog({
       {...props}
       providers={[provider]}
       title={model}
-      icon={<ProviderMark provider={provider} size={20} theme={theme} />}
+      icon={<ProviderMark provider={provider} size={ICON["5"]} theme={theme} />}
       description={unpriced ? label : `${label} · ${formatPercent(costShare)} of cost`}
       footer={
         unpricedTokens > 0 ? (

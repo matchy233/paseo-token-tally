@@ -14,7 +14,7 @@ import {
 } from "./limits.js";
 import { formatDuration } from "./limitsCopy.js";
 import { type LimitLook, PoolBar } from "./PoolBar.js";
-import { GAP, ICON, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON_BUTTON, roles, space, TYPE, WEIGHT } from "./scale.js";
 import { figures, font, row, spread } from "./style.js";
 import { cardSurface, floatingSurface } from "./surfaces.js";
 import { CENTERED_STATE, Segmented, useTooltipTrigger } from "./ui.js";
@@ -54,7 +54,8 @@ function PaceIcon({
   readonly tooltip: ReturnType<typeof useTooltipTrigger>;
 }) {
   const role = roles(theme);
-  const box = { width: 20, height: 20 };
+  const { size, icon: iconSize, borderRadius } = ICON_BUTTON.inline;
+  const box = { width: size, height: size };
   if (!pace) return <View aria-hidden style={box} />;
   const [icon, title, meaning] = PACE[pace];
   const detail = runsOutIn ? `At this pace, runs out in ${runsOutIn}` : meaning;
@@ -68,11 +69,11 @@ function PaceIcon({
         style={{
           ...CENTERED_STATE,
           ...box,
-          borderRadius: RADIUS.sm,
+          borderRadius,
           backgroundColor: open ? withAlpha(role.foreground, 0.08) : "transparent",
         }}
       >
-        <Icon name={icon} size={ICON["3.5"]} color={open ? role.foreground : role.muted} />
+        <Icon name={icon} size={iconSize} color={open ? role.foreground : role.muted} />
       </Pressable>
       {open ? (
         <View
@@ -80,7 +81,7 @@ function PaceIcon({
           style={{
             position: "absolute",
             bottom: 30,
-            left: (box.width - TOOLTIP_WIDTH) / 2,
+            left: (size - TOOLTIP_WIDTH) / 2,
             width: TOOLTIP_WIDTH,
             alignItems: "center",
           }}
@@ -89,8 +90,8 @@ function PaceIcon({
             accessibilityRole="summary"
             style={{ ...floatingSurface(role, "tooltip"), gap: space(0.5) }}
           >
-            <Text style={font(role.foreground, "xs")}>{title}</Text>
-            <Text style={font(role.muted, "xs")}>{detail}</Text>
+            <Text style={font(role.foreground, "label")}>{title}</Text>
+            <Text style={font(role.muted, "label")}>{detail}</Text>
           </View>
         </View>
       ) : null}
@@ -134,7 +135,7 @@ export const LimitWindowCard = memo(function LimitWindowCard({
   return (
     <View style={[cardSurface(role, "inner"), { gap: GAP.group }]}>
       <View style={spread(GAP.related)}>
-        <Text numberOfLines={1} style={font(role.foreground, "sm", "medium", { flexShrink: 1 })}>
+        <Text numberOfLines={1} style={font(role.foreground, "bodyStrong", { flexShrink: 1 })}>
           {window.label}
         </Text>
         {isShortLimitWindow(window) ? null : (
@@ -173,17 +174,17 @@ export const LimitWindowCard = memo(function LimitWindowCard({
           }}
         >
           <View style={row(GAP.related, { alignItems: "baseline" })}>
-            <Text style={figures(role.foreground, "3xl", "semibold")}>
+            <Text style={figures(role.foreground, "cardFigure")}>
               {used ? window.usedPercent : window.remainingPercent}%
             </Text>
             <View style={row(GAP.inline)}>
-              <Text style={font(role.muted, "sm")}>{used ? "used" : "left"}</Text>
+              <Text style={font(role.muted, "body")}>{used ? "used" : "left"}</Text>
               <PaceIcon theme={theme} pace={window.pace} runsOutIn={runsOutIn} tooltip={pace} />
             </View>
           </View>
           <Text
             numberOfLines={1}
-            style={figures(role.muted, "xs", undefined, { minHeight: TEXT.xs.lineHeight })}
+            style={figures(role.muted, "label", { minHeight: TYPE.label.lineHeight })}
           >
             {refill ? (
               <>
@@ -195,7 +196,7 @@ export const LimitWindowCard = memo(function LimitWindowCard({
             ) : null}
           </Text>
           {runsOutIn ? (
-            <Text numberOfLines={1} style={figures(role.warning, "xs")}>
+            <Text numberOfLines={1} style={figures(role.warning, "label")}>
               Runs out in {runsOutIn}
             </Text>
           ) : null}

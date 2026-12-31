@@ -23,7 +23,7 @@ import type { LimitLook } from "./PoolBar.js";
 import { Dot } from "./plot.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
 import { SensitiveText } from "./RedactedText.js";
-import { GAP, RADIUS, roles, space, TABULAR, TEXT } from "./scale.js";
+import { GAP, RADIUS, roles, space, TABULAR, TYPE, WEIGHT } from "./scale.js";
 import { SegmentPopoverRoot } from "./SegmentPopover.js";
 import { figures, font, row } from "./style.js";
 import { cardSurface } from "./surfaces.js";
@@ -58,20 +58,20 @@ function LimitCard({
     <View style={[cardSurface(role, "outer"), { gap: GAP.group }]}>
       <View accessibilityRole="header" style={row(GAP.related)}>
         <ProviderMark provider={knownProvider(driver)} size={space(5)} theme={theme} />
-        <Text style={font(role.foreground, "sm", "medium", { flexShrink: 1, minWidth: 0 })}>
+        <Text style={font(role.foreground, "bodyStrong", { flexShrink: 1, minWidth: 0 })}>
           <SensitiveText text={displayName} />
         </Text>
         <View style={row(GAP.group, { marginLeft: "auto" })}>
           {mark ? (
             <View style={row(space(1.5))}>
               <Dot fill={status === "error" ? role.destructive : role.muted} />
-              <Text style={font(role.muted, "xs")}>{mark}</Text>
+              <Text style={font(role.muted, "label")}>{mark}</Text>
             </View>
           ) : null}
           {reportId === undefined ? null : (
             <IconButton
               theme={theme}
-              variant="account"
+              variant="inline"
               icon="RefreshCw"
               label={`Refresh ${providerLabel}`}
               busy={refresh.pending === reportId}
@@ -119,16 +119,20 @@ function Balance({
         }}
       >
         <View style={row(GAP.inline, { flexShrink: 1 })}>
-          <Text numberOfLines={1} style={font(role.muted, "sm", undefined, { flexShrink: 1 })}>
+          <Text numberOfLines={1} style={font(role.muted, "body", { flexShrink: 1 })}>
             {balance.label}
           </Text>
           {account ? (
-            <Text numberOfLines={1} style={font(role.muted, "xs", undefined, { flexShrink: 1 })}>
+            <Text numberOfLines={1} style={font(role.muted, "label", { flexShrink: 1 })}>
               · <SensitiveText text={account} />
             </Text>
           ) : null}
         </View>
-        <Text style={figures(alarm ?? role.foreground, "sm", "semibold")}>{primary}</Text>
+        <Text
+          style={figures(alarm ?? role.foreground, "bodyStrong", { fontWeight: WEIGHT.semibold })}
+        >
+          {primary}
+        </Text>
       </View>
       {usedFraction === null ? null : (
         <View
@@ -154,7 +158,7 @@ function Balance({
           />
         </View>
       )}
-      {note ? <Text style={figures(role.muted, "xs")}>{note}</Text> : null}
+      {note ? <Text style={figures(role.muted, "label")}>{note}</Text> : null}
     </View>
   );
 }
@@ -252,13 +256,9 @@ function Details({
     >
       {details.map(({ id, label, value, tone }) => (
         <View key={id} style={{ gap: GAP.inline }}>
-          <Text style={font(role.muted, "sm")}>{label}</Text>
+          <Text style={font(role.muted, "body")}>{label}</Text>
           <Text
-            style={figures(
-              tone === "danger" ? role.destructive : role.foreground,
-              "3xl",
-              "semibold",
-            )}
+            style={figures(tone === "danger" ? role.destructive : role.foreground, "cardFigure")}
           >
             {value}
           </Text>
@@ -305,7 +305,7 @@ export function LimitsView({
     >
       <View style={{ gap: GAP.section }}>
         {readAt !== null && cards > 0 ? (
-          <Text style={[text.label, { minHeight: TEXT.xs.lineHeight, fontVariant: TABULAR }]}>
+          <Text style={[text.label, { minHeight: TYPE.label.lineHeight, fontVariant: TABULAR }]}>
             {`Read at ${formatShortTime(readAt)}`}
           </Text>
         ) : null}

@@ -5,7 +5,7 @@ import type { AntigravityLoginLimits } from "../shared/contracts/antigravityLimi
 import type { ClaudeLoginLimits } from "../shared/claudeLimits.js";
 import type { listResetCredits } from "../shared/resetCredits.js";
 import type { QuotaProvider } from "../shared/contracts/quota.js";
-import { GAP } from "./scale.js";
+import { GAP, space } from "./scale.js";
 import { knownProvider } from "./aggregate.js";
 import { withAntigravityLogins } from "./antigravityLogins.js";
 import { withClaudeLogins } from "./claudeLogins.js";
@@ -66,7 +66,7 @@ export function poolBarLayout(pool: LimitPoolWindow, width: number) {
   const filled = slots.filter(({ payload }) => payload);
   return {
     roomy,
-    height: roomy ? 32 : 20,
+    height: space(roomy ? 8 : 5),
     // A single-account bar repeats the headline percentage.
     showAccountName: count > 1,
     columnsPerRow: beside ? count : 1,

@@ -33,7 +33,7 @@ import {
   useChartPointer,
 } from "./plot.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
-import { GAP, ICON, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, TYPE, WEIGHT } from "./scale.js";
 import { COVER, figures } from "./style.js";
 import { textStyles, useMeasuredWidth } from "./ui.js";
 
@@ -119,7 +119,7 @@ const XAxis = memo(function XAxis({
     <View
       aria-hidden
       style={{
-        height: TEXT["3xs"].lineHeight,
+        height: TYPE.axis.lineHeight,
         overflow: "hidden",
         flexDirection: "row",
         justifyContent: "space-between",
@@ -299,7 +299,7 @@ const PeriodValues = memo(function PeriodValues({
   const role = roles(theme);
   const values = series.map((entry) => entry.values[index] ?? 0);
   const figure = (value: number) => (
-    <Text style={figures(role.foreground, "xs")}>{formatMetric(metric, value)}</Text>
+    <Text style={figures(role.foreground, "label")}>{formatMetric(metric, value)}</Text>
   );
   return (
     <>

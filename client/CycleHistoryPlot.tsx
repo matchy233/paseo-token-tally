@@ -36,7 +36,7 @@ import {
 } from "./plot.js";
 import { resetReasonVisual } from "./quotaChart.js";
 import { formatShortDate, formatShortDateTime } from "./quotaSnapshots.js";
-import { GAP, RADIUS, roles } from "./scale.js";
+import { GAP, RADIUS, roles, WEIGHT } from "./scale.js";
 import { figures, font, row, spread } from "./style.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -130,7 +130,7 @@ const CycleBar = memo(function CycleBar({
         <View
           style={{
             height: 3,
-            borderRadius: 1.5,
+            borderRadius: RADIUS.full,
             backgroundColor: withAlpha(forecastColor, hovered ? 0.7 : 0.45),
           }}
         />
@@ -187,25 +187,33 @@ const CycleValues = memo(function CycleValues({
           }
           label={isFuture ? projectedLabel : observedLabel}
         >
-          <Text style={figures(role.foreground, "xs")}>
+          <Text style={figures(role.foreground, "label")}>
             {shown === null ? "—" : `${uncertain ? "~" : ""}${shown}%`}
           </Text>
         </TooltipRow>
       )}
       <TooltipRow theme={theme} label="Pace">
         <View style={row(GAP.inline)}>
-          <Text style={figures(role.foreground, "xs")}>{`${pace}%`}</Text>
+          <Text style={figures(role.foreground, "label")}>{`${pace}%`}</Text>
           {Math.abs(delta) > PACE_WARNING_DELTA_PCT ? (
-            <Text style={figures(warns ? role.warning : role.muted, "2xs", "semibold")}>
+            <Text
+              style={figures(warns ? role.warning : role.muted, "caption", {
+                fontWeight: WEIGHT.semibold,
+              })}
+            >
               {signed(delta)}
             </Text>
           ) : null}
         </View>
       </TooltipRow>
-      {reset ? <Text style={font(reset.color, "2xs", "medium")}>{reset.legendLabel}</Text> : null}
+      {reset ? (
+        <Text style={font(reset.color, "caption", { fontWeight: WEIGHT.medium })}>
+          {reset.legendLabel}
+        </Text>
+      ) : null}
       {estimated ? <EstimateNote theme={theme} /> : null}
       {isFuture ? (
-        <Text style={font(role.muted, "2xs")}>
+        <Text style={font(role.muted, "caption")}>
           {shown === null ? "Upcoming in current cycle" : "Projected at current pace"}
         </Text>
       ) : null}
@@ -324,7 +332,8 @@ export const CycleHistoryPlot = memo(function CycleHistoryPlot(
   const pace = limitDisplayPercent(geometry.paceNowRemainingPct, displayMode);
   const formatTick = bounds.durationMs <= DAY_MS ? formatShortTime : formatShortDate;
   const statusText = (warns: boolean, flexShrink: number) =>
-    figures(warns ? role.warning : role.muted, "2xs", warns ? "semibold" : "medium", {
+    figures(warns ? role.warning : role.muted, "caption", {
+      fontWeight: WEIGHT[warns ? "semibold" : "medium"],
       flexShrink,
     });
   const outlook = () => {
@@ -337,7 +346,7 @@ export const CycleHistoryPlot = memo(function CycleHistoryPlot(
     return `~${pct}% ${compact ? "" : word}at reset`;
   };
   const nowShare = nowX / plotWidth;
-  const tick = figures(role.muted, "2xs");
+  const tick = figures(role.muted, "caption");
   return (
     <PlotFrame
       theme={theme}
@@ -361,7 +370,8 @@ export const CycleHistoryPlot = memo(function CycleHistoryPlot(
           <Text style={tick}>{formatTick(bounds.startMs)}</Text>
           {plotWidth >= 140 && nowShare > 0.22 && nowShare < 0.78 ? (
             <Text
-              style={font(role.foreground, "2xs", "medium", {
+              style={font(role.foreground, "caption", {
+                fontWeight: WEIGHT.medium,
                 position: "absolute",
                 left: nowX - 12,
               })}

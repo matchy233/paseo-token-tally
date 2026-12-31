@@ -52,8 +52,8 @@ function ExtremumBadge({
   return (
     <View
       style={{
-        width: 18,
-        height: 18,
+        width: space(4.5),
+        height: space(4.5),
         borderRadius: RADIUS.full,
         backgroundColor: badgeBg,
         alignItems: "center",
@@ -102,14 +102,13 @@ function TimeBarRowViewInner<Id extends string>({
         numberOfLines={1}
         style={font(
           (inline ? emphasized : interactive) ? foreground : muted,
-          "xs",
-          emphasized ? "medium" : "normal",
+          emphasized ? "labelStrong" : "label",
           inline ? undefined : { flexShrink: 1 },
         )}
       >
         {row.label}
         {!inline && row.sublabel ? (
-          <Text style={figures(muted, "2xs", "normal")}>{` ${row.sublabel}`}</Text>
+          <Text style={figures(muted, "caption")}>{` ${row.sublabel}`}</Text>
         ) : null}
       </Text>
       <ExtremumBadge theme={theme} extremum={extremum} />
@@ -118,7 +117,7 @@ function TimeBarRowViewInner<Id extends string>({
   const readout = (
     <>
       <Text
-        style={figures(interactive ? foreground : muted, "xs", interactive ? "medium" : "normal", {
+        style={figures(interactive ? foreground : muted, interactive ? "labelStrong" : "label", {
           minWidth: 52,
           textAlign: "right",
           flexShrink: 0,
@@ -127,7 +126,7 @@ function TimeBarRowViewInner<Id extends string>({
         {amount}
       </Text>
       <Text
-        style={figures(muted, "2xs", undefined, {
+        style={figures(muted, "caption", {
           minWidth: 36,
           textAlign: "right",
           flexShrink: 0,
@@ -183,7 +182,7 @@ function TimeBarRowViewInner<Id extends string>({
           ? rowStyle(GAP.related, { paddingVertical: space(1) })
           : { gap: GAP.inline, paddingVertical: space(2) },
         {
-          minHeight: compact ? 36 : 28,
+          minHeight: space(compact ? 9 : 7),
           paddingHorizontal: space(1),
           borderRadius: RADIUS.sm,
           backgroundColor: highlighted ? hover : "transparent",
@@ -232,8 +231,8 @@ function TimeBarChartInner<Id extends string>({
   return (
     <View style={{ gap: GAP.related }}>
       <View style={spread(0, { paddingHorizontal: space(1) })}>
-        <Text style={font(role.muted, "xs")}>{title}</Text>
-        <Text style={figures(role.foreground, "xs", "medium")}>{formatMetric(metric, total)}</Text>
+        <Text style={font(role.muted, "label")}>{title}</Text>
+        <Text style={figures(role.foreground, "labelStrong")}>{formatMetric(metric, total)}</Text>
       </View>
       <View role="list" aria-label={listLabel} style={{ gap: GAP.inline }}>
         {rows.map((row) => (

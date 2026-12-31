@@ -15,7 +15,7 @@ import {
   sortQuotaSeries,
 } from "./quotaSnapshots.js";
 import { redactText, sensitiveParts } from "./redaction.js";
-import { GAP, ICON, RADIUS, roles, space } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space, WEIGHT } from "./scale.js";
 import { figures, font, row } from "./style.js";
 import { CARD_PADDING, cardSurface } from "./surfaces.js";
 import { SelectMenu } from "./menu.js";
@@ -114,9 +114,9 @@ const ResetMetaBadge = ({
         gap: GAP.inline,
       }}
     >
-      <Text style={font(role.muted, "2xs")}>{label}</Text>
-      <Text style={figures(role.foreground, "sm", "medium")}>{primary}</Text>
-      {secondary ? <Text style={figures(role.muted, "2xs")}>{secondary}</Text> : null}
+      <Text style={font(role.muted, "caption")}>{label}</Text>
+      <Text style={figures(role.foreground, "bodyStrong")}>{primary}</Text>
+      {secondary ? <Text style={figures(role.muted, "caption")}>{secondary}</Text> : null}
     </View>
   );
 };
@@ -151,7 +151,7 @@ function PlanHeadline({
     >
       <View style={{ gap: GAP.inline }}>
         <View style={row(GAP.related, { alignItems: "baseline", flexWrap: "wrap" })}>
-          <Text style={figures(role.foreground, "4xl", "semibold")}>
+          <Text style={figures(role.foreground, "pageFigure")}>
             {currentRemainingPct === null ? "—" : `${Math.round(currentRemainingPct)}%`}
           </Text>
           <Text style={text.label}>
@@ -273,7 +273,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
         <Text
           accessibilityRole={failed ? "alert" : undefined}
           style={[
-            font(failed ? role.destructive : role.muted, "xs"),
+            font(failed ? role.destructive : role.muted, "label"),
             !loading && { textAlign: "center" },
           ]}
         >
@@ -303,7 +303,9 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
         }}
       >
         <View style={{ gap: GAP.inline, flexShrink: 1 }}>
-          <Text style={font(role.foreground, "base", "semibold")}>Recent plan usage</Text>
+          <Text style={font(role.foreground, "total", { fontWeight: WEIGHT.semibold })}>
+            Recent plan usage
+          </Text>
           <Text style={text.label}>How your activity draws down your allowance</Text>
         </View>
         <View style={row(GAP.related)}>
@@ -326,7 +328,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
         </View>
       </View>
       {/* The selector and panel keep their height in every state, so nothing jumps. */}
-      <View testID="quota-history-selector-row" style={row(0, { minHeight: 28, zIndex: 35 })}>
+      <View testID="quota-history-selector-row" style={row(0, { minHeight: space(7), zIndex: 35 })}>
         {active ? (
           <SelectMenu
             theme={theme}

@@ -30,7 +30,7 @@ import {
   slotRemainingPct,
 } from "./quotaChart.js";
 import { formatShortDateTime } from "./quotaSnapshots.js";
-import { GAP, roles, space, TEXT } from "./scale.js";
+import { GAP, RADIUS, roles, space, TYPE, WEIGHT } from "./scale.js";
 import { figures, font, row } from "./style.js";
 import { HatchFill } from "./SvgIconLeaf.js";
 
@@ -48,7 +48,7 @@ export const PLAN_LOOK = {
 /** The measures of the history inside a limit card. */
 export const WINDOW_LOOK = {
   inline: true,
-  height: 136,
+  height: space(34),
   axis: 36,
   strip: 16,
   gap: GAP.inline,
@@ -58,7 +58,7 @@ export const WINDOW_LOOK = {
 
 export type HistoryLook = typeof PLAN_LOOK | typeof WINDOW_LOOK;
 
-const TICK_HEIGHT = TEXT["2xs"].lineHeight;
+const TICK_HEIGHT = TYPE.caption.lineHeight;
 
 export const historyPlotHeight = ({ strip, height, gap }: HistoryLook) =>
   strip + height + TICK_HEIGHT + gap * 2;
@@ -94,7 +94,7 @@ export function PlotFrame({
           }}
         >
           {["100%", "50%", "0%"].map((value) => (
-            <Text key={value} style={figures(roles(theme).muted, "2xs")}>
+            <Text key={value} style={figures(roles(theme).muted, "caption")}>
               {value}
             </Text>
           ))}
@@ -180,7 +180,7 @@ export function BarTrack<Slot>({
 }
 
 export const BAR_COLUMN = { flex: 1, justifyContent: "flex-end" } as const;
-const BAR_TOP = { borderTopLeftRadius: 3, borderTopRightRadius: 3 };
+const BAR_TOP = { borderTopLeftRadius: RADIUS.bar, borderTopRightRadius: RADIUS.bar };
 
 export const SolidBar = ({
   color,
@@ -362,11 +362,11 @@ const QuotaValues = memo(function QuotaValues({
   const shown = remaining === null ? null : limitDisplayPercent(remaining, displayMode);
   const reason = reasons.get(index);
   const reset = reason && resetReasonVisual(reason, theme);
-  const resetText = font(reset?.color ?? "", "2xs", "medium");
+  const resetText = font(reset?.color ?? "", "caption", { fontWeight: WEIGHT.medium });
   const note = endNotes?.get(index);
   const nothing = look.inline ? "—" : "No data";
   const value = (
-    <Text style={figures(role.foreground, "xs")}>
+    <Text style={figures(role.foreground, "label")}>
       {shown === null ? nothing : `${estimated ? "~" : ""}${shown}%`}
     </Text>
   );
@@ -425,7 +425,7 @@ export const EstimateDot = ({
   );
 
 export const EstimateNote = ({ theme }: { readonly theme: PluginTheme }) => (
-  <Text style={font(roles(theme).muted, "2xs")}>Estimated · no snapshots in period</Text>
+  <Text style={font(roles(theme).muted, "caption")}>Estimated · no snapshots in period</Text>
 );
 
 const ResetLines = memo(function ResetLines({
@@ -524,7 +524,7 @@ export function QuotaPlot(props: QuotaPlotProps) {
   const { look, width, compact, labels, reasons, endNotes } = data;
   const { muted } = roles(theme);
   const legend = useMemo(() => presentResetReasons(reasons), [reasons]);
-  const tick = (look.inline ? figures : font)(muted, "2xs");
+  const tick = (look.inline ? figures : font)(muted, "caption");
   const noteAt = (order: number) => {
     const { index, leftPx } = labels[order]!;
     if (!endNotes || compact || leftPx === undefined) return undefined;
@@ -547,7 +547,9 @@ export function QuotaPlot(props: QuotaPlotProps) {
               position: "absolute",
               left: leftPx ?? `${leftPct}%`,
               ...(look.inline ? { top: 0 } : { bottom: 0 }),
-              ...font(color, "2xs", reason === "scheduled" ? "normal" : "medium"),
+              ...font(color, "caption", {
+                fontWeight: WEIGHT[reason === "scheduled" ? "normal" : "medium"],
+              }),
             }}
           >
             {note ? `${shortLabel} · ${note}` : shortLabel}
@@ -577,7 +579,7 @@ export function QuotaPlot(props: QuotaPlotProps) {
                       borderColor: color,
                     }}
                   />
-                  <Text style={font(muted, "2xs")}>{legendLabel}</Text>
+                  <Text style={font(muted, "caption")}>{legendLabel}</Text>
                 </View>
               );
             })}

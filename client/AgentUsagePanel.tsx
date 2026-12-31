@@ -63,11 +63,11 @@ function Rows({ theme, rows }: { readonly theme: PluginTheme; readonly rows: rea
       key={`${index}:${label}`}
       style={{ flexDirection: "row", flexWrap: "wrap", columnGap: GAP.group }}
     >
-      <Text style={font(muted, "sm", undefined, { flexShrink: 1, minWidth: 0 })}>
+      <Text style={font(muted, "body", { flexShrink: 1, minWidth: 0 })}>
         <SensitiveText text={label} />
       </Text>
       <Text
-        style={figures(tones[tone], "sm", undefined, {
+        style={figures(tones[tone], "body", {
           marginLeft: "auto",
           minWidth: 0,
           maxWidth: "100%",
@@ -96,7 +96,7 @@ function contextWindow(theme: PluginTheme, usage: AgentUsage): ReactNode {
   const color = filled > 90 ? role.destructive : filled >= 70 ? role.warning : role.foreground;
   return (
     <>
-      <Text style={font(role.foreground, "2xl", "semibold")}>{formatPercent(used / max, 0)}</Text>
+      <Text style={font(role.foreground, "dialogFigure")}>{formatPercent(used / max, 0)}</Text>
       <View
         accessibilityRole="progressbar"
         aria-label="Context window used"
@@ -112,7 +112,7 @@ function contextWindow(theme: PluginTheme, usage: AgentUsage): ReactNode {
       >
         <View style={{ width: `${filled}%`, height: "100%", backgroundColor: color }} />
       </View>
-      <Text style={font(role.muted, "sm")}>{`${formatTokens(used)} of ${tokens(max)}`}</Text>
+      <Text style={font(role.muted, "body")}>{`${formatTokens(used)} of ${tokens(max)}`}</Text>
     </>
   );
 }

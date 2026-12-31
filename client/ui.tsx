@@ -12,7 +12,6 @@ import {
 import {
   ActivityIndicator,
   type LayoutChangeEvent,
-  Platform,
   Pressable,
   type StyleProp,
   Text,
@@ -24,8 +23,8 @@ import { changeLabel, type ComparedChange, formatChange } from "./comparison.js"
 import { webElement } from "./dom.js";
 import { withAlpha } from "./glass.js";
 import { SensitiveText } from "./RedactedText.js";
-import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
-import { DISABLED_OPACITY, font, row, spread } from "./style.js";
+import { CONTROL, GAP, ICON, RADIUS, roles, space, TABULAR, TYPE } from "./scale.js";
+import { DISABLED_OPACITY, figures, font, row, spread } from "./style.js";
 
 const MAX_MEASURED_WIDTHS = 256;
 const measuredWidths = new Map<string, number>();
@@ -60,16 +59,17 @@ export function useMeasuredWidth(key: string) {
   return [width, onLayout, ref] as const;
 }
 
+/** Public, so its types stay exact, unlike those of `font`. */
 export function textStyles(theme: PluginTheme) {
   const { foreground, muted } = roles(theme);
   return {
-    sectionTitle: { color: foreground, ...TEXT.sm, fontWeight: WEIGHT.medium },
-    label: { color: muted, ...TEXT.xs },
-    body: { color: foreground, ...TEXT.sm },
-    muted: { color: muted, ...TEXT.sm },
-    figure: { color: foreground, ...TEXT.base, fontWeight: WEIGHT.medium, fontVariant: TABULAR },
-    axis: { color: muted, ...TEXT["3xs"], fontVariant: TABULAR },
-  } satisfies Record<string, TextStyle>;
+    sectionTitle: { color: foreground, ...TYPE.bodyStrong },
+    label: { color: muted, ...TYPE.label },
+    body: { color: foreground, ...TYPE.body },
+    muted: { color: muted, ...TYPE.body },
+    figure: { color: foreground, ...TYPE.total, fontVariant: TABULAR },
+    axis: { color: muted, ...TYPE.axis, fontVariant: TABULAR },
+  };
 }
 
 export function useDelayedFlag(active: boolean, delayMs: number): boolean {
@@ -106,7 +106,7 @@ export function useTooltipTrigger() {
 
 export const CENTERED_STATE = { alignItems: "center", justifyContent: "center" } as const;
 
-export const PAGE_STATE = { ...CENTERED_STATE, minHeight: 320 } as const;
+export const PAGE_STATE = { ...CENTERED_STATE, minHeight: space(80) } as const;
 
 export function LoadingState({
   theme,
@@ -153,7 +153,7 @@ export function Alert({
   readonly compact?: boolean;
 }) {
   const color = roles(theme)[tone];
-  const size = compact ? "xs" : "sm";
+  const text = compact ? "label" : "body";
   return (
     <View
       accessibilityRole="alert"
@@ -167,12 +167,12 @@ export function Alert({
         borderColor: color,
       }}
     >
-      <View style={{ ...CENTERED_STATE, height: TEXT[size].lineHeight }}>
+      <View style={{ ...CENTERED_STATE, height: TYPE[text].lineHeight }}>
         <Icon name="TriangleAlert" size={ICON[compact ? "3.5" : "4"]} color={color} />
       </View>
       <View style={{ flexShrink: 1, gap: GAP.inline }}>
         {messages.map((message) => (
-          <Text key={message} style={font(color, size)}>
+          <Text key={message} style={font(color, text)}>
             <SensitiveText text={message} />
           </Text>
         ))}
@@ -239,7 +239,7 @@ function SegmentedInner<Value extends string>({
               backgroundColor: selected ? role.background : "transparent",
             }}
           >
-            <Text style={font(selected ? role.foreground : role.muted, "xs", "medium")}>
+            <Text style={font(selected ? role.foreground : role.muted, "labelStrong")}>
               {option.label}
             </Text>
           </Pressable>
@@ -333,17 +333,6 @@ export const HoverRow = memo(function HoverRow({
   );
 });
 
-/**
- * Clears Android EditText's default vertical padding and font padding so text is not clipped inside
- * compact single-line inputs; avoids setting `lineHeight` on native single-line inputs where it
- * shifts text downward.
- */
-export function singleLineInputStyle(fontSize: number, webLineHeight: number): TextStyle {
-  return Platform.OS === "web"
-    ? { fontSize, lineHeight: webLineHeight, paddingVertical: 0 }
-    : { fontSize, paddingVertical: 0, textAlignVertical: "center", includeFontPadding: false };
-}
-
 /** How a figure moved since the earlier window, drawn as T3 draws limit pace: a muted trend icon. */
 export function ChangeNote({
   theme,
@@ -374,35 +363,6 @@ export function ChangeNote({
   );
 }
 
-/** T3's button sizes. Like its classes, the paddings leave room for the border. */
-const BUTTON = {
-  default: {
-    box: { height: space(8), gap: space(2), paddingHorizontal: space(3) - 1 },
-    radius: RADIUS.lg,
-    text: "sm",
-    hitSlop: 4,
-  },
-  compact: {
-    box: { height: space(7), gap: space(1.5), paddingHorizontal: space(2) - 1 },
-    radius: RADIUS.md,
-    text: "xs",
-    hitSlop: 0,
-  },
-  xs: {
-    box: { height: space(6), gap: space(1.5), paddingHorizontal: space(2) - 1 },
-    radius: RADIUS.lg,
-    text: "xs",
-    hitSlop: 4,
-  },
-  /** Not T3's: the details of an account. */
-  detail: {
-    box: { height: space(6.5), gap: space(1.5), paddingHorizontal: space(2) },
-    radius: RADIUS.md,
-    text: "xs",
-    hitSlop: 4,
-  },
-} as const;
-
 /** Ported from T3 Code's `Button` (`apps/web/src/components/ui/button.tsx`). */
 export function Button({
   theme,
@@ -420,7 +380,7 @@ export function Button({
   readonly onPress: () => void;
   readonly disabled?: boolean;
   readonly variant?: "default" | "ghost" | "outline";
-  readonly size?: keyof typeof BUTTON;
+  readonly size?: keyof typeof CONTROL;
   readonly before?: ReactNode;
   readonly after?: ReactNode;
   readonly accessibilityLabel?: string;
@@ -428,7 +388,7 @@ export function Button({
   const [hovered, hover] = useHover();
   const role = roles(theme);
   const lit = hovered && !disabled;
-  const { box, radius, text, hitSlop } = BUTTON[size];
+  const { text, ...box } = CONTROL[size];
   const [borderColor, resting, raised] = {
     default: [role.accent, role.accent, withAlpha(role.accent, 0.9)],
     ghost: ["transparent", "transparent", role.highlight],
@@ -441,12 +401,11 @@ export function Button({
       disabled={disabled}
       onPress={onPress}
       {...hover}
-      hitSlop={hitSlop}
+      hitSlop={size === "compact" ? 0 : 4}
       style={{
         ...box,
         ...CENTERED_STATE,
         flexDirection: "row",
-        borderRadius: radius,
         borderWidth: 1,
         borderColor,
         backgroundColor: lit ? raised : resting,
@@ -454,7 +413,7 @@ export function Button({
       }}
     >
       {before}
-      <Text style={font(variant === "default" ? role.onAccent : role.foreground, text, "medium")}>
+      <Text style={font(variant === "default" ? role.onAccent : role.foreground, text)}>
         {label}
       </Text>
       {after}
