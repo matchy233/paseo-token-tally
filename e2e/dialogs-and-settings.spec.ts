@@ -64,6 +64,28 @@ test("closes a menu before its dialog on Escape, and keeps the focus inside", as
   await expect(prices).toHaveCount(0);
 });
 
+test("leaves a dialog on its own page, and closes it on Escape from a field", async ({
+  page,
+  usage,
+}) => {
+  const prices = usage.dialog(PRICES);
+  const model = page.getByLabel("New model ID");
+  await usage.open();
+  await usage.button(PRICES).click();
+  await prices.getByRole("button", { name: "Add model price" }).click();
+  await model.fill("my-model");
+  await usage.button("Settings").click();
+  await expect(usage.button("Back")).toBeVisible();
+  await expect(model).toHaveCount(0);
+  await page.goBack();
+  await expect(model).toHaveValue("my-model");
+  // An input method drops what it composes on Escape, and the dialog stays.
+  await model.dispatchEvent("keydown", { key: "Escape", isComposing: true });
+  await expect(model).toHaveValue("my-model");
+  await model.press("Escape");
+  await expect(prices).toHaveCount(0);
+});
+
 test("keeps the days of history set in the settings of the plugin", async ({ page, usage }) => {
   const days = page.getByLabel(/Days of history on/);
   const openSettings = async () => {

@@ -14,7 +14,7 @@ import {
   useState,
 } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
-import { webDocument, webElement } from "./dom.js";
+import { isComposing, webDocument, webElement } from "./dom.js";
 import { withAlpha } from "./glass.js";
 import { IconButton } from "./IconButton.js";
 import { GAP, roles, space } from "./scale.js";
@@ -29,7 +29,8 @@ interface Layer {
 type SetLayer = (update: (layer: Layer | null) => Layer | null) => void;
 
 const LayerContext = createContext<SetLayer | null>(null);
-const WidthContext = createContext(0);
+/** The width of the screen: undefined until it is measured, 0 while Paseo shows another page. */
+const WidthContext = createContext<number | undefined>(undefined);
 /** True inside the T3 overlay, false inside the Paseo Modal fallback. */
 const OverlayContext = createContext(false);
 
@@ -39,7 +40,7 @@ const OverlayContext = createContext(false);
  */
 export function OverlayHost({ children }: { readonly children: ReactNode }) {
   const [layer, setLayer] = useState<Layer | null>(null);
-  const [width, setWidth] = useState(0);
+  const [width, setWidth] = useState<number>();
   return (
     <LayerContext.Provider value={setLayer}>
       <WidthContext.Provider value={width}>
@@ -75,13 +76,14 @@ export function Dialog(props: DialogProps) {
   const setLayer = useContext(LayerContext);
   const width = useContext(WidthContext);
   const id = useId();
-  const show = width >= props.overlayFrom ? setLayer : null;
+  const show = width !== undefined && width >= props.overlayFrom ? setLayer : null;
   useEffect(() => {
     if (!show) return;
     show(() => ({ id, node: <DialogLayer {...props} /> }));
     return () => show((layer) => (layer?.id === id ? null : layer));
   });
-  if (show) return null;
+  // A modal would stand over the page that Paseo shows instead.
+  if (show || width === 0) return null;
   return (
     <Modal
       title={props.title}
@@ -182,14 +184,17 @@ function useWebFocus(onClose: () => void) {
     const previous = webElement(page.activeElement);
     if (node && !node.contains(page.activeElement)) node.focus();
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isComposing(event)) return;
       if (event.key === "Tab" && node) trapTab(node, event);
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape") return;
       event.preventDefault();
       close.current();
     };
-    page.addEventListener("keydown", onKeyDown);
+    // react-native-web keeps the keys of a text field from the document, but not from the dialog.
+    const targets: (GlobalEventHandlers | null)[] = [node, page];
+    for (const target of targets) target?.addEventListener("keydown", onKeyDown);
     return () => {
-      page.removeEventListener("keydown", onKeyDown);
+      for (const target of targets) target?.removeEventListener("keydown", onKeyDown);
       if (previous?.isConnected) previous.focus();
     };
   }, []);

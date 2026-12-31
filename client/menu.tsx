@@ -20,7 +20,7 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import { webDocument, webElement } from "./dom.js";
+import { isComposing, webDocument, webElement } from "./dom.js";
 import { GAP, ICON, RADIUS, roles, space, TEXT } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
 import { DISABLED_OPACITY, font, row } from "./style.js";
@@ -112,7 +112,7 @@ export function usePopup() {
     closeOpenPopup = close;
     const page = webDocument();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || isComposing(event)) return;
       event.preventDefault();
       close();
       webElement(triggerRef.current)?.focus();

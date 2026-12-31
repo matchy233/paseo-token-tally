@@ -13,6 +13,11 @@ export function webDocument(): Document | null {
   return Platform.OS === "web" && typeof document !== "undefined" ? document : null;
 }
 
+/** A key that an input method uses itself, such as Escape to drop a word. Safari sends it as 229. */
+export function isComposing(event: globalThis.KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
+
 /**
  * A host ref as a DOM element, on web only. React Native 0.86 on iOS and Android also defines a
  * global `HTMLElement` (its `ReactNativeElement`) that host refs pass `instanceof` for, but it has
