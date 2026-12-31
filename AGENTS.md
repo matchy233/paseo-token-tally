@@ -47,7 +47,7 @@ paseo plugin reload token-tally
 
 ## Critical rules
 
-- **Preserve the `./ui` boundary**: Never import runtime Paseo hooks (`usePaseo`, `useRpc`, `useHosts`, `getPaseoClient`) anywhere reachable from `client/publicUi.ts`. Route host access through `UsageBackendContext`; verify with `npx vitest run server/publicUiBoundary.test.ts`.
+- **Preserve the `./ui` boundary**: Never import runtime Paseo hooks (`usePaseo`, `useRpc`, `useHosts`, `getPaseoClient`), or a part of `@getpaseo/plugin` that the boundary test does not list, anywhere reachable from `client/publicUi.ts`. Route host access through `UsageBackendContext`; verify with `npx vitest run server/publicUiBoundary.test.ts`.
 - **Keep `shared/contracts/` framework-free**: `paseo-token-tally/contracts` must have zero runtime dependency on `@getpaseo/plugin`.
 - **Protect cached history**: Do not bump `SCAN_CACHE_VERSION` (`scan-cache-v5.json`) without a lossless migration, never overwrite a cache after a transient read error, and never prune records when `history` settings are unreadable or invalid.
 - **Keep SDK floor aligned**: `paseo-plugin.json` (`requirements.paseo`) and `package.json` (`peerDependencies["@getpaseo/plugin"]`) must match (`>=0.23.0`). Prefer official `@getpaseo/plugin` APIs over fork-only daemon internals.

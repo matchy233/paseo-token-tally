@@ -3,11 +3,24 @@ import { basename, resolve } from "node:path";
 import ts from "typescript";
 import { expect, it } from "vitest";
 
-const HOOKS = new Set(["usePaseo", "useRpc", "useHosts", "getPaseoClient"]);
+/** What a page that shows `./ui` outside Paseo brings in place of each module of Paseo. */
+const BROUGHT: Readonly<Record<string, readonly string[]>> = {
+  "@getpaseo/plugin": ["PLUGIN_SVG_ICON_MAX_BYTES", "defineSettings", "settingsRpc"],
+  "@getpaseo/plugin/client": ["useSettings"],
+  "@getpaseo/plugin/client/ui": [
+    "Icon",
+    "Modal",
+    "ScrollView",
+    "SettingsCard",
+    "SettingsRow",
+    "TextInput",
+    "useToast",
+  ],
+};
 const ENTRY = resolve(import.meta.dirname, "../client/publicUi.ts");
 const HOST = { fileExists: ts.sys.fileExists, readFile: ts.sys.readFile };
 
-/** What a file still imports once its types are gone: names by module, "" for all of them. */
+/** What a file still imports once its types are gone: names by module, `*` for all of them. */
 function runtimeImports(file: string) {
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
   return source.statements.flatMap((statement) => {
@@ -17,25 +30,27 @@ function runtimeImports(file: string) {
     const clause = isImport ? statement.importClause : statement;
     if (!from || !ts.isStringLiteral(from) || clause?.isTypeOnly) return [];
     const bindings = isImport ? statement.importClause?.namedBindings : statement.exportClause;
-    const named =
+    const byDefault = isImport && statement.importClause?.name ? ["default"] : [];
+    const names =
       bindings && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings))
-        ? [...bindings.elements].filter(({ isTypeOnly }) => !isTypeOnly)
-        : [];
-    return {
-      from: from.text,
-      names: named.map(({ propertyName, name }) => (propertyName ?? name).text),
-    };
+        ? [...bindings.elements]
+            .filter(({ isTypeOnly }) => !isTypeOnly)
+            .map(({ propertyName, name }) => (propertyName ?? name).text)
+        : bindings || byDefault.length === 0
+          ? ["*"]
+          : [];
+    return { from: from.text, names: [...byDefault, ...names] };
   });
 }
 
-it("lets nothing that Hub loads through ./ui reach a hook of Paseo", () => {
+it("needs no more of Paseo in ./ui than a page like Hub brings", () => {
   const files = new Set([ENTRY]);
   const violations: string[] = [];
   for (const file of files) {
     for (const { from, names } of runtimeImports(file)) {
       if (from.startsWith("@getpaseo/plugin")) {
-        const hooks = names.filter((name) => HOOKS.has(name));
-        violations.push(...hooks.map((hook) => `${basename(file)}: ${hook}`));
+        const missing = names.filter((name) => !BROUGHT[from]?.includes(name));
+        violations.push(...missing.map((name) => `${basename(file)}: ${name} of ${from}`));
       } else if (from.startsWith(".")) {
         const { resolvedModule } = ts.resolveModuleName(from, file, {}, HOST);
         files.add(resolve(resolvedModule!.resolvedFileName));

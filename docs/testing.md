@@ -55,7 +55,7 @@ They work on real folders and databases from `tempFolder()` (`server/files.fixtu
 | `client/limits.test.ts` | Quota normalization, remaining/used modes, and pooled multi-account calculations. |
 | `client/priceTable.test.ts` | Model pricing table rows, override merging, and alias display. |
 | `client/sidebarSummary.test.ts` | Sidebar footer width measurement and inline vs grid layout selection. |
-| `client/ui.native.test.tsx` | Shared UI primitives (`Segmented`, `HoverRow`, `Section`, `ChangeNote`) on React Native Web. |
+| `client/ui.native.test.tsx` | Menus as Paseo's sheets, and the text field, as iOS and Android draw them. |
 | `client/UsageOverview.test.tsx` | The breakdown beside its table: donut slices, bars, hover highlighting, and unpriced models left out of costs. |
 | `client/UsageChart.test.tsx` | Line/Bar trend rendering, 7-day node dots, and hover bands. |
 | `client/PlanUsageHistoryChart.test.tsx` | Quota history Line/Bar/Cycle Pace plots and reset markers. |
@@ -65,7 +65,7 @@ They work on real folders and databases from `tempFolder()` (`server/files.fixtu
 
 ### Public UI boundary test
 
-`server/publicUiBoundary.test.ts` parses `client/publicUi.ts` with the TypeScript compiler API and recursively walks every local runtime import and re-export. The test fails if any reachable module imports a name from `@getpaseo/plugin*` that is not in its list of what a page outside Paseo brings. Runtime hooks (`usePaseo`, `useRpc`, `useHosts`, `getPaseoClient`) are never on it; add another name only once such pages have it. Keep all Paseo wiring inside `index.client.tsx`, `client/PluginUsageBackend.tsx`, `client/UsageSidebarItem.tsx`, `client/AgentUsagePanel.tsx`, and `client/HistorySettingsScreen.tsx`.
+`server/publicUiBoundary.test.ts` parses `client/publicUi.ts` with the TypeScript compiler API and recursively walks every local runtime import and re-export. The test fails if any reachable module imports a name from `@getpaseo/plugin*` that is not in its list, by module, of what a page outside Paseo brings. Runtime hooks (`usePaseo`, `useRpc`, `useHosts`, `getPaseoClient`) are never on it; add another name only once such pages have it. Keep all Paseo wiring inside `index.client.tsx`, `client/PluginUsageBackend.tsx`, `client/UsageSidebarItem.tsx`, `client/AgentUsagePanel.tsx`, and `client/HistorySettingsScreen.tsx`.
 
 ## Layer 2: Playwright E2E (`e2e/`)
 

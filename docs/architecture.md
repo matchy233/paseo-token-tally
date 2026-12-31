@@ -136,7 +136,7 @@ All custom RPCs are declared with Zod schemas in `shared/` and handled in `index
 
 ### The `./ui` boundary
 
-`client/publicUi.ts` and everything reachable from it must never import runtime Paseo hooks (`usePaseo`, `useRpc`, `useHosts`, `getPaseoClient`). All host interaction flows through `UsageBackendContext` (`client/usageBackend.ts`):
+`client/publicUi.ts` and everything reachable from it must never import runtime Paseo hooks (`usePaseo`, `useRpc`, `useHosts`, `getPaseoClient`). A page outside Paseo replaces `@getpaseo/plugin`, `/client` and `/client/ui` with its own modules, so using one more name of them breaks that page until it brings the name too. All host interaction flows through `UsageBackendContext` (`client/usageBackend.ts`):
 
 - Inside Paseo, `PluginUsageBackend` (`client/PluginUsageBackend.tsx`) provides a backend backed by Paseo RPCs, settings, and `usage.list()`.
 - Outside Paseo, an external host supplies its own `UsageBackend` implementation and renders `UsageScreen` or individual chart/table components directly (for example via `react-native-web`).
