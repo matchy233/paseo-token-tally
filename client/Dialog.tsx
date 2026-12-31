@@ -13,12 +13,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { isComposing, webDocument, webElement } from "./dom.js";
 import { IconButton } from "./IconButton.js";
+import { closePopup, dismissPopup } from "./menu.js";
+import { RedactionProvider, useMaskEmails } from "./RedactedText.js";
 import { GAP, roles, space } from "./scale.js";
 import { COVER, font, row, spread } from "./style.js";
 import { backdropSurface, floatingSurface } from "./surfaces.js";
+import { UsageBackendContext } from "./usageBackend.js";
 
 interface Layer {
   readonly id: string;
@@ -27,23 +30,38 @@ interface Layer {
 
 type SetLayer = (update: (layer: Layer | null) => Layer | null) => void;
 
+/** Draws a dialog over the page; null where Paseo's sheet shows it. */
 const LayerContext = createContext<SetLayer | null>(null);
-/** The width of the screen: undefined until it is measured, 0 while Paseo shows another page. */
-const WidthContext = createContext<number | undefined>(undefined);
-/** True inside the T3 overlay, false inside the Paseo Modal fallback. */
+/** True while Paseo shows another page, which keeps its keys and its focus. */
+const HiddenContext = createContext(false);
+/** True inside the T3 overlay, false inside Paseo's sheet. */
 const OverlayContext = createContext(false);
 
 /**
  * Draws the open dialog over its children. Its own state holds the dialog, so pushing one never
  * re-renders `children` (the same element), which would push it again.
  */
-export function OverlayHost({ children }: { readonly children: ReactNode }) {
+export function OverlayHost({
+  sheet,
+  children,
+}: {
+  /** A phone, where T3 turns its dialog into a sheet, gets Paseo's sheet. */
+  readonly sheet: boolean;
+  readonly children: ReactNode;
+}) {
   const [layer, setLayer] = useState<Layer | null>(null);
-  const [width, setWidth] = useState<number>();
+  const [hidden, setHidden] = useState(false);
   return (
-    <LayerContext.Provider value={setLayer}>
-      <WidthContext.Provider value={width}>
-        <View style={{ flex: 1 }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+    <LayerContext.Provider value={sheet ? null : setLayer}>
+      <HiddenContext.Provider value={hidden}>
+        <View
+          style={{ flex: 1 }}
+          onLayout={({ nativeEvent }) => {
+            const away = nativeEvent.layout.width === 0;
+            setHidden(away);
+            if (away) closePopup();
+          }}
+        >
           {children}
           {layer ? (
             <View key={layer.id} style={COVER}>
@@ -51,7 +69,7 @@ export function OverlayHost({ children }: { readonly children: ReactNode }) {
             </View>
           ) : null}
         </View>
-      </WidthContext.Provider>
+      </HiddenContext.Provider>
     </LayerContext.Provider>
   );
 }
@@ -60,57 +78,56 @@ export interface DialogProps {
   readonly theme: PluginTheme;
   readonly title: string;
   readonly icon?: ReactNode;
-  readonly description: ReactNode;
-  /** T3's `max-w-*` of the popup. */
-  readonly maxWidth: number;
-  /** Narrower screens get Paseo's Modal, as T3 turns its dialog into a sheet. */
-  readonly overlayFrom: number;
+  readonly description?: ReactNode;
+  /** T3's `max-w-*` of the popup, `max-w-lg` by default. */
+  readonly maxWidth?: number;
   readonly onClose: () => void;
-  /** `DialogPanel`, then an optional `DialogFooter`. */
+  /** An optional `DialogPanel`, then an optional `DialogFooter`. */
   readonly children: ReactNode;
 }
 
-/** T3's `Dialog` + `DialogPopup` + `DialogHeader`, drawn over the screen by `OverlayHost`. */
+/** T3's `Dialog` + `DialogPopup` + `DialogHeader`, for every dialog of the screen. */
 export function Dialog(props: DialogProps) {
   const setLayer = useContext(LayerContext);
-  const width = useContext(WidthContext);
+  const hidden = useContext(HiddenContext);
+  const backend = useContext(UsageBackendContext);
+  const maskEmails = useMaskEmails();
   const id = useId();
-  const show = width !== undefined && width >= props.overlayFrom ? setLayer : null;
   useEffect(() => {
-    if (!show) return;
-    show(() => ({ id, node: <DialogLayer {...props} /> }));
-    return () => show((layer) => (layer?.id === id ? null : layer));
+    if (!setLayer) return;
+    setLayer(() => ({ id, node: <DialogLayer {...props} /> }));
+    return () => setLayer((layer) => (layer?.id === id ? null : layer));
   });
-  // A modal would stand over the page that Paseo shows instead.
-  if (show || width === 0) return null;
+  // A sheet would cover the other page.
+  if (setLayer || hidden) return null;
   return (
     <Modal
       title={props.title}
       icon={props.icon}
       open
       onOpenChange={(open) => {
-        if (!open) props.onClose();
+        if (!open && !dismissPopup()) props.onClose();
       }}
     >
       <Modal.Content>
-        <Text style={font(roles(props.theme).muted, "body")}>{props.description}</Text>
-        {props.children}
+        {/* Paseo draws a sheet outside the screen's own providers. */}
+        <UsageBackendContext.Provider value={backend}>
+          <RedactionProvider value={maskEmails}>
+            <Description {...props} />
+            {props.children}
+          </RedactionProvider>
+        </UsageBackendContext.Provider>
       </Modal.Content>
     </Modal>
   );
 }
 
-const web = Platform.OS === "web";
+function Description({ theme, description }: DialogProps) {
+  return description ? <Text style={font(roles(theme).muted, "body")}>{description}</Text> : null;
+}
 
-function DialogLayer({
-  theme,
-  title,
-  icon,
-  description,
-  maxWidth,
-  onClose,
-  children,
-}: DialogProps) {
+function DialogLayer(props: DialogProps) {
+  const { theme, title, icon, maxWidth = 512, onClose, children } = props;
   const role = roles(theme);
   const card = useWebFocus(onClose);
   return (
@@ -143,7 +160,7 @@ function DialogLayer({
                 {title}
               </Text>
             </View>
-            <Text style={font(role.muted, "body")}>{description}</Text>
+            <Description {...props} />
           </View>
           {children}
           <IconButton
@@ -161,17 +178,18 @@ function DialogLayer({
 
 /**
  * T3's dialog focus on web: focus moves into the dialog unless a field there took it, Tab stays
- * inside it, Esc closes, and focus returns to where it was on close.
+ * inside it, Esc closes, and focus returns to where it was on close. None of it on a hidden page.
  */
 function useWebFocus(onClose: () => void) {
   const card = useRef<View>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
+  const hidden = useContext(HiddenContext);
+  const latest = useRef({ onClose, hidden });
+  latest.current = { onClose, hidden };
   // Layout effect: a key pressed right after the dialog appears must already find it focused and
   // listening, or Esc goes to the element that opened it and the dialog stays open.
   useLayoutEffect(() => {
     const page = webDocument();
-    if (!page) return;
+    if (!page || hidden) return;
     const node = webElement(card.current);
     const previous = webElement(page.activeElement);
     if (node && !node.contains(page.activeElement)) node.focus();
@@ -180,16 +198,16 @@ function useWebFocus(onClose: () => void) {
       if (event.key === "Tab" && node) trapTab(node, event);
       if (event.key !== "Escape") return;
       event.preventDefault();
-      close.current();
+      latest.current.onClose();
     };
     // react-native-web keeps the keys of a text field from the document, but not from the dialog.
     const targets: (GlobalEventHandlers | null)[] = [node, page];
     for (const target of targets) target?.addEventListener("keydown", onKeyDown);
     return () => {
       for (const target of targets) target?.removeEventListener("keydown", onKeyDown);
-      if (previous?.isConnected) previous.focus();
+      if (!latest.current.hidden && previous?.isConnected) previous.focus();
     };
-  }, []);
+  }, [hidden]);
   return card;
 }
 

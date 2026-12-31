@@ -65,7 +65,6 @@ export function UsageDialog({
       icon={icon}
       description={description}
       maxWidth={768}
-      overlayFrom={640}
       onClose={onClose}
     >
       <DialogPanel beforeFooter={Boolean(footer)}>

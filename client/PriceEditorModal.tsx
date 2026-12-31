@@ -20,9 +20,9 @@ import {
   tableRows,
   withRow,
 } from "./priceTable.js";
-import { PriceTable, TABLE_MIN_WIDTH } from "./PriceTableRows.js";
+import { PriceTable } from "./PriceTableRows.js";
 import { ResetInvalid } from "./ResetInvalid.js";
-import { GAP, roles, space } from "./scale.js";
+import { GAP, roles } from "./scale.js";
 import { resultText, type WriteResult } from "./settingsApi.js";
 import { font, row, spread } from "./style.js";
 import { Button } from "./ui.js";
@@ -118,7 +118,6 @@ export function PriceEditor({
       title="Custom model prices"
       description="Prices and mappings apply to all past and future usage on the machines you select."
       maxWidth={896}
-      overlayFrom={TABLE_MIN_WIDTH + 2 * (space(4) + space(6)) + 2}
       onClose={() => {
         if (!pending) onClose();
       }}
@@ -212,10 +211,10 @@ export function PriceEditor({
       </DialogPanel>
       {loading ? null : (
         <DialogFooter>
-          <Text style={font(role.muted, "label", { flex: 1 })}>
+          <Text style={font(role.muted, "label", { flexShrink: 1 })}>
             {staged.length > 0 ? `Changes apply to ${selected?.label ?? "0 machines"}` : ""}
           </Text>
-          <View style={row(GAP.related)}>
+          <View style={row(GAP.related, { marginLeft: "auto" })}>
             {staged.length > 0 ? (
               <Button
                 theme={theme}

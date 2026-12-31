@@ -7,6 +7,8 @@ export const HEADER_INLINE_MIN_WIDTH = 680;
 export const MODEL_BREADCRUMB_MIN_WIDTH = 560;
 export const HERO_SIDE_BY_SIDE_MIN_WIDTH = 720;
 export const TOTALS_FIVE_COL_MIN_WIDTH = 640;
+/** T3's `sm`, below which its own dialogs are sheets. */
+export const DIALOG_OVERLAY_MIN_WIDTH = 640;
 export const PAGE_SPACIOUS_MIN_WIDTH = 1200;
 export const OVERVIEW_SPACIOUS_MIN_WIDTH = 1120;
 export const PAGE_MAX_WIDTH = 1360;
@@ -49,6 +51,11 @@ export function headerIsStacked(width: number, compact: boolean): boolean {
 
 export function pageIsCompact(width: number, compact: boolean): boolean {
   return compact || !reaches(TOTALS_FIVE_COL_MIN_WIDTH, width, false);
+}
+
+/** Whether the host shows the dialogs: Paseo has a sheet for them only in its compact layout. */
+export function dialogIsSheet(width: number, compact: boolean): boolean {
+  return compact && !reaches(DIALOG_OVERLAY_MIN_WIDTH, width, compact);
 }
 
 export function pageDensity(width: number, compact: boolean): PageDensity {

@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { SettingsCard, SettingsRow } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { type ComponentType, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import type { ZodType } from "zod";
 import { DEFAULT_RETENTION_DAYS, HistorySettings } from "../shared/historySettings.js";
@@ -27,7 +27,7 @@ export interface FormProps<Values> {
   readonly save: (change: Partial<Values>) => Promise<WriteResult>;
 }
 
-/** The card of one settings document of the machine: its form, or why there is none. */
+/** The card of one settings document of the machine: its form as `children`, or why there is none. */
 export function HostSettings<Values extends WireValues & object>({
   theme,
   target: { serverId, label, unavailable },
@@ -36,8 +36,8 @@ export function HostSettings<Values extends WireValues & object>({
   loadingLabel = label,
   resetLabel,
   warning,
-  Form,
   onSaved,
+  children,
 }: {
   readonly theme: PluginTheme;
   readonly target: SettingsTarget;
@@ -46,8 +46,8 @@ export function HostSettings<Values extends WireValues & object>({
   readonly loadingLabel?: string;
   readonly resetLabel: string;
   readonly warning: string;
-  readonly Form: ComponentType<FormProps<Values>>;
   readonly onSaved: () => void;
+  readonly children: (form: FormProps<Values>) => ReactNode;
 }) {
   const client = useQueryClient();
   const { stored, save, reset } = useHostSettings(document, schema, serverId, {
@@ -74,18 +74,16 @@ export function HostSettings<Values extends WireValues & object>({
     );
   }
   if (stored.status === "ready") {
-    return (
-      <Form
-        theme={theme}
-        machine={label}
-        stored={stored.values}
-        save={async (change) => {
-          const result = await save((values) => ({ ...values, ...change }));
-          settled();
-          return result;
-        }}
-      />
-    );
+    return children({
+      theme,
+      machine: label,
+      stored: stored.values,
+      save: async (change) => {
+        const result = await save((values) => ({ ...values, ...change }));
+        settled();
+        return result;
+      },
+    });
   }
   const problem =
     stored.status === "error" ? "Could not read the setting" : "Stored setting is invalid";
@@ -112,36 +110,45 @@ const KEEP_OPTIONS = [
   { value: "unlimited", label: "Unlimited" },
 ] as const;
 
+interface HistoryFormState {
+  /** Null until the user edits: the form follows the stored value. */
+  readonly typed: { readonly unlimited: boolean; readonly days: string } | null;
+  readonly invalid?: boolean;
+  /** undefined: nothing saved since the last edit; null: a save is running. */
+  readonly result?: WriteResult | null;
+}
+
+export const useHistoryFormState = () => useState<HistoryFormState>({ typed: null });
+
 function HistoryForm({
   theme,
   machine,
   stored: { retentionDays },
   save,
-}: FormProps<HistorySettings>) {
-  // Until the user edits, the form follows the stored value.
-  const [typed, setTyped] = useState<{ unlimited: boolean; days: string } | null>(null);
-  const [invalid, setInvalid] = useState(false);
-  // undefined: nothing saved yet; null: a save is running.
-  const [result, setResult] = useState<WriteResult | null | undefined>();
+  state,
+}: FormProps<HistorySettings> & Pick<HistorySettingsCardProps, "state">) {
+  const own = useHistoryFormState();
+  const [{ typed, invalid = false, result }, setState] = state ?? own;
   const { unlimited, days } = typed ?? {
     unlimited: retentionDays === null,
     days: String(retentionDays ?? ""),
   };
-  const edit = (change: Partial<NonNullable<typeof typed>>) => {
-    setTyped({ unlimited, days, ...change });
-    setInvalid(false);
-    setResult(undefined);
-  };
+  const edit = (change: Partial<NonNullable<typeof typed>>) =>
+    setState({ typed: { unlimited, days, ...change } });
   const submit = async () => {
     const kept = days.trim();
     if (!unlimited && !(/^\d+$/.test(kept) && Number(kept) >= 1)) {
-      setInvalid(true);
+      setState((latest) => ({ ...latest, invalid: true }));
       return;
     }
-    setResult(null);
+    setState((latest) => ({ ...latest, result: null }));
     const written = await save({ retentionDays: unlimited ? null : Number(kept) });
-    setResult(written);
-    if (written.status === "saved") setTyped(null);
+    // What was typed since then is not saved yet.
+    setState((latest) => ({
+      ...latest,
+      typed: written.status === "saved" && latest.typed === typed ? null : latest.typed,
+      result: written,
+    }));
   };
   const keeps =
     retentionDays === null
@@ -190,15 +197,16 @@ function HistoryForm({
   );
 }
 
-/** How long the machine keeps usage whose transcripts are gone, and the form to change it. */
-export function HistorySettingsCard({
-  theme,
-  target,
-}: {
+interface HistorySettingsCardProps {
   readonly theme: PluginTheme;
   /** Undefined where the page shows no machine whose settings it can reach. */
   readonly target: SettingsTarget | undefined;
-}) {
+  /** From whoever opens the card in a dialog, whose content another layout draws anew. */
+  readonly state?: ReturnType<typeof useHistoryFormState>;
+}
+
+/** How long the machine keeps usage whose transcripts are gone, and the form to change it. */
+export function HistorySettingsCard({ theme, target, state }: HistorySettingsCardProps) {
   const client = useQueryClient();
   return target ? (
     <HostSettings
@@ -209,9 +217,10 @@ export function HistorySettingsCard({
       schema={HistorySettings}
       resetLabel={`Reset history on ${target.label}`}
       warning={`This puts ${target.label} back to the default of ${DEFAULT_RETENTION_DAYS} days.`}
-      Form={HistoryForm}
       onSaved={() => void client.invalidateQueries({ queryKey: usageSummaryKey(target.serverId) })}
-    />
+    >
+      {(form) => <HistoryForm {...form} state={state} />}
+    </HostSettings>
   ) : (
     <SettingsCard>
       <SettingsRow label="No machine here can change its history setting." />

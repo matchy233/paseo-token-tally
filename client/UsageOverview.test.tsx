@@ -131,7 +131,7 @@ it("lists activity by calls until the user asks for tokens", () => {
 
 it("opens an agent of a project by its own id where the page can open agents", () => {
   const dialog = (onOpenAgent?: (id: string) => void) => (
-    <OverlayHost>
+    <OverlayHost sheet={false}>
       <ProjectDialog
         theme={theme}
         compact={false}

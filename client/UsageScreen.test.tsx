@@ -13,9 +13,9 @@ import { listResetCredits, redeemResetCredit } from "../shared/resetCredits.js";
 import { getUsageSummary, type UsageSummary, type UsageSummaryInput } from "../shared/usage.js";
 import { withPluginUsageBackend } from "./PluginUsageBackend.js";
 import { bucket as quotaBucket, quotaSeries } from "./quotaHistory.fixtures.js";
-import { headerIsStacked, modelFilterInBreadcrumb } from "./responsive.js";
+import { dialogIsSheet, headerIsStacked, modelFilterInBreadcrumb } from "./responsive.js";
 import { deferred, hides, isSelected, press, shows } from "./screen.fixtures.js";
-import type { SettingsTransport } from "./settingsApi.js";
+import type { SettingsTransport, WireValues } from "./settingsApi.js";
 import { theme } from "./theme.fixtures.js";
 import { bucket, summary } from "./usage.fixtures.js";
 import { type UsageBackend, UsageBackendContext, useUsageBackend } from "./usageBackend.js";
@@ -99,11 +99,11 @@ const Screen = withPluginUsageBackend(function Overridden({
   );
 });
 
+/** Returns a function that shows the same screen in another layout. */
 function renderScreen(override: Partial<UsageBackend> = {}, compact = false) {
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = (compact: boolean) => (
+    <QueryClientProvider client={client}>
       <Screen
         host={HOST}
         layout={{ compact, platform: compact ? "ios" : "web" }}
@@ -112,8 +112,10 @@ function renderScreen(override: Partial<UsageBackend> = {}, compact = false) {
         theme={theme}
         override={override}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const { rerender } = render(view(compact));
+  return (compact: boolean) => rerender(view(compact));
 }
 
 function renderMachines(
@@ -346,6 +348,53 @@ it("goes by the days of history the embedding page keeps for its machines", asyn
   hides(/days of history/);
 });
 
+/** A settings document of a daemon that keeps each write back until `written`. */
+function settingsDocument(values: WireValues, written: Promise<void>) {
+  const document = { revision: 1, values };
+  const transport: SettingsTransport = {
+    read: async () => ({
+      status: "ready",
+      revision: `r${document.revision}`,
+      values: document.values,
+    }),
+    write: async ({ revision, values }) => {
+      await written;
+      if (revision !== `r${document.revision}`) return { status: "conflict", error: "stale" };
+      document.revision += 1;
+      document.values = values;
+      return { status: "saved", revision: `r${document.revision}`, values };
+    },
+    reset: () => Promise.reject(new Error("Unexpected reset")),
+  };
+  return { document, transport };
+}
+
+it("keeps a running save of the days of history, and why it failed, when its dialog becomes a sheet", async () => {
+  setTime(new Date(2026, 10, 28, 9, 0));
+  const { promise, resolve } = deferred();
+  const { document, transport } = settingsDocument({ retentionDays: 90 }, promise);
+  server.summarize.mockImplementation(async (input) => answer(input, 10));
+  const show = renderScreen({
+    settings: { history: transport, limits: transport, prices: transport },
+  });
+  fireEvent.click(await screen.findByRole("tab", { name: "90 days" }));
+  fireEvent.click(await screen.findByText(/^Keep at least 180 days of history/));
+  const days = () => screen.findByLabelText<HTMLInputElement>(/^Days of history on/);
+  const isSaving = () =>
+    screen.getByRole("button", { name: /^Save history on/ }).getAttribute("aria-disabled");
+  fireEvent.change(await days(), { target: { value: "213" } });
+  press("button", /^Save history on/);
+  await waitFor(() => expect(isSaving()).toBe("true"));
+
+  show(true);
+  expect((await days()).value).toBe("213");
+  expect(isSaving()).toBe("true");
+  document.revision += 1;
+  resolve();
+  await screen.findByText(/^Not saved · changed elsewhere/);
+  expect((await days()).value).toBe("213");
+});
+
 it("keeps a price that could not be read when Save was pressed for a mapping of its model", async () => {
   const prices = {
     read: vi.fn<SettingsTransport["read"]>().mockRejectedValue(new Error("connection lost")),
@@ -369,6 +418,13 @@ it("keeps a price that could not be read when Save was pressed for a mapping of 
   await screen.findByText("This model already has a row. Edit its prices there.");
   shows("Not saved · Prices not loaded");
   expect(prices.write).not.toHaveBeenCalled();
+});
+
+it("leaves a dialog to the host on a phone only", () => {
+  const phone = dialogIsSheet(390, true);
+  const wideCompactPage = dialogIsSheet(700, true);
+  const narrowPane = dialogIsSheet(420, false);
+  expect([phone, wideCompactPage, narrowPane]).toEqual([true, false, false]);
 });
 
 it("keeps the filters in the header of a phone and an overflowing menu on its screen", async () => {

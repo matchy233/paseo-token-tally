@@ -27,7 +27,7 @@ const ACTION: ViewStyle = { ...CELL, width: space(10) };
 const PRICE_TEXT = { fontFamily: MONO, fontVariant: TABULAR };
 
 /** T3's `min-w-180`. */
-export const TABLE_MIN_WIDTH = 720;
+const TABLE_MIN_WIDTH = 720;
 
 interface TableProps {
   readonly theme: PluginTheme;

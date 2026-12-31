@@ -2,7 +2,7 @@
 // popover and the reset-credit confirm of apps/web/src/components/usage/UsageLimitsPooled.tsx and
 // UsageLimits.tsx. Paseo gives plugin screens no anchored popover, so this one is drawn in place.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation } from "@tanstack/react-query";
 import {
   createContext,
@@ -16,6 +16,7 @@ import {
 } from "react";
 import { type LayoutChangeEvent, Platform, Pressable, Text, View } from "react-native";
 import type { Point, Size } from "./chart.js";
+import { Dialog, DialogFooter, DialogPanel } from "./Dialog.js";
 import { webDocument, webElement } from "./dom.js";
 import type { SegmentPayload } from "./limitCards.js";
 import { type LimitDisplayMode, paceDisplayPercent, shownPercent } from "./limits.js";
@@ -183,13 +184,9 @@ export function SegmentPopoverRoot({
         ) : null}
       </View>
       {account && !INLINE ? (
-        <Modal
-          title={account.providerLabel}
-          open
-          onOpenChange={(open) => (open ? undefined : actions.close())}
-        >
-          <Modal.Content>{details}</Modal.Content>
-        </Modal>
+        <Dialog theme={theme} title={account.providerLabel} onClose={actions.close}>
+          <DialogPanel>{details}</DialogPanel>
+        </Dialog>
       ) : null}
       <ResetCreditConfirm
         theme={theme}
@@ -437,15 +434,18 @@ function ResetCreditConfirm({
     onError: (error) => toast.error(resetCreditFailureText(error)),
   });
   const busy = mutation.isPending;
+  if (!redemption) return null;
   return (
-    <Modal
+    <Dialog
+      theme={theme}
       title="Use a reset credit?"
-      open={redemption !== null}
-      onOpenChange={(open) => (open || busy ? undefined : onClose())}
+      description={redemption.choice.confirmDescription}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
     >
-      <Modal.Content>
-        <Text style={textStyles(theme).body}>{redemption?.choice.confirmDescription}</Text>
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: GAP.related }}>
+      <DialogFooter>
+        <View style={row(GAP.related, { marginLeft: "auto" })}>
           <Button
             theme={theme}
             variant="outline"
@@ -456,11 +456,11 @@ function ResetCreditConfirm({
           <Button
             theme={theme}
             label={busy ? "Using…" : "Use reset"}
-            disabled={busy || redemption === null}
-            onPress={() => redemption && mutation.mutate(redemption)}
+            disabled={busy}
+            onPress={() => mutation.mutate(redemption)}
           />
         </View>
-      </Modal.Content>
-    </Modal>
+      </DialogFooter>
+    </Dialog>
   );
 }

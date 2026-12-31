@@ -144,9 +144,10 @@ export function HistorySettingsScreen({ theme, host }: PluginSurfaceProps) {
             loadingLabel="Limits & quota sources"
             resetLabel={`Reset limits settings on ${target.label}`}
             warning={`This restores the default limits settings (Pi balances ${DEFAULT_LIMITS_SETTINGS.piBalances ? "on" : "off"}, extra probes on).`}
-            Form={LimitsForm}
             onSaved={() => rereadLimitSources(client)}
-          />
+          >
+            {(form) => <LimitsForm {...form} />}
+          </HostSettings>
         ) : (
           <SettingsCard>
             <SettingsRow label="No machine here can change limits settings." />

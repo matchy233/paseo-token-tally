@@ -70,6 +70,7 @@ Paseo's sidebar and split panes change the available width independently of the 
 | `HEADER_INLINE_MIN_WIDTH` | `680` | Breadcrumbs share the header row. Period and metric stay in menus until the wide breakpoint. |
 | `HERO_SIDE_BY_SIDE_MIN_WIDTH` | `720` | Summary and trend chart sit side by side. A non-compact breakdown can also show both columns. |
 | `TOTALS_FIVE_COL_MIN_WIDTH` | `640` | Totals grid renders 5 columns. Smaller panes use 2 columns. |
+| `DIALOG_OVERLAY_MIN_WIDTH` | `640` | A compact layout also draws its dialogs over the page. Below this width the host shows them as its sheet. |
 | `TABLE_WIDE_MIN_WIDTH` | `600` | Full multi-column breakdown tables. |
 | `PERIOD_TABLE_WIDE_MIN_WIDTH` | `560` | Wider columns for hourly and daily rows. |
 | `TABLE_MEDIUM_MIN_WIDTH` | `440` | Compact multi-column tables. Below this width, figures stack in one column. |
@@ -178,7 +179,7 @@ Heights and paddings are in px. A padding leaves room for the 1px border.
 | `floatingSurface(role, "chart")` | `xl` | `lg` | Tooltip of a chart |
 | `floatingSurface(role, "popover")` | `xl` | `details` | Details of an account, in an outline of its text color at 50% |
 | `floatingSurface(role, "dialog")` | `2xl` | `dialog` | Dialog |
-| `backdropSurface(role)` | none | none | The page behind a dialog: blurred by 4px under 60% of its own background, 64% in a dark theme. Never black. |
+| `backdropSurface(role)` | none | none | The page behind a dialog: blurred by 4px under 60% of its own background, 64% in a dark theme |
 
 ### Spacing and timing
 
@@ -201,6 +202,7 @@ T3 Code's value wins, also off the 4px grid: `space(1.5)` is its `gap-1.5` and `
 | --- | --- | --- |
 | Group a heading and controls | [`Section`](../client/ui.tsx) | Put actions in `aside` so they wrap with the heading. |
 | Show a card, menu or tooltip | [`cardSurface`, `menuSurface`, `floatingSurface`](../client/surfaces.ts) | Choose the surface by purpose. See [Surfaces](#surfaces). |
+| Open a dialog | [`Dialog`](../client/Dialog.tsx) | Every dialog of the screen. It is drawn over the page, or on a phone as Paseo's sheet, which has its own black backdrop. Hold what the user types, and what became of saving it, in the component that renders `Dialog`, because a change of layout draws the content anew. |
 | Report a warning or an error | [`Alert`](../client/ui.tsx) | An outline and text in the color of the tone, without a fill. One alert per tone holds all its messages. It masks emails when that setting is on. |
 | Set equal columns | [`grid`](../client/style.ts) | The frame's negative margin takes back the outer half gaps, so the columns end where the page does. |
 | Offer an icon action | [`IconButton`](../client/IconButton.tsx) | Name the action. A spinner keeps the icon slot and an omitted action leaves an inert spacer. |

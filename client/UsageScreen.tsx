@@ -2,7 +2,7 @@
 // apps/web/src/components/usage/UsagePage.tsx (header, filters and page layout).
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { type ComponentProps, Fragment, type ReactNode, useMemo, useRef, useState } from "react";
 import {
   Platform,
@@ -23,10 +23,10 @@ import { useBreakdownHeights } from "./breakdownLayout.js";
 import type { ChartStyle } from "./chart.js";
 import { comparison, earlierSpan, missingUsageNote, retentionNote } from "./comparison.js";
 import type { DaypartBoundaries } from "./dayparts.js";
-import { OverlayHost } from "./Dialog.js";
+import { Dialog, DialogPanel, OverlayHost } from "./Dialog.js";
 import { modelUsage, projectAgents, projectUsage, screenFigures } from "./figures.js";
 import { ChoiceFilter, DimensionMenu, FilterBar, offersModels } from "./FilterBar.js";
-import { HISTORY_INFO, HistorySettingsCard } from "./HistorySettings.js";
+import { HISTORY_INFO, HistorySettingsCard, useHistoryFormState } from "./HistorySettings.js";
 import type { HostUsage } from "./hosts.js";
 import { IconButton } from "./IconButton.js";
 import { LimitsView } from "./LimitsView.js";
@@ -37,7 +37,7 @@ import type { PageSize } from "./pagination.js";
 import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
 import { RedactionProvider } from "./RedactedText.js";
-import { PAGE_MAX_WIDTH, pageLayout } from "./responsive.js";
+import { dialogIsSheet, PAGE_MAX_WIDTH, pageLayout } from "./responsive.js";
 import { DELAY_MS, GAP, ICON, roles, space } from "./scale.js";
 import {
   type FilterDimension,
@@ -58,7 +58,6 @@ import {
   useDelayedFlag,
   useMeasuredWidth,
 } from "./ui.js";
-import { UsageBackendContext, useUsageBackend } from "./usageBackend.js";
 import { UsageOverview } from "./UsageOverview.js";
 import { UsageRangeControl } from "./UsageRangeControl.js";
 import { useLimitsData } from "./useLimitsData.js";
@@ -301,8 +300,8 @@ function ScreenDialog({
   readonly localServerId: string;
   readonly onClose: () => void;
 }) {
-  const backend = useUsageBackend();
   const shownTarget = settingsTarget(shown, localServerId);
+  const historyForm = useHistoryFormState();
   if (dialog.kind === "prices") {
     return (
       <PriceEditor
@@ -316,15 +315,11 @@ function ScreenDialog({
     );
   }
   return (
-    <Modal title="Usage history" open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <Modal.Content>
-        {/* On a narrow screen Paseo renders this outside the screen's own providers. */}
-        <UsageBackendContext.Provider value={backend}>
-          <Text style={font(roles(theme).muted, "body")}>{HISTORY_INFO}</Text>
-          <HistorySettingsCard theme={theme} target={shownTarget} />
-        </UsageBackendContext.Provider>
-      </Modal.Content>
-    </Modal>
+    <Dialog theme={theme} title="Usage history" description={HISTORY_INFO} onClose={onClose}>
+      <DialogPanel>
+        <HistorySettingsCard theme={theme} target={shownTarget} state={historyForm} />
+      </DialogPanel>
+    </Dialog>
   );
 }
 
@@ -447,7 +442,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
   const Tabs = compactHeader ? SelectMenu : Segmented;
   return (
     <RedactionProvider value={preferences.maskEmails}>
-      <OverlayHost>
+      <OverlayHost sheet={dialogIsSheet(screenWidth, compact)}>
         <View
           ref={root}
           onLayout={onLayout}

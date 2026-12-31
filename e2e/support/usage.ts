@@ -42,6 +42,18 @@ function usageScreen(page: Page, baseUrl: string) {
     donut: (what: string) =>
       page.getByRole("img", { name: new RegExp(`^${what} share donut chart`) }),
     chart: page.getByRole("img", { name: /Usage chart\. Point at or tap/ }),
+    /** Goes to Paseo's settings, checks that its keys work there, and comes back. */
+    async visitSettings() {
+      // By key: a click would close a menu.
+      await page.keyboard.press("ControlOrMeta+,");
+      await expect(button("Back")).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      const focused = await page.evaluateHandle(() => document.activeElement);
+      await page.keyboard.press("Tab");
+      expect(await focused.evaluate((node) => node === document.activeElement)).toBe(false);
+      await page.goBack();
+      await expect(button("Refresh usage")).toBeVisible();
+    },
     async selectRange(name: string) {
       await tab(name).click();
       await loaded();

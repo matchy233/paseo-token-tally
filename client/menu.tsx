@@ -98,8 +98,22 @@ function usePopupPlace(ref: RefObject<View | null>) {
   return place;
 }
 
-/** Closes the popup that is open: there is one at a time. */
-let closeOpenPopup: (() => void) | null = null;
+/** The popup that is open: there is one at a time. `dismiss` also gives its trigger the focus. */
+let openPopup: { readonly close: () => void; readonly dismiss: () => void } | null = null;
+
+/** Closes the open popup and leaves the focus where it is. */
+export const closePopup = () => openPopup?.close();
+
+/**
+ * Closes the open popup as Escape does, for a sheet: Paseo hears Escape before this page does, and
+ * then asks the sheet to close. False when no popup is open, and on native, where a popup is a sheet
+ * of its own.
+ */
+export function dismissPopup(): boolean {
+  if (!web || !openPopup) return false;
+  openPopup.dismiss();
+  return true;
+}
 
 /** A popup under its trigger; Esc, a press outside it and another popup opening all close it. */
 export function usePopup() {
@@ -109,14 +123,18 @@ export function usePopup() {
   const close = useCallback(() => setOpen(false), []);
   useEffect(() => {
     if (!open) return;
-    closeOpenPopup?.();
-    closeOpenPopup = close;
+    openPopup?.close();
+    const dismiss = () => {
+      close();
+      webElement(triggerRef.current)?.focus();
+    };
+    const popup = { close, dismiss };
+    openPopup = popup;
     const page = webDocument();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || isComposing(event)) return;
       event.preventDefault();
-      close();
-      webElement(triggerRef.current)?.focus();
+      dismiss();
     };
     const onPointerDown = ({ target }: PointerEvent) => {
       if (!(target instanceof Node && webElement(containerRef.current)?.contains(target))) close();
@@ -126,7 +144,7 @@ export function usePopup() {
     page?.addEventListener("keydown", onKeyDown, true);
     page?.addEventListener("pointerdown", onPointerDown, true);
     return () => {
-      if (closeOpenPopup === close) closeOpenPopup = null;
+      if (openPopup === popup) openPopup = null;
       page?.removeEventListener("keydown", onKeyDown, true);
       page?.removeEventListener("pointerdown", onPointerDown, true);
     };

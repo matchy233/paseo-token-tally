@@ -29,6 +29,26 @@ export const ScrollView = ({
   <div data-taps={keyboardShouldPersistTaps}>{children}</div>
 );
 
+export const SettingsCard = ({ children }: Holder) => <section>{children}</section>;
+
+export const SettingsRow = ({
+  label,
+  hint,
+  error,
+  children,
+}: Holder & {
+  readonly label: string;
+  readonly hint?: string;
+  readonly error?: string | null;
+}) => (
+  <div>
+    {label}
+    <span>{hint}</span>
+    <span>{error}</span>
+    {children}
+  </div>
+);
+
 export const SidebarRow = () => null;
 
 export const TextInput = ({
