@@ -159,7 +159,7 @@ export function PlotArea({
 }
 
 /**
- * T3's chart tooltip: frosted, and beside the pointer. Its content is a memo component, so a pointer
+ * T3's chart tooltip, beside the pointer. Its content is a memo component, so a pointer
  * that moves within one period only moves the box.
  */
 export function ChartTooltip({

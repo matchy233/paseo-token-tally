@@ -165,6 +165,21 @@ Heights and paddings are in px. A padding leaves room for the 1px border.
 | `ICON.4.5` | 18 | For pages that embed `./ui` |
 | `ICON.5` | 20 | Provider in the title of a model |
 
+### Surfaces
+
+[surfaces.ts](../client/surfaces.ts) sets background, corner, border, padding and shadow together. T3 Code's menus and dialogs let the page shine through; here they are solid, because text below made them hard to read. A floating surface has the color of the page, so that a button on it, which is `popover`, keeps its box.
+
+| Surface | Corner | Shadow | Use |
+| --- | --- | --- | --- |
+| `cardSurface(role, "outer")` | `xl` | none | Panel of a view |
+| `cardSurface(role, "inner")` | `lg` | none | Card inside a panel |
+| `menuSurface(role)` | `lg` | `popup` | Menu, calendar |
+| `floatingSurface(role, "tooltip")` | `md` | `md` | Tooltip of a button or label |
+| `floatingSurface(role, "chart")` | `xl` | `lg` | Tooltip of a chart |
+| `floatingSurface(role, "popover")` | `xl` | `details` | Details of an account, in an outline of its text color at 50% |
+| `floatingSurface(role, "dialog")` | `2xl` | `dialog` | Dialog |
+| `backdropSurface(role)` | none | none | The page behind a dialog: blurred by 4px under 60% of its own background, 64% in a dark theme. Never black. |
+
 ### Spacing and timing
 
 T3 Code's value wins, also off the 4px grid: `space(1.5)` is its `gap-1.5` and `space(2.5)` its `py-2.5`. For what T3 does not have, stay on the 4px grid and choose a `GAP` by the relationship between siblings. Use the same value when computing whether a row fits. Text metrics, border widths, touch targets and plot coordinates have independent scales.
@@ -185,7 +200,7 @@ T3 Code's value wins, also off the 4px grid: `space(1.5)` is its `gap-1.5` and `
 | Task | Reuse | Keep stable |
 | --- | --- | --- |
 | Group a heading and controls | [`Section`](../client/ui.tsx) | Put actions in `aside` so they wrap with the heading. |
-| Show a card, menu or tooltip | [`cardSurface`, `menuSurface`, `floatingSurface`](../client/surfaces.ts) | Choose the surface by purpose. Radius, padding, border, shadow and the web glass fallback belong together. |
+| Show a card, menu or tooltip | [`cardSurface`, `menuSurface`, `floatingSurface`](../client/surfaces.ts) | Choose the surface by purpose. See [Surfaces](#surfaces). |
 | Report a warning or an error | [`Alert`](../client/ui.tsx) | An outline and text in the color of the tone, without a fill. One alert per tone holds all its messages. It masks emails when that setting is on. |
 | Set equal columns | [`grid`](../client/style.ts) | The frame's negative margin takes back the outer half gaps, so the columns end where the page does. |
 | Offer an icon action | [`IconButton`](../client/IconButton.tsx) | Name the action. A spinner keeps the icon slot and an omitted action leaves an inert spacer. |
