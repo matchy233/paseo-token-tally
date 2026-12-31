@@ -1,4 +1,5 @@
-import type { UsageBucket, UsageProvider, UsageSummary } from "../shared/usage.js";
+import type { ActivityBucket } from "../shared/contracts/activity.js";
+import type { UsageBucket, UsageProvider, UsageSummary } from "../shared/contracts/usage.js";
 
 /** Test helper: one bucket whose figures derive from a cost and a token count. */
 export function bucket(
@@ -57,3 +58,25 @@ export function summary(
     scanDurationMs: 5,
   };
 }
+
+export const activityBucket = (
+  kind: ActivityBucket["kind"],
+  name: string,
+  calls: number,
+  overrides: Partial<ActivityBucket> = {},
+): ActivityBucket => ({
+  bucket: "2026-11-26",
+  provider: "claude",
+  project: null,
+  agent: null,
+  kind,
+  namespace: null,
+  name,
+  calls,
+  errors: 0,
+  durationMs: 0,
+  durationCount: 0,
+  estInputTokens: 0,
+  estOutputTokens: 0,
+  ...overrides,
+});

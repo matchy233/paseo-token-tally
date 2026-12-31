@@ -15,3 +15,19 @@ export const theme: PluginTheme = {
     statusDanger: "#b91c1c",
   },
 };
+
+export const darkTheme: PluginTheme = {
+  colors: {
+    surface0: "#111318",
+    surface1: "#181b22",
+    surface2: "#222631",
+    border: "rgba(250, 250, 250, 0.04)",
+    foreground: "#f4f6fa",
+    foregroundMuted: "#9aa3b2",
+    accent: "#7c6bf5",
+    accentForeground: "#ffffff",
+    statusSuccess: "#4ade80",
+    statusWarning: "#fbbf24",
+    statusDanger: "#f87171",
+  },
+};

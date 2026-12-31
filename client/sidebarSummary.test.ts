@@ -1,111 +1,67 @@
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { vibeListedUsage } from "../shared/mistralVibe.fixtures.js";
 import { limitAccounts } from "./limitAccounts.js";
-import { collectLimitPools, type LimitAccount, type LimitWindow } from "./limits.js";
+import {
+  collectLimitPools,
+  type LimitAccount,
+  type LimitDisplayMode,
+  type LimitWindowKind,
+} from "./limits.js";
+import { limitAccount } from "./quotaHistory.fixtures.js";
 import { sidebarAccessibilityLabel, sidebarSources } from "./sidebarSummary.js";
 
 const NOW = Date.parse("2026-09-03T12:00:00.000Z");
-const HOUR = 3_600_000;
+const MINUTES: Partial<Record<string, number>> = { session: 300, weekly: 10_080 };
 
-function window(
-  id: string,
-  kind: LimitWindow["kind"],
-  usedPercent: number,
-  windowDurationMins?: number,
-  label = id,
-): LimitWindow {
-  return {
-    id,
-    kind,
-    label,
-    usedPercent,
-    resetsAt: new Date(NOW + 2 * HOUR).toISOString(),
-    windowDurationMins,
-  };
+const account = (name: string, used: Partial<Record<LimitWindowKind, number>>): LimitAccount =>
+  limitAccount({
+    key: name,
+    driver: name.toLowerCase(),
+    providerLabel: name,
+    windows: Object.entries(used).map(([kind, usedPercent]) => ({
+      id: kind,
+      kind: kind as LimitWindowKind,
+      label: "Allowance",
+      usedPercent,
+      resetsAt: "2026-09-03T14:00:00.000Z",
+      windowDurationMins: MINUTES[kind],
+    })),
+  });
+
+function vibe(monthly: number, api: number): LimitAccount {
+  const windows = vibeListedUsage.windows.map((window, index) => {
+    const usedPct = [monthly, api][index]!;
+    return { ...window, usedPct, remainingPct: Math.max(0, 100 - usedPct) };
+  });
+  const usage = { ...vibeListedUsage, windows, sourceLabel: null, fetchedAt: null, error: null };
+  return limitAccounts([usage]).accounts[0]!;
 }
 
-function account(driver: string, windows: readonly LimitWindow[]): LimitAccount {
-  return {
-    key: `${driver}:default`,
-    driver,
-    providerLabel: driver === "claude" ? "Claude" : driver === "codex" ? "Codex" : driver,
-    displayName: driver,
-    email: undefined,
-    plan: undefined,
-    planLabel: undefined,
-    source: undefined,
-    checkedAt: new Date(NOW).toISOString(),
-    windows,
-  };
-}
-
-describe("sidebarSources", () => {
-  it.each([
-    { monthlyUsed: 42, apiUsed: 110, expected: "API 0% left" },
-    { monthlyUsed: 90, apiUsed: 20, expected: "mo 10% left" },
-  ])("names which Mistral Vibe allowance is the tighter one: $expected", (reading) => {
-    const [monthly, api] = vibeListedUsage.windows;
-    const { accounts } = limitAccounts([
-      {
-        ...vibeListedUsage,
-        windows: [
-          { ...monthly!, usedPct: reading.monthlyUsed, remainingPct: 100 - reading.monthlyUsed },
-          { ...api!, usedPct: reading.apiUsed, remainingPct: Math.max(0, 100 - reading.apiUsed) },
-        ],
-        sourceLabel: null,
-        fetchedAt: null,
-        error: null,
-      },
-    ]);
-    const sources = sidebarSources(collectLimitPools(accounts, NOW), "remaining");
-    expect(sidebarAccessibilityLabel("Token Tally", sources)).toBe(
-      `Token Tally: Mistral Vibe ${reading.expected}`,
-    );
-  });
-  it("keeps the 5h and weekly allowance together in the sidebar summary", () => {
-    const pools = collectLimitPools(
-      [
-        account("claude", [
-          window("weekly", "weekly", 20, 10_080, "Weekly"),
-          window("monthly", "monthly", 5),
-          window("session", "session", 38, 300, "Session"),
-        ]),
-        account("codex", [
-          window("primary", "session", 10, 300),
-          window("monthly", "monthly", 40),
-        ]),
-      ],
-      NOW,
-    );
-    const sources = sidebarSources(pools, "remaining");
-    expect(sidebarAccessibilityLabel("Token Tally", sources)).toBe(
-      "Token Tally: Codex 5h 90% left; Claude 5h 62% left, wk 80% left",
-    );
-  });
-
-  it("shows a monthly-only plan and includes an exhausted weekly allowance", () => {
-    const pools = collectLimitPools(
-      [
-        account("claude", [
-          window("session", "session", 10, 300),
-          window("weekly", "weekly", 100, 10_080),
-        ]),
-        account("cursor", [window("monthly", "monthly", 40)]),
-      ],
-      NOW,
-    );
-    expect(sidebarAccessibilityLabel("Token Tally", sidebarSources(pools, "remaining"))).toBe(
-      "Token Tally: Claude 5h 90% left, wk 0% left; cursor mo 60% left",
-    );
-  });
-
-  it("switches both labels and percentages to used when the user changes the display mode", () => {
-    const pools = collectLimitPools(
-      [account("claude", [window("s", "session", 38, 300), window("w", "weekly", 20)])],
-      NOW,
-    );
-    expect(sidebarAccessibilityLabel("Token Tally", sidebarSources(pools, "used"))).toBe(
-      "Token Tally: Claude 5h 38% used, wk 20% used",
-    );
-  });
+it.each<[string, LimitDisplayMode, LimitAccount[], string]>([
+  [
+    "the 5h and the weekly allowance together",
+    "remaining",
+    [
+      account("Claude", { weekly: 20, monthly: 5, session: 38 }),
+      account("Codex", { session: 10, monthly: 40 }),
+    ],
+    "Codex 5h 90% left; Claude 5h 62% left, wk 80% left",
+  ],
+  [
+    "a monthly-only plan and an exhausted weekly allowance",
+    "remaining",
+    [account("Claude", { session: 10, weekly: 100 }), account("Cursor", { monthly: 40 })],
+    "Claude 5h 90% left, wk 0% left; Cursor mo 60% left",
+  ],
+  [
+    "used instead of left when the user chose that",
+    "used",
+    [account("Claude", { session: 38, weekly: 20 })],
+    "Claude 5h 38% used, wk 20% used",
+  ],
+  ["the tighter Vibe allowance: API", "remaining", [vibe(42, 110)], "Mistral Vibe API 0% left"],
+  ["the tighter Vibe allowance: plan", "remaining", [vibe(90, 20)], "Mistral Vibe mo 10% left"],
+])("the sidebar names %s", (_, mode, accounts, expected) => {
+  const sources = sidebarSources(collectLimitPools(accounts, NOW), mode);
+  expect(sidebarAccessibilityLabel("Token Tally", sources)).toBe(`Token Tally: ${expected}`);
 });

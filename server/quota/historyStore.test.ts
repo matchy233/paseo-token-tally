@@ -1,1137 +1,300 @@
-import * as NodeFS from "node:fs/promises";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
-
-import { QuotaHistoryOutput, type QuotaSnapshotInput } from "../../shared/contracts/quota.js";
-import { parseCodexRateLimits } from "../resetCredits/codex.js";
-import {
-  parseCodexRolloutRateLimitLine,
-  scanCodexRolloutRateLimits,
-  scanCodexRolloutRateLimitsWithFingerprints,
-} from "./codexRolloutQuota.js";
+import { expect, it, onTestFinished, vi } from "vitest";
+import type { QuotaSnapshotInput } from "../../shared/contracts/quota.js";
+import { tempFolder } from "../files.fixtures.js";
 import { QuotaHistoryStore } from "./historyStore.js";
-import { antigravityLimitsToSnapshots, claudeLimitsToSnapshots, parseCodexRateLimitsPayload } from "./normalize.js";
-import { createQuotaHistoryService } from "./service.js";
+import { at, balancesOf, reading, reasonsOf } from "./quota.fixtures.js";
 
-function snap(overrides: Partial<QuotaSnapshotInput> = {}): QuotaSnapshotInput {
-  return {
-    provider: "codex",
-    accountKey: "me@example.com",
-    accountLabel: "me@example.com",
-    planLabel: "Pro",
-    windowId: "weekly",
-    windowLabel: "Weekly",
-    durationSeconds: 7 * 24 * 3600,
-    capturedAtMs: Date.parse("2026-12-01T12:00:00Z"),
-    usedPct: 40,
-    remainingPct: 60,
-    resetsAtMs: Date.parse("2026-12-05T00:00:00Z"),
-    source: "cli",
-    ...overrides,
-  };
+const HOUR = 3_600_000;
+const WEEK = 7 * 24 * 3600;
+
+function openStore(path = ":memory:") {
+  const store = new QuotaHistoryStore(path);
+  onTestFinished(() => store.close());
+  return store;
 }
 
-function readingFor(account: Partial<QuotaSnapshotInput>) {
-  return (capturedAtMs: number, usedPct: number, resetsAtMs: number) =>
-    snap({ ...account, capturedAtMs, usedPct, remainingPct: 100 - usedPct, resetsAtMs });
+/** A store that opens the database of an earlier one with these readings, as `change` left it. */
+function savedStore(readings: QuotaSnapshotInput[], change = "") {
+  const db = new DatabaseSync(":memory:");
+  onTestFinished(() => db.close());
+  new QuotaHistoryStore({ db }).recordSnapshots(readings);
+  db.exec(change);
+  return new QuotaHistoryStore({ db });
 }
 
-function passiveRollover(atMs: number) {
-  const local = { accountKey: "codex-passive", source: "passive" as const };
-  return [
-    snap({ ...local, capturedAtMs: atMs - 90_000 }),
-    snap({ ...local, capturedAtMs: atMs, usedPct: 0, remainingPct: 100 }),
+it.each<[string, Partial<QuotaSnapshotInput>, [string, number, string][], string[]]>([
+  [
+    "a reset on time from an early one",
+    {},
+    [
+      ["10T10:00", 80, "10T12:00"],
+      ["10T13:00", 0, "17T12:00"],
+      ["15T12:00", 0, "22T12:00"],
+    ],
+    ["scheduled", "rebound"],
+  ],
+  [
+    "a reset half a minute before its time from an early one",
+    { provider: "antigravity", windowId: "gemini-weekly" },
+    [
+      ["10T11:00", 90, "10T12:00"],
+      ["10T11:59:30", 0, "17T12:00"],
+      ["15T12:00", 0, "22T12:00"],
+    ],
+    ["scheduled", "rebound"],
+  ],
+  [
+    "an early reset by the limit it brings back",
+    { provider: "claude", windowId: "seven_day", source: "oauth" },
+    [
+      ["14T10:00", 75, "18T10:00"],
+      ["15T10:00", 0, "22T10:00"],
+    ],
+    ["rebound"],
+  ],
+])("tells %s", (_, account, readings, reasons) => {
+  const store = openStore();
+  const { resetsDetected } = store.recordSnapshots([
+    reading({ provider: "codex", accountKey: "other@example.com" }),
+    ...readings.map(([time, usedPct, resets]) =>
+      reading({ ...account, capturedAtMs: at(time), usedPct, resetsAtMs: at(resets) }),
+    ),
+  ]);
+  const all = store.queryHistory({ nowMs: at("20T18:00"), days: 30 }).series;
+  const series = all.find(({ accountKey }) => accountKey === "me@example.com")!;
+  expect(reasonsOf(series)).toEqual(reasons);
+  expect(resetsDetected).toBe(reasons.length);
+  const { provider } = series;
+  expect(store.queryHistory({ nowMs: at("20T18:00"), days: 30, provider }).series).toEqual(
+    all.filter((other) => other.provider === provider),
+  );
+});
+
+it("finds the same resets reading by reading, all at once and with a late one", () => {
+  const start = at("15T00:00");
+  const sample = (hour: number, usedPct: number, resetHour: number) =>
+    reading({
+      capturedAtMs: start + hour * HOUR,
+      usedPct,
+      resetsAtMs: start + resetHour * HOUR,
+    });
+  const samples = [
+    sample(0, 30, 5),
+    sample(2, 80, 5),
+    sample(6, 5, 11),
+    sample(8, 60, 11),
+    sample(9, 0, 14),
   ];
-}
+  const late = sample(3, 95, 5);
+  const resetsOf = (...writes: QuotaSnapshotInput[][]) => {
+    const store = openStore();
+    for (const readings of writes) store.recordSnapshots(readings);
+    return store.queryHistory({ nowMs: start + 12 * HOUR, days: 1 }).series[0]!.resets;
+  };
+  const resets = resetsOf(samples);
+  expect(resets.map(({ reason }) => reason)).toEqual(["scheduled", "rebound"]);
+  expect(resetsOf(...samples.map((one) => [one]))).toEqual(resets);
+  const withLate = resetsOf([...samples.slice(0, 2), late, ...samples.slice(2)]);
+  expect(resetsOf(samples, [late])).toEqual(withLate);
+  expect(resetsOf(...samples.map((one) => [one]), [late])).toEqual(withLate);
+});
 
-async function writeRollout(home: string, day: string, name: string, ...lines: string[]) {
-  const dir = NodePath.join(home, ".codex", "sessions", ...day.split("-"));
-  await NodeFS.mkdir(dir, { recursive: true });
-  const path = NodePath.join(dir, `rollout-${name}.jsonl`);
-  await NodeFS.writeFile(path, `${lines.join("\n")}\n`);
-  return path;
-}
-
-function codexQuotaLine(ts: number, used: number) {
-  return JSON.stringify({
-    timestamp: new Date(ts).toISOString(),
-    type: "event_msg",
-    payload: {
-      type: "token_count",
-      rate_limits: {
-        plan_type: "pro",
-        secondary: {
-          used_percent: used,
-          window_minutes: 10080,
-          resets_at: Math.floor(ts / 1000) + 3600,
-        },
-      },
-    },
-  });
-}
-
-describe("QuotaHistoryStore & service", () => {
-  it("stops linking default history when a Managed login is added between rollout scans", async () => {
-    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "quota-new-home-"));
-    const nowMs = Date.parse("2026-12-02T13:00:00Z");
-    const atMs = nowMs - 60_000;
-    const providers: Record<string, unknown> = {};
-    const service = createQuotaHistoryService({
-      dbPath: ":memory:",
-      home,
-      environment: {},
-      now: () => nowMs,
-      paseo: {
-        config: { get: async () => ({ config: { providers } }) },
-        providers: {
-          snapshot: async () => ({
-            entries: [{ provider: "work", instanceSettings: { managedDirPath: NodePath.join(home, "work") } }],
-          }),
-        },
-      },
-    });
-    try {
-      service.recordSnapshots(passiveRollover(atMs));
-      await service.warmPassiveScan(30);
-      expect((await service.getHistory()).codexAccountCount).toBe(1);
-      providers.work = { extends: "codex", instanceSettings: { codexHome: { mode: "managed" } } };
-      expect((await service.getHistory()).codexAccountCount).toBe(2);
-      service.recordCreditRedemption({ provider: "codex", accountKey: "work@example.com", atMs });
-      expect((await service.getHistory()).series[0]?.resets[0]?.reason).toBe("rebound");
-    } finally {
-      service.close();
-      await NodeFS.rm(home, { recursive: true, force: true });
+it("tells a credit used within a minute, in whatever order the readings arrive", () => {
+  const used = { "05": 0, "15": 96, "30": 0 };
+  const historyOf = (...seconds: (keyof typeof used)[]) => {
+    const store = openStore();
+    const atMs = at("10T15:10:20");
+    store.recordCreditRedemption({ provider: "codex", accountKey: "me@example.com", atMs });
+    for (const second of seconds) {
+      const capturedAtMs = at(`10T15:10:${second}`);
+      store.recordSnapshots([reading({ capturedAtMs, usedPct: used[second], resetsAtMs: null })]);
     }
-  });
+    return store.queryHistory({ nowMs: at("10T16:00"), days: 7 }).series[0]!;
+  };
+  const inOrder = historyOf("05", "15", "30");
+  expect(inOrder.currentRemainingPct).toBe(100);
+  expect(reasonsOf(inOrder)).toEqual(["credit_redeemed"]);
+  expect(historyOf("05", "30", "15")).toEqual(inOrder);
+});
 
-  it.each(["disabled", "unreadable", "single"])(
-    "only associates an anonymous rollover with a redemption after confirming one home (%s)",
-    async (discovery) => {
-      const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "quota-owner-"));
-      const nowMs = Date.parse("2026-12-02T13:00:00Z");
-      const atMs = nowMs - 60_000;
-      const service = createQuotaHistoryService({
-        dbPath: ":memory:",
-        home,
-        environment: {},
-        now: () => nowMs,
-        enablePassiveCodexScan: discovery !== "disabled",
-        paseo: { config: { get: async () => {
-          if (discovery === "unreadable") throw new Error("no config");
-          return { config: {} };
-        } } },
-      });
-      try {
-        service.recordSnapshots(passiveRollover(atMs));
-        await service.warmPassiveScan(30);
-        service.recordCreditRedemption({ provider: "codex", accountKey: "me@example.com", atMs });
-        const answer = QuotaHistoryOutput.parse(await service.getHistory());
-        expect(answer.codexAccountCount).toBe(discovery === "single" ? 1 : null);
-        expect(answer.series[0]?.resets[0]?.reason).toBe(
-          discovery === "single" ? "credit_redeemed" : "rebound",
-        );
-      } finally {
-        service.close();
-        await NodeFS.rm(home, { recursive: true, force: true });
-      }
-    },
-  );
-
-  it.each(["codex-passive:abcd", "other@example.com"])(
-    "keeps an unrelated redemption out of default rollout history when %s is present",
-    (secondAccount) => {
-      const store = new QuotaHistoryStore(":memory:");
-      try {
-        const nowMs = Date.parse("2026-12-02T13:00:00Z");
-        const atMs = nowMs - 60_000;
-        store.recordSnapshots([
-          ...passiveRollover(atMs),
-          snap({ accountKey: secondAccount, capturedAtMs: atMs }),
-        ]);
-        store.recordCreditRedemption({ provider: "codex", accountKey: "me@example.com", atMs });
-        const local = store.queryHistory({ nowMs }).series.find((s) => s.accountKey === "codex-passive");
-        expect(local?.resets[0]?.reason).toBe("rebound");
-      } finally {
-        store.close();
-      }
-    },
-  );
-
-  it("produces identical history and preserves same-minute credit resets regardless of out-of-order arrival", () => {
-    const t05 = Date.parse("2026-12-10T15:10:05Z");
-    const t15 = Date.parse("2026-12-10T15:10:15Z");
-    const tCredit = Date.parse("2026-12-10T15:10:20Z");
-    const t30 = Date.parse("2026-12-10T15:10:30Z");
-    const nowMs = Date.parse("2026-12-10T16:00:00Z");
-
-    const s05 = snap({ capturedAtMs: t05, usedPct: 0, remainingPct: 100, resetsAtMs: null });
-    const s15 = snap({ capturedAtMs: t15, usedPct: 96, remainingPct: 4, resetsAtMs: null });
-    const s30 = snap({ capturedAtMs: t30, usedPct: 0, remainingPct: 100, resetsAtMs: null });
-
-    const runOrder = (order: readonly QuotaSnapshotInput[]) => {
-      const store = new QuotaHistoryStore(":memory:");
-      try {
-        store.recordCreditRedemption({ provider: "codex", accountKey: "me@example.com", atMs: tCredit });
-        for (const item of order) store.recordSnapshots([item]);
-        return store.queryHistory({ nowMs, days: 7 }).series[0]!;
-      } finally {
-        store.close();
-      }
+it("tells a credit used elsewhere from one that expired by how many are left", () => {
+  const store = openStore();
+  const creditsLeft = (availableCount: number, time: string) => {
+    const credit = {
+      creditId: null,
+      label: "Codex reset",
+      description: "Resets",
+      availableCount,
+      expiresAt: "2026-12-16T11:00:00Z",
     };
-
-    const inOrder = runOrder([s05, s15, s30]);
-    const outOfOrder = runOrder([s05, s30, s15]);
-    expect(inOrder.currentRemainingPct).toBe(100);
-    expect(outOfOrder.currentRemainingPct).toBe(100);
-    expect(outOfOrder.resets).toEqual(inOrder.resets);
-    expect(outOfOrder.resets).toHaveLength(1);
-    expect(outOfOrder.resets[0]?.reason).toBe("credit_redeemed");
-  });
-
-  it("keeps passive Codex rollout history separate from email-less live CLI readings", async () => {
-    const store = new QuotaHistoryStore(":memory:");
-    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-codex-rl-"));
-    try {
-      const t1 = Date.parse("2026-12-10T10:00:00Z");
-      const t2 = Date.parse("2026-12-10T10:05:00Z");
-      const passiveLine = codexQuotaLine(t1, 90);
-      await writeRollout(home, "2026-12-10", "1", passiveLine);
-      const scanned = await scanCodexRolloutRateLimits({
-        environment: { HOME: home },
-        home,
-        sinceMs: Date.parse("2026-12-01T00:00:00Z"),
-      });
-      const passiveSnaps = parseCodexRolloutRateLimitLine(passiveLine);
-      const cliSnaps = parseCodexRateLimits(
-        {
-          secondary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: Math.floor(t2 / 1000) + 3600 },
-        },
-        { email: null, planType: "pro", capturedAtMs: t2 },
-      );
-
-      expect(scanned).toHaveLength(1);
-      expect(passiveSnaps[0]?.accountKey).toBe("codex-passive");
-      expect(cliSnaps[0]?.accountKey).toBe("codex-local");
-
-      store.recordSnapshots([...passiveSnaps, ...cliSnaps]);
-      const history = store.queryHistory({ nowMs: Date.parse("2026-12-10T10:30:00Z"), days: 7 });
-      expect(history.series.map((s) => `${s.accountKey}:${s.accountLabel}`).sort()).toEqual([
-        "codex-local:Codex",
-        "codex-passive:Local history",
-      ]);
-      expect(history.series.every((s) => s.resets.length === 0)).toBe(true);
-    } finally {
-      store.close();
-      await NodeFS.rm(home, { recursive: true, force: true });
-    }
-  });
-
-  it("keeps only readable balances for a signed-in account without an email", () => {
-    const weekly = { id: "weekly", label: "Weekly", usedPct: 40, resetsAt: null, durationSeconds: 604800 };
-    const account = {
-      email: "",
-      planLabel: null,
-      fetchedAt: null,
-      error: null,
-      windows: [
-        weekly,
-        { ...weekly, id: "session", label: "Session", usedPct: null },
-        { ...weekly, id: "extra", label: "Extra", usedPct: Number.NaN },
-      ],
-    };
-    const now = Date.parse("2026-12-10T14:00:00Z");
-    const balance = { remainingPct: 60, capturedAtMs: now, windowLabel: "Weekly" };
-    expect(claudeLimitsToSnapshots([account], now)).toMatchObject([
-      { ...balance, accountKey: "claude", accountLabel: "Claude", source: "oauth" },
+    const options = availableCount === 0 ? [] : [credit];
+    const balance = {
+      provider: "codex",
+      email: "me@example.com",
+      availableCount,
+      options,
+    } as const;
+    return store.observeResetCreditBalances([balance], at(time));
+  };
+  const record = (time: string, usedPct: number, resets: string) => {
+    const passive = { accountKey: "codex-passive", source: "passive" } as const;
+    store.recordSnapshots([
+      reading({ ...passive, capturedAtMs: at(time), usedPct, resetsAtMs: at(resets) }),
     ]);
-    expect(antigravityLimitsToSnapshots([account], now)).toMatchObject([
-      { ...balance, accountKey: "antigravity", accountLabel: "Antigravity", source: "cli" },
+  };
+  const reasons = () => reasonsOf(store.queryHistory({ nowMs: at("16T13:00"), days: 7 }).series[0]);
+  creditsLeft(2, "15T10:00");
+  record("15T10:05", 95, "20T10:00");
+  record("15T10:12", 0, "22T10:00");
+  expect(reasons()).toEqual(["rebound"]);
+  expect(creditsLeft(1, "15T10:30")).toBe(1);
+  expect(reasons()).toEqual(["credit_redeemed"]);
+  record("16T11:50", 0, "23T11:50");
+  expect(creditsLeft(0, "16T12:00")).toBe(0);
+  expect(reasons()).toEqual(["credit_redeemed", "rebound"]);
+});
+
+it.each(["codex-passive:abcd", "other@example.com"])(
+  "does not take a credit for one used in the default home where there is also %s",
+  (accountKey) => {
+    const store = openStore();
+    const atMs = at("02T12:59");
+    const passive = { accountKey: "codex-passive", source: "passive" } as const;
+    store.recordSnapshots([
+      reading({ ...passive, capturedAtMs: atMs - 90_000 }),
+      reading({ ...passive, capturedAtMs: atMs, usedPct: 0 }),
+      reading({ accountKey, capturedAtMs: atMs }),
     ]);
-  });
+    store.recordCreditRedemption({ provider: "codex", accountKey: "me@example.com", atMs });
+    const { series } = store.queryHistory({ nowMs: at("02T13:00") });
+    expect(reasonsOf(series.find((one) => one.accountKey === "codex-passive"))).toEqual([
+      "rebound",
+    ]);
+  },
+);
 
-  it("sanitizes invalid epoch resets and uses elapsed resetsAtMs directly for estimated reset time", () => {
-    const store = new QuotaHistoryStore(":memory:");
-    try {
-      const nowMs = Date.parse("2026-12-10T14:00:00Z");
-      const codexEpoch = parseCodexRateLimitsPayload(
-        { plan_type: "pro", primary: { used_percent: 50, window_minutes: 300, resets_at: 0 } },
-        { accountKey: "me@example.com", capturedAtMs: nowMs - 1000, source: "cli" },
-      );
-      const claudeEpoch = claudeLimitsToSnapshots(
-        [
-          {
-            email: "me@example.com",
-            planLabel: "Max",
-            fetchedAt: new Date(nowMs - 1000).toISOString(),
-            windows: [
-              {
-                id: "weekly",
-                label: "Weekly",
-                usedPct: 40,
-                resetsAt: "1970-01-01T00:00:00Z",
-                durationSeconds: 7 * 24 * 3600,
-              },
-            ],
-            error: null,
-          },
-        ],
-        nowMs,
-      );
-      expect(claudeEpoch).toMatchObject([{ accountLabel: "me@example.com", resetsAtMs: null }]);
-      const elapsedResetMs = Date.parse("2026-12-10T12:00:00Z");
-      store.recordSnapshots([
-        ...codexEpoch,
-        ...claudeEpoch,
-        snap({
-          accountKey: "elapsed@example.com",
-          capturedAtMs: Date.parse("2026-12-10T10:00:00Z"),
-          resetsAtMs: elapsedResetMs,
-        }),
-      ]);
+it("stores a credit and the resets it changes together or not at all", () => {
+  const db = new DatabaseSync(":memory:");
+  onTestFinished(() => db.close());
+  const store = new QuotaHistoryStore({ db, ownsDb: false });
+  const atMs = at("15T10:30");
+  const claude = { provider: "claude", accountKey: "alice@example.com" } as const;
+  store.recordSnapshots([
+    reading({ ...claude, capturedAtMs: at("15T10:00"), usedPct: 90, resetsAtMs: at("15T14:00") }),
+    reading({ ...claude, capturedAtMs: atMs, usedPct: 0, resetsAtMs: at("15T15:30") }),
+  ]);
+  const redeem = () => store.recordCreditRedemption({ ...claude, atMs });
+  const reasons = () => reasonsOf(store.queryHistory({ nowMs: at("15T11:00"), days: 1 }).series[0]);
+  db.exec(`CREATE TRIGGER refuse BEFORE INSERT ON quota_resets
+    BEGIN SELECT RAISE(ABORT, 'refused'); END`);
+  expect(redeem).toThrow("refused");
+  expect(reasons()).toEqual(["rebound"]);
+  db.exec("DROP TRIGGER refuse");
+  expect(reasons()).toEqual(["rebound"]);
+  redeem();
+  expect(reasons()).toEqual(["credit_redeemed"]);
+});
 
-      const history = store.queryHistory({ nowMs, days: 7 });
-      expect(QuotaHistoryOutput.safeParse(history).success).toBe(true);
-      const elapsedSeries = history.series.find((s) => s.accountKey === "elapsed@example.com");
-      expect(elapsedSeries).toMatchObject({
-        mostRecentResetAtMs: elapsedResetMs,
-        mostRecentResetObserved: false,
-        nextResetAtMs: null,
-      });
-    } finally {
-      store.close();
+it("moves weekly readings of Claude to the name it uses now, but not over one it has", () => {
+  const claude = (windowId: string, time: string, usedPct: number) =>
+    reading({ provider: "claude", windowId, capturedAtMs: at(time), usedPct });
+  const store = savedStore([
+    claude("weekly", "08T14:00", 70),
+    claude("seven_day", "08T14:00", 55),
+    claude("weekly", "09T10:00", 0),
+  ]);
+  const { series } = store.queryHistory({ nowMs: at("10T12:00"), days: 7 });
+  expect(series.map(({ windowId }) => windowId)).toEqual(["seven_day"]);
+  expect(balancesOf(series[0])).toEqual([45, 100]);
+});
+
+it("corrects early resets that an older version stored as scheduled", () => {
+  const store = savedStore(
+    [
+      reading({ capturedAtMs: at("10T10:00"), usedPct: 80, resetsAtMs: at("15T10:00") }),
+      reading({ capturedAtMs: at("12T10:00"), usedPct: 0, resetsAtMs: at("19T10:00") }),
+    ],
+    "UPDATE quota_resets SET reason = 'scheduled'",
+  );
+  const { series } = store.queryHistory({ nowMs: at("20T18:00"), days: 30 });
+  expect(reasonsOf(series[0])).toEqual(["rebound"]);
+});
+
+it.each([
+  [1, 1],
+  [7, 4],
+  [30, 12],
+])("divides %i days into bars of %i h", (days, hours) => {
+  const store = openStore();
+  const nowMs = at("20T18:00");
+  store.recordSnapshots([reading({ capturedAtMs: nowMs - HOUR })]);
+  const { bucketHours, series } = store.queryHistory({ nowMs, days });
+  expect(bucketHours).toBe(hours);
+  expect(series[0]!.bars).toHaveLength((days * 24) / hours);
+});
+
+it("divides a short limit into bars of some minutes", () => {
+  const store = openStore();
+  const session = {
+    windowId: "five_hour",
+    durationSeconds: 5 * 3600,
+    resetsAtMs: at("20T18:00"),
+  };
+  store.recordSnapshots([
+    reading({ ...session, capturedAtMs: at("20T14:05"), usedPct: 10 }),
+    reading({ ...session, capturedAtMs: at("20T14:15"), usedPct: 22 }),
+  ]);
+  const history = store.queryHistory({ nowMs: at("20T15:00"), days: 1, bucketMinutes: 10 });
+  expect(history).toMatchObject({ bucketMinutes: 10, bucketHours: 1 });
+  const { bars } = history.series[0]!;
+  expect(bars).toHaveLength(144);
+  const observed = bars.filter(({ remainingPct }) => remainingPct !== null);
+  expect(observed.map((bar) => [bar.bucketStartMs, bar.remainingPct])).toEqual([
+    [at("20T14:00"), 90],
+    [at("20T14:10"), 78],
+  ]);
+});
+
+it.each<[string, number | null, string | null, string]>([
+  ["when it was due, if that is over", WEEK, "10T12:00", "10T12:00"],
+  ["when its period began", WEEK, "09T00:00", "16T00:00"],
+  ["unknown if its period has not begun", WEEK, null, "18T00:00"],
+  ["unknown if it has no fixed length", null, null, "16T00:00"],
+])("says of the last reset of a limit that no reading shows: %s", (...row) => {
+  const [, durationSeconds, last, due] = row;
+  const [store, nowMs, resetsAtMs] = [openStore(), at("10T14:00"), at(due)];
+  store.recordSnapshots([reading({ capturedAtMs: at("10T10:00"), durationSeconds, resetsAtMs })]);
+  expect(store.queryHistory({ nowMs, days: 7 }).series).toMatchObject([
+    {
+      mostRecentResetAtMs: last && at(last),
+      mostRecentResetObserved: false,
+      nextResetAtMs: resetsAtMs > nowMs ? resetsAtMs : null,
+    },
+  ]);
+});
+
+it("reads a database that its owner set to answer with BigInts", () => {
+  const db = new DatabaseSync(":memory:", { readBigInts: true });
+  onTestFinished(() => db.close());
+  const store = new QuotaHistoryStore({ db });
+  store.recordSnapshots([reading({ capturedAtMs: at("15T10:00"), usedPct: 80 })]);
+  store.recordSnapshots([reading({ capturedAtMs: at("15T11:00"), usedPct: 0 })]);
+  const { series } = store.queryHistory({ nowMs: at("15T12:00"), days: 1 });
+  expect(balancesOf(series[0])).toEqual([20, 100]);
+  expect(reasonsOf(series[0])).toEqual(["rebound"]);
+});
+
+it("closes a database it cannot set up", () => {
+  const close = vi.fn();
+  class Broken {
+    close = close;
+    exec() {
+      throw new Error("no schema");
     }
-  });
-
-  it("degrades fail-open when node:sqlite is unavailable or dbPath cannot be opened", async () => {
-    const noSqlite = createQuotaHistoryService({
-      dbPath: ":memory:",
-      enablePassiveCodexScan: false,
-      loadSqlite: () => null,
-      onStorageError: () => {},
-    });
-    expect(noSqlite.available).toBe(false);
-    expect((await noSqlite.getHistory({ days: 7 })).series).toEqual([]);
-    noSqlite.close();
-
-    const tmpDir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-qfail-"));
-    try {
-      const blockingFile = NodePath.join(tmpDir, "not-a-dir");
-      await NodeFS.writeFile(blockingFile, "block", "utf8");
-      const badPath = createQuotaHistoryService({
-        dbPath: NodePath.join(blockingFile, "quota.sqlite"),
-        enablePassiveCodexScan: false,
-        onStorageError: () => {},
-      });
-      expect(badPath.available).toBe(false);
-      expect(badPath.recordSnapshots([snap()])).toEqual({ recorded: 0, resetsDetected: 0 });
-      badPath.close();
-    } finally {
-      await NodeFS.rm(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it("idempotently migrates legacy claude weekly rows to seven_day without clobbering collisions", async () => {
-    const tmpDir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-qmig-"));
-    const dbPath = NodePath.join(tmpDir, "quota-history.sqlite");
-    const tCollision = Date.parse("2026-12-08T14:00:00Z");
-    const tCredit = Date.parse("2026-12-09T10:00:00Z");
-    const nowMs = Date.parse("2026-12-10T12:00:00Z");
-
-    try {
-      const seed = new QuotaHistoryStore(dbPath);
-      try {
-        seed.recordSnapshots([
-          snap({ provider: "claude", windowId: "weekly", capturedAtMs: tCollision, usedPct: 70, remainingPct: 30 }),
-          snap({ provider: "claude", windowId: "seven_day", capturedAtMs: tCollision, usedPct: 55, remainingPct: 45 }),
-          snap({ provider: "claude", windowId: "weekly", capturedAtMs: tCredit, usedPct: 0, remainingPct: 100 }),
-        ]);
-      } finally {
-        seed.close();
-      }
-
-      const migrated = new QuotaHistoryStore(dbPath);
-      try {
-        const history = migrated.queryHistory({ nowMs, days: 7 });
-        expect(history.series).toHaveLength(1);
-        expect(history.series[0]?.windowId).toBe("seven_day");
-        const { DatabaseSync } = await import("node:sqlite");
-        const db = new DatabaseSync(dbPath);
-        try {
-          const collision = db
-            .prepare(
-              `SELECT remaining_pct FROM quota_snapshots WHERE provider = 'claude' AND window_id = 'seven_day' AND captured_at_ms = ?`,
-            )
-            .get(tCollision) as { remaining_pct: number };
-          expect(collision.remaining_pct).toBe(45);
-        } finally {
-          db.close();
-        }
-      } finally {
-        migrated.close();
-      }
-    } finally {
-      await NodeFS.rm(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it("supports sub-hour bucketMinutes for fine-grained 5h cycle history", () => {
-    const store = new QuotaHistoryStore(":memory:");
-    const nowMs = Date.parse("2026-12-20T15:00:00Z");
-    try {
-      store.recordSnapshots([
-        snap({
-          windowId: "five_hour",
-          windowLabel: "Session",
-          durationSeconds: 5 * 3600,
-          capturedAtMs: Date.parse("2026-12-20T14:05:00Z"),
-          usedPct: 10,
-          remainingPct: 90,
-          resetsAtMs: Date.parse("2026-12-20T18:00:00Z"),
-        }),
-        snap({
-          windowId: "five_hour",
-          windowLabel: "Session",
-          durationSeconds: 5 * 3600,
-          capturedAtMs: Date.parse("2026-12-20T14:15:00Z"),
-          usedPct: 22,
-          remainingPct: 78,
-          resetsAtMs: Date.parse("2026-12-20T18:00:00Z"),
-        }),
-      ]);
-      const history = store.queryHistory({ nowMs, days: 1, bucketMinutes: 10 });
-      expect(history.bucketMinutes).toBe(10);
-      expect(history.bucketHours).toBe(1);
-      const series = history.series[0]!;
-      expect(series.bars).toHaveLength(144);
-      const observed = series.bars.filter((bar) => bar.remainingPct !== null);
-      expect(observed.map((bar) => bar.remainingPct)).toEqual([90, 78]);
-      expect(observed[1]!.bucketStartMs - observed[0]!.bucketStartMs).toBe(10 * 60 * 1000);
-    } finally {
-      store.close();
-    }
-  });
-
-  it("skips redundant updates when recording identical snapshots and serves populated SQLite non-blockingly", async () => {
-    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-nonblock-"));
-    const nowMs = Date.parse("2026-12-20T15:00:00Z");
-    const dbPath = NodePath.join(home, "quota-history.sqlite");
-    const service = createQuotaHistoryService({
-      home,
-      environment: { HOME: home },
-      dbPath,
-      now: () => nowMs,
-      enablePassiveCodexScan: true,
-    });
-    try {
-      const seed = snap({
-        capturedAtMs: Date.parse("2026-12-20T14:00:00Z"),
-        usedPct: 35,
-        remainingPct: 65,
-        resetsAtMs: Date.parse("2026-12-24T00:00:00Z"),
-      });
-      expect(service.recordSnapshots([seed])).toEqual({ recorded: 1, resetsDetected: 0 });
-      // Recording the exact same snapshot again should be a no-op.
-      expect(service.recordSnapshots([seed])).toEqual({ recorded: 0, resetsDetected: 0 });
-
-      // Add a passive Codex rollout file after seeding SQLite.
-      const passiveTs = Date.parse("2026-12-20T14:20:00Z");
-      await writeRollout(home, "2026-12-20", "bg", codexQuotaLine(passiveTs, 44));
-
-      // First read returns the already-persisted SQLite series immediately while signaling
-      // `passiveScanPending: true` as the background scan runs.
-      const immediate = await service.getHistory({ days: 7 });
-      expect(immediate.series.some((s) => s.accountKey === "me@example.com")).toBe(true);
-      expect(immediate.passiveScanPending).toBe(true);
-
-      // Allow the background scan to settle, then confirm passive history was ingested and
-      // `passiveScanPending` clears.
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      const afterScan = await service.getHistory({ days: 7 });
-      expect(afterScan.passiveScanPending).toBeUndefined();
-      expect(afterScan.series.some((s) => s.accountKey === "codex-passive")).toBe(true);
-    } finally {
-      service.close();
-      await NodeFS.rm(home, { recursive: true, force: true });
-    }
-  });
-
-  it("stages rollout fingerprints until persistence succeeds, widens coverage on 90d reads, and scans resumed sessions in older directories", async () => {
-    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-fp-"));
-    const nowMs = Date.parse("2026-12-20T15:00:00Z");
-    const dbPath = NodePath.join(home, "quota-history.sqlite");
-    const oldSampleMs = Date.parse("2026-11-05T10:00:00Z"); // 45 days before nowMs
-    const recentSampleMs = Date.parse("2026-12-20T14:00:00Z");
-
-    // Put a resumed session file in an old YYYY/MM/DD folder with recent mtime.
-    await writeRollout(
-      home,
-      "2025-01-05",
-      "resumed",
-      codexQuotaLine(oldSampleMs, 70),
-      codexQuotaLine(recentSampleMs, 30),
-    );
-
-    const { DatabaseSync } = await import("node:sqlite");
-    let clockMs = nowMs;
-    const service = createQuotaHistoryService({
-      home,
-      environment: { HOME: home },
-      dbPath,
-      now: () => clockMs,
-      enablePassiveCodexScan: true,
-      onStorageError: () => {},
-    });
-    try {
-      // Force initial SQLite insert failure via a temporary trigger.
-      const blocker = new DatabaseSync(dbPath);
-      blocker.exec(
-        "CREATE TRIGGER fail_once BEFORE INSERT ON quota_snapshots BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
-      );
-      blocker.close();
-
-      const failed = await service.getHistory({ days: 30 });
-      expect(failed.series).toHaveLength(0);
-
-      // Remove trigger; after failure backoff expires, retry must re-import because fingerprints
-      // did not advance on failure.
-      const unblocker = new DatabaseSync(dbPath);
-      unblocker.exec("DROP TRIGGER fail_once;");
-      unblocker.close();
-
-      clockMs += 20_000;
-      const recovered30 = await service.getHistory({ days: 30 });
-      const passive30 = recovered30.series.find((s) => s.accountKey === "codex-passive");
-      expect(passive30?.currentRemainingPct).toBe(70); // 100 - 30 from resumed old-dir file
-
-      // Widening from 30d to 90d must still pick up the 45-day-old sample from the unchanged file.
-      await service.warmPassiveScan(90);
-      const history90 = await service.getHistory({ days: 90 });
-      const passive90 = history90.series.find((s) => s.accountKey === "codex-passive");
-      const observed90 = (passive90?.bars ?? []).filter((b) => b.remainingPct !== null);
-      expect(observed90.some((b) => b.remainingPct === 30)).toBe(true); // 100 - 70 from 45d ago
-      expect(observed90.some((b) => b.remainingPct === 70)).toBe(true);
-    } finally {
-      service.close();
-      await NodeFS.rm(home, { recursive: true, force: true });
-    }
-  });
-
-  it("stops immediate polling on persistent ingestion failure and recovers older samples after retention narrows and restores", async () => {
-    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-r2-"));
-    let clockMs = Date.parse("2026-12-20T15:00:00Z");
-    const dbPath = NodePath.join(home, "quota-history.sqlite");
-    const threeDaysAgo = clockMs - 3 * 24 * 3600 * 1000;
-    const sixHoursAgo = clockMs - 6 * 3600 * 1000;
-    const recentTs = clockMs - 30 * 60 * 1000;
-
-    await writeRollout(
-      home,
-      "2026-12-20",
-      "edge",
-      codexQuotaLine(threeDaysAgo, 80),
-      codexQuotaLine(sixHoursAgo, 50),
-      codexQuotaLine(recentTs, 25),
-    );
-
-    const { DatabaseSync } = await import("node:sqlite");
-    let retentionDays: number | null = 90;
-    let storageErrors = 0;
-    const service = createQuotaHistoryService({
-      home,
-      environment: { HOME: home },
-      dbPath,
-      now: () => clockMs,
-      enablePassiveCodexScan: true,
-      getRetentionDays: () => retentionDays,
-      onStorageError: () => {
-        storageErrors += 1;
-      },
-    });
-    try {
-      // Seed unrelated history so passive backfill runs in the background.
-      service.recordSnapshots([
-        snap({
-          provider: "claude",
-          accountKey: "c@example.com",
-          capturedAtMs: recentTs,
-          usedPct: 10,
-          remainingPct: 90,
-        }),
-      ]);
-
-      // 1. Persistent SQLite failure trigger: polling every 350ms must terminate after 1 failure.
-      const blocker = new DatabaseSync(dbPath);
-      blocker.exec(
-        "CREATE TRIGGER fail_codex BEFORE INSERT ON quota_snapshots WHEN NEW.provider = 'codex' BEGIN SELECT RAISE(ABORT, 'persistent fail'); END;",
-      );
-      blocker.close();
-
-      const first = await service.getHistory({ days: 7 });
-      expect(first.passiveScanPending).toBe(true);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(storageErrors).toBe(1);
-
-      for (let i = 0; i < 5; i += 1) {
-        clockMs += 350;
-        const poll = await service.getHistory({ days: 7 });
-        expect(poll.passiveScanPending).toBeUndefined();
-      }
-      expect(storageErrors).toBe(1);
-
-      // Remove failure trigger and advance past backoff -> retry succeeds.
-      const unblocker = new DatabaseSync(dbPath);
-      unblocker.exec("DROP TRIGGER fail_codex;");
-      unblocker.close();
-      clockMs += 20_000;
-
-      // 2. Narrow retention from 90d -> 1d mid-flight during ingestion, then restore to 90d.
-      const narrowStart = await service.getHistory({ days: 30 });
-      retentionDays = 1;
-      expect(narrowStart.passiveScanPending).toBe(true);
-      await new Promise((resolve) => setTimeout(resolve, 150));
-
-      const narrowed = await service.getHistory({ days: 30 });
-      const passiveNarrowed = narrowed.series.find((s) => s.accountKey === "codex-passive");
-      const observedNarrowed = (passiveNarrowed?.bars ?? [])
-        .filter((b) => b.remainingPct !== null)
-        .map((b) => b.remainingPct);
-      expect(observedNarrowed).toEqual([50, 75]); // 3-day-old sample excluded by 1-day retention
-
-      // Restore 90-day retention and rescan in the same service instance -> 3-day-old sample recovers!
-      retentionDays = 90;
-      clockMs += 6 * 60 * 1000;
-      const restoreKick = await service.getHistory({ days: 30 });
-      if (restoreKick.passiveScanPending) {
-        await new Promise((resolve) => setTimeout(resolve, 150));
-      }
-      const restored = await service.getHistory({ days: 30 });
-      const passiveRestored = restored.series.find((s) => s.accountKey === "codex-passive");
-      const observedRestored = (passiveRestored?.bars ?? [])
-        .filter((b) => b.remainingPct !== null)
-        .map((b) => b.remainingPct);
-      expect(observedRestored).toEqual([20, 50, 75]);
-    } finally {
-      service.close();
-      await NodeFS.rm(home, { recursive: true, force: true });
-    }
-  });
-
-  it("rechecks disabled settings and enforces retention during background passive ingestion", async () => {
-    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-ret-"));
-    const nowMs = Date.parse("2026-12-20T15:00:00Z");
-    const dbPath = NodePath.join(home, "quota-history.sqlite");
-    const threeDaysAgo = nowMs - 3 * 24 * 3600 * 1000;
-    const recentTs = nowMs - 30 * 60 * 1000;
-
-    await writeRollout(
-      home,
-      "2026-12-20",
-      "ret",
-      codexQuotaLine(threeDaysAgo, 80),
-      codexQuotaLine(recentTs, 25),
-    );
-
-    let passiveEnabled = true;
-    const service = createQuotaHistoryService({
-      home,
-      environment: { HOME: home },
-      dbPath,
-      now: () => nowMs,
-      isPassiveCodexScanEnabled: () => passiveEnabled,
-      getRetentionDays: () => 1,
-    });
-    try {
-      // Seed an unrelated snapshot so foreground prune runs before background scan commits.
-      service.recordSnapshots([
-        snap({
-          provider: "claude",
-          accountKey: "c@example.com",
-          capturedAtMs: recentTs,
-          usedPct: 10,
-          remainingPct: 90,
-        }),
-      ]);
-      // Start background scan then immediately disable passive scanning mid-flight.
-      const first = await service.getHistory({ days: 7 });
-      passiveEnabled = false;
-      expect(first.passiveScanPending).toBe(true);
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      const afterDisable = await service.getHistory({ days: 7 });
-      expect(afterDisable.series.some((s) => s.accountKey === "codex-passive")).toBe(false);
-
-      // Re-enable passive scanning: 3-day-old sample must NOT survive 1-day retention policy.
-      passiveEnabled = true;
-      await service.warmPassiveScan(7);
-      const afterRetention = await service.getHistory({ days: 7 });
-      const passive = afterRetention.series.find((s) => s.accountKey === "codex-passive");
-      const observed = (passive?.bars ?? []).filter((b) => b.remainingPct !== null);
-      expect(observed.map((b) => b.remainingPct)).toEqual([75]); // only recentTs (100 - 25), not threeDaysAgo (20)
-    } finally {
-      service.close();
-      await NodeFS.rm(home, { recursive: true, force: true });
-    }
-  });
-
-  it("classifies early resetsAt rollovers as rebound and scheduled rollovers as scheduled across providers", () => {
-    const store = new QuotaHistoryStore(":memory:");
-    try {
-      const nowMs = Date.parse("2026-12-20T18:00:00Z");
-      const codexReading = readingFor({ provider: "codex", accountKey: "u@example.com" });
-      const claudeReading = readingFor({
-        provider: "claude",
-        accountKey: "c@example.com",
-        windowId: "seven_day",
-        source: "oauth",
-      });
-      const geminiReading = readingFor({
-        provider: "antigravity",
-        accountKey: "a@example.com",
-        windowId: "gemini-weekly",
-      });
-      const scheduled = Date.parse("2026-12-10T12:00:00Z");
-      const nextWeek = Date.parse("2026-12-17T12:00:00Z");
-      const rebound = Date.parse("2026-12-22T12:00:00Z");
-      store.recordSnapshots([
-        codexReading(Date.parse("2026-12-10T10:00:00Z"), 80, scheduled),
-        codexReading(Date.parse("2026-12-10T13:00:00Z"), 0, nextWeek),
-        codexReading(Date.parse("2026-12-15T12:00:00Z"), 0, rebound),
-        claudeReading(Date.parse("2026-12-14T10:00:00Z"), 75, Date.parse("2026-12-18T10:00:00Z")),
-        claudeReading(Date.parse("2026-12-15T10:00:00Z"), 0, Date.parse("2026-12-22T10:00:00Z")),
-        geminiReading(Date.parse("2026-12-10T11:00:00Z"), 90, scheduled),
-        geminiReading(Date.parse("2026-12-10T11:59:30Z"), 0, nextWeek),
-        geminiReading(Date.parse("2026-12-15T12:00:00Z"), 0, rebound),
-      ]);
-
-      const history = store.queryHistory({ nowMs, days: 30 });
-      const codex = history.series.find((s) => s.provider === "codex");
-      const claude = history.series.find((s) => s.provider === "claude");
-      const ag = history.series.find((s) => s.provider === "antigravity");
-
-      expect(codex?.resets.map((r) => r.reason)).toEqual(["scheduled", "rebound"]);
-      expect(claude?.resets.map((r) => r.reason)).toEqual(["rebound"]);
-      expect(ag?.resets.map((r) => r.reason)).toEqual(["scheduled", "rebound"]);
-      for (const provider of ["codex", "claude", "antigravity"] as const) {
-        expect(store.queryHistory({ nowMs, days: 30, provider }).series).toEqual(
-          history.series.filter((series) => series.provider === provider),
-        );
-      }
-    } finally {
-      store.close();
-    }
-  });
-
-  it("idempotently migrates pre-existing misclassified early scheduled resets on reopen", async () => {
-    const tmpDir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-early-mig-"));
-    const dbPath = NodePath.join(tmpDir, "quota-history.sqlite");
-    const nowMs = Date.parse("2026-12-20T18:00:00Z");
-
-    try {
-      const store1 = new QuotaHistoryStore(dbPath);
-      store1.recordSnapshots([
-        snap({
-          capturedAtMs: Date.parse("2026-12-10T10:00:00Z"),
-          usedPct: 80,
-          remainingPct: 20,
-          resetsAtMs: Date.parse("2026-12-15T10:00:00Z"),
-        }),
-        snap({
-          capturedAtMs: Date.parse("2026-12-12T10:00:00Z"),
-          usedPct: 0,
-          remainingPct: 100,
-          resetsAtMs: Date.parse("2026-12-19T10:00:00Z"),
-        }),
-      ]);
-      store1.close();
-
-      // Simulate a legacy DB row where the early rollover was stored with reason = 'scheduled'.
-      const { DatabaseSync } = await import("node:sqlite");
-      const rawDb = new DatabaseSync(dbPath);
-      rawDb.exec("UPDATE quota_resets SET reason = 'scheduled'");
-      rawDb.close();
-
-      const store2 = new QuotaHistoryStore(dbPath);
-      try {
-        const series = store2.queryHistory({ nowMs, days: 30 }).series[0];
-        expect(series?.resets).toHaveLength(1);
-        expect(series?.resets[0]?.reason).toBe("rebound");
-      } finally {
-        store2.close();
-      }
-    } finally {
-      await NodeFS.rm(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it("auto-detects external credit redemptions from availableCount drops while ignoring expirations and matches codex-passive", () => {
-    const store = new QuotaHistoryStore(":memory:");
-    try {
-      const t0 = Date.parse("2026-12-15T10:00:00Z");
-      const tBefore = Date.parse("2026-12-15T10:05:00Z");
-      const tReset = Date.parse("2026-12-15T10:12:00Z");
-      const tPoll = Date.parse("2026-12-15T10:30:00Z");
-      const tExpirePoll = Date.parse("2026-12-16T12:00:00Z");
-      const tLaterReset = Date.parse("2026-12-16T11:50:00Z");
-      const nowMs = Date.parse("2026-12-16T13:00:00Z");
-
-      const poll = (availableCount: number, at: number) =>
-        store.observeResetCreditBalances([{
-          provider: "codex",
-          email: "me@example.com",
-          availableCount,
-          options: availableCount === 0 ? [] : [{
-            creditId: null,
-            label: "Codex reset",
-            description: "Resets",
-            availableCount,
-            expiresAt: "2026-12-16T11:00:00Z",
-          }],
-        }], at);
-      const passive = readingFor({ accountKey: "codex-passive", source: "passive" });
-      poll(2, t0);
-      store.recordSnapshots([
-        passive(tBefore, 95, Date.parse("2026-12-20T10:00:00Z")),
-        passive(tReset, 0, Date.parse("2026-12-22T10:00:00Z")),
-      ]);
-
-      // Before credit poll observes drop, early reset is classified as rebound.
-      expect(store.queryHistory({ nowMs, days: 7 }).series[0]?.resets[0]?.reason).toBe("rebound");
-
-      // Credit poll observes drop 2 -> 1 while earliest credit has NOT expired (10:30 < Dec 16 11:00).
-      const inferred = poll(1, tPoll);
-      expect(inferred).toBe(1);
-      expect(store.queryHistory({ nowMs, days: 7 }).series[0]?.resets[0]?.reason).toBe(
-        "credit_redeemed",
-      );
-
-      store.recordSnapshots([passive(tLaterReset, 0, Date.parse("2026-12-23T11:50:00Z"))]);
-      const expiredDrop = poll(0, tExpirePoll);
-      expect(expiredDrop).toBe(0);
-      expect(store.queryHistory({ nowMs, days: 7 }).series[0]?.resets.map((r) => r.reason)).toEqual([
-        "credit_redeemed",
-        "rebound",
-      ]);
-    } finally {
-      store.close();
-    }
-  });
-
-  it("rolls back credit redemption markers and resets atomically when reset reconstruction fails", () => {
-    const db = new DatabaseSync(":memory:");
-    const store = new QuotaHistoryStore({ db, ownsDb: false });
-    const t1 = Date.parse("2026-12-15T10:00:00Z");
-    const t2 = Date.parse("2026-12-15T10:30:00Z");
-    const nowMs = Date.parse("2026-12-15T11:00:00Z");
-    try {
-      const claude = readingFor({ provider: "claude", accountKey: "alice@example.com" });
-      store.recordSnapshots([
-        claude(t1, 90, Date.parse("2026-12-15T14:00:00Z")),
-        claude(t2, 0, Date.parse("2026-12-15T15:30:00Z")),
-      ]);
-      expect(store.queryHistory({ nowMs, days: 1 }).series[0]?.resets.map((r) => r.reason)).toEqual([
-        "rebound",
-      ]);
-
-      // Inject an abort during reset reinsertion and verify the entire redemption rolls back.
-      db.exec(`
-        CREATE TRIGGER abort_reset_insert
-        BEFORE INSERT ON quota_resets
-        BEGIN
-          SELECT RAISE(ABORT, 'injected reset failure');
-        END;
-      `);
-      expect(() =>
-        store.recordCreditRedemption({
-          provider: "claude",
-          accountKey: "alice@example.com",
-          atMs: t2,
-        }),
-      ).toThrow("injected reset failure");
-
-      // Both the previous reset and absence of marker remain intact, so retrying succeeds.
-      expect(store.queryHistory({ nowMs, days: 1 }).series[0]?.resets.map((r) => r.reason)).toEqual([
-        "rebound",
-      ]);
-      db.exec("DROP TRIGGER abort_reset_insert;");
-
-      store.recordCreditRedemption({
-        provider: "claude",
-        accountKey: "alice@example.com",
-        atMs: t2,
-      });
-      expect(store.queryHistory({ nowMs, days: 1 }).series[0]?.resets.map((r) => r.reason)).toEqual([
-        "credit_redeemed",
-      ]);
-    } finally {
-      db.close();
-    }
-  });
-
-  it("closes owned SQLite handles on init failure, retries after backoff, and prunes on write paths", async () => {
-    const tmpDir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "quota-lifecycle-"));
-    try {
-      // 1. Owned SQLite handle is closed if schema init throws.
-      const closedEvents: number[] = [];
-      class FailingDb {
-        exec(): void {
-          throw new Error("schema init failed");
-        }
-        prepare(): never {
-          throw new Error("unreachable");
-        }
-        close(): void {
-          closedEvents.push(1);
-        }
-      }
-      expect(
-        () =>
-          new QuotaHistoryStore({
-            path: ":memory:",
-            loadSqlite: () => FailingDb as unknown as typeof DatabaseSync,
-          }),
-      ).toThrow("schema init failed");
-      expect(closedEvents).toEqual([1]);
-
-      // 2. Service retries initialization after 30s backoff once blocker is cleared.
-      const blocker = NodePath.join(tmpDir, "db-blocker");
-      await NodeFS.writeFile(blocker, "not-a-dir");
-      const dbPath = NodePath.join(blocker, "nested", "quota.sqlite");
-      let clock = Date.parse("2026-12-10T00:00:00Z");
-      const errors: unknown[] = [];
-      const service = createQuotaHistoryService({
-        dbPath,
-        now: () => clock,
-        enablePassiveCodexScan: false,
-        getRetentionDays: () => 1,
-        onStorageError: (err) => errors.push(err),
-      });
-      expect(service.available).toBe(false);
-      expect(errors.length).toBe(1);
-
-      await NodeFS.rm(blocker);
-      // Still within 30s backoff -> stays unavailable.
-      clock += 29_999;
-      expect(service.available).toBe(false);
-      // After 30s -> recovers cleanly.
-      clock += 1;
-      expect(service.available).toBe(true);
-
-      // 3. Sustained hourly writes prune expired snapshots without calling getHistory().
-      const startMs = clock;
-      for (let h = 0; h < 72; h += 1) {
-        clock = startMs + h * 3600_000;
-        service.recordSnapshots([
-          snap({
-            capturedAtMs: clock,
-            usedPct: h % 100,
-            remainingPct: 100 - (h % 100),
-            resetsAtMs: clock + 5 * 3600_000,
-          }),
-        ]);
-      }
-      service.close();
-
-      // Inspect raw SQLite row count directly without invoking getHistory().
-      const rawDb = new DatabaseSync(dbPath, { readOnly: true });
-      try {
-        const row = rawDb.prepare("SELECT COUNT(*) AS cnt FROM quota_snapshots").get() as {
-          cnt: number;
-        };
-        expect(row.cnt).toBeLessThanOrEqual(26);
-      } finally {
-        rawDb.close();
-      }
-    } finally {
-      await NodeFS.rm(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it("matches full reset reconstruction across chronological appends, nearby credits, and out-of-order inserts", () => {
-    const incremental = new QuotaHistoryStore(":memory:");
-    const batch = new QuotaHistoryStore(":memory:");
-    const t0 = Date.parse("2026-12-15T00:00:00Z");
-    const samples: QuotaSnapshotInput[] = [
-      snap({ capturedAtMs: t0, usedPct: 30, remainingPct: 70, resetsAtMs: t0 + 5 * 3600_000 }),
-      snap({
-        capturedAtMs: t0 + 2 * 3600_000,
-        usedPct: 80,
-        remainingPct: 20,
-        resetsAtMs: t0 + 5 * 3600_000,
-      }),
-      // Scheduled rollover
-      snap({
-        capturedAtMs: t0 + 6 * 3600_000,
-        usedPct: 5,
-        remainingPct: 95,
-        resetsAtMs: t0 + 11 * 3600_000,
-      }),
-      // Mid-cycle rebound
-      snap({
-        capturedAtMs: t0 + 8 * 3600_000,
-        usedPct: 60,
-        remainingPct: 40,
-        resetsAtMs: t0 + 11 * 3600_000,
-      }),
-      snap({
-        capturedAtMs: t0 + 9 * 3600_000,
-        usedPct: 0,
-        remainingPct: 100,
-        resetsAtMs: t0 + 14 * 3600_000,
-      }),
-    ];
-    try {
-      for (const sample of samples) {
-        incremental.recordSnapshots([sample]);
-      }
-      batch.recordSnapshots(samples);
-
-      const nowMs = t0 + 12 * 3600_000;
-      const incResets = incremental.queryHistory({ nowMs, days: 1 }).series[0]?.resets;
-      const batchResets = batch.queryHistory({ nowMs, days: 1 }).series[0]?.resets;
-      expect(incResets).toEqual(batchResets);
-      expect(incResets?.map((r) => r.reason)).toEqual(["scheduled", "rebound"]);
-
-      // Out-of-order historical insert falls back to full rebuild and stays identical.
-      const backfill = snap({
-        capturedAtMs: t0 + 3 * 3600_000,
-        usedPct: 95,
-        remainingPct: 5,
-        resetsAtMs: t0 + 5 * 3600_000,
-      });
-      incremental.recordSnapshots([backfill]);
-      batch.recordSnapshots([backfill]);
-      expect(incremental.queryHistory({ nowMs, days: 1 }).series[0]?.resets).toEqual(
-        batch.queryHistory({ nowMs, days: 1 }).series[0]?.resets,
-      );
-    } finally {
-      incremental.close();
-      batch.close();
-    }
-  });
-
-  it("streams grown rollout files incrementally and propagates directory read errors", async () => {
-    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-rollout-"));
-    const t0 = Date.parse("2026-12-20T10:00:00Z");
-    try {
-      const filePath = await writeRollout(
-        home,
-        "2026-12-20",
-        "grow",
-        codexQuotaLine(t0, 20),
-        codexQuotaLine(t0 + 20 * 60_000, 40),
-      );
-      const env = { HOME: home, CODEX_HOME: NodePath.join(home, ".codex") };
-      const first = await scanCodexRolloutRateLimitsWithFingerprints({
-        environment: env,
-        home,
-        sinceMs: t0 - 60_000,
-      });
-      expect(first.hadReadErrors).toBe(false);
-      expect(first.snapshots.map((s) => s.usedPct)).toEqual([20, 40]);
-
-      // Grow the file by appending one new bucketed line; incremental read merges with cached buckets.
-      await NodeFS.appendFile(filePath, `${codexQuotaLine(t0 + 40 * 60_000, 65)}\n`);
-      const grown = await scanCodexRolloutRateLimitsWithFingerprints({
-        environment: env,
-        home,
-        sinceMs: t0 - 60_000,
-      });
-      expect(grown.hadReadErrors).toBe(false);
-      expect(grown.snapshots.map((s) => s.usedPct)).toEqual([20, 40, 65]);
-
-      // Truncated/rewritten file falls back to full stream from offset 0.
-      await NodeFS.writeFile(filePath, `${codexQuotaLine(t0 + 60 * 60_000, 12)}\n`);
-      const rewritten = await scanCodexRolloutRateLimitsWithFingerprints({
-        environment: env,
-        home,
-        sinceMs: t0 - 60_000,
-      });
-      expect(rewritten.hadReadErrors).toBe(false);
-      expect(rewritten.snapshots.map((s) => s.usedPct)).toEqual([12]);
-
-      // Non-ENOENT/ENOTDIR directory discovery failure must set hadReadErrors.
-      const errored = await scanCodexRolloutRateLimitsWithFingerprints({
-        environment: { HOME: home, CODEX_HOME: `${home}\0invalid` },
-        home,
-        sinceMs: t0 - 60_000,
-      });
-      expect(errored.hadReadErrors).toBe(true);
-    } finally {
-      await NodeFS.rm(home, { recursive: true, force: true });
-    }
-  });
-
-  it("keeps passive Codex limits apart per account home and reads a linked session folder once", async () => {
-    const home = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "token-tally-rl-accounts-"));
-    const nowMs = Date.parse("2026-12-20T15:00:00Z");
-    const capturedAtMs = Date.parse("2026-12-20T14:20:00Z");
-    const rollout = async (codexHome: string, usedPct: number) => {
-      const sessions = NodePath.join(codexHome, "sessions", "2026", "12", "20");
-      await NodeFS.mkdir(sessions, { recursive: true });
-      await NodeFS.writeFile(
-        NodePath.join(sessions, "rollout-a.jsonl"),
-        `${JSON.stringify({
-          timestamp: new Date(capturedAtMs).toISOString(),
-          type: "event_msg",
-          payload: {
-            type: "token_count",
-            rate_limits: {
-              secondary: {
-                used_percent: usedPct,
-                window_minutes: 10080,
-                resets_at: Math.floor(capturedAtMs / 1000) + 3600,
-              },
-            },
-          },
-        })}\n`,
-      );
-    };
-    const managed = NodePath.join(home, "managed");
-    const linked = NodePath.join(home, "linked");
-    await rollout(NodePath.join(home, ".codex"), 10);
-    await rollout(managed, 70);
-    await NodeFS.mkdir(linked);
-    await NodeFS.symlink(
-      NodePath.join(home, ".codex", "sessions"),
-      NodePath.join(linked, "sessions"),
-      "junction",
-    );
-    const providers = {
-      "codex-work": { extends: "codex", instanceSettings: { codexHome: { mode: "managed" } } },
-      "codex-linked": {
-        extends: "codex",
-        instanceSettings: { codexHome: { mode: "custom", path: linked } },
-      },
-    };
-    const service = createQuotaHistoryService({
-      dbPath: NodePath.join(home, "quota-history.sqlite"),
-      environment: {},
-      home,
-      now: () => nowMs,
-      paseo: {
-        config: { get: async () => ({ config: { providers } }) },
-        providers: {
-          snapshot: async () => ({
-            entries: [{ provider: "codex-work", instanceSettings: { managedDirPath: managed } }],
-          }),
-        },
-      },
-    });
-    try {
-      await service.warmPassiveScan(30);
-      const { series } = await service.getHistory({ days: 7 });
-      expect(
-        series
-          .map((s) => [s.accountKey.replace(/:[0-9a-f]{12}$/, ":<home>"), s.accountLabel, s.currentRemainingPct])
-          .sort(),
-      ).toEqual([
-        ["codex-passive", "Local history", 90],
-        ["codex-passive:<home>", "Local history · codex-work", 30],
-      ]);
-    } finally {
-      service.close();
-      await NodeFS.rm(home, { recursive: true, force: true });
-    }
-  });
+  }
+  const loadSqlite = () => Broken as unknown as typeof DatabaseSync;
+  expect(() => new QuotaHistoryStore({ path: ":memory:", loadSqlite })).toThrow("no schema");
+  expect(close).toHaveBeenCalledOnce();
 });

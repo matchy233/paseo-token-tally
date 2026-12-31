@@ -60,7 +60,7 @@ Daemon logs are written under `$PASEO_HOME/daemon.log` (default `~/.paseo/daemon
 `package.json` ships both the Paseo plugin source files and the prebuilt `dist/` library subpaths:
 
 - **Included (`files`)**: `paseo-plugin.json`, `OVERVIEW.md`, `OVERVIEW.*.md`, `index.client.tsx`, `index.server.ts`, `assets/`, `client/`, `server/`, `shared/`, `dist/`, `THIRD_PARTY_NOTICES.md`.
-- **Excluded**: all `*.test.ts`, `*.test.tsx`, `*.fixtures.ts`, and `client/fixture.ts`.
+- **Excluded**: all `*.test.ts(x)` and `*.fixtures.ts(x)`.
 - **Runtime dependencies**: only `zod` (`^4.0.0`). `@getpaseo/plugin`, `react`, and `react-native` are optional `peerDependencies`.
 - **Paseo SDK floor**: `paseo-plugin.json` (`requirements.paseo`) and `package.json` (`peerDependencies["@getpaseo/plugin"]`) must stay in sync (`>=0.23.0`). Avoid relying on undocumented or fork-only Paseo daemon APIs when an official `@getpaseo/plugin` API exists.
 

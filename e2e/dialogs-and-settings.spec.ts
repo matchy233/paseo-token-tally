@@ -1,178 +1,124 @@
-import { expect, test } from "@playwright/test";
-
+import { expect } from "@playwright/test";
 import { E2E_MODELS, E2E_PROJECTS } from "./support/fixtures.js";
-import { selectRange, usageSuite } from "./support/usage.js";
+import { boxOf, usageTest } from "./support/usage.js";
 
-const openUsage = usageSuite();
+const test = usageTest();
+const { claudePriced, claudeUnpriced, codexPriced } = E2E_MODELS;
+const PRICES = "Custom model prices";
 
-test("model dialog opens price editor, aligns footer buttons, and persists custom model prices across reload", async ({
-  page,
-}) => {
-  const { pageErrors } = await openUsage(page);
-
-  const unpricedRow = page.getByRole("button", { name: E2E_MODELS.claudeUnpriced });
-  await expect(unpricedRow.getByText("Unpriced", { exact: true })).toBeVisible();
-  await unpricedRow.click();
-
-  const modelDialog = page.getByRole("dialog", { name: E2E_MODELS.claudeUnpriced });
-  await expect(modelDialog).toBeVisible();
-  await modelDialog.getByRole("button", { name: "Set price" }).click();
-
-  const pricesDialog = page.getByRole("dialog", { name: "Custom model prices" });
-  await expect(pricesDialog).toBeVisible();
-
-  await pricesDialog
-    .getByLabel(`Input price for ${E2E_MODELS.claudeUnpriced}`)
-    .fill("2");
-  await pricesDialog
-    .getByLabel(`Output price for ${E2E_MODELS.claudeUnpriced}`)
-    .fill("8");
+test("prices a model from its dialog, for good", async ({ page, usage }) => {
+  const row = usage.button(claudeUnpriced);
+  const prices = usage.dialog(PRICES);
+  await usage.open();
+  await expect(row.getByText("Unpriced", { exact: true })).toBeVisible();
+  await row.click();
+  await usage.dialog(claudeUnpriced).getByRole("button", { name: "Set price" }).click();
+  await prices.getByLabel(`Input price for ${claudeUnpriced}`).fill("2");
+  await prices.getByLabel(`Output price for ${claudeUnpriced}`).fill("8");
   // A narrow window turns the dialog into a sheet, which draws its content anew.
   await page.setViewportSize({ width: 600, height: 900 });
-  await expect(page.getByLabel(`Input price for ${E2E_MODELS.claudeUnpriced}`)).toHaveValue("2");
+  await expect(page.getByLabel(`Input price for ${claudeUnpriced}`)).toHaveValue("2");
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  const discardButton = pricesDialog.getByRole("button", { name: "Discard changes" });
-  const saveButton = pricesDialog.getByRole("button", { name: "Save changes" });
-  await expect(discardButton).toBeVisible();
-  await expect(saveButton).toBeEnabled();
+  const discard = prices.getByRole("button", { name: "Discard changes" });
+  const save = prices.getByRole("button", { name: "Save changes" });
+  await expect(discard).toBeVisible();
+  await expect(save).toBeEnabled();
+  const offset = (await boxOf(discard)).y - (await boxOf(save)).y;
+  expect(Math.abs(offset)).toBeLessThanOrEqual(2);
+  await save.click();
+  await expect(prices.getByText("Saved", { exact: true }).first()).toBeVisible();
+  await prices.getByRole("button", { name: "Close" }).click();
+  await expect(prices).toHaveCount(0);
 
-  const discardBox = await discardButton.boundingBox();
-  const saveBox = await saveButton.boundingBox();
-  expect(discardBox).not.toBeNull();
-  expect(saveBox).not.toBeNull();
-  expect(Math.abs(discardBox!.y - saveBox!.y)).toBeLessThanOrEqual(2);
-
-  await saveButton.click();
-  await expect(pricesDialog.getByText("Saved", { exact: true }).first()).toBeVisible();
-  await pricesDialog.getByRole("button", { name: "Close" }).click();
-  await expect(pricesDialog).toHaveCount(0);
-
-  // Reload and verify the unpriced model is now priced in $.
-  const reloadSession = await openUsage(page);
-  const pricedRow = page.getByRole("button", { name: E2E_MODELS.claudeUnpriced });
-  await expect(pricedRow).toBeVisible();
-  await expect(pricedRow.getByText("Unpriced", { exact: true })).toHaveCount(0);
-  await expect(pricedRow.getByText(/^\$/).first()).toBeVisible();
-
-  expect([...pageErrors, ...reloadSession.pageErrors]).toEqual([]);
+  await usage.open();
+  await expect(row.getByText(/^\$/).first()).toBeVisible();
+  await expect(row.getByText("Unpriced", { exact: true })).toHaveCount(0);
 });
 
-test("enforces Escape ordering and Tab focus trapping inside Custom model prices dialog", async ({
+test("closes a menu before its dialog on Escape, and keeps the focus inside", async ({
   page,
+  usage,
 }) => {
-  const { pageErrors } = await openUsage(page);
-
-  await page.getByRole("button", { name: "Custom model prices" }).click();
-  const pricesDialog = page.getByRole("dialog", { name: "Custom model prices" });
-  await expect(pricesDialog).toBeVisible();
-
-  // Open "Apply to" menu: first Esc closes menu only; second Esc closes dialog.
-  await pricesDialog.getByRole("button", { name: /^Apply to:/ }).click();
-  const allMachinesItem = pricesDialog.getByRole("checkbox", { name: "All machines" });
-  await expect(allMachinesItem).toBeVisible();
-
+  const prices = usage.dialog(PRICES);
+  const machines = prices.getByRole("checkbox", { name: "All machines" });
+  await usage.open();
+  await usage.button(PRICES).click();
+  await prices.getByRole("button", { name: /^Apply to:/ }).click();
+  await expect(machines).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(allMachinesItem).toHaveCount(0);
-  await expect(pricesDialog).toBeVisible();
-
+  await expect(machines).toHaveCount(0);
+  await expect(prices).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(pricesDialog).toHaveCount(0);
+  await expect(prices).toHaveCount(0);
 
-  // Reopen and verify Tab / Shift+Tab focus stays inside the dialog.
-  await page.getByRole("button", { name: "Custom model prices" }).click();
-  await expect(pricesDialog).toBeVisible();
-
-  const focusInside = () =>
-    pricesDialog.evaluate((dialogEl) => dialogEl.contains(document.activeElement));
-
-  for (let step = 0; step < 10; step += 1) {
-    await page.keyboard.press("Tab");
-    expect(await focusInside()).toBe(true);
+  await usage.button(PRICES).click();
+  await expect(prices).toBeVisible();
+  for (const key of ["Tab", "Shift+Tab"]) {
+    for (let step = 0; step < 10; step += 1) {
+      await page.keyboard.press(key);
+      expect(await prices.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+    }
   }
-  for (let step = 0; step < 10; step += 1) {
-    await page.keyboard.press("Shift+Tab");
-    expect(await focusInside()).toBe(true);
-  }
-
   await page.keyboard.press("Escape");
-  await expect(pricesDialog).toHaveCount(0);
-  expect(pageErrors).toEqual([]);
+  await expect(prices).toHaveCount(0);
 });
 
-test("persists Usage history retention days across reload in Plugin settings", async ({
-  page,
-}) => {
-  const { pageErrors } = await openUsage(page);
-
-  const openTokenTallySettings = async () => {
-    await page.getByRole("button", { name: "Settings" }).click();
+test("keeps the days of history set in the settings of the plugin", async ({ page, usage }) => {
+  const days = page.getByLabel(/Days of history on/);
+  const openSettings = async () => {
+    await usage.button("Settings").click();
     await page.getByText("Plugins", { exact: true }).first().click();
     await page.getByTestId("plugin-row-token-tally").click();
   };
-
-  await openTokenTallySettings();
+  await usage.open();
+  await openSettings();
   await expect(page.getByText("Usage history", { exact: true }).first()).toBeVisible();
-
-  await page.getByRole("tab", { name: "Days", exact: true }).click();
-  const daysInput = page.getByLabel(/Days of history on/);
-  await expect(daysInput).toBeVisible();
-  await daysInput.fill("120");
-
-  await page.getByRole("button", { name: /Save history on/ }).click();
+  await usage.tab("Days").click();
+  await days.fill("120");
+  await usage.button(/Save history on/).click();
   await expect(page.getByText(/Keeps 120 days/i)).toBeVisible();
 
-  const reloadSession = await openUsage(page);
-  await openTokenTallySettings();
-  await expect(page.getByLabel(/Days of history on/)).toHaveValue("120");
-
-  expect([...pageErrors, ...reloadSession.pageErrors]).toEqual([]);
+  await usage.open();
+  await openSettings();
+  await expect(days).toHaveValue("120");
 });
 
-test("opens Usage history from the note on the change, also on a narrow screen", async ({ page }) => {
-  const { pageErrors } = await openUsage(page);
-  await selectRange(page, "90 days");
+test("sets the days of history from the note on a change, also on a narrow screen", async ({
+  page,
+  usage,
+}) => {
   const note = page.getByRole("link", { name: /^Keep at least 180 days of history/ });
-  const daysInput = page.getByLabel(/Days of history on/);
-
+  const days = page.getByLabel(/Days of history on/);
+  await usage.open();
+  await usage.selectRange("90 days");
   await note.click();
-  await expect(daysInput).toBeVisible();
+  await expect(days).toBeVisible();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Usage history", { exact: true })).toHaveCount(1);
   await expect(dialog.getByText(/^Each machine keeps the usage it has read/)).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(daysInput).toHaveCount(0);
+  await expect(days).toHaveCount(0);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await note.click();
-  await expect(daysInput).toBeVisible();
-  await daysInput.fill("400");
-  await page.getByRole("button", { name: /Save history on/ }).click();
+  await days.fill("400");
+  await usage.button(/Save history on/).click();
   await expect(page.getByText(/Keeps 400 days/i)).toBeVisible();
   await expect(note).toHaveCount(0);
-
-  expect(pageErrors).toEqual([]);
 });
 
-test("project dialog shows headline stats and Models breakdown and closes on Escape", async ({
-  page,
-}) => {
-  const { pageErrors } = await openUsage(page);
-
-  await page.getByRole("tab", { name: "Project" }).click();
+test("shows the figures and models of a project in its dialog", async ({ page, usage }) => {
+  const dialog = usage.dialog(E2E_PROJECTS.alpha);
+  await usage.open();
+  await usage.tab("Project").click();
   await page.getByRole("button", { name: E2E_PROJECTS.alpha, exact: true }).last().click();
-
-  const projectDialog = page.getByRole("dialog", { name: E2E_PROJECTS.alpha });
-  await expect(projectDialog).toBeVisible();
-
-  for (const statLabel of ["Cost", "Tokens", "Per 1M tokens", "Cache hit"]) {
-    await expect(projectDialog.getByText(statLabel, { exact: true }).first()).toBeVisible();
+  for (const label of ["Cost", "Tokens", "Per 1M tokens", "Cache hit"]) {
+    await expect(dialog.getByText(label, { exact: true }).first()).toBeVisible();
   }
-  await expect(projectDialog.getByText("Models", { exact: true })).toBeVisible();
-  await expect(projectDialog.getByText(E2E_MODELS.claudePriced, { exact: true })).toBeVisible();
-  await expect(projectDialog.getByText(E2E_MODELS.codexPriced, { exact: true })).toBeVisible();
-
+  for (const text of ["Models", claudePriced, codexPriced]) {
+    await expect(dialog.getByText(text, { exact: true })).toBeVisible();
+  }
   await page.keyboard.press("Escape");
-  await expect(projectDialog).toHaveCount(0);
-  expect(pageErrors).toEqual([]);
+  await expect(dialog).toHaveCount(0);
 });

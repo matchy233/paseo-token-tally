@@ -1,33 +1,38 @@
 /** @vitest-environment jsdom */
-import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import type { QuotaBarPoint, QuotaWindowSeries } from "../shared/contracts/quota.js";
 import { ALL_PROVIDERS } from "./aggregate.js";
 import type { LimitDisplayMode } from "./limits.js";
 import { LimitsView } from "./LimitsView.js";
-import { bucket, monthlyBars } from "./quotaHistory.fixtures.js";
+import { bucket, monthlyBars, quotaSeries } from "./quotaHistory.fixtures.js";
 import { RedactionProvider, SensitiveText } from "./RedactedText.js";
-import type { ProviderUsage } from "./usageReports.js";
+import {
+  expectResetReasons,
+  hides,
+  isSelected,
+  mockLayout,
+  moveMouse,
+  press,
+  shows,
+} from "./screen.fixtures.js";
 import { theme } from "./theme.fixtures.js";
+import type { ProviderUsage } from "./usageReports.js";
 import type { LimitsData } from "./useLimitsData.js";
 
 vi.mock("./usageBackend.js", () => ({
   useUsageBackend: () => ({ redeemResetCredit: async () => ({ outcome: "nothingToReset" }) }),
 }));
 
-vi.mock("@getpaseo/plugin/client/ui", () => ({
-  Icon: () => null,
-  Modal: () => null,
-  useToast: () => ({ success: () => {}, error: () => {}, info: () => {} }),
-}));
-
+const HOUR = 3_600_000;
 const now = Date.parse("2026-12-20T12:00:00Z");
+const MOUSE = { pointerType: "mouse" };
 
 type LimitsHistory = LimitsData["history"];
+type HistoryRead = LimitsHistory["byDays"][7];
 
-const NOT_READ = { data: undefined, loading: false, error: null };
-const NO_HISTORY: LimitsHistory["byDays"] = { 7: NOT_READ, 30: NOT_READ };
+const NOT_READ: HistoryRead = { data: undefined, loading: false, error: null };
 
 interface LimitsOptions extends Partial<LimitsHistory> {
   compact?: boolean;
@@ -37,598 +42,322 @@ interface LimitsOptions extends Partial<LimitsHistory> {
 
 function renderLimits(providers: ProviderUsage[], initial: LimitsOptions = {}) {
   const client = new QueryClient();
-  function view({
-    masked,
+  const view = ({
+    masked = false,
     compact = false,
     displayMode = "remaining",
-    byDays = NO_HISTORY,
+    byDays = { 7: NOT_READ, 30: NOT_READ },
     request = () => {},
     prefetch = () => {},
-  }: LimitsOptions) {
-    const limits = (
-      <LimitsView
-        theme={theme}
-        compact={compact}
-        reading={{ providers, now }}
-        limits={{
-          credits: { accounts: [], errors: [] },
-          logins: [],
-          antigravityLogins: [],
-          history: { byDays, request, prefetch },
-          accountRefresh: { pending: null, busy: false, run: () => {} },
-          redeemed: () => {},
-        }}
-        machine="Desk"
-        visible={ALL_PROVIDERS}
-        displayMode={displayMode}
-      />
-    );
-    return (
-      <QueryClientProvider client={client}>
-        {masked === undefined ? limits : <RedactionProvider value={masked}>{limits}</RedactionProvider>}
-      </QueryClientProvider>
-    );
-  }
+  }: LimitsOptions) => (
+    <QueryClientProvider client={client}>
+      <RedactionProvider value={masked}>
+        <LimitsView
+          theme={theme}
+          compact={compact}
+          reading={{ providers, now }}
+          limits={{
+            credits: { accounts: [], errors: [] },
+            logins: [],
+            antigravityLogins: [],
+            history: { byDays, request, prefetch },
+            accountRefresh: { pending: null, busy: false, run: () => {} },
+            redeemed: () => {},
+          }}
+          machine="Desk"
+          visible={ALL_PROVIDERS}
+          displayMode={displayMode}
+        />
+      </RedactionProvider>
+    </QueryClientProvider>
+  );
   const { rerender } = render(view(initial));
   return (next: LimitsOptions) => rerender(view({ ...initial, ...next }));
 }
 
-function weeklyAccount(
+/** A login that has used `usedPct` of its week. */
+function login(
   providerId: "claude" | "codex",
-  account: string,
+  name: string,
   usedPct: number,
   resetsAt: string,
-) {
-  const email = `${account}@example.com`;
+): ProviderUsage {
   const sourceLabel = providerId === "claude" ? "Claude" : "Codex";
   return {
     providerId,
-    email,
-    displayName: `${sourceLabel} (${email})`,
+    displayName: `${sourceLabel} (${name}@example.com)`,
     status: "available",
     planLabel: providerId === "claude" ? "Max 5x" : "Pro",
     sourceLabel,
     fetchedAt: "2026-12-20T11:55:00Z",
-    windows: [{
-      id: "weekly",
-      label: "Weekly",
-      usedPct,
-      remainingPct: 100 - usedPct,
-      resetsAt,
-      durationSeconds: 7 * 24 * 3600,
-    }],
+    windows: [{ id: "weekly", label: "Weekly", usedPct, resetsAt, durationSeconds: 7 * 24 * 3600 }],
     error: null,
-  } satisfies ProviderUsage & { email: string };
+  };
 }
 
-function fourHourBucket(start: string | number, remaining: number | null) {
-  return bucket(start, remaining, 4 * 3_600_000);
-}
+const fourHours = (start: string | number, left: number | null) => bucket(start, left, 4 * HOUR);
 
-function weeklySeries(
-  account: ReturnType<typeof weeklyAccount>,
+/** The recorded week of `login`. */
+const recorded = (
+  { providerId, displayName, windows }: ProviderUsage,
   bars: QuotaBarPoint[],
-  historyThroughMs: number,
-): QuotaWindowSeries {
-  const window = account.windows[0]!;
-  return {
-    provider: account.providerId,
-    accountKey: account.email,
-    accountLabel: account.email,
-    planLabel: account.planLabel,
-    windowId: account.providerId === "claude" ? "seven_day" : "weekly",
-    windowLabel: window.label,
-    durationSeconds: window.durationSeconds,
-    currentRemainingPct: window.remainingPct,
-    historyThroughMs,
-    mostRecentResetAtMs: null,
-    mostRecentResetReason: null,
-    mostRecentResetObserved: false,
-    nextResetAtMs: Date.parse(window.resetsAt),
+): QuotaWindowSeries => {
+  const accountKey = displayName.slice(displayName.indexOf("(") + 1, -1);
+  return quotaSeries({
+    provider: providerId as "claude" | "codex",
+    accountKey,
+    accountLabel: accountKey,
+    windowId: providerId === "claude" ? "seven_day" : "weekly",
+    historyThroughMs: bars.at(-1)!.bucketEndMs,
+    nextResetAtMs: Date.parse(windows[0]!.resetsAt!),
     bars,
-    resets: [],
-  };
-}
+  });
+};
 
-function history(
+const history = (
   series: QuotaWindowSeries[],
-  options: { days?: 7 | 30; bucketHours?: number; passiveScanPending?: boolean; error?: Error } = {},
-): LimitsHistory["byDays"] {
-  const { days = 7, bucketHours = 4, error = null, passiveScanPending } = options;
-  return {
-    ...NO_HISTORY,
-    [days]: {
-      loading: false,
-      error,
-      data: { generatedAt: new Date(now).toISOString(), days, bucketHours, series, passiveScanPending },
+  { days = 7, error = null, ...data }: Partial<HistoryRead["data"] & { error: Error | null }> = {},
+): LimitsHistory["byDays"] => ({
+  7: NOT_READ,
+  30: NOT_READ,
+  [days]: {
+    loading: false,
+    error,
+    data: { generatedAt: new Date(now).toISOString(), days, bucketHours: 4, series, ...data },
+  },
+});
+
+afterEach(cleanup);
+
+it("shows balances beside the windows of an account and on a card of their own", () => {
+  const extra = { id: "extra_usage", label: "Extra usage", used: 12, remaining: 38, limit: 50 };
+  const credits = { id: "credits", label: "Prepaid credits", remaining: 250 };
+  const claude = login("claude", "dev", 40, "2026-12-24T12:00:00Z");
+  renderLimits([
+    {
+      ...claude,
+      balances: [{ ...extra, unit: "usd", resetsAt: "2026-12-24T12:00:00Z", tone: "ok" }],
     },
+    {
+      ...claude,
+      providerId: "pi",
+      displayName: "Pi (DeepSeek)",
+      sourceLabel: "Pi",
+      windows: [],
+      balances: [{ ...credits, unit: "credits" }],
+    },
+  ]);
+  shows("Weekly", "Balances", "Extra usage", "$12.00 / $50.00");
+  shows(/\$38\.00 left · resets in 4d 0h/);
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("24");
+  shows("Pi (DeepSeek)", "Prepaid credits", "250 credits left");
+  hides("No limits reported.");
+});
+
+it("opens a segment on hover, keeps it open under the mouse, and pins it on a click", () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  renderLimits([
+    login("claude", "first", 30, "2026-12-24T12:00:00Z"),
+    login("claude", "second", 50, "2026-12-25T12:00:00Z"),
+  ]);
+  const segments = screen.getAllByRole("button", { name: /left/ });
+  expect(segments).toHaveLength(2);
+  const segment = segments[0]!;
+  const isOpenAfter = (ms: number) => {
+    act(() => void vi.advanceTimersByTime(ms));
+    return segment.getAttribute("aria-expanded") === "true";
   };
-}
 
-describe("LimitsView balances", () => {
-  afterEach(cleanup);
+  fireEvent.pointerEnter(segment, MOUSE);
+  expect(isOpenAfter(0)).toBe(true);
+  shows("Max 5x", "70%");
+  const popover = screen.getByTestId("segment-popover");
+  fireEvent.pointerLeave(segment, MOUSE);
+  fireEvent.pointerEnter(popover, MOUSE);
+  expect(isOpenAfter(200)).toBe(true);
+  fireEvent.pointerLeave(popover, MOUSE);
+  expect(isOpenAfter(200)).toBe(false);
 
-  it("renders balance-only cards and co-existing windows + balances on pooled cards", () => {
-    const providers: ProviderUsage[] = [
-      {
-        ...weeklyAccount("claude", "dev", 40, "2026-12-24T12:00:00Z"),
-        balances: [
-          {
-            id: "extra_usage",
-            label: "Extra usage",
-            used: 12,
-            remaining: 38,
-            limit: 50,
-            unit: "usd",
-            resetsAt: "2026-12-24T12:00:00Z",
-            tone: "ok",
-          },
-        ],
-        error: null,
-      },
-      {
-        providerId: "pi",
-        displayName: "Pi (DeepSeek)",
-        status: "available",
-        planLabel: null,
-        sourceLabel: "Pi",
-        fetchedAt: "2026-12-20T11:55:00Z",
-        windows: [],
-        balances: [
-          {
-            id: "credits",
-            label: "Prepaid credits",
-            remaining: 250,
-            unit: "credits",
-          },
-        ],
-        error: null,
-      },
-    ];
+  fireEvent.pointerEnter(segment, MOUSE);
+  expect(isOpenAfter(0)).toBe(true);
+  fireEvent.click(segment);
+  fireEvent.pointerLeave(segment, MOUSE);
+  expect(isOpenAfter(200)).toBe(true);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(isOpenAfter(0)).toBe(false);
+});
 
-    renderLimits(providers);
+it("says when an account runs out and explains its pace on a click", () => {
+  renderLimits([login("claude", "dev", 50, "2026-12-26T12:00:00Z")]);
+  shows("Runs out in 1d 0h");
+  hides("Ahead of pace");
+  press("button", /Ahead of pace/);
+  shows("Ahead of pace", "At this pace, runs out in 1d 0h");
+  press("button", /Ahead of pace/);
+  hides("Ahead of pace");
+});
 
-    // Co-existing pool window + structured balance
-    expect(screen.getByText("Weekly")).toBeTruthy();
-    expect(screen.getByText("Balances")).toBeTruthy();
-    expect(screen.getByText("Extra usage")).toBeTruthy();
-    expect(screen.getByText("$12.00 / $50.00")).toBeTruthy();
-    expect(screen.getByText(/\$38\.00 left · resets in 4d 0h/)).toBeTruthy();
-    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("24");
+it("shows used instead of left when the user chose that", () => {
+  renderLimits([login("claude", "dev", 35, "2026-12-25T12:00:00Z")], { displayMode: "used" });
+  shows("35%", "used");
+  hides("left");
+});
 
-    // Standalone balance-only card (not dropped into "No limits reported.")
-    expect(screen.getByText("Pi (DeepSeek)")).toBeTruthy();
-    expect(screen.getByText("Prepaid credits")).toBeTruthy();
-    expect(screen.getByText("250 credits left")).toBeTruthy();
-    expect(screen.queryByText("No limits reported.")).toBeNull();
+it("asks for the history of a window, one account at a time, without emails when masked", () => {
+  const logins = [
+    login("claude", "alpha", 30, "2026-12-24T12:00:00Z"),
+    login("claude", "beta", 55, "2026-12-25T12:00:00Z"),
+  ];
+  const bars = [fourHours("2026-12-19T08:00:00Z", 80), fourHours("2026-12-19T12:00:00Z", 70)];
+  const request = vi.fn();
+  const byDays = history(logins.map((each) => recorded(each, bars)));
+  const update = renderLimits(logins, { byDays, request });
+
+  press("tab", "Line");
+  expect(request).toHaveBeenCalledWith(7);
+  expect(isSelected("alpha")).toBe(true);
+  hides("All");
+  press("tab", "beta");
+  press("tab", "Bar");
+  expect(isSelected("beta")).toBe(true);
+
+  update({ masked: true });
+  expect(isSelected("Profile 1")).toBe(false);
+  expect(isSelected("Profile 2")).toBe(true);
+  expect(document.body.innerHTML).not.toContain("@example.com");
+});
+
+it("shows an email where nothing says whether to mask it", () => {
+  const { rerender } = render(<SensitiveText text="Claude (alice@example.com)" />);
+  shows("Claude (alice@example.com)");
+  rerender(
+    <RedactionProvider value={true}>
+      <SensitiveText text="Claude (alice@example.com)" />
+    </RedactionProvider>,
+  );
+  hides(/alice@example\.com/);
+});
+
+it("labels one of many resets on a phone", () => {
+  const codex = login("codex", "solo", 9, "2026-12-26T12:00:00Z");
+  const base = Date.parse("2026-11-21T00:00:00Z");
+  const bars = Array.from({ length: 12 }, (_, i) =>
+    bucket(
+      base + i * 12 * HOUR,
+      i % 3 === 0 ? 100 : 60,
+      12 * HOUR,
+      i > 0 && i % 3 === 0 ? "scheduled" : undefined,
+    ),
+  );
+  renderLimits([codex], {
+    compact: true,
+    byDays: history([recorded(codex, bars)], { bucketHours: 12 }),
   });
+  press("tab", "Line");
+  press("tab", "7d");
+  shows("Reset");
+});
 
-  it("opens segment popover on bar hover and click, while keeping legend rows static", () => {
-    vi.useFakeTimers();
-    try {
-      const providers = [
-        weeklyAccount("claude", "first", 30, "2026-12-24T12:00:00Z"),
-        weeklyAccount("claude", "second", 50, "2026-12-25T12:00:00Z"),
-      ];
+it("reads the bar or point under the mouse, in the current week and in the last seven days", async () => {
+  const measure = mockLayout(400, 150, 100, 50);
+  const codex = login("codex", "solo", 86, "2026-12-26T12:00:00Z");
+  const start = Date.parse("2026-12-19T00:00:00Z");
+  const bars = [95, 62, 31, 14].map((left, i) => fourHours(start + i * 4 * HOUR, left));
+  renderLimits([codex], { byDays: history([recorded(codex, bars)]) });
+  const open = async (tab: string) => {
+    press("tab", tab);
+    await measure();
+  };
+  const readAt = (chart: string, x: number, ...texts: string[]) => {
+    moveMouse(screen.getByRole("img", { name: `Weekly ${chart} chart` }), x);
+    shows(...texts);
+  };
 
-      renderLimits(providers);
+  await open("Bar");
+  expect(isSelected("This week")).toBe(true);
+  readAt("current cycle pace", 460, "Projected left", "Projected at current pace");
+  await open("Line");
+  // One of seven days has gone by: 4 + 392 / 7 = 60 px into the plot.
+  readAt("current cycle pace", 160);
+  expect(screen.getByTestId("cycle-hover-guide-weekly").style.left).toBe("59.5px");
 
-      // Only the 2 progress-bar segments are interactive triggers (never legend rows).
-      const segmentButtons = screen.getAllByRole("button", { name: /left/ });
-      expect(segmentButtons).toHaveLength(2);
-      const firstSegment = segmentButtons[0]!;
+  press("tab", "Bar");
+  await open("7d");
+  readAt("quota history", 150, "95%");
+  readAt("quota history", 250, "62%");
+  readAt("quota history", 350, "31%");
+  press("tab", "Line");
+  hides("31%");
+  readAt("quota history", 233, "62%");
+  readAt("quota history", 367, "31%");
+});
 
-      // Hover opens the popover on web; leaving closes it after the hover delay.
-      fireEvent.pointerEnter(firstSegment, { pointerType: "mouse" });
-      act(() => {
-        vi.advanceTimersByTime(0);
-      });
-      expect(firstSegment.getAttribute("aria-expanded")).toBe("true");
-      expect(screen.getByText("Max 5x")).toBeTruthy();
-      expect(screen.getByText("70%")).toBeTruthy();
+it("has a history for a week but not for a 5h window", () => {
+  const request = vi.fn();
+  const claude = login("claude", "dev", 62, "2026-12-24T00:00:00Z");
+  const session = { id: "session", label: "Session", usedPct: 20, durationSeconds: 5 * 3600 };
+  const windows = [{ ...session, resetsAt: "2026-12-20T14:30:00Z" }, ...claude.windows];
+  renderLimits([{ ...claude, windows }], { request });
+  shows("80%");
+  expect(screen.queryByRole("tablist", { name: "Session view" })).toBeNull();
+  const views = within(screen.getByRole("tablist", { name: "Weekly view" })).getAllByRole("tab");
+  expect(views.map(({ textContent }) => textContent)).toEqual(["Progress", "Line", "Bar"]);
 
-      // Moving pointer into the floating popover cancels the close timer.
-      const popover = screen.getByTestId("segment-popover");
-      fireEvent.pointerLeave(firstSegment, { pointerType: "mouse" });
-      fireEvent.pointerEnter(popover, { pointerType: "mouse" });
-      act(() => {
-        vi.advanceTimersByTime(200);
-      });
-      expect(firstSegment.getAttribute("aria-expanded")).toBe("true");
+  press("tab", "Line");
+  expect(request.mock.calls).toEqual([[7]]);
+  expect(isSelected("This week")).toBe(true);
+  // Half of the week has gone by, so 50% should be left and 38% are.
+  shows(/Pace 50% \(-12%\)/, /Runs out in 2d 3h/);
+});
 
-      // Leaving the popover closes it after the hover delay.
-      fireEvent.pointerLeave(popover, { pointerType: "mouse" });
-      act(() => {
-        vi.advanceTimersByTime(200);
-      });
-      expect(firstSegment.getAttribute("aria-expanded")).toBe("false");
-
-      // Hover then click pins it open even after mouse leaves; Escape dismisses it.
-      fireEvent.pointerEnter(firstSegment, { pointerType: "mouse" });
-      act(() => {
-        vi.advanceTimersByTime(0);
-      });
-      fireEvent.click(firstSegment);
-      fireEvent.pointerLeave(firstSegment, { pointerType: "mouse" });
-      act(() => {
-        vi.advanceTimersByTime(200);
-      });
-      expect(firstSegment.getAttribute("aria-expanded")).toBe("true");
-
-      fireEvent.keyDown(document, { key: "Escape" });
-      expect(firstSegment.getAttribute("aria-expanded")).toBe("false");
-    } finally {
-      vi.useRealTimers();
-    }
+it("loads a history on hover, and shows no half-drawn cycle while it loads or after an error", () => {
+  const request = vi.fn();
+  const prefetch = vi.fn();
+  const codex = login("codex", "dev", 62, "2026-12-24T00:00:00Z");
+  const update = renderLimits([codex], {
+    byDays: { 7: { ...NOT_READ, loading: true }, 30: NOT_READ },
+    request,
+    prefetch,
   });
+  const expectLoading = (loading: boolean) => {
+    expect(screen.queryAllByTestId("window-history-loading-weekly")).toHaveLength(loading ? 1 : 0);
+    expect(screen.queryAllByText(/Pace 50% \(-12%\)/)).toHaveLength(loading ? 0 : 1);
+  };
 
-  it("shows projected runs-out text and reveals pace tooltip when interacting with PaceIcon", () => {
-    const providers = [
-      weeklyAccount("claude", "dev", 50, "2026-12-26T12:00:00Z"),
-    ];
+  fireEvent.pointerEnter(screen.getByRole("tab", { name: "Line" }), MOUSE);
+  expect([prefetch.mock.calls, request.mock.calls]).toEqual([[[7]], []]);
+  press("tab", "Line");
+  expect(request.mock.calls).toEqual([[7]]);
+  expectLoading(true);
 
-    renderLimits(providers);
+  // Codex logs are still read: neither no bar nor only the present one is a line yet.
+  update({ byDays: history([], { passiveScanPending: true }) });
+  expectLoading(true);
+  const present = [fourHours("2026-12-17T08:00:00Z", null), fourHours(now - 4 * HOUR, 38)];
+  update({ byDays: history([recorded(codex, present)], { passiveScanPending: true }) });
+  expectLoading(true);
+  update({ byDays: history([recorded(codex, present)]) });
+  expectLoading(false);
 
-    expect(screen.getByText("Runs out in 1d 0h")).toBeTruthy();
+  update({ byDays: history([], { passiveScanPending: true, error: new Error("DB offline") }) });
+  expect(screen.getByRole("alert").textContent).toContain("Unable to load quota history");
+  hides(/Pace 50%/);
 
-    const paceButton = screen.getByRole("button", { name: /Ahead of pace/ });
-    expect(screen.queryByText("Ahead of pace")).toBeNull();
+  const week = [fourHours("2026-12-17T08:00:00Z", 92), fourHours("2026-12-19T08:00:00Z", 64)];
+  update({ byDays: history([recorded(codex, week)]) });
+  expectLoading(false);
+});
 
-    fireEvent.click(paceButton);
-    expect(screen.getByText("Ahead of pace")).toBeTruthy();
-    expect(screen.getByText("At this pace, runs out in 1d 0h")).toBeTruthy();
-
-    fireEvent.click(paceButton);
-    expect(screen.queryByText("Ahead of pace")).toBeNull();
-  });
-
-  it("toggles per-window Progress | Line | Bar inline history with multi-account profile chips and zero raw email leakage", () => {
-    const providers = [
-      weeklyAccount("claude", "alpha", 30, "2026-12-24T12:00:00Z"),
-      weeklyAccount("claude", "beta", 55, "2026-12-25T12:00:00Z"),
-    ];
-
-    const request = vi.fn();
-    const bars = [fourHourBucket("2026-12-19T08:00:00Z", 80), fourHourBucket("2026-12-19T12:00:00Z", 70)];
-    const through = Date.parse("2026-12-19T16:00:00Z");
-    const update = renderLimits(providers, {
-      masked: false,
-      byDays: history([
-        weeklySeries(providers[0]!, bars, through),
-        weeklySeries(providers[1]!, bars.map((b) => ({ ...b, remainingPct: 45 })), through),
-      ]),
-      request,
-    });
-
-    // Switch Weekly card to Line mode -> requests 7d, shows short account labels (no All overlay), and preserves selection across Line/Bar.
-    fireEvent.click(screen.getByRole("tab", { name: "Line" }));
-    expect(request).toHaveBeenCalledWith(7);
-    expect(screen.queryByRole("tab", { name: "All" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "alpha" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("tab", { name: "beta" })).toBeTruthy();
-
-    // Selecting the second account persists when switching from Line to Bar.
-    fireEvent.click(screen.getByRole("tab", { name: "beta" }));
-    expect(screen.getByRole("tab", { name: "beta" }).getAttribute("aria-selected")).toBe("true");
-
-    fireEvent.click(screen.getByRole("tab", { name: "Bar" }));
-    expect(screen.queryByRole("tab", { name: "All" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "beta" }).getAttribute("aria-selected")).toBe("true");
-
-    // When email masking is enabled, chips fall back to Profile 1 / Profile 2 with zero email leakage.
-    update({ masked: true });
-    expect(screen.getByRole("tab", { name: "Profile 1" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Profile 2" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.queryByText(/alpha@example\.com/)).toBeNull();
-    expect(screen.queryByText(/beta@example\.com/)).toBeNull();
-  });
-
-  it("renders Reset label only once in compact mode even with many resets", () => {
-    const providers = [
-      weeklyAccount("codex", "solo", 9, "2026-12-26T12:00:00Z"),
-    ];
-    const base = Date.parse("2026-11-21T00:00:00Z");
-    const bars = Array.from({ length: 12 }, (_, idx) =>
-      bucket(
-        base + idx * 12 * 3_600_000,
-        idx % 3 === 0 ? 100 : 60,
-        12 * 3_600_000,
-        idx > 0 && idx % 3 === 0 ? "scheduled" : undefined,
-      ),
-    );
-
-    renderLimits(providers, {
-      compact: true,
-      byDays: history([weeklySeries(providers[0]!, bars, base + 12 * 12 * 3_600_000)], {
-        bucketHours: 12,
-      }),
-    });
-
-    fireEvent.click(screen.getByRole("tab", { name: "Line" }));
-    fireEvent.click(screen.getByRole("tab", { name: "7d" }));
-    expect(screen.getAllByText("Reset")).toHaveLength(1);
-  });
-
-  it("tracks individual bars and line points on hover across the full plot width", async () => {
-    const originalRO = globalThis.ResizeObserver;
-    const observers: Array<{ cb: ResizeObserverCallback; targets: Element[] }> = [];
-    class MockResizeObserver implements ResizeObserver {
-      private readonly entry: { cb: ResizeObserverCallback; targets: Element[] };
-      constructor(cb: ResizeObserverCallback) {
-        this.entry = { cb, targets: [] };
-        observers.push(this.entry);
-      }
-      observe(target: Element) {
-        this.entry.targets.push(target);
-      }
-      unobserve() {}
-      disconnect() {}
-    }
-    globalThis.ResizeObserver = MockResizeObserver;
-    const widthSpy = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(400);
-    const heightSpy = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(150);
-    const rectSpy = vi
-      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockReturnValue({
-        x: 100,
-        y: 50,
-        left: 100,
-        top: 50,
-        right: 500,
-        bottom: 200,
-        width: 400,
-        height: 150,
-        toJSON: () => ({}),
-      });
-    try {
-      const providers = [
-        weeklyAccount("codex", "solo", 86, "2026-12-26T12:00:00Z"),
-      ];
-      const base = Date.parse("2026-12-19T00:00:00Z");
-      const pcts = [95, 62, 31, 14];
-      const bars = pcts.map((pct, idx) => fourHourBucket(base + idx * 4 * 3_600_000, pct));
-      renderLimits(providers, {
-        byDays: history([weeklySeries(providers[0]!, bars, base + 16 * 3_600_000)]),
-      });
-
-      const triggerResize = async () => {
-        await act(async () => {
-          for (const obs of observers) {
-            if (obs.targets.length === 0) continue;
-            obs.cb(
-              obs.targets.map((target) => ({ target }) as ResizeObserverEntry),
-              {} as ResizeObserver,
-            );
-          }
-          await new Promise((r) => setTimeout(r, 0));
-        });
-      };
-
-      // Switch to Bar mode -> defaults to This week; verify cycle Pace hover first, then switch to 7d.
-      fireEvent.click(screen.getByRole("tab", { name: "Bar" }));
-      expect(screen.getByRole("tab", { name: "This week" }).getAttribute("aria-selected")).toBe(
-        "true",
-      );
-      await triggerResize();
-
-      const cycleTarget = screen.getByRole("img", { name: "Weekly current cycle pace chart" });
-      fireEvent.pointerMove(cycleTarget, { pointerType: "mouse", clientX: 460, clientY: 100 });
-      expect(await screen.findByText("Projected left")).toBeTruthy();
-      expect(await screen.findByText("Projected at current pace")).toBeTruthy();
-
-      // Switch to Line mode on This week and hover on Now -> hover crosshair aligns with Now X - 0.5.
-      fireEvent.click(screen.getByRole("tab", { name: "Line" }));
-      await triggerResize();
-      const lineCycleTarget = screen.getByRole("img", { name: "Weekly current cycle pace chart" });
-      // Cycle is 7d ending 2026-12-26T12:00Z; now is 2026-12-20T12:00Z -> frac = 1/7.
-      // With width=400 and insetX=4, nowX = 4 + (1/7) * 392 = 60.0 -> clientX = 100 + 60 = 160.
-      fireEvent.pointerMove(lineCycleTarget, { pointerType: "mouse", clientX: 160, clientY: 100 });
-      const guide = await screen.findByTestId("cycle-hover-guide-weekly");
-      expect(guide.style.left).toBe("59.5px");
-
-      fireEvent.click(screen.getByRole("tab", { name: "Bar" }));
-      fireEvent.click(screen.getByRole("tab", { name: "7d" }));
-      await triggerResize();
-
-      const target = screen.getByRole("img", { name: "Weekly quota history chart" });
-      fireEvent.pointerMove(target, { pointerType: "mouse", clientX: 150, clientY: 100 });
-      expect(await screen.findByText("95%")).toBeTruthy();
-
-      fireEvent.pointerMove(target, { pointerType: "mouse", clientX: 250, clientY: 100 });
-      expect(await screen.findByText("62%")).toBeTruthy();
-
-      fireEvent.pointerMove(target, { pointerType: "mouse", clientX: 350, clientY: 100 });
-      expect(await screen.findByText("31%")).toBeTruthy();
-
-      // Switch to Line mode -> previous hover clears, and hovering each point tracks accurately.
-      fireEvent.click(screen.getByRole("tab", { name: "Line" }));
-      expect(screen.queryByText("31%")).toBeNull();
-
-      const lineTarget = screen.getByRole("img", { name: "Weekly quota history chart" });
-      fireEvent.pointerMove(lineTarget, { pointerType: "mouse", clientX: 233, clientY: 100 });
-      expect(await screen.findByText("62%")).toBeTruthy();
-
-      fireEvent.pointerMove(lineTarget, { pointerType: "mouse", clientX: 367, clientY: 100 });
-      expect(await screen.findByText("31%")).toBeTruthy();
-    } finally {
-      widthSpy.mockRestore();
-      heightSpy.mockRestore();
-      rectSpy.mockRestore();
-      globalThis.ResizeObserver = originalRO;
-    }
-  });
-
-  it("shows emails unmasked by default and redacts them only when RedactionProvider enables masking", () => {
-    const { rerender } = render(<SensitiveText text="Claude (alice@example.com)" />);
-    expect(screen.getByText("Claude (alice@example.com)")).toBeTruthy();
-
-    rerender(
-      <RedactionProvider value={true}>
-        <SensitiveText text="Claude (alice@example.com)" />
-      </RedactionProvider>,
-    );
-    expect(screen.queryByText(/alice@example\.com/)).toBeNull();
-  });
-
-  it("renders used percentages and elapsed pace when displayMode is used", () => {
-    const providers = [
-      weeklyAccount("claude", "dev", 35, "2026-12-25T12:00:00Z"),
-    ];
-
-    renderLimits(providers, { displayMode: "used" });
-
-    expect(screen.getByText("35%")).toBeTruthy();
-    expect(screen.getByText("used")).toBeTruthy();
-    expect(screen.queryByText("left")).toBeNull();
-  });
-
-  it("keeps a 5h window to its progress bar while a weekly window can switch to its history", () => {
-    const requested: number[] = [];
-    const providers: ProviderUsage[] = [
-      {
-        providerId: "claude",
-        displayName: "Claude (dev@example.com)",
-        status: "available",
-        planLabel: "Max 5x",
-        sourceLabel: "Claude",
-        fetchedAt: "2026-12-20T11:55:00Z",
-        windows: [
-          {
-            id: "session",
-            label: "Session",
-            usedPct: 20,
-            remainingPct: 80,
-            resetsAt: "2026-12-20T14:30:00Z",
-            durationSeconds: 5 * 3600,
-          },
-          {
-            id: "weekly",
-            label: "Weekly",
-            usedPct: 62,
-            remainingPct: 38,
-            resetsAt: "2026-12-24T00:00:00Z",
-            durationSeconds: 7 * 24 * 3600,
-          },
-        ],
-        error: null,
-      },
-    ];
-
-    renderLimits(providers, { request: (key) => requested.push(key) });
-
-    expect(screen.getByText("80%")).toBeTruthy();
-    expect(screen.queryByRole("tablist", { name: "Session view" })).toBeNull();
-    const weekly = within(screen.getByRole("tablist", { name: "Weekly view" }));
-    expect(weekly.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-      "Progress",
-      "Line",
-      "Bar",
-    ]);
-
-    fireEvent.click(weekly.getByRole("tab", { name: "Line" }));
-    expect(requested).toEqual([7]);
-    expect(screen.getByRole("tab", { name: "This week" }).getAttribute("aria-selected")).toBe("true");
-    // 3.5d elapsed of 7d -> pace is 50% remaining, actual is 38% -> Pace 50% (-12%) & Runs out projection.
-    expect(screen.getByText(/Pace 50% \(-12%\)/)).toBeTruthy();
-    expect(screen.getByText(/Runs out in 2d 3h/)).toBeTruthy();
-  });
-
-  it("holds a loading frame instead of flashing an unfilled cycle chart while history is loading, prefetches on hover without subscribing, and surfaces cycle errors", () => {
-    const requested: number[] = [];
-    const prefetched: number[] = [];
-    const providers = [
-      weeklyAccount("codex", "dev", 62, "2026-12-24T00:00:00Z"),
-    ];
-
-    const update = renderLimits(providers, {
-      byDays: { ...NO_HISTORY, 7: { ...NOT_READ, loading: true } },
-      request: (key) => requested.push(key),
-      prefetch: (key) => prefetched.push(key),
-    });
-
-    const lineTab = screen.getByRole("tab", { name: "Line" });
-    // Hovering Line prefetches cache without subscribing to active invalidations.
-    fireEvent.pointerEnter(lineTab, { pointerType: "mouse" });
-    expect(prefetched).toEqual([7]);
-    expect(requested).toEqual([]);
-
-    // Clicking Line subscribes and shows the fixed-height loading state instead of flashing
-    // a partial cycle chart without the observed area fill.
-    fireEvent.click(lineTab);
-    expect(requested).toEqual([7]);
-    expect(screen.getByTestId("window-history-loading-weekly")).toBeTruthy();
-    expect(screen.queryByText(/Pace 50% \(-12%\)/)).toBeNull();
-
-    // While Codex passive backfill is pending with no Codex bars yet, hold the loading frame.
-    update({ byDays: history([], { passiveScanPending: true }) });
-    expect(screen.getByTestId("window-history-loading-weekly")).toBeTruthy();
-
-    // Even when a single populated current bucket exists alongside empty allocated buckets,
-    // keep holding the loading frame while Codex backfill is pending (no observed fill run yet).
-    const live = weeklySeries(providers[0]!, [
-      fourHourBucket("2026-12-17T08:00:00Z", null),
-      fourHourBucket(now - 4 * 3_600_000, 38),
-    ], now);
-    update({ byDays: history([live], { passiveScanPending: true }) });
-    expect(screen.getByTestId("window-history-loading-weekly")).toBeTruthy();
-
-    // Once backfill settles with still only that single live bucket, allow live-only fallback.
-    update({ byDays: history([live]) });
-    expect(screen.queryByTestId("window-history-loading-weekly")).toBeNull();
-    expect(screen.getByText(/Pace 50% \(-12%\)/)).toBeTruthy();
-
-    // Query failure with stale passiveScanPending=true and no populated bars surfaces an error
-    // instead of staying stuck in loading or flashing live-only fallback.
-    update({
-      byDays: history([], { passiveScanPending: true, error: new Error("DB offline") }),
-    });
-    expect(screen.getByRole("alert").textContent).toContain("Unable to load quota history");
-    expect(screen.queryByText(/Pace 50% \(-12%\)/)).toBeNull();
-
-    // Once history arrives, the full cycle chart renders immediately.
-    const cycleBars = [fourHourBucket("2026-12-17T08:00:00Z", 92), fourHourBucket("2026-12-19T08:00:00Z", 64)];
-    const cycle = weeklySeries(providers[0]!, cycleBars, Date.parse("2026-12-19T12:00:00Z"));
-    update({ byDays: history([cycle]) });
-    expect(screen.queryByTestId("window-history-loading-weekly")).toBeNull();
-    expect(screen.getByText(/Pace 50% \(-12%\)/)).toBeTruthy();
-  });
-
-  it("color-codes scheduled, provider/early, and credit reset lines, labels, and legend in 30d history", () => {
-    const providers = [
-      weeklyAccount("codex", "solo", 11, "2026-12-27T12:00:00Z"),
-    ];
-    const makeHistory = (mixed: boolean) => {
-      const bars = monthlyBars(mixed, 60);
-      return history([weeklySeries(providers[0]!, bars, bars.at(-1)!.bucketEndMs)], {
-        days: 30,
-        bucketHours: 12,
-      });
-    };
-
-    const update = renderLimits(providers, { byDays: makeHistory(false) });
-
-    fireEvent.click(screen.getByRole("tab", { name: "Line" }));
-    fireEvent.click(screen.getByRole("tab", { name: "30d" }));
-    // Scheduled-only charts stay uncluttered without a reset legend.
-    expect(screen.getByTestId("reset-line-scheduled-8")).toBeTruthy();
-    expect(screen.queryByTestId("reset-reason-legend")).toBeNull();
-
-    update({ byDays: makeHistory(true) });
-
-    const scheduledLine = screen.getByTestId("reset-line-scheduled-8");
-    const reboundLine = screen.getByTestId("reset-line-rebound-28");
-    const creditLine = screen.getByTestId("reset-line-credit_redeemed-48");
-    expect(getComputedStyle(scheduledLine).borderLeftColor).toBe("rgb(102, 102, 102)");
-    expect(getComputedStyle(reboundLine).borderLeftColor).toBe("rgb(21, 128, 61)");
-    expect(getComputedStyle(creditLine).borderLeftColor).toBe("rgb(107, 76, 230)");
-
-    expect(screen.getByText("Reset")).toBeTruthy();
-    expect(screen.getByText("Bonus")).toBeTruthy();
-    expect(screen.getByText("Credit")).toBeTruthy();
-
-    const legend = screen.getByTestId("reset-reason-legend");
-    expect(legend.textContent).toContain("Scheduled reset");
-    expect(legend.textContent).toContain("Provider / early reset");
-    expect(legend.textContent).toContain("Reset credit");
-  });
+it("colors the kinds of reset apart and explains them once there is more than one", () => {
+  const codex = login("codex", "solo", 11, "2026-12-27T12:00:00Z");
+  const month = (mixed: boolean) =>
+    history([recorded(codex, monthlyBars(mixed, 60))], { days: 30, bucketHours: 12 });
+  const update = renderLimits([codex], { byDays: month(false) });
+  press("tab", "Line");
+  press("tab", "30d");
+  screen.getByTestId("reset-line-scheduled-8");
+  expect(screen.queryByTestId("reset-reason-legend")).toBeNull();
+  update({ byDays: month(true) });
+  expectResetReasons("");
 });

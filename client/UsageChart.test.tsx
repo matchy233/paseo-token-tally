@@ -1,404 +1,208 @@
 /** @vitest-environment jsdom */
 import { findSvgIconProblem } from "@getpaseo/plugin";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { UsageProvider } from "../shared/contracts/usage.js";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ComponentProps } from "react";
+import { afterEach, expect, it } from "vitest";
 import type { PeriodTotals } from "./aggregate.js";
 import {
   chartGeometry,
+  chartSvgs,
   isSparsePointCount,
   periodIndexAt,
   PLOT_TOP,
   pointBandRange,
   SPARSE_POINT_THRESHOLD,
 } from "./chart.js";
-import { UsageChart } from "./UsageChart.js";
+import { hides, mockLayout, moveMouse, shows } from "./screen.fixtures.js";
 import { theme } from "./theme.fixtures.js";
+import { UsageChart } from "./UsageChart.js";
 
-vi.mock("@getpaseo/plugin/client/ui", () => ({
-  Icon: ({ icon }: { icon?: { svg: string } }) =>
-    icon ? <span data-testid="plot-svg">{icon.svg}</span> : null,
-}));
+type ChartProps = ComponentProps<typeof UsageChart>;
 
-function makeDayPeriods(days: number): PeriodTotals[] {
-  const startMs = Date.UTC(2026, 11, 14);
-  return Array.from({ length: days }, (_, index) => {
-    const period = new Date(startMs + index * 86_400_000).toISOString().slice(0, 10);
-    const claudeCost = 10 + index * 2;
-    const codexCost = index === 2 ? 0 : 4 + index;
-    const claudeTokens = claudeCost * 1_000;
-    const codexTokens = codexCost * 1_000;
+/** Claude costs 10, 12, 14 …, Codex 4, 5, then nothing on the third day, 7 …. */
+const days = (count: number): PeriodTotals[] =>
+  Array.from({ length: count }, (_, index) => {
+    const figures = (costUsd: number) => ({ costUsd, totalTokens: costUsd * 1_000 });
+    const claude = 10 + index * 2;
+    const codex = index === 2 ? 0 : 4 + index;
     return {
-      period,
-      costUsd: claudeCost + codexCost,
-      totalTokens: claudeTokens + codexTokens,
-      byProvider: {
-        claude: { costUsd: claudeCost, totalTokens: claudeTokens },
-        codex: { costUsd: codexCost, totalTokens: codexTokens },
-      },
+      period: new Date(Date.UTC(2026, 11, 14 + index)).toISOString().slice(0, 10),
+      ...figures(claude + codex),
+      byProvider: { claude: figures(claude), codex: figures(codex) },
     };
   });
+const WEEK = days(7);
+const WEEK_TICKS = [14, 15, 16, 17, 18, 19, 20].map((day) => `DEC ${day}`);
+
+async function showChart(width: number, props: Partial<ChartProps> = {}) {
+  const measure = mockLayout(width);
+  const chart = (changes: Partial<ChartProps>) => (
+    <UsageChart
+      theme={theme}
+      periods={WEEK}
+      providers={["claude", "codex"]}
+      metric="cost"
+      resolution="day"
+      widthCacheKey={expect.getState().currentTestName!}
+      {...props}
+      {...changes}
+    />
+  );
+  const { rerender } = render(chart({}));
+  await measure();
+  return (changes: Partial<ChartProps>) => rerender(chart(changes));
 }
 
-const originalResizeObserver = globalThis.ResizeObserver;
-const resizeObservers: Array<{ cb: ResizeObserverCallback; targets: Set<Element> }> = [];
-
-class MockResizeObserver implements ResizeObserver {
-  private readonly entry: { cb: ResizeObserverCallback; targets: Set<Element> };
-  constructor(cb: ResizeObserverCallback) {
-    this.entry = { cb, targets: new Set() };
-    resizeObservers.push(this.entry);
-  }
-  observe(target: Element) {
-    this.entry.targets.add(target);
-  }
-  unobserve(target: Element) {
-    this.entry.targets.delete(target);
-  }
-  disconnect() {
-    this.entry.targets.clear();
-  }
-}
-
-beforeAll(() => {
-  globalThis.ResizeObserver = MockResizeObserver;
-});
-
-afterAll(() => {
-  globalThis.ResizeObserver = originalResizeObserver;
-});
-
-function mockPlotLayout(width: number, height = 224) {
-  const widthSpy = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(width);
-  const heightSpy = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(height);
-  const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-    x: 0,
-    y: 0,
-    left: 0,
-    top: 0,
-    right: width,
-    bottom: height,
-    width,
-    height,
-    toJSON: () => ({}),
-  });
-  const flush = async () => {
-    await act(async () => {
-      for (const obs of resizeObservers) {
-        if (obs.targets.size === 0) continue;
-        obs.cb(
-          [...obs.targets].map((target) => ({ target }) as ResizeObserverEntry),
-          {} as ResizeObserver,
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  };
-  const restore = () => {
-    widthSpy.mockRestore();
-    heightSpy.mockRestore();
-    rectSpy.mockRestore();
-  };
-  return { flush, restore };
-}
+const plot = () => screen.getByRole("img", { name: /Usage chart/ });
+const dots = (kind: "static" | "active") => screen.queryAllByTestId(`usage-chart-${kind}-dot`);
+const band = () => screen.queryByTestId("usage-chart-active-band");
 
 afterEach(cleanup);
 
 it("dates the hours of a chart over two days", async () => {
-  const layout = mockPlotLayout(1000);
-  try {
-    const hours = makeDayPeriods(2).flatMap((day) =>
-      Array.from({ length: 24 }, (_, hour) => ({
-        ...day,
-        period: `${day.period}T${String(hour).padStart(2, "0")}`,
-      })),
-    );
-    render(
-      <UsageChart
-        theme={theme}
-        periods={hours}
-        providers={["claude"]}
-        metric="cost"
-        resolution="hour"
-        widthCacheKey="two-days"
-      />,
-    );
-    await layout.flush();
-    expect(screen.getByText("DEC 14, 12 AM")).toBeTruthy();
-    expect(screen.getByText("DEC 15, 11 PM")).toBeTruthy();
-    fireEvent.pointerMove(screen.getByRole("img", { name: /Usage chart/ }), {
-      clientX: 999,
-      clientY: 90,
-      pointerType: "mouse",
-    });
-    expect(screen.getByText("Dec 15, 11 PM")).toBeTruthy();
-  } finally {
-    layout.restore();
-  }
+  const periods = days(2).flatMap((day) =>
+    Array.from({ length: 24 }, (_, hour) => ({
+      ...day,
+      period: `${day.period}T${String(hour).padStart(2, "0")}`,
+    })),
+  );
+  await showChart(1000, { periods, resolution: "hour" });
+  shows("DEC 14, 12 AM", "DEC 15, 11 PM");
+  moveMouse(plot(), 999);
+  shows("Dec 15, 11 PM");
 });
 
 it("draws a two-year line chart in layers Paseo accepts, with every line over every area", async () => {
-  const layout = mockPlotLayout(1287);
-  try {
-    render(
-      <UsageChart
-        theme={theme}
-        periods={makeDayPeriods(730)}
-        providers={["claude", "codex"]}
-        metric="cost"
-        resolution="day"
-        widthCacheKey="two-years"
-      />,
-    );
-    await layout.flush();
-    const layers = screen.getAllByTestId("plot-svg").map((layer) => layer.textContent ?? "");
-    expect(layers.map(findSvgIconProblem)).toEqual(layers.map(() => null));
-    const shapes = layers.join("").match(/fill-opacity|stroke-linecap/g);
-    expect(shapes).toEqual(["fill-opacity", "fill-opacity", "stroke-linecap", "stroke-linecap"]);
-  } finally {
-    layout.restore();
-  }
+  await showChart(1287, { periods: days(730) });
+  const layers = screen.getAllByTestId("svg").map(({ dataset }) => dataset.svg!);
+  expect(layers.map(findSvgIconProblem)).toEqual(layers.map(() => null));
+  expect(layers.join("").match(/fill-opacity|stroke-linecap/g)).toEqual([
+    "fill-opacity",
+    "fill-opacity",
+    "stroke-linecap",
+    "stroke-linecap",
+  ]);
 });
 
-describe("chart sparse-point geometry", () => {
-  it("exposes per-point y coordinates on each ChartSeries matching niceScale bounds", () => {
-    const periods = makeDayPeriods(7);
-    const colors: Record<string, string> = {
-      codex: "#111111",
-      claude: "#d97757",
-      grok: "#666666",
-      cursor: "#8b8b8b",
-      opencode: "#5b9bbd",
-      antigravity: "#8c7bd1",
-      pi: "#4d9f8a",
-      muse: "#0866ff",
-      copilot: "#6e7781",
-      omp: "#2f9e8f",
-      kilo: "#e8a33d",
-    };
-    const series = (["claude", "codex"] as const).map((key) => ({
+it("keeps eight providers over 90 days in one SVG well below Paseo's limit of 64 KiB", () => {
+  const periods = days(90).map(({ period }) => period);
+  const series = Array.from({ length: 8 }, (_, provider) => ({
+    key: `provider-${provider}`,
+    color: "#10a37f",
+    values: periods.map((_, day) => ((day * 7 + provider * 3) % 11) * 0.75 + 0.1),
+  }));
+  const svgs = chartSvgs(chartGeometry(periods, series, "cost", 800, 180), "#d0d0d0");
+  expect(svgs).toHaveLength(1);
+  expect(svgs[0]!.length).toBeLessThan(55_000);
+  expect(findSvgIconProblem(svgs[0]!)).toBeNull();
+});
+
+it("draws every value inside the plot and a zero on its floor", () => {
+  const { series } = chartGeometry(
+    WEEK.map(({ period }) => period),
+    (["claude", "codex"] as const).map((key) => ({
       key,
-      color: colors[key]!,
-      values: periods.map((entry) => entry.byProvider[key]?.costUsd ?? 0),
-    }));
-    const geom = chartGeometry(
-      periods.map(({ period }) => period),
-      series,
-      "cost",
-      600,
-      224,
-    );
-
-    expect(geom.series).toHaveLength(2);
-    for (const series of geom.series) {
-      expect(series.ys).toHaveLength(7);
-      for (const y of series.ys) {
-        expect(y).toBeGreaterThanOrEqual(PLOT_TOP);
-        expect(y).toBeLessThanOrEqual(224);
-      }
-    }
-    const codex = geom.series.find((s) => s.key === "codex");
-    expect(codex?.ys[2]).toBe(224);
-  });
-
-  it("matches pointBandRange boundaries exactly to periodIndexAt snapping across the plot", () => {
-    expect(isSparsePointCount(0)).toBe(false);
-    expect(isSparsePointCount(1)).toBe(true);
-    expect(isSparsePointCount(7)).toBe(true);
-    expect(isSparsePointCount(SPARSE_POINT_THRESHOLD)).toBe(true);
-    expect(isSparsePointCount(24)).toBe(false);
-
-    expect(pointBandRange(-1, 600, 7)).toBeNull();
-    expect(pointBandRange(7, 600, 7)).toBeNull();
-    expect(pointBandRange(0, 0, 7)).toBeNull();
-    expect(pointBandRange(0, 600, 0)).toBeNull();
-    expect(pointBandRange(0, 1, 1)).toEqual({ left: 0, width: 1 });
-    expect(pointBandRange(0, 600, 1)).toEqual({ left: 0, width: 600 });
-
-    const width = 600;
-    const count = 7;
-    expect(pointBandRange(0, width, count)).toEqual({ left: 0, width: 50 });
-    expect(pointBandRange(3, width, count)).toEqual({ left: 250, width: 100 });
-    expect(pointBandRange(6, width, count)).toEqual({ left: 550, width: 50 });
-
-    for (let x = 0; x <= width; x += 7) {
-      const snapped = periodIndexAt(x, width, count, "points");
-      expect(snapped).not.toBeNull();
-      const band = pointBandRange(snapped!, width, count);
-      expect(band).not.toBeNull();
-      expect(x).toBeGreaterThanOrEqual(band!.left - 1e-6);
-      expect(x).toBeLessThanOrEqual(band!.left + band!.width + 1e-6);
-    }
-  });
+      color: "#111111",
+      values: WEEK.map(({ byProvider }) => byProvider[key]!.costUsd),
+    })),
+    "cost",
+    600,
+    224,
+  );
+  expect(series.map(({ ys }) => ys.length)).toEqual([7, 7]);
+  const ys = series.flatMap((line) => line.ys);
+  expect(Math.min(...ys)).toBeGreaterThanOrEqual(PLOT_TOP);
+  expect(Math.max(...ys)).toBe(224);
+  expect(series[1]?.ys[2]).toBe(224);
 });
 
-function dailyChart(
-  periods: PeriodTotals[],
-  key: string,
-  providers: UsageProvider[] = ["claude", "codex"],
-  chartStyle: "line" | "bar" = "line",
-) {
-  return (
-    <UsageChart
-      theme={theme}
-      periods={periods}
-      providers={providers}
-      metric="cost"
-      resolution="day"
-      chartStyle={chartStyle}
-      widthCacheKey={`usage-chart-test-${key}`}
-    />
-  );
-}
+it.each([
+  [-1, 600, 7, null],
+  [7, 600, 7, null],
+  [0, 0, 7, null],
+  [0, 600, 0, null],
+  [0, 1, 1, { left: 0, width: 1 }],
+  [0, 600, 1, { left: 0, width: 600 }],
+  [0, 600, 7, { left: 0, width: 50 }],
+  [3, 600, 7, { left: 250, width: 100 }],
+  [6, 600, 7, { left: 550, width: 50 }],
+])(
+  "gives point %i of a plot %i px wide with %i points the band %o",
+  (point, width, count, band) => {
+    expect(pointBandRange(point, width, count)).toEqual(band);
+  },
+);
 
-function expectWeekTicks() {
-  for (const label of ["DEC 14", "DEC 15", "DEC 16", "DEC 17", "DEC 18", "DEC 19", "DEC 20"]) {
-    expect(screen.getByText(label)).toBeTruthy();
+it("snaps the mouse to the point whose band it is in, also beside an inset", () => {
+  for (let x = 0; x <= 600; x += 7) {
+    const { left, width } = pointBandRange(periodIndexAt(x, 600, 7, "points")!, 600, 7)!;
+    expect(x).toBeGreaterThanOrEqual(left - 1e-6);
+    expect(x).toBeLessThanOrEqual(left + width + 1e-6);
   }
-}
+  // With an inset of 4 the points are at 4, 54 and 104.
+  const snapped = [0, 4, 28, 30, 78, 80, 108].map((x) => periodIndexAt(x, 108, 3, "points", 4));
+  expect(snapped).toEqual([0, 0, 0, 1, 1, 2, 2]);
+  expect(periodIndexAt(4, 8, 3, "points", 4)).toBe(1);
+});
 
-describe("UsageChart 7d sparse line interactions", () => {
-  it("renders hollow static dots, all 7 day ticks on wide 7d line charts, and shows day band + active dots on hover while keeping tooltip pointer-following", async () => {
-    const layout = mockPlotLayout(600);
-    try {
-      const periods = makeDayPeriods(7);
-      render(dailyChart(periods, "7d-wide"));
-      await layout.flush();
+it("marks the days of a week with dots and names each, and lights up the hovered day", async () => {
+  expect([0, 1, 7, SPARSE_POINT_THRESHOLD, 24].map(isSparsePointCount)).toEqual([
+    false,
+    true,
+    true,
+    true,
+    false,
+  ]);
+  await showChart(600);
+  expect(dots("static")).toHaveLength(14);
+  expect([band(), ...dots("active")]).toEqual([null]);
+  shows(...WEEK_TICKS);
 
-      // 2 active providers x 7 days = 14 hollow static dots
-      const staticDots = screen.getAllByTestId("usage-chart-static-dot");
-      expect(staticDots).toHaveLength(14);
-      expect(screen.queryByTestId("usage-chart-active-band")).toBeNull();
-      expect(screen.queryAllByTestId("usage-chart-active-dot")).toHaveLength(0);
+  moveMouse(plot(), 320);
+  expect(band()?.style).toMatchObject({ left: "250px", width: "100px" });
+  expect(dots("active").map(({ style }) => style.left)).toEqual(["296px", "296px"]);
+  // Paseo's borders are faint, and so is the outline of the tooltip.
+  const tooltip = screen.getByText("Dec 17").closest<HTMLElement>("[style*=border-top-color]");
+  const outline = tooltip?.style.borderTopColor.match(/([\d.]+)\)$/)?.[1];
+  expect(Number(outline)).toBeLessThanOrEqual(0.06);
 
-      // All 7 days shown on X axis at wide width
-      expectWeekTicks();
+  fireEvent.pointerLeave(plot());
+  expect([band(), ...dots("active")]).toEqual([null]);
+});
 
-      // Hover near day index 3 (x = 320, snapped to x = 300)
-      const plot = screen.getByRole("img", { name: /Usage chart/ });
-      fireEvent.pointerMove(plot, { clientX: 320, clientY: 90, pointerType: "mouse" });
+it("leaves the dots and the band out of a month, which names only three days", async () => {
+  await showChart(600, { periods: days(30) });
+  shows("DEC 14");
+  hides("DEC 15");
+  moveMouse(plot(), 300);
+  expect([band(), ...dots("static")]).toEqual([null]);
+  expect(dots("active")).toHaveLength(2);
+});
 
-      const band = screen.getByTestId("usage-chart-active-band");
-      expect(band.style.left).toBe("250px");
-      expect(band.style.width).toBe("100px");
+it("names only three days of a week where there is no room for seven", async () => {
+  await showChart(240);
+  shows("DEC 14", "DEC 17", "DEC 20");
+  hides("DEC 15");
+});
 
-      const activeDots = screen.getAllByTestId("usage-chart-active-dot");
-      expect(activeDots).toHaveLength(2);
-      for (const dot of activeDots) {
-        expect(dot.style.left).toBe("296px");
-      }
-
-      // Tooltip stays visible and shows the hovered day, its outline as faint as Paseo's borders
-      const tooltip = screen.getByText("Dec 17").closest<HTMLElement>("[style*=border-top-color]");
-      const outlineOpacity = Number(tooltip?.style.borderTopColor.match(/([\d.]+)\)$/)?.[1]);
-      expect(outlineOpacity).toBeLessThanOrEqual(0.06);
-
-      fireEvent.pointerLeave(plot);
-      expect(screen.queryByTestId("usage-chart-active-band")).toBeNull();
-      expect(screen.queryAllByTestId("usage-chart-active-dot")).toHaveLength(0);
-    } finally {
-      layout.restore();
-    }
+it("has no dots or band in Bar mode, and none for a provider without usage in Line mode", async () => {
+  const change = await showChart(600, {
+    providers: ["claude", "codex", "grok"],
+    chartStyle: "bar",
   });
+  shows(...WEEK_TICKS);
+  moveMouse(plot(), 300);
+  expect([band(), ...dots("static"), ...dots("active")]).toEqual([null]);
 
-  it("omits static dots and day band on dense 30d line charts while still showing hover active dots and 3 X-axis labels", async () => {
-    const layout = mockPlotLayout(600);
-    try {
-      const periods = makeDayPeriods(30);
-      render(dailyChart(periods, "30d-wide"));
-      await layout.flush();
+  change({ chartStyle: "line" });
+  expect(dots("static")).toHaveLength(14);
+  moveMouse(plot(), 300);
+  expect(dots("active")).toHaveLength(2);
+});
 
-      expect(screen.queryAllByTestId("usage-chart-static-dot")).toHaveLength(0);
-      // 30d keeps first / mid / last labels only (DEC 15 is day 1, not shown)
-      expect(screen.getByText("DEC 14")).toBeTruthy();
-      expect(screen.queryByText("DEC 15")).toBeNull();
-
-      const plot = screen.getByRole("img", { name: /Usage chart/ });
-      fireEvent.pointerMove(plot, { clientX: 300, clientY: 100, pointerType: "mouse" });
-
-      expect(screen.queryByTestId("usage-chart-active-band")).toBeNull();
-      expect(screen.getAllByTestId("usage-chart-active-dot")).toHaveLength(2);
-    } finally {
-      layout.restore();
-    }
-  });
-
-  it("falls back to 3 X-axis labels on narrow 7d widths", async () => {
-    const layout = mockPlotLayout(240);
-    try {
-      const periods = makeDayPeriods(7);
-      render(dailyChart(periods, "7d-narrow"));
-      await layout.flush();
-
-      expect(screen.getByText("DEC 14")).toBeTruthy();
-      expect(screen.getByText("DEC 17")).toBeTruthy();
-      expect(screen.getByText("DEC 20")).toBeTruthy();
-      expect(screen.queryByText("DEC 15")).toBeNull();
-    } finally {
-      layout.restore();
-    }
-  });
-
-  it("renders all 7 day ticks in Bar mode without line-only static dots or bands, and skips zero-total providers in Line mode", async () => {
-    const layout = mockPlotLayout(600);
-    try {
-      const periods = makeDayPeriods(7);
-      const { rerender } = render(dailyChart(periods, "7d-bar", ["claude", "codex", "grok"], "bar"));
-      await layout.flush();
-
-      expect(screen.queryAllByTestId("usage-chart-static-dot")).toHaveLength(0);
-      expectWeekTicks();
-      const plot = screen.getByRole("img", { name: /Usage chart/ });
-      fireEvent.pointerMove(plot, { clientX: 300, clientY: 90, pointerType: "mouse" });
-      expect(screen.queryByTestId("usage-chart-active-band")).toBeNull();
-      expect(screen.queryAllByTestId("usage-chart-active-dot")).toHaveLength(0);
-
-      // In Line mode, grok has total === 0 across all 7 days so only claude + codex draw dots
-      rerender(dailyChart(periods, "7d-bar", ["claude", "codex", "grok"]));
-      expect(screen.getAllByTestId("usage-chart-static-dot")).toHaveLength(14);
-      fireEvent.pointerMove(plot, { clientX: 300, clientY: 90, pointerType: "mouse" });
-      expect(screen.getAllByTestId("usage-chart-active-dot")).toHaveLength(2);
-    } finally {
-      layout.restore();
-    }
-  });
-
-  it("accounts for horizontal inset in periodIndexAt and caps tooltip minWidth on ultra-narrow plots", async () => {
-    // 3 points across width=108 with insetX=4 -> x positions at 4, 54, 104 (midpoints 29 and 79)
-    expect(periodIndexAt(0, 108, 3, "points", 4)).toBe(0);
-    expect(periodIndexAt(4, 108, 3, "points", 4)).toBe(0);
-    expect(periodIndexAt(28, 108, 3, "points", 4)).toBe(0);
-    expect(periodIndexAt(30, 108, 3, "points", 4)).toBe(1);
-    expect(periodIndexAt(78, 108, 3, "points", 4)).toBe(1);
-    expect(periodIndexAt(80, 108, 3, "points", 4)).toBe(2);
-    expect(periodIndexAt(108, 108, 3, "points", 4)).toBe(2);
-    // Width <= insetX * 2 falls back to full width without NaN/division by zero
-    expect(periodIndexAt(4, 8, 3, "points", 4)).toBe(1);
-
-    const layout = mockPlotLayout(100);
-    try {
-      const periods = makeDayPeriods(7);
-      const { container } = render(dailyChart(periods, "ultra-narrow", ["claude"]));
-      await layout.flush();
-
-      const plot = screen.getByRole("img", { name: /Usage chart/ });
-      fireEvent.pointerMove(plot, { clientX: 50, clientY: 90, pointerType: "mouse" });
-      const tooltipText = screen.getByText("Claude Code");
-      let node: HTMLElement | null = tooltipText;
-      let matchedMaxWidth: string | null = null;
-      let matchedMinWidth: string | null = null;
-      while (node && node !== container) {
-        if (node.style.maxWidth === "100px") {
-          matchedMaxWidth = node.style.maxWidth;
-          matchedMinWidth = node.style.minWidth;
-          break;
-        }
-        node = node.parentElement;
-      }
-      expect(matchedMaxWidth).toBe("100px");
-      expect(matchedMinWidth).toBe("100px");
-    } finally {
-      layout.restore();
-    }
-  });
+it("keeps the tooltip as narrow as a very narrow plot", async () => {
+  await showChart(100, { providers: ["claude"] });
+  moveMouse(plot(), 50);
+  const tooltip = screen.getByText("Claude Code").closest<HTMLElement>("[style*=max-width]");
+  expect(tooltip?.style).toMatchObject({ minWidth: "100px", maxWidth: "100px" });
 });
