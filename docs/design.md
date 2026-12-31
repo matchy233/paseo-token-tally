@@ -29,13 +29,15 @@ Opened from the sidebar footer (**Token Tally**) or Command Center (**Open usage
 - Keeps a copy of the one-row summary out of sight to measure what it needs. It shows quota bars when they fit, then tries a text-only row with regular spacing, a tighter row with the same labels, and the multi-column quota grid.
 - Shows its name in a tooltip once the pointer has rested on it for 500ms.
 
-### 3. Settings screen (`client/HistorySettings.tsx`)
+### 3. Settings screen (`client/HistorySettingsScreen.tsx`)
 
 Mounted at **Settings → Plugins → Token Tally → Usage history** (`id: "history"`). Groups three sections:
 
 1. **Display** (device-scoped `usage-page`): email redaction toggle (`maskEmails`) and limit display mode (`remaining` / `used`).
 2. **Usage history** (host-scoped `history`): retention period in days or unlimited (`retentionDays`) per host.
-3. **Limits & quota sources** (host-scoped `limits`): toggles for `piBalances`, `claudeExtraLogins`, `antigravityExtraLogins`, `codexResetCredits`, `quotaHistoryEnabled`, and `passiveCodexScan`.
+3. **Limits & quota sources** (host-scoped `limits`): toggles for `piBalances`, `claudeExtraLogins`, `antigravityExtraLogins`, `codexResetCredits`, `quotaHistoryEnabled`, and `passiveCodexScan`, which is disabled while quota history is off.
+
+The card of the retention period is in `client/HistorySettings.tsx`, because the Usage screen shows it in a dialog too.
 
 ### 4. Agent usage panel (`client/AgentUsagePanel.tsx`)
 
@@ -125,7 +127,7 @@ T3 Code's value wins, also off the 4px grid: `space(1.5)` is its `gap-1.5` and `
 | Report a warning or an error | [`Alert`](../client/ui.tsx) | An outline and text in the color of the tone, without a fill. One alert per tone holds all its messages. It masks emails when that setting is on. |
 | Set equal columns | [`grid`](../client/style.ts) | The frame's negative margin takes back the outer half gaps, so the columns end where the page does. |
 | Offer an icon action | [`IconButton`](../client/IconButton.tsx) | Name the action. A spinner keeps the icon slot and an omitted action leaves an inert spacer. |
-| Filter or edit a setting | [`ChoiceFilter`](../client/FilterBar.tsx), [`ChoiceSetting`](../client/HistorySettings.tsx) | Filters share selection rules. Settings keep the label, hint and error together and save to the selected scope. |
+| Filter or edit a setting | [`ChoiceFilter`](../client/FilterBar.tsx), [`HostSettings`](../client/HistorySettings.tsx) | Filters share selection rules. A setting that is on or off is Paseo's `SettingsSwitch`; that row keeps the label, hint and error together. |
 | Show temporary feedback | [`useTooltipTrigger`, `useDelayedFlag`, `LoadingState`](../client/ui.tsx) | Keep a pinned tooltip open on pointer exit. Cancel delayed feedback on exit or unmount. Reserve the plot height while loading. |
 | Display a breakdown | [`Table`, `TableRow`](../client/table.tsx) | One list of `FigureColumn`s gives a heading and the figures under it the same width. Keep numeric columns right-aligned. Period tables scroll horizontally. |
 | Draw a chart | [`useChartPointer`, `PlotArea`, `ChartTooltip`](../client/plot.tsx) | The pointer hook owns the active index. Keep static marks in `memo` components so a moving pointer renders only the guide, the active marks and the tooltip. |

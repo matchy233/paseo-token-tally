@@ -1,6 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { AGENT_USAGE_PANEL_ID, AgentUsagePanel } from "./client/AgentUsagePanel.js";
-import { HistorySettingsScreen } from "./client/HistorySettings.js";
+import { HistorySettingsScreen } from "./client/HistorySettingsScreen.js";
 import { UsageScreen } from "./client/UsageScreen.js";
 import { USAGE_SCREEN_ID, UsageSidebarItem } from "./client/UsageSidebarItem.js";
 import { withPluginUsageBackend } from "./client/PluginUsageBackend.js";

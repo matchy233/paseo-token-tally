@@ -64,7 +64,7 @@ They work on real folders and databases from `tempFolder()` (`server/files.fixtu
 
 ### Public UI boundary test
 
-`server/publicUiBoundary.test.ts` parses `client/publicUi.ts` with the TypeScript compiler API and recursively walks every local runtime import and re-export. The test fails if any reachable module imports runtime Paseo hooks (`usePaseo`, `useRpc`, `useHosts`, `getPaseoClient`) from `@getpaseo/plugin*`. Keep all Paseo wiring inside `index.client.tsx`, `client/PluginUsageBackend.tsx`, `client/UsageSidebarItem.tsx`, and `client/HistorySettings.tsx`.
+`server/publicUiBoundary.test.ts` parses `client/publicUi.ts` with the TypeScript compiler API and recursively walks every local runtime import and re-export. The test fails if any reachable module imports a name from `@getpaseo/plugin*` that is not in its list of what a page outside Paseo brings. Runtime hooks (`usePaseo`, `useRpc`, `useHosts`, `getPaseoClient`) are never on it; add another name only once such pages have it. Keep all Paseo wiring inside `index.client.tsx`, `client/PluginUsageBackend.tsx`, `client/UsageSidebarItem.tsx`, `client/AgentUsagePanel.tsx`, and `client/HistorySettingsScreen.tsx`.
 
 ## Layer 2: Playwright E2E (`e2e/`)
 
@@ -84,7 +84,7 @@ They work on real folders and databases from `tempFolder()` (`server/files.fixtu
 | Spec | Scenarios verified |
 | --- | --- |
 | `e2e/usage-screen.spec.ts` | Opening Usage via sidebar and Command Center; Cost/Tokens/Limits tabs; Model/Project/Hour/Day breakdowns; pagination and `pageSize` persistence across reload; provider/project/model filters; Line/Bar toggle; donut click/hover & two-tap touch; `DaypartEditor`; responsive mobile (`375px` / `320px`) and desktop (`800px`, `1080px`, `1100px`) layouts, first-frame stability and Cost → Tokens → Cost before hover; 7-day sparse node dots and hover day bands; instant-Escape dialog close. |
-| `e2e/dialogs-and-settings.spec.ts` | Model detail dialog -> **Set price** -> `PriceEditorModal` persistence across reload; Escape ordering (inner popover before dialog), Escape from a text field and Tab/Shift+Tab focus trapping; a dialog that leaves with its page and returns with it; **Usage history** retention days persistence across reload in Plugin settings; Project detail dialog stats and per-model breakdown. |
+| `e2e/dialogs-and-settings.spec.ts` | Model detail dialog -> **Set price** -> `PriceEditorModal` persistence across reload; Escape ordering (inner popover before dialog), Escape from a text field and Tab/Shift+Tab focus trapping; a dialog that leaves with its page and returns with it; retention days and limits switches kept across reload in Plugin settings; Project detail dialog stats and per-model breakdown. |
 
 ## Writing reliable tests
 

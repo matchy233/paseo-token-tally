@@ -86,8 +86,10 @@ test("leaves a dialog on its own page, and closes it on Escape from a field", as
   await expect(prices).toHaveCount(0);
 });
 
-test("keeps the days of history set in the settings of the plugin", async ({ page, usage }) => {
+test("keeps what is set in the settings of the plugin", async ({ page, usage }) => {
   const days = page.getByLabel(/Days of history on/);
+  const quotaHistory = page.getByRole("switch", { name: "Quota history" });
+  const backfill = page.getByRole("switch", { name: "Backfill Codex local history" });
   const openSettings = async () => {
     await usage.button("Settings").click();
     await page.getByText("Plugins", { exact: true }).first().click();
@@ -100,10 +102,15 @@ test("keeps the days of history set in the settings of the plugin", async ({ pag
   await days.fill("120");
   await usage.button(/Save history on/).click();
   await expect(page.getByText(/Keeps 120 days/i)).toBeVisible();
+  await expect(backfill).toBeEnabled();
+  await quotaHistory.click();
+  await expect(backfill).toBeDisabled();
 
   await usage.open();
   await openSettings();
   await expect(days).toHaveValue("120");
+  await expect(quotaHistory).not.toBeChecked();
+  await expect(backfill).toBeDisabled();
 });
 
 test("sets the days of history from the note on a change, also on a narrow screen", async ({
