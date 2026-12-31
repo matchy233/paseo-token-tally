@@ -27,13 +27,14 @@ import {
   Dot,
   PlotArea,
   SvgPlotLayer,
+  TooltipDate,
   TooltipRow,
   UprightLine,
   useChartPointer,
 } from "./plot.js";
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { GAP, ICON, RADIUS, roles, space, TEXT, WEIGHT } from "./scale.js";
-import { COVER, figures, font } from "./style.js";
+import { COVER, figures } from "./style.js";
 import { textStyles, useMeasuredWidth } from "./ui.js";
 
 const PLOT_HEIGHT = 224;
@@ -191,7 +192,7 @@ const BarColumn = memo(function BarColumn({
         flex: 1,
         justifyContent: "flex-end",
         backgroundColor: backdrop,
-        borderRadius: 3,
+        borderRadius: RADIUS.sm,
       }}
     >
       <View
@@ -302,24 +303,15 @@ const PeriodValues = memo(function PeriodValues({
   );
   return (
     <>
-      <Text style={font(role.muted, "xs", undefined, { marginBottom: space(1) })}>
-        {formatPeriod(resolution, periods[index]!, periods)}
-      </Text>
+      <TooltipDate theme={theme}>{formatPeriod(resolution, periods[index]!, periods)}</TooltipDate>
       {series.map(({ key, label, mark, color }, at) => (
-        <TooltipRow
-          key={key}
-          theme={theme}
-          mark={mark ?? <Dot fill={color} />}
-          label={label}
-          gap={GAP.group}
-        >
+        <TooltipRow key={key} theme={theme} mark={mark ?? <Dot fill={color} />} label={label}>
           {figure(values[at]!)}
         </TooltipRow>
       ))}
       <TooltipRow
         theme={theme}
         label="Total"
-        gap={GAP.group}
         style={{
           borderTopWidth: 1,
           borderTopColor: role.border,
@@ -370,12 +362,7 @@ export const SeriesChart = memo(function SeriesChart(props: ChartProps) {
         style={{ height: PLOT_HEIGHT }}
         tooltip={
           shown && active !== null && width > 0 ? (
-            <ChartTooltip
-              theme={theme}
-              pointer={shown}
-              plot={{ width, height: PLOT_HEIGHT }}
-              variant="usage"
-            >
+            <ChartTooltip theme={theme} pointer={shown} plot={{ width, height: PLOT_HEIGHT }}>
               <PeriodValues chart={props} index={active} />
             </ChartTooltip>
           ) : null

@@ -32,13 +32,15 @@ import {
 import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { periodColumns, type TableColumns } from "./responsive.js";
 import { GAP, ICON, roles, space, TEXT } from "./scale.js";
-import { font, row } from "./style.js";
+import { row } from "./style.js";
 import {
   Chip,
   type Figure,
   type FigureColumn,
   Figures,
   figureStyle,
+  RowName,
+  rowStyle,
   Table,
   TableRow,
 } from "./table.js";
@@ -126,14 +128,10 @@ function AmountRow({
   readonly unpriced?: boolean;
   readonly color: string;
 }) {
-  const { foreground, muted } = roles(theme);
   const title = (
-    <View style={row(GAP.inline, { flexShrink: 1 })}>
-      {leading}
-      <Text numberOfLines={1} style={font(foreground, "sm", undefined, { flexShrink: 1 })}>
-        {name}
-      </Text>
-    </View>
+    <RowName theme={theme} marks={leading}>
+      {name}
+    </RowName>
   );
   const line = row(GAP.inline, { flexWrap: "wrap" });
   return (
@@ -173,7 +171,7 @@ function AmountRow({
         }}
       >
         {detail ? (
-          <Text numberOfLines={1} style={font(muted, "xs", undefined, { flexShrink: 1 })}>
+          <Text numberOfLines={1} style={[textStyles(theme).label, { flexShrink: 1 }]}>
             {detail}
           </Text>
         ) : null}
@@ -300,7 +298,7 @@ const ProjectItem = memo(function ProjectItem({
 }) {
   const { theme, layout, metric, comparison, onOpen } = props;
   const { key, name, agents, sessions } = project;
-  const { accent, border, container, muted } = roles(theme);
+  const { accent, container, muted } = roles(theme);
   const several = machines.size > 1;
   const split = several && project.machines.length > 1;
   const labelOf = (serverId: string) => machines.get(serverId) ?? serverId;
@@ -351,10 +349,8 @@ const ProjectItem = memo(function ProjectItem({
             <View
               key={machine.serverId}
               style={row(0, {
-                padding: space(2),
+                ...rowStyle(theme, space(2)),
                 paddingLeft: space(2) + layout.index,
-                borderBottomWidth: 1,
-                borderBottomColor: border,
                 backgroundColor: container,
               })}
             >
@@ -466,12 +462,7 @@ const PeriodRow = memo(function PeriodRow({
       theme={theme}
       highlighted={highlighted}
       onHoverChange={(hovered) => onHoverKeyChange?.(entry.period, hovered)}
-      style={{
-        flexDirection: "row",
-        padding: space(2),
-        borderBottomWidth: 1,
-        borderBottomColor: roles(theme).border,
-      }}
+      style={{ flexDirection: "row", ...rowStyle(theme, space(2)) }}
     >
       <Text style={[textStyles(theme).body, first]}>
         {formatPeriod(resolution, entry.period, periods)}

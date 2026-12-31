@@ -2,7 +2,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { type ComponentProps, type ComponentPropsWithRef, type ReactNode, useMemo } from "react";
-import { ScrollView, Text, type TextStyle, View } from "react-native";
+import { ScrollView, Text, type TextStyle, View, type ViewStyle } from "react-native";
 import { Pager } from "./Pager.js";
 import { type BreakdownPaging, DEFAULT_PAGE_SIZE, type PageSize, paginate } from "./pagination.js";
 import { Dot } from "./plot.js";
@@ -35,6 +35,35 @@ export function figureStyle(theme: PluginTheme, width: number, strong = false): 
   return figures(strong ? foreground : muted, "sm", undefined, layout);
 }
 
+/** The line under a row, and the padding of its cells. */
+export const rowStyle = (theme: PluginTheme, paddingVertical = space(2.5)): ViewStyle => ({
+  paddingVertical,
+  paddingHorizontal: space(2),
+  borderBottomWidth: 1,
+  borderBottomColor: roles(theme).border,
+});
+
+/** What a row is about, behind its marks. */
+export const RowName = ({
+  theme,
+  marks,
+  children,
+}: {
+  readonly theme: PluginTheme;
+  readonly marks?: ReactNode;
+  readonly children: string;
+}) => (
+  <View style={row(GAP.related, { flexShrink: 1 })}>
+    {marks}
+    <Text
+      numberOfLines={1}
+      style={font(roles(theme).foreground, "sm", undefined, { flexShrink: 1 })}
+    >
+      {children}
+    </Text>
+  </View>
+);
+
 interface FigureRow<Name extends string> {
   readonly theme: PluginTheme;
   readonly columns: readonly FigureColumn<Name>[];
@@ -54,7 +83,7 @@ export function Figures<Name extends string>({ theme, columns, values }: FigureR
         {text}
       </Text>
     ) : (
-      <View key={name} style={{ width, alignItems: "flex-end", gap: GAP.inline }}>
+      <View key={name} style={{ width, alignItems: "flex-end", gap: space(0.5) }}>
         <Text numberOfLines={1} style={figures(strong ? foreground : muted, "sm")}>
           {text}
         </Text>
@@ -184,25 +213,20 @@ export function TableRow<Name extends string>({
     readonly bar: { readonly value: number; readonly peak: number; readonly color: string } | null;
     readonly children: ReactNode;
   }) {
-  const { foreground, muted, border } = roles(theme);
+  const { foreground, muted } = roles(theme);
   return (
-    <HoverRow
-      theme={theme}
-      accessibilityLabel={name}
-      {...press}
-      style={row(0, { padding: space(2), borderBottomWidth: 1, borderBottomColor: border })}
-    >
+    <HoverRow theme={theme} accessibilityLabel={name} {...press} style={row(0, rowStyle(theme))}>
       {(active) => (
         <>
           <Text style={figures(muted, "xs", undefined, { width: layout.index, flexShrink: 0 })}>
             {number}
           </Text>
-          <View style={{ flex: 1, overflow: "hidden", paddingRight: space(2), gap: GAP.inline }}>
+          <View style={{ flex: 1, overflow: "hidden", paddingRight: space(2), gap: space(0.5) }}>
             {children}
             {bar && (
               <View
                 aria-hidden
-                style={{ marginTop: space(2), height: 2, maxWidth: 192, width: "100%" }}
+                style={{ marginTop: space(1), height: 2, maxWidth: 192, width: "100%" }}
               >
                 {bar.value > 0 ? (
                   <View
@@ -237,7 +261,7 @@ export function TableRow<Name extends string>({
   );
 }
 
-/** A small outlined label, with a dot of `color` before it when one is given. */
+/** T3's outlined `Badge`, with a dot of `color` before the label when one is given. */
 export function Chip({
   theme,
   label,
@@ -253,18 +277,15 @@ export function Chip({
       style={row(GAP.inline, {
         maxWidth: "100%",
         flexShrink: color === undefined ? 1 : 0,
-        paddingHorizontal: space(2),
-        borderRadius: RADIUS.full,
+        paddingHorizontal: space(1) - 1,
+        borderRadius: RADIUS.sm,
         borderWidth: 1,
         borderColor: border,
         backgroundColor: container,
       })}
     >
       {color === undefined ? null : <Dot size={6} fill={color} />}
-      <Text
-        numberOfLines={1}
-        style={font(muted, "2xs", undefined, { flexShrink: 1, maxWidth: 160 })}
-      >
+      <Text numberOfLines={1} style={font(muted, "xs", "medium", { flexShrink: 1, maxWidth: 160 })}>
         {label}
       </Text>
     </View>

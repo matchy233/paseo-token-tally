@@ -6,7 +6,7 @@ import { Text, View } from "react-native";
 import { type ShareSegment, type SpeedCost, speedCostSegments } from "./aggregate.js";
 import { formatPercent, formatUsd } from "./format.js";
 import { Dot } from "./plot.js";
-import { GAP, RADIUS, roles } from "./scale.js";
+import { GAP, RADIUS, roles, space } from "./scale.js";
 import { figures, row } from "./style.js";
 import { Section, textStyles } from "./ui.js";
 
@@ -36,8 +36,8 @@ export const ShareBar = memo(function ShareBar({
   if (total <= 0) return null;
   const corner = (outer: boolean) => (outer ? RADIUS.sm : RADIUS.xs);
   return (
-    <Section theme={theme} title={title} aside={aside}>
-      <View aria-hidden style={{ flexDirection: "row", height: 8, gap: GAP.inline }}>
+    <Section theme={theme} title={title} aside={aside} gap={space(2.5)}>
+      <View aria-hidden style={{ flexDirection: "row", height: 8, gap: space(0.5) }}>
         {shown.map(({ label, value, ink }, index) => (
           <View
             key={label}
@@ -96,7 +96,7 @@ function Legend({
             accessibilityLabel={
               hidden ? undefined : `${label} ${amount}, ${formatPercent(value / total)}`
             }
-            style={row(GAP.inline)}
+            style={row(space(1.5))}
           >
             <Dot radius={RADIUS.xs} fill={foreground} opacity={ink} />
             <Text style={textStyles(theme).label}>{label}</Text>

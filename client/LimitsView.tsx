@@ -1,7 +1,6 @@
 // Ported from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.):
 // apps/web/src/components/usage/UsageLimitsPooled.tsx and UsageLimits.tsx (pooled limit cards).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, type ReactNode, useMemo } from "react";
 import { Text, View } from "react-native";
 import type { QuotaProvider } from "../shared/contracts/quota.js";
@@ -21,13 +20,14 @@ import type { LimitsReading } from "./limitsReader.js";
 import { formatBalanceSummary, formatResetsIn } from "./limitsCopy.js";
 import { LimitWindowCard } from "./LimitWindowCard.js";
 import type { LimitLook } from "./PoolBar.js";
+import { Dot } from "./plot.js";
 import { knownProvider, ProviderMark, providerColors } from "./providers.js";
 import { SensitiveText } from "./RedactedText.js";
-import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT } from "./scale.js";
+import { GAP, RADIUS, roles, space, TABULAR, TEXT } from "./scale.js";
 import { SegmentPopoverRoot } from "./SegmentPopover.js";
 import { figures, font, row } from "./style.js";
 import { cardSurface } from "./surfaces.js";
-import { CENTERED_STATE, textStyles } from "./ui.js";
+import { Alert, textStyles } from "./ui.js";
 import type { LimitsData } from "./useLimitsData.js";
 
 /** The mark Paseo's Usage card shows on a report it could not read. */
@@ -57,23 +57,14 @@ function LimitCard({
   return (
     <View style={[cardSurface(role, "outer"), { gap: GAP.group }]}>
       <View accessibilityRole="header" style={row(GAP.related)}>
-        <View style={{ ...CENTERED_STATE, width: 20, height: 20 }}>
-          <ProviderMark provider={knownProvider(driver)} size={ICON["4"]} theme={theme} />
-        </View>
+        <ProviderMark provider={knownProvider(driver)} size={space(5)} theme={theme} />
         <Text style={font(role.foreground, "sm", "medium", { flexShrink: 1, minWidth: 0 })}>
           <SensitiveText text={displayName} />
         </Text>
         <View style={row(GAP.group, { marginLeft: "auto" })}>
           {mark ? (
-            <View style={row(GAP.inline)}>
-              <View
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: RADIUS.sm,
-                  backgroundColor: status === "error" ? role.destructive : role.muted,
-                }}
-              />
+            <View style={row(space(1.5))}>
+              <Dot fill={status === "error" ? role.destructive : role.muted} />
               <Text style={font(role.muted, "xs")}>{mark}</Text>
             </View>
           ) : null}
@@ -91,39 +82,6 @@ function LimitCard({
         </View>
       </View>
       {children}
-    </View>
-  );
-}
-
-/** Paseo's warning alert: amber border, icon and text. */
-function WarningBox({
-  theme,
-  messages,
-}: {
-  readonly theme: PluginTheme;
-  readonly messages: readonly string[];
-}) {
-  const { warning } = roles(theme);
-  return (
-    <View
-      accessibilityRole="alert"
-      style={{
-        flexDirection: "row",
-        gap: GAP.related,
-        padding: space(3),
-        borderRadius: RADIUS.lg,
-        borderWidth: 1,
-        borderColor: warning,
-      }}
-    >
-      <Icon name="TriangleAlert" size={ICON["4"]} color={warning} />
-      <View style={{ flex: 1, gap: GAP.inline }}>
-        {messages.map((message) => (
-          <Text key={message} style={font(warning, "sm")}>
-            <SensitiveText text={message} />
-          </Text>
-        ))}
-      </View>
     </View>
   );
 }
@@ -156,7 +114,7 @@ function Balance({
           flexWrap: "wrap",
           alignItems: "baseline",
           justifyContent: "space-between",
-          columnGap: GAP.section,
+          columnGap: GAP.group,
           rowGap: GAP.inline,
         }}
       >
@@ -387,10 +345,10 @@ export function LimitsView({
             status={problem.status}
             refresh={accountRefresh}
           >
-            <WarningBox theme={theme} messages={[problem.message]} />
+            <Alert theme={theme} tone="warning" messages={[problem.message]} />
           </LimitCard>
         ))}
-        {notices.length > 0 ? <WarningBox theme={theme} messages={notices} /> : null}
+        {notices.length > 0 ? <Alert theme={theme} tone="warning" messages={notices} /> : null}
       </View>
     </SegmentPopoverRoot>
   );

@@ -17,7 +17,7 @@ import { formatTokens, formatUsd } from "./format.js";
 import { isAllUnpriced, usageStats } from "./modelDetails.js";
 import { GAP, roles, space } from "./scale.js";
 import { ShareBar, SpeedCostBar } from "./ShareBar.js";
-import { figures } from "./style.js";
+import { figures, grid } from "./style.js";
 import { textStyles } from "./ui.js";
 import { UsageChart } from "./UsageChart.js";
 
@@ -56,7 +56,8 @@ export function UsageDialog({
   readonly children?: ReactNode;
 }) {
   const unpriced = isAllUnpriced(usage);
-  const half = { width: compact ? "100%" : "50%", paddingRight: compact ? 0 : space(5) } as const;
+  const stats = grid(compact ? 2 : 4, GAP.panel, GAP.section);
+  const { frame, cell } = grid(compact ? 1 : 2, space(10), GAP.spacious);
   return (
     <Dialog
       theme={theme}
@@ -69,14 +70,16 @@ export function UsageDialog({
     >
       <DialogPanel beforeFooter={Boolean(footer)}>
         <View style={{ gap: GAP.spacious }}>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: GAP.section }}>
+          <View style={stats.frame}>
             {usageStats(usage).map(([label, value]) => (
               <View
                 key={label}
+                // A long figure takes the room it needs.
                 style={{
-                  minWidth: compact ? "50%" : "25%",
-                  paddingRight: space(6),
-                  gap: GAP.inline,
+                  ...stats.cell,
+                  width: "auto",
+                  minWidth: stats.cell.width,
+                  gap: space(0.5),
                 }}
               >
                 <Text style={textStyles(theme).label}>{label}</Text>
@@ -94,9 +97,9 @@ export function UsageDialog({
             chartStyle={chartStyle}
             widthCacheKey="usage-chart-dialog"
           />
-          <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: GAP.spacious }}>
+          <View style={frame}>
             {unpriced ? null : (
-              <View style={half}>
+              <View style={cell}>
                 <ShareBar
                   theme={theme}
                   title="Cost by type"
@@ -105,7 +108,7 @@ export function UsageDialog({
                 />
               </View>
             )}
-            <View style={half}>
+            <View style={cell}>
               <ShareBar
                 theme={theme}
                 title="Tokens by type"
@@ -114,7 +117,7 @@ export function UsageDialog({
               />
             </View>
             {!unpriced && hasSpeedCost(usage.speedCost) ? (
-              <View style={half}>
+              <View style={cell}>
                 <SpeedCostBar theme={theme} cost={usage.speedCost} />
               </View>
             ) : null}

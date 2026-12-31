@@ -14,7 +14,7 @@ const LIGHT_FILTER = "blur(12px) saturate(1.14)";
 const DARK_FILTER = "blur(16px) saturate(1.08)";
 
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
-const RGB = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*[\d.]+\s*)?\)$/i;
+const RGB = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/i;
 
 export type Rgb = readonly [number, number, number];
 
@@ -29,10 +29,11 @@ export function parseRgb(color: string): Rgb | null {
   return rgb ? [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])] : null;
 }
 
-/** `color` at `alpha`; a format it cannot read comes back unchanged, so it stays solid. */
+/** `color` at `alpha` of its own opacity; a format it cannot read comes back unchanged. */
 export function withAlpha(color: string, alpha: number): string {
   const rgb = parseRgb(color);
-  return rgb ? `rgba(${rgb.join(", ")}, ${alpha})` : color;
+  const opacity = Number(RGB.exec(color)?.[4] ?? 1);
+  return rgb ? `rgba(${rgb.join(", ")}, ${Number((opacity * alpha).toFixed(4))})` : color;
 }
 
 export function isDarkColor(color: string): boolean {

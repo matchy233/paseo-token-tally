@@ -12,6 +12,7 @@ import {
   Dot,
   PlotArea,
   SvgPlotLayer,
+  TooltipDate,
   TooltipRow,
   UprightLine,
   useChartPointer,
@@ -365,20 +366,19 @@ const QuotaValues = memo(function QuotaValues({
   const note = endNotes?.get(index);
   const nothing = look.inline ? "—" : "No data";
   const value = (
-    <Text style={figures(role.foreground, "xs", "semibold")}>
+    <Text style={figures(role.foreground, "xs")}>
       {shown === null ? nothing : `${estimated ? "~" : ""}${shown}%`}
     </Text>
   );
   return (
     <>
-      <Text style={font(role.muted, "2xs")}>
+      <TooltipDate theme={theme}>
         {`${formatShortDateTime(bar.bucketStartMs)} – ${formatShortDateTime(bar.bucketEndMs)}`}
-      </Text>
+      </TooltipDate>
       <TooltipRow
         theme={theme}
         mark={<EstimateDot theme={theme} color={color} estimated={estimated} />}
         label={displayMode === "used" ? "Used" : "Remaining"}
-        gap={look.inline ? GAP.related : GAP.group}
       >
         {look.inline && reset ? (
           <View style={row(GAP.inline)}>
@@ -490,12 +490,7 @@ const QuotaPlotBody = memo(function QuotaPlotBody({
       style={{ flex: 1 }}
       tooltip={
         shown && active !== null && width > 0 ? (
-          <ChartTooltip
-            theme={theme}
-            pointer={shown}
-            plot={{ width, height: look.height }}
-            variant={look.inline ? "window" : "plan"}
-          >
+          <ChartTooltip theme={theme} pointer={shown} plot={{ width, height: look.height }}>
             <QuotaValues theme={theme} data={data} index={active} />
           </ChartTooltip>
         ) : null
@@ -573,7 +568,7 @@ export function QuotaPlot(props: QuotaPlotProps) {
             {legend.map((reason) => {
               const { color, legendLabel } = resetReasonVisual(reason, theme);
               return (
-                <View key={reason} style={row(GAP.inline)}>
+                <View key={reason} style={row(space(1.5))}>
                   <View
                     style={{
                       width: 10,

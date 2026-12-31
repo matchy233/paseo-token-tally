@@ -288,8 +288,10 @@ describe("UsageChart 7d sparse line interactions", () => {
         expect(dot.style.left).toBe("296px");
       }
 
-      // Tooltip stays visible and shows the hovered day
-      expect(screen.getByText("Dec 17")).toBeTruthy();
+      // Tooltip stays visible and shows the hovered day, its outline as faint as Paseo's borders
+      const tooltip = screen.getByText("Dec 17").closest<HTMLElement>("[style*=border-top-color]");
+      const outlineOpacity = Number(tooltip?.style.borderTopColor.match(/([\d.]+)\)$/)?.[1]);
+      expect(outlineOpacity).toBeLessThanOrEqual(0.06);
 
       fireEvent.pointerLeave(plot);
       expect(screen.queryByTestId("usage-chart-active-band")).toBeNull();

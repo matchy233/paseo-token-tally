@@ -1,6 +1,6 @@
 # UI Design and Views
 
-Token Tally's client UI (`client/`) renders inside Paseo using React Native primitives (`react-native` on desktop/mobile and `react-native-web` on web) styled against Paseo's `PluginTheme`. Visual proportions, spacing, and typography follow a compact numeric scale derived from T3 Code (`client/scale.ts`).
+Token Tally's client UI (`client/`) renders inside Paseo using React Native primitives (`react-native` on desktop/mobile and `react-native-web` on web) styled against Paseo's `PluginTheme`. Sizes, spacing, radii, shadows and typography are T3 Code's (`client/scale.ts`, `client/surfaces.ts`); the colors are Paseo's. The details of an account, warnings and errors, the calendar and the shadow of menus are Token Tally's own: do not port T3's look for them.
 
 ## Views
 
@@ -87,6 +87,8 @@ Use the [Material 3 token model](https://m3.material.io/foundations/design-token
 
 Read `roles(theme)` from [scale.ts](../client/scale.ts) during render. The host supplies the theme on web and native. Keep the mapping from host color names here so a theme change reaches every consumer.
 
+Paseo's `border` is see-through and already as faint as T3 Code's borders at half strength. Use it as it is where T3 has `border-border/50` to `/70`. `withAlpha` multiplies the opacity a color already has.
+
 | Role | Use |
 | --- | --- |
 | `background`, `container`, `popover` | Page or dialog, grouped content, floating menus |
@@ -101,7 +103,7 @@ The `./ui` entry point exposes `roles`, `providerColors`, `DAYPART_COLORS` and t
 
 ### Spacing and timing
 
-Keep gaps, margins and padding on a 4px grid. Choose a gap by the relationship between siblings. Use the same token when computing whether a row fits. Use `space(n)` with a whole number of steps for insets and custom distances. Text metrics, border widths, touch targets and plot coordinates have independent scales.
+T3 Code's value wins, also off the 4px grid: `space(1.5)` is its `gap-1.5` and `space(2.5)` its `py-2.5`. For what T3 does not have, stay on the 4px grid and choose a `GAP` by the relationship between siblings. Use the same value when computing whether a row fits. Text metrics, border widths, touch targets and plot coordinates have independent scales.
 
 | Token | px | Example |
 | --- | ---: | --- |
@@ -119,7 +121,9 @@ Keep gaps, margins and padding on a 4px grid. Choose a gap by the relationship b
 | Task | Reuse | Keep stable |
 | --- | --- | --- |
 | Group a heading and controls | [`Section`](../client/ui.tsx) | Put actions in `aside` so they wrap with the heading. |
-| Show a card, menu or tooltip | [`cardSurface`, `menuSurface`, `floatingSurface`](../client/surfaces.ts) | Choose the surface by purpose. Radius, border, shadow and the web glass fallback belong together. |
+| Show a card, menu or tooltip | [`cardSurface`, `menuSurface`, `floatingSurface`](../client/surfaces.ts) | Choose the surface by purpose. Radius, padding, border, shadow and the web glass fallback belong together. |
+| Report a warning or an error | [`Alert`](../client/ui.tsx) | An outline and text in the color of the tone, without a fill. One alert per tone holds all its messages. It masks emails when that setting is on. |
+| Set equal columns | [`grid`](../client/style.ts) | The frame's negative margin takes back the outer half gaps, so the columns end where the page does. |
 | Offer an icon action | [`IconButton`](../client/IconButton.tsx) | Name the action. A spinner keeps the icon slot and an omitted action leaves an inert spacer. |
 | Filter or edit a setting | [`ChoiceFilter`](../client/FilterBar.tsx), [`ChoiceSetting`](../client/HistorySettings.tsx) | Filters share selection rules. Settings keep the label, hint and error together and save to the selected scope. |
 | Show temporary feedback | [`useTooltipTrigger`, `useDelayedFlag`, `LoadingState`](../client/ui.tsx) | Keep a pinned tooltip open on pointer exit. Cancel delayed feedback on exit or unmount. Reserve the plot height while loading. |
@@ -145,7 +149,7 @@ Active on `UsageScreen` when no text input, popover, or dialog has focus:
 
 ### Email redaction (`client/RedactedText.tsx`)
 
-When **Mask emails** (`usage-page.maskEmails`) is enabled, account emails rendered on the **Limits** tab and quota history cards pass through `RedactedText` so screenshots and screen-shares can hide account identifiers without changing underlying account keys. The agent usage panel applies the same setting to the agent title and session metrics, and masks while the setting is still loading.
+When **Mask emails** (`usage-page.maskEmails`) is enabled, account emails rendered on the **Limits** tab, in quota history cards and in warnings and errors pass through `RedactedText` so screenshots and screen-shares can hide account identifiers without changing underlying account keys. The agent usage panel applies the same setting to the agent title and session metrics, and masks while the setting is still loading.
 
 ## The `UsageBackendContext` boundary
 

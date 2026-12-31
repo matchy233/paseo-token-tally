@@ -2,7 +2,7 @@
 // apps/web/src/components/usage/UsagePage.tsx (header, filters and page layout).
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { type ComponentProps, Fragment, type ReactNode, useMemo, useRef, useState } from "react";
 import {
   Platform,
@@ -38,7 +38,7 @@ import { PriceEditor } from "./PriceEditorModal.js";
 import { ProviderMark } from "./providers.js";
 import { RedactionProvider } from "./RedactedText.js";
 import { PAGE_MAX_WIDTH, pageLayout } from "./responsive.js";
-import { DELAY_MS, GAP, ICON, RADIUS, roles, space } from "./scale.js";
+import { DELAY_MS, GAP, ICON, roles, space } from "./scale.js";
 import {
   type FilterDimension,
   isShown,
@@ -50,6 +50,7 @@ import {
 import type { UsageTab } from "./shortcuts.js";
 import { font, row, spread } from "./style.js";
 import {
+  Alert,
   LoadingState,
   PAGE_STATE,
   Segmented,
@@ -73,33 +74,7 @@ const TAB_OPTIONS = [
   { value: "limits", label: "Limits" },
 ] as const;
 
-const PERIOD_MIN_WIDTH = 320;
-
-function ErrorBanner({
-  theme,
-  message,
-}: {
-  readonly theme: PluginTheme;
-  readonly message: string;
-}) {
-  const role = roles(theme);
-  return (
-    <View
-      accessibilityRole="alert"
-      style={row(GAP.related, {
-        paddingHorizontal: space(3),
-        paddingVertical: space(2),
-        borderRadius: RADIUS.lg,
-        borderWidth: 1,
-        borderColor: role.destructive,
-        backgroundColor: role.container,
-      })}
-    >
-      <Icon name="TriangleAlert" size={ICON["3.5"]} color={role.destructive} />
-      <Text style={font(role.destructive, "xs", undefined, { flexShrink: 1 })}>{message}</Text>
-    </View>
-  );
-}
+const PERIOD_MIN_WIDTH = 328;
 
 type FiguresProps = Omit<
   ComponentProps<typeof UsageOverview>,
@@ -211,7 +186,6 @@ function ScreenHeader({
 }) {
   const role = roles(theme);
   const { stacked } = page;
-  const compact = page.headerMode === "compact";
   const menu = {
     theme,
     filter,
@@ -248,7 +222,7 @@ function ScreenHeader({
     <View
       role="navigation"
       aria-label="Usage breadcrumb"
-      style={row(GAP.inline, stacked ? { zIndex: 20, minHeight: space(7) } : { flex: 1 })}
+      style={row(page.breadcrumbGap, stacked ? { zIndex: 20, minHeight: space(7) } : { flex: 1 })}
     >
       {stacked ? null : title}
       {menus.map((item, index) =>
@@ -269,15 +243,15 @@ function ScreenHeader({
     <View
       style={{
         zIndex: 10,
-        paddingLeft: space(compact ? 4 : 5),
-        paddingRight: space(compact ? 2 : 3),
+        paddingLeft: space(5),
+        paddingRight: space(2),
         paddingVertical: space(2),
         gap: GAP.related,
         borderBottomWidth: 1,
         borderBottomColor: role.border,
       }}
     >
-      <View style={spread(compact ? GAP.related : GAP.group, { zIndex: 30, minHeight: space(8) })}>
+      <View style={spread(GAP.inline, { zIndex: 30, minHeight: space(8) })}>
         {stacked ? title : breadcrumb}
         {children}
       </View>
@@ -550,7 +524,7 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
                 style={caption ? { gap: GAP.inline, marginBottom: space(4) } : undefined}
               >
                 {(caption || []).map((line, index) => (
-                  <Text key={`${index}:${line}`} style={textStyles(theme).label}>
+                  <Text key={`${index}:${line}`} style={textStyles(theme).muted}>
                     {line}
                   </Text>
                 ))}
@@ -561,7 +535,9 @@ export function UsageScreen({ theme, layout, host, navigation }: PluginScreenPro
                 </View>
               ) : content ? (
                 <View style={{ gap: GAP.section }}>
-                  {error ? <ErrorBanner theme={theme} message={error.message} /> : null}
+                  {error ? (
+                    <Alert theme={theme} tone="destructive" compact messages={[error.message]} />
+                  ) : null}
                   {content}
                 </View>
               ) : (

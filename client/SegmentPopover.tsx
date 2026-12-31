@@ -33,11 +33,11 @@ import {
 import { DELAY_MS, GAP, ICON, RADIUS, roles, space } from "./scale.js";
 import { figures, font, row, spread } from "./style.js";
 import { floatingSurface } from "./surfaces.js";
-import { textStyles, useHover } from "./ui.js";
+import { Button, textStyles } from "./ui.js";
 import { useUsageBackend } from "./usageBackend.js";
 import type { LimitsData } from "./useLimitsData.js";
 
-const POPOVER_WIDTH = 288;
+const POPOVER_WIDTH = space(72);
 const POPOVER_GAP = space(2);
 /** Native shows a sheet instead. */
 const INLINE = Platform.OS === "web";
@@ -238,13 +238,12 @@ function Floating({
       onHoverOut={onHoverOut}
       onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
       style={{
-        ...floatingSurface(roles(theme), "segment"),
+        ...floatingSurface(roles(theme), "popover"),
         position: "absolute",
         ...placeOf(anchor, { width, height }, room),
         width,
         // Hidden for the first frame, until its height is known.
         opacity: height > 0 ? 1 : 0,
-        padding: space(3),
         cursor: "auto",
       }}
     >
@@ -302,46 +301,6 @@ export function SegmentTrigger({
   );
 }
 
-function SmallButton({
-  theme,
-  label,
-  onPress,
-  disabled = false,
-  primary = false,
-}: {
-  readonly theme: PluginTheme;
-  readonly label: string;
-  readonly onPress: () => void;
-  readonly disabled?: boolean;
-  readonly primary?: boolean;
-}) {
-  const role = roles(theme);
-  const [hovered, hover] = useHover();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      onPress={onPress}
-      {...hover}
-      style={({ pressed }) => ({
-        paddingHorizontal: space(2),
-        paddingVertical: space(1),
-        borderRadius: RADIUS.md,
-        borderWidth: 1,
-        borderColor: primary ? role.foreground : role.border,
-        backgroundColor: primary
-          ? role.foreground
-          : hovered || pressed
-            ? role.highlight
-            : role.container,
-        opacity: disabled ? 0.5 : 1,
-      })}
-    >
-      <Text style={font(primary ? role.background : role.foreground, "xs", "medium")}>{label}</Text>
-    </Pressable>
-  );
-}
-
 type Detail = readonly [label: string, value: string | false | null | undefined];
 
 /** Who the account is, how much is left and when it comes back, and its banked resets. */
@@ -389,6 +348,7 @@ function SegmentDetails({
     borderTopColor: role.border,
     paddingTop: space(3),
   } as const;
+  const button = { theme, size: "detail", variant: "outline" } as const;
   return (
     <View style={{ gap: GAP.group }}>
       <View style={{ gap: GAP.inline }}>
@@ -429,14 +389,14 @@ function SegmentDetails({
               <Text style={figures(role.muted, "xs", undefined, { flexShrink: 1 })}>
                 {choice.summary}
               </Text>
-              <SmallButton theme={theme} label="Use" onPress={() => onRedeem(choice)} />
+              <Button {...button} label="Use" onPress={() => onRedeem(choice)} />
             </View>
           ))}
         </View>
       ) : null}
       {onRefresh ? (
         <View style={[section, { alignItems: "flex-end" }]}>
-          <SmallButton theme={theme} label="Refresh account" disabled={busy} onPress={onRefresh} />
+          <Button {...button} label="Refresh account" disabled={busy} onPress={onRefresh} />
         </View>
       ) : null}
     </View>
@@ -492,10 +452,15 @@ function ResetCreditConfirm({
       <Modal.Content>
         <Text style={textStyles(theme).body}>{redemption?.choice.confirmDescription}</Text>
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: GAP.related }}>
-          <SmallButton theme={theme} label="Cancel" disabled={busy} onPress={onClose} />
-          <SmallButton
+          <Button
             theme={theme}
-            primary
+            variant="outline"
+            label="Cancel"
+            disabled={busy}
+            onPress={onClose}
+          />
+          <Button
+            theme={theme}
             label={busy ? "Using…" : "Use reset"}
             disabled={busy || redemption === null}
             onPress={() => redemption && mutation.mutate(redemption)}

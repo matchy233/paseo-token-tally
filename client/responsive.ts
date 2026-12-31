@@ -57,16 +57,21 @@ export function pageDensity(width: number, compact: boolean): PageDensity {
 }
 
 const PAGE_PADDING = {
-  compact: { paddingHorizontal: space(4), paddingTop: space(5) },
-  wide: { paddingHorizontal: space(6), paddingTop: space(7) },
+  compact: { paddingHorizontal: space(5), paddingTop: space(6) },
+  wide: { paddingHorizontal: space(6), paddingTop: space(6) },
   spacious: { paddingHorizontal: space(8), paddingTop: space(8) },
 };
 
 export function pageLayout(width: number, compact: boolean) {
   const density = pageDensity(width, compact);
+  const headerMode = resolveHeaderMode(width, compact);
+  const stacked = headerIsStacked(width, compact);
+  // Beside the wide controls T3's gap has no room until the page is spacious.
+  const crowded = headerMode === "wide" && density !== "spacious";
   return {
-    headerMode: resolveHeaderMode(width, compact),
-    stacked: headerIsStacked(width, compact),
+    headerMode,
+    stacked,
+    breadcrumbGap: stacked ? GAP.related : crowded ? GAP.inline : GAP.group,
     compactPage: density === "compact",
     padding: PAGE_PADDING[density],
   };
@@ -110,7 +115,7 @@ const STANDARD = {
   donut: 248,
   gap: GAP.panel,
   heroGap: GAP.panel,
-  totalInset: space(4),
+  totalInset: space(6),
 } as const;
 const ROOMY = {
   headline: 320,

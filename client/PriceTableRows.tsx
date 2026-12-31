@@ -17,7 +17,7 @@ import {
   withPrice,
 } from "./priceTable.js";
 import { MONO, RADIUS, roles, space, TABULAR, TEXT } from "./scale.js";
-import { font } from "./style.js";
+import { DISABLED_OPACITY, font } from "./style.js";
 import { singleLineInputStyle, useHover } from "./ui.js";
 
 const CELL: ViewStyle = { padding: space(2), justifyContent: "center" };
@@ -62,16 +62,16 @@ function CompactInput({
       inputMode={mono ? "decimal" : "text"}
       editable={!locked}
       style={{
-        height: space(7),
+        height: space(7.5),
         minWidth: 0,
-        paddingHorizontal: space(2),
+        paddingHorizontal: space(2.5) - 1,
         borderRadius: RADIUS.md,
         borderWidth: 1,
         borderColor: invalid ? role.destructive : role.border,
         backgroundColor: role.background,
         color: role.foreground,
-        ...singleLineInputStyle(TEXT.xs.fontSize, space(7) - 2),
-        opacity: locked ? 0.64 : 1,
+        ...singleLineInputStyle(TEXT.xs.fontSize, space(7)),
+        opacity: locked ? DISABLED_OPACITY : 1,
         ...(mono && { fontFamily: MONO, fontVariant: TABULAR }),
       }}
     />
@@ -263,7 +263,7 @@ export function PriceTable({
               <Text
                 style={font(role.muted, "xs", undefined, {
                   textAlign: "center",
-                  padding: space(8),
+                  paddingVertical: space(6),
                 })}
               >
                 {saved

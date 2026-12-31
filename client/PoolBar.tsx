@@ -4,6 +4,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, useMemo } from "react";
 import { Text, View } from "react-native";
+import { withAlpha } from "./glass.js";
 import { hatchWidthPercent, paceMark } from "./limitBar.js";
 import {
   creditCount,
@@ -73,13 +74,13 @@ function Refill({ theme, member, now, chip = false }: MemberProps & { readonly c
   return (
     <View
       testID={chip ? "limit-reset-chip" : undefined}
-      style={row(GAP.inline, {
+      style={row(space(1.5), {
         marginLeft: "auto",
         ...(chip && {
-          paddingHorizontal: space(2),
-          paddingVertical: space(1),
+          paddingHorizontal: space(1.5),
+          paddingVertical: space(0.5),
           borderRadius: RADIUS.sm,
-          backgroundColor: role.background,
+          backgroundColor: withAlpha(role.background, 0.85),
         }),
       })}
     >
@@ -90,7 +91,7 @@ function Refill({ theme, member, now, chip = false }: MemberProps & { readonly c
       ) : null}
       {refillIn && credits ? <Text style={figures(role.muted, "2xs")}>·</Text> : null}
       {credits ? (
-        <View style={row(GAP.inline)}>
+        <View style={row(space(0.5))}>
           <Icon name="Ticket" size={ICON["3"]} color={role.foreground} />
           <Text style={figures(role.foreground, "2xs", "semibold")}>{credits}</Text>
         </View>
@@ -173,7 +174,7 @@ function PoolSegment({
         </>
       ) : null}
       {roomy ? (
-        <View style={row(GAP.inline, { flex: 1, paddingHorizontal: space(2) })}>
+        <View style={row(space(1.5), { flex: 1, paddingHorizontal: space(2) })}>
           {showAccountName ? <AccountShare {...look} member={member} /> : null}
           <Refill {...look} member={member} chip />
         </View>
@@ -190,7 +191,7 @@ function PoolSegment({
 function LegendRow({ slot, member, ...look }: MemberProps & { readonly slot: PoolSlot }) {
   const { theme, color } = look;
   return (
-    <View style={row(GAP.inline, { paddingHorizontal: space(2), paddingVertical: space(1) })}>
+    <View style={row(space(1.5), { minHeight: space(7), paddingHorizontal: space(2) })}>
       <View style={{ ...CENTERED_STATE, width: 16, height: 16 }}>
         <View
           style={{

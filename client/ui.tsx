@@ -23,8 +23,9 @@ import {
 import { changeLabel, type ComparedChange, formatChange } from "./comparison.js";
 import { webElement } from "./dom.js";
 import { withAlpha } from "./glass.js";
-import { GAP, ICON, RADIUS, roles, space, TABULAR } from "./scale.js";
-import { figures, font, row, spread } from "./style.js";
+import { SensitiveText } from "./RedactedText.js";
+import { GAP, ICON, RADIUS, roles, space, TABULAR, TEXT, WEIGHT } from "./scale.js";
+import { DISABLED_OPACITY, font, row, spread } from "./style.js";
 
 const MAX_MEASURED_WIDTHS = 256;
 const measuredWidths = new Map<string, number>();
@@ -62,12 +63,12 @@ export function useMeasuredWidth(key: string) {
 export function textStyles(theme: PluginTheme) {
   const { foreground, muted } = roles(theme);
   return {
-    sectionTitle: font(foreground, "sm", "medium"),
-    label: font(muted, "xs"),
-    body: font(foreground, "sm"),
-    muted: font(muted, "sm"),
-    figure: figures(foreground, "base", "medium"),
-    axis: figures(muted, "3xs"),
+    sectionTitle: { color: foreground, ...TEXT.sm, fontWeight: WEIGHT.medium },
+    label: { color: muted, ...TEXT.xs },
+    body: { color: foreground, ...TEXT.sm },
+    muted: { color: muted, ...TEXT.sm },
+    figure: { color: foreground, ...TEXT.base, fontWeight: WEIGHT.medium, fontVariant: TABULAR },
+    axis: { color: muted, ...TEXT["3xs"], fontVariant: TABULAR },
   } satisfies Record<string, TextStyle>;
 }
 
@@ -139,6 +140,47 @@ export function LoadingState({
   );
 }
 
+/** A warning or an error in an outline of its colour. */
+export function Alert({
+  theme,
+  tone,
+  messages,
+  compact = false,
+}: {
+  readonly theme: PluginTheme;
+  readonly tone: "warning" | "destructive";
+  readonly messages: readonly string[];
+  readonly compact?: boolean;
+}) {
+  const color = roles(theme)[tone];
+  const size = compact ? "xs" : "sm";
+  return (
+    <View
+      accessibilityRole="alert"
+      style={{
+        flexDirection: "row",
+        gap: GAP.related,
+        paddingHorizontal: space(3),
+        paddingVertical: space(compact ? 2 : 3),
+        borderRadius: RADIUS.lg,
+        borderWidth: 1,
+        borderColor: color,
+      }}
+    >
+      <View style={{ ...CENTERED_STATE, height: TEXT[size].lineHeight }}>
+        <Icon name="TriangleAlert" size={ICON[compact ? "3.5" : "4"]} color={color} />
+      </View>
+      <View style={{ flexShrink: 1, gap: GAP.inline }}>
+        {messages.map((message) => (
+          <Text key={message} style={font(color, size)}>
+            <SensitiveText text={message} />
+          </Text>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 export interface SegmentOption<Value extends string> {
   readonly value: Value;
   readonly label: string;
@@ -170,7 +212,8 @@ function SegmentedInner<Value extends string>({
       accessibilityLabel={label}
       style={{
         flexDirection: "row",
-        padding: space(1),
+        gap: space(0.5),
+        padding: space(0.5),
         borderRadius: RADIUS.lg,
         backgroundColor: role.track,
       }}
@@ -185,12 +228,11 @@ function SegmentedInner<Value extends string>({
             onPress={() => onChange(option.value)}
             onHoverIn={onHoverOption && (() => onHoverOption(option.value))}
             style={{
-              minHeight: 24,
+              minHeight: space(6),
               minWidth: option.minWidth,
               alignItems: option.minWidth === undefined ? undefined : "center",
               justifyContent: "center",
-              paddingHorizontal: space(2),
-              paddingVertical: 0,
+              paddingHorizontal: space(2.5),
               borderRadius: RADIUS.md,
               borderWidth: 1,
               borderColor: selected ? role.border : "transparent",
@@ -332,18 +374,32 @@ export function ChangeNote({
   );
 }
 
+/** T3's button sizes. Like its classes, the paddings leave room for the border. */
 const BUTTON = {
   default: {
-    box: { height: space(8), gap: GAP.related, paddingHorizontal: space(3) },
+    box: { height: space(8), gap: space(2), paddingHorizontal: space(3) - 1 },
+    radius: RADIUS.lg,
     text: "sm",
-    faded: 0.64,
     hitSlop: 4,
   },
   compact: {
-    box: { height: space(7), gap: GAP.inline, paddingHorizontal: space(2) },
+    box: { height: space(7), gap: space(1.5), paddingHorizontal: space(2) - 1 },
+    radius: RADIUS.md,
     text: "xs",
-    faded: 0.45,
     hitSlop: 0,
+  },
+  xs: {
+    box: { height: space(6), gap: space(1.5), paddingHorizontal: space(2) - 1 },
+    radius: RADIUS.lg,
+    text: "xs",
+    hitSlop: 4,
+  },
+  /** Not T3's: the details of an account. */
+  detail: {
+    box: { height: space(6.5), gap: space(1.5), paddingHorizontal: space(2) },
+    radius: RADIUS.md,
+    text: "xs",
+    hitSlop: 4,
   },
 } as const;
 
@@ -372,7 +428,7 @@ export function Button({
   const [hovered, hover] = useHover();
   const role = roles(theme);
   const lit = hovered && !disabled;
-  const { box, text, faded, hitSlop } = BUTTON[size];
+  const { box, radius, text, hitSlop } = BUTTON[size];
   const [borderColor, resting, raised] = {
     default: [role.accent, role.accent, withAlpha(role.accent, 0.9)],
     ghost: ["transparent", "transparent", role.highlight],
@@ -390,11 +446,11 @@ export function Button({
         ...box,
         ...CENTERED_STATE,
         flexDirection: "row",
-        borderRadius: RADIUS.lg,
+        borderRadius: radius,
         borderWidth: 1,
         borderColor,
         backgroundColor: lit ? raised : resting,
-        opacity: disabled ? faded : 1,
+        opacity: disabled ? DISABLED_OPACITY : 1,
       }}
     >
       {before}

@@ -5,7 +5,7 @@ export const theme: PluginTheme = {
     surface0: "#ffffff",
     surface1: "#f5f5f5",
     surface2: "#e8e8e8",
-    border: "#d0d0d0",
+    border: "rgba(26, 26, 30, 0.06)",
     foreground: "#111111",
     foregroundMuted: "#666666",
     accent: "#6b4ce6",

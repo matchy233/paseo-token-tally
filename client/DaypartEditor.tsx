@@ -11,46 +11,10 @@ import {
   sameDaypartBoundaries,
   stepDaypartBoundary,
 } from "./dayparts.js";
+import { Dot } from "./plot.js";
 import { GAP, ICON, RADIUS, roles, space } from "./scale.js";
 import { figures, font, row, spread } from "./style.js";
-import { CENTERED_STATE, textStyles } from "./ui.js";
-
-function StepButton({
-  theme,
-  label,
-  symbol,
-  disabled,
-  onPress,
-}: {
-  readonly theme: PluginTheme;
-  readonly label: string;
-  readonly symbol: string;
-  readonly disabled: boolean;
-  readonly onPress: () => void;
-}) {
-  const role = roles(theme);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={disabled}
-      onPress={onPress}
-      hitSlop={4}
-      style={{
-        ...CENTERED_STATE,
-        width: 24,
-        height: 24,
-        borderRadius: RADIUS.sm,
-        borderWidth: 1,
-        borderColor: role.border,
-        backgroundColor: role.background,
-        opacity: disabled ? 0.35 : 1,
-      }}
-    >
-      <Text style={font(role.foreground, "xs", "medium", { lineHeight: 14 })}>{symbol}</Text>
-    </Pressable>
-  );
-}
+import { Button, textStyles } from "./ui.js";
 
 export function DaypartEditor({
   theme,
@@ -107,26 +71,20 @@ export function DaypartEditor({
           <Text style={font(role.muted, "2xs")}>Start hour (24h, local)</Text>
           {daypartRanges(boundaries).map((range) => {
             const stepButton = (hours: 1 | -1) => (
-              <StepButton
+              <Button
                 theme={theme}
-                label={`${hours < 0 ? "Earlier" : "Later"} ${range.label} start`}
-                symbol={hours < 0 ? "\u2212" : "+"}
+                size="xs"
+                variant="outline"
+                label={hours < 0 ? "\u2212" : "+"}
+                accessibilityLabel={`${hours < 0 ? "Earlier" : "Later"} ${range.label} start`}
                 disabled={!canStepDaypartBoundary(boundaries, range.id, hours)}
                 onPress={() => onChange(stepDaypartBoundary(boundaries, range.id, hours))}
               />
             );
             return (
               <View key={range.id} style={spread(GAP.related)}>
-                <View style={row(GAP.inline, { flex: 1 })}>
-                  <View
-                    aria-hidden
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: RADIUS.xs,
-                      backgroundColor: range.color,
-                    }}
-                  />
+                <View style={row(space(1.5), { flex: 1 })}>
+                  <Dot radius={RADIUS.xs} fill={range.color} />
                   <View>
                     <Text numberOfLines={1} style={font(role.foreground, "xs", "medium")}>
                       {range.label}

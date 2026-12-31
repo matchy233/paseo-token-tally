@@ -23,7 +23,7 @@ import {
 import { webDocument, webElement } from "./dom.js";
 import { GAP, ICON, RADIUS, roles, space, TEXT } from "./scale.js";
 import { searchOptions } from "./screenFilter.js";
-import { font, row } from "./style.js";
+import { DISABLED_OPACITY, font, row } from "./style.js";
 import { menuSurface } from "./surfaces.js";
 import { type ChoiceProps, singleLineInputStyle, useHover } from "./ui.js";
 
@@ -238,7 +238,7 @@ function MenuTrigger({
   readonly label: string;
   readonly name: string;
   readonly open: boolean;
-  /** T3's `Button variant="outline"`, else a text link or, where `small`, a ghost button. */
+  /** T3's `Button variant="outline" size="sm"`, or a text link; `small` is its compact `Select`. */
   readonly outline: boolean;
   readonly small?: boolean;
   readonly leading?: ReactNode;
@@ -258,30 +258,30 @@ function MenuTrigger({
       disabled={disabled}
       onPress={onPress}
       {...hover}
-      style={row(GAP.inline, {
+      style={row(space(outline && !small ? 1.5 : 1), {
         ...((outline || small) && {
           height: space(7),
-          paddingHorizontal: space(outline ? 2 : 1),
-          borderRadius: outline ? RADIUS.lg : RADIUS.md,
-          borderWidth: outline ? 1 : 0,
-          borderColor: role.border,
+          paddingHorizontal: space(small ? 2 : 2.5) - 1,
+          borderRadius: small ? RADIUS.md : RADIUS.lg,
+          borderWidth: 1,
+          borderColor: outline ? role.border : "transparent",
           backgroundColor: lit ? role.highlight : outline ? role.popover : "transparent",
-          opacity: disabled ? 0.64 : 1,
+          opacity: disabled ? DISABLED_OPACITY : 1,
         }),
       })}
     >
       {leading}
       <Text
         numberOfLines={1}
-        style={font(role.foreground, small ? "xs" : "sm", "medium", {
+        style={font(role.foreground, small ? "xs" : "sm", small ? "normal" : "medium", {
           flexShrink: 1,
           textDecorationLine: !outline && !small && lit ? "underline" : "none",
         })}
       >
         {label}
       </Text>
-      <View style={{ opacity: lit ? 1 : small ? 0.65 : 0.6 }}>
-        <Icon name="ChevronDown" size={ICON[small ? "3" : "3.5"]} color={role.muted} />
+      <View style={{ opacity: lit ? 1 : small ? 0.7 : outline ? 1 : 0.6 }}>
+        <Icon name="ChevronDown" size={ICON["3.5"]} color={role.muted} />
       </View>
     </Pressable>
   );
@@ -302,7 +302,7 @@ function MenuRow({
         minHeight: space(web ? 7 : 10),
         paddingVertical: space(1),
         paddingStart: space(2),
-        paddingEnd: space(3),
+        paddingEnd: space(2),
         borderRadius: RADIUS.sm,
         backgroundColor: hovered ? roles(theme).highlight : "transparent",
         ...style,
@@ -420,9 +420,7 @@ export function SelectMenu<Value extends string>({
                 {option.leading}
                 <Text
                   numberOfLines={1}
-                  style={font(roles(theme).foreground, "xs", selected ? "medium" : "normal", {
-                    flexShrink: 1,
-                  })}
+                  style={font(roles(theme).foreground, "sm", undefined, SHRINK)}
                 >
                   {option.label}
                 </Text>
@@ -536,7 +534,6 @@ export function FilterMenu({
                     close();
                     footer.onPress();
                   }}
-                  style={{ paddingEnd: space(2) }}
                 >
                   <View style={{ opacity: 0.8 }}>
                     <Icon name={footer.icon} size={ICON["4"]} color={role.muted} />
@@ -581,7 +578,10 @@ function MenuCheckboxItem({
       aria-checked={checked}
       accessibilityLabel={label}
       onPress={onPress}
-      style={detail ? { alignItems: "flex-start", paddingVertical: space(2) } : {}}
+      style={{
+        paddingEnd: space(4),
+        ...(detail && { alignItems: "flex-start", paddingVertical: space(2) }),
+      }}
     >
       <CheckColumn
         theme={theme}
@@ -616,10 +616,10 @@ function MenuSearch({
 }) {
   const role = roles(theme);
   return (
-    <View style={{ paddingHorizontal: space(2), paddingVertical: space(1) }}>
+    <View style={{ paddingHorizontal: space(2), paddingTop: space(1.5), paddingBottom: space(1) }}>
       <View
         style={row(GAP.inline, {
-          paddingBottom: space(1),
+          paddingBottom: space(1.5),
           borderBottomWidth: 1,
           borderColor: role.border,
         })}

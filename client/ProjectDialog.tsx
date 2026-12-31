@@ -10,6 +10,7 @@ import { counted, isAllUnpriced } from "./modelDetails.js";
 import { ProviderMark } from "./providers.js";
 import { GAP, ICON, RADIUS, roles, space } from "./scale.js";
 import { figures, font, row, spread } from "./style.js";
+import { rowStyle } from "./table.js";
 import { HoverRow, Section, textStyles } from "./ui.js";
 import { UsageDialog, type UsageDialogProps } from "./UsageDialog.js";
 
@@ -35,14 +36,10 @@ function AgentRow({
   readonly last: boolean;
   readonly onOpen?: (agentId: string) => void;
 }) {
-  const { foreground, muted, border } = roles(theme);
+  const { foreground, muted } = roles(theme);
   const name = agent.title?.trim() || agent.agentId;
   const amount = (shown: UsageMetric) => formatMetric(shown, metricValue(agent, shown));
-  const style = spread(GAP.group, {
-    padding: space(2),
-    borderBottomWidth: last ? 0 : 1,
-    borderBottomColor: border,
-  });
+  const style = spread(GAP.group, { ...rowStyle(theme), ...(last && { borderBottomWidth: 0 }) });
   const content = (
     <>
       <View style={row(GAP.related, { flex: 1 })}>
@@ -55,7 +52,7 @@ function AgentRow({
         ) : null}
       </View>
       <View style={row(GAP.related)}>
-        <View style={{ alignItems: "flex-end", gap: GAP.inline }}>
+        <View style={{ alignItems: "flex-end", gap: space(0.5) }}>
           <Text style={figures(foreground, "sm", "medium")}>{amount(metric)}</Text>
           <Text style={figures(muted, "2xs")}>{amount(metric === "cost" ? "tokens" : "cost")}</Text>
         </View>

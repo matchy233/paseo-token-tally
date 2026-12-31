@@ -1,37 +1,42 @@
 import { Platform, type ViewStyle } from "react-native";
-import { glassStyle, withAlpha } from "./glass.js";
+import { glassStyle, isDarkColor, withAlpha } from "./glass.js";
 import { RADIUS, type roles, space } from "./scale.js";
 
 type Colors = ReturnType<typeof roles>;
 
-function shadow(opacity: number, radius: number, offset: number) {
-  return {
-    shadowColor: "#000",
-    shadowOpacity: opacity,
-    shadowRadius: radius,
-    shadowOffset: { width: 0, height: offset },
-  };
+/** T3's `shadow-[…]` of dialogs, for the light and the dark theme, and Tailwind's own `lg` and `md`. */
+const SHADOW = {
+  popup: "0px 16px 20px rgba(0, 0, 0, 0.55)",
+  details: "0px 4px 16px rgba(0, 0, 0, 0.12)",
+  dialog: ["0px 24px 64px -24px rgba(0, 0, 0, 0.65)", "0px 24px 72px -20px rgba(0, 0, 0, 0.9)"],
+  lg: "0px 10px 15px -3px rgba(0, 0, 0, 0.1), 0px 4px 6px -4px rgba(0, 0, 0, 0.1)",
+  md: "0px 4px 6px -1px rgba(0, 0, 0, 0.05), 0px 2px 4px -2px rgba(0, 0, 0, 0.05)",
+} as const;
+
+function shadow(role: Colors, kind: keyof typeof SHADOW): string {
+  const value = SHADOW[kind];
+  return typeof value === "string" ? value : value[isDarkColor(role.background) ? 1 : 0];
 }
 
-const tooltipShadow = shadow(0.12, 12, 6);
-const floating = {
-  hint: { radius: RADIUS.md, border: 1, depth: {} },
-  summary: { radius: RADIUS.md, border: 0.7, depth: tooltipShadow },
-  inlineChart: { radius: RADIUS.lg, border: 0.55, depth: tooltipShadow },
-  chart: { radius: RADIUS.xl, border: 0.5, depth: shadow(0.1, 15, 10) },
-  segment: { radius: RADIUS.xl, border: 0.5, depth: shadow(0.12, 16, 4) },
-  dialog: { radius: RADIUS["2xl"], border: 0.08, depth: { ...shadow(0.9, 36, 24), elevation: 12 } },
-};
+/** `outline` is the opacity of a border in the colour of the text; without one it is Paseo's. */
+const FLOATING = {
+  tooltip: { radius: RADIUS.md, padding: [space(1), space(2)], shadow: "md", outline: null },
+  chart: { radius: RADIUS.xl, padding: [space(2), space(2.5)], shadow: "lg", outline: null },
+  popover: { radius: RADIUS.xl, padding: [space(3), space(3)], shadow: "details", outline: 0.5 },
+  dialog: { radius: RADIUS["2xl"], padding: [0, 0], shadow: "dialog", outline: 0.1 },
+} as const;
 
-export function floatingSurface(role: Colors, kind: keyof typeof floating): ViewStyle {
-  const { radius, border, depth } = floating[kind];
-  const edge = kind === "dialog" ? role.foreground : role.border;
+/** What lies over the page: a frosted box. */
+export function floatingSurface(role: Colors, kind: keyof typeof FLOATING): ViewStyle {
+  const { radius, padding, shadow: depth, outline } = FLOATING[kind];
   return {
     ...glassStyle(role.background, Platform.OS === "web"),
     borderRadius: radius,
     borderWidth: 1,
-    borderColor: border === 1 ? edge : withAlpha(edge, border),
-    ...depth,
+    borderColor: outline === null ? role.border : withAlpha(role.foreground, outline),
+    paddingVertical: padding[0],
+    paddingHorizontal: padding[1],
+    boxShadow: shadow(role, depth),
   };
 }
 
@@ -43,8 +48,7 @@ export function menuSurface(role: Colors): ViewStyle {
     borderWidth: 1,
     borderColor: role.border,
     backgroundColor: role.popover,
-    ...shadow(0.55, 20, 16),
-    elevation: 6,
+    boxShadow: shadow(role, "popup"),
   };
 }
 

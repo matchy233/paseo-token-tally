@@ -22,9 +22,9 @@ import { chartPalette } from "./palette.js";
 import { Dot } from "./plot.js";
 import { ProviderMark } from "./providers.js";
 import type { TableColumns } from "./responsive.js";
-import { GAP, RADIUS, roles, space } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space } from "./scale.js";
 import { figures, font, row, spread } from "./style.js";
-import { Chip, type FigureColumn, Table, TableRow } from "./table.js";
+import { Chip, type FigureColumn, RowName, Table, TableRow } from "./table.js";
 import { Segmented, textStyles } from "./ui.js";
 
 const activityKindColor = (theme: PluginTheme, kind: ActivityKind) =>
@@ -100,7 +100,7 @@ export const ActivityKindSummary = memo(function ActivityKindSummary({
               }}
             >
               <View style={spread(GAP.related)}>
-                <View style={row(GAP.inline)}>
+                <View style={row(GAP.related)}>
                   <Dot fill={color} />
                   <Text style={text.body}>{label}</Text>
                 </View>
@@ -214,14 +214,18 @@ const ActivityItem = memo(function ActivityItem({
       bar={value > 0 ? { value, peak, color } : null}
     >
       <View style={row(GAP.inline, { flexWrap: "wrap" })}>
-        <View style={row(GAP.inline)}>
-          {entry.providers.map((provider) => (
-            <ProviderMark key={provider} provider={provider} size={13} theme={theme} />
-          ))}
-        </View>
-        <Text numberOfLines={1} style={font(role.foreground, "sm", undefined, { flexShrink: 1 })}>
+        <RowName
+          theme={theme}
+          marks={
+            <View style={row(GAP.inline)}>
+              {entry.providers.map((provider) => (
+                <ProviderMark key={provider} provider={provider} size={ICON["3.5"]} theme={theme} />
+              ))}
+            </View>
+          }
+        >
           {displayName}
-        </Text>
+        </RowName>
         {showKind ? (
           <Chip theme={theme} label={ACTIVITY_KIND_SINGULAR[kind]} color={color} />
         ) : null}

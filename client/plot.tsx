@@ -158,8 +158,6 @@ export function PlotArea({
   );
 }
 
-const TOOLTIP_WIDTH = { usage: 144, plan: 160, window: 164, cycle: 168 };
-
 /**
  * T3's chart tooltip: frosted, and beside the pointer. Its content is a memo component, so a pointer
  * that moves within one period only moves the box.
@@ -168,18 +166,14 @@ export function ChartTooltip({
   theme,
   pointer,
   plot,
-  variant,
   children,
 }: {
   readonly theme: PluginTheme;
   readonly pointer: Point;
   readonly plot: Size;
-  readonly variant: keyof typeof TOOLTIP_WIDTH;
   readonly children: ReactNode;
 }) {
-  const role = roles(theme);
   const [size, setSize] = useState<Size | null>(null);
-  const usage = variant === "usage";
   return (
     <View
       pointerEvents="none"
@@ -194,11 +188,9 @@ export function ChartTooltip({
         zIndex: 20,
         ...tooltipPlacement(pointer, size ?? { width: 0, height: 0 }, plot),
         opacity: size ? 1 : 0,
-        minWidth: Math.min(TOOLTIP_WIDTH[variant], plot.width),
+        minWidth: Math.min(space(36), plot.width),
         maxWidth: plot.width,
-        padding: space(2),
-        ...floatingSurface(role, usage || variant === "plan" ? "chart" : "inlineChart"),
-        gap: usage ? 0 : GAP.inline,
+        ...floatingSurface(roles(theme), "chart"),
       }}
     >
       {children}
@@ -206,27 +198,38 @@ export function ChartTooltip({
   );
 }
 
+/** The first line of a tooltip: what the pointer is at. */
+export const TooltipDate = ({
+  theme,
+  children,
+}: {
+  readonly theme: PluginTheme;
+  readonly children: string;
+}) => (
+  <Text style={font(roles(theme).muted, "xs", undefined, { marginBottom: space(1) })}>
+    {children}
+  </Text>
+);
+
 /** One line of a tooltip: a mark and a name, and the value at the other end. */
 export function TooltipRow({
   theme,
   mark,
   label,
-  gap = GAP.related,
   style,
   children,
 }: {
   readonly theme: PluginTheme;
   readonly mark?: ReactNode;
   readonly label: string;
-  readonly gap?: number;
   readonly style?: ViewStyle;
   readonly children: ReactNode;
 }) {
   const name = <Text style={font(roles(theme).muted, "xs")}>{label}</Text>;
   return (
-    <View style={spread(gap, style)}>
+    <View style={spread(GAP.group, style)}>
       {mark ? (
-        <View style={row(GAP.inline)}>
+        <View style={row(space(1.5))}>
           {mark}
           {name}
         </View>

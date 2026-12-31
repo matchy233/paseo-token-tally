@@ -15,7 +15,7 @@ import {
   sortQuotaSeries,
 } from "./quotaSnapshots.js";
 import { redactText, sensitiveParts } from "./redaction.js";
-import { GAP, RADIUS, roles, space } from "./scale.js";
+import { GAP, ICON, RADIUS, roles, space } from "./scale.js";
 import { figures, font, row } from "./style.js";
 import { CARD_PADDING, cardSurface } from "./surfaces.js";
 import { SelectMenu } from "./menu.js";
@@ -219,7 +219,7 @@ export const PlanUsageHistoryChart = memo(function PlanUsageHistoryChart({
       entry,
       value: quotaSeriesKey(entry),
       label: labels[index]!,
-      leading: <ProviderMark provider={entry.provider} size={13} theme={theme} />,
+      leading: <ProviderMark provider={entry.provider} size={ICON["3.5"]} theme={theme} />,
     }));
   }, [series, visible, accountProfiles, theme]);
   const active = options.find(({ value }) => value === selectedKey) ?? options[0];

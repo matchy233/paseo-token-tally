@@ -166,11 +166,11 @@ function HistoryForm({
             onChangeText={(next) => edit({ days: next })}
             onSubmitEditing={() => void submit()}
             style={{
-              ...singleLineInputStyle(TEXT.sm.fontSize, TEXT.sm.lineHeight),
+              ...singleLineInputStyle(TEXT.sm.fontSize, space(7.5)),
               color: role.foreground,
               width: 80,
               height: space(8),
-              paddingHorizontal: space(2),
+              paddingHorizontal: space(3) - 1,
               borderRadius: RADIUS.lg,
               borderWidth: 1,
               borderColor: invalid ? role.destructive : role.border,

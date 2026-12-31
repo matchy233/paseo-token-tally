@@ -39,6 +39,9 @@ const PACE: Record<LimitPace, readonly [icon: string, title: string, detail: str
   under: ["TrendingDown", "Under pace", "Headroom left for the rest of the window"],
 };
 
+/** At most. Centered over the icon, the tooltip stays on a phone's screen. */
+const TOOLTIP_WIDTH = 240;
+
 function PaceIcon({
   theme,
   pace,
@@ -74,20 +77,21 @@ function PaceIcon({
       {open ? (
         <View
           pointerEvents="none"
-          accessibilityRole="summary"
           style={{
-            ...floatingSurface(role, "summary"),
             position: "absolute",
-            bottom: 24,
-            left: -4,
-            minWidth: 180,
-            maxWidth: 240,
-            padding: space(2),
-            gap: GAP.inline,
+            bottom: 30,
+            left: (box.width - TOOLTIP_WIDTH) / 2,
+            width: TOOLTIP_WIDTH,
+            alignItems: "center",
           }}
         >
-          <Text style={font(role.foreground, "xs", "semibold")}>{title}</Text>
-          <Text style={font(role.muted, "2xs")}>{detail}</Text>
+          <View
+            accessibilityRole="summary"
+            style={{ ...floatingSurface(role, "tooltip"), gap: space(0.5) }}
+          >
+            <Text style={font(role.foreground, "xs")}>{title}</Text>
+            <Text style={font(role.muted, "xs")}>{detail}</Text>
+          </View>
         </View>
       ) : null}
     </View>
@@ -168,7 +172,7 @@ export const LimitWindowCard = memo(function LimitWindowCard({
             zIndex: pace.open ? 1 : undefined,
           }}
         >
-          <View style={row(GAP.inline, { alignItems: "baseline" })}>
+          <View style={row(GAP.related, { alignItems: "baseline" })}>
             <Text style={figures(role.foreground, "3xl", "semibold")}>
               {used ? window.usedPercent : window.remainingPercent}%
             </Text>

@@ -11,6 +11,7 @@ import {
   type LimitPoolWindow,
   memberCycleBounds,
 } from "./limits.js";
+import { Dot } from "./plot.js";
 import { knownProvider, providerColors } from "./providers.js";
 import { ensureChartContrast } from "./quotaChart.js";
 import { finitePct } from "./quotaPlot.js";
@@ -71,10 +72,10 @@ const ProfileChips = memo(function ProfileChips({
     <View
       accessibilityRole="tablist"
       aria-label="Account history filter"
-      style={row(GAP.inline, {
+      style={row(space(0.5), {
         flexWrap: "wrap",
-        padding: space(1),
-        borderRadius: RADIUS.md,
+        padding: space(0.5),
+        borderRadius: RADIUS.lg,
         backgroundColor: role.track,
         flexShrink: 1,
       })}
@@ -91,27 +92,18 @@ const ProfileChips = memo(function ProfileChips({
             aria-selected={active}
             accessibilityState={{ selected: active }}
             onPress={() => onSelect(profileNumber)}
-            style={row(GAP.inline, {
+            style={row(space(1.5), {
               paddingHorizontal: space(2),
-              paddingVertical: space(1),
-              minHeight: 22,
+              minHeight: space(6),
               maxWidth: 160,
-              borderRadius: RADIUS.sm,
+              borderRadius: RADIUS.md,
               borderWidth: 1,
               borderColor: active ? role.border : "transparent",
               backgroundColor: active ? role.background : "transparent",
               opacity: active || series?.bars.length ? 1 : 0.5,
             })}
           >
-            <View
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: 3,
-                backgroundColor: color,
-                opacity: active ? 1 : 0.45,
-              }}
-            />
+            <Dot size={6} fill={color} opacity={active ? 1 : 0.45} />
             <Text
               numberOfLines={1}
               ellipsizeMode="tail"
@@ -289,7 +281,7 @@ export const WindowHistoryChart = memo(function WindowHistoryChart({
 
   return (
     <View style={{ gap: GAP.related }}>
-      <View style={spread(GAP.related, { flexWrap: "wrap", minHeight: 26 })}>
+      <View style={spread(GAP.related, { flexWrap: "wrap", minHeight: space(7) })}>
         {matched.length > 1 ? (
           <ProfileChips
             theme={theme}

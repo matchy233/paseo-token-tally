@@ -29,6 +29,7 @@ import {
   ChartTooltip,
   PlotArea,
   SvgPlotLayer,
+  TooltipDate,
   TooltipRow,
   UprightLine,
   useChartPointer,
@@ -175,9 +176,9 @@ const CycleValues = memo(function CycleValues({
   const projectedLabel = used ? "Projected used" : "Projected left";
   return (
     <>
-      <Text style={font(role.muted, "2xs")}>
+      <TooltipDate theme={theme}>
         {`${formatTime(slot.startMs)} – ${formatTime(slot.endMs)}`}
-      </Text>
+      </TooltipDate>
       {isFuture && shown === null ? null : (
         <TooltipRow
           theme={theme}
@@ -186,14 +187,14 @@ const CycleValues = memo(function CycleValues({
           }
           label={isFuture ? projectedLabel : observedLabel}
         >
-          <Text style={figures(role.foreground, "xs", "semibold")}>
+          <Text style={figures(role.foreground, "xs")}>
             {shown === null ? "—" : `${uncertain ? "~" : ""}${shown}%`}
           </Text>
         </TooltipRow>
       )}
       <TooltipRow theme={theme} label="Pace">
         <View style={row(GAP.inline)}>
-          <Text style={figures(role.foreground, "xs", "medium")}>{`${pace}%`}</Text>
+          <Text style={figures(role.foreground, "xs")}>{`${pace}%`}</Text>
           {Math.abs(delta) > PACE_WARNING_DELTA_PCT ? (
             <Text style={figures(warns ? role.warning : role.muted, "2xs", "semibold")}>
               {signed(delta)}
@@ -284,7 +285,6 @@ const CyclePlotBody = memo(function CyclePlotBody(props: CyclePlotProps) {
             theme={theme}
             pointer={shown}
             plot={{ width: plotWidth, height: LOOK.height }}
-            variant="cycle"
           >
             <CycleValues
               theme={theme}

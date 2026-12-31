@@ -26,7 +26,7 @@ import { PROVIDER_LABELS, ProviderMark, providerColors } from "./providers.js";
 import { overviewDimensions, overviewLayout } from "./responsive.js";
 import { GAP, ICON, roles, space, TEXT } from "./scale.js";
 import { ShareBar, SpeedCostBar } from "./ShareBar.js";
-import { figures, font, row, spread } from "./style.js";
+import { figures, font, grid, row, spread } from "./style.js";
 import { floatingSurface } from "./surfaces.js";
 import {
   ChangeNote,
@@ -88,13 +88,7 @@ function UnpricedInfo({ theme, share }: { readonly theme: PluginTheme; readonly 
             zIndex: 30,
           }}
         >
-          <View
-            style={{
-              ...floatingSurface(role, "hint"),
-              paddingHorizontal: space(2),
-              paddingVertical: space(1),
-            }}
-          >
+          <View style={floatingSurface(role, "tooltip")}>
             <Text style={font(role.foreground, "xs")}>
               {`API estimate excludes ${formatPercent(share)} unpriced records.`}
             </Text>
@@ -202,32 +196,19 @@ const Totals = memo(function Totals({
   overview,
   comparison,
   columns,
-  inset,
-}: Omit<SummaryProps, "metric"> & { readonly columns: 2 | 5; readonly inset: number }) {
+  gap,
+}: Omit<SummaryProps, "metric"> & { readonly columns: 2 | 5; readonly gap: number }) {
   const { label, figure } = textStyles(theme);
+  const { frame, cell } = grid(columns, gap, GAP.section);
   // Unknown savings have no change, neither from the window before nor to this one.
   const savingsKnown = [overview, comparison?.overview].every(
     (usage) => usage?.cacheSavingsStatus !== "unavailable",
   );
   return (
     <Section theme={theme} title="Totals">
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          rowGap: GAP.section,
-          paddingVertical: space(1),
-        }}
-      >
+      <View style={{ ...frame, paddingVertical: space(1) }}>
         {TOTALS.map(([title, key]) => (
-          <View
-            key={key}
-            style={{
-              width: columns === 2 ? "50%" : "20%",
-              paddingRight: inset,
-              gap: GAP.inline,
-            }}
-          >
+          <View key={key} style={{ ...cell, gap: space(0.5) }}>
             <Text style={label}>{title}</Text>
             <Text style={figure}>
               {key === "cacheSavingsUsd" ? cacheSavingsText(overview) : formatTokens(overview[key])}
@@ -268,10 +249,7 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
   const summary = { theme, overview, metric, comparison };
   const tokens = metric === "tokens";
   const besideHero = layout.heroSideBySide;
-  const half = {
-    width: layout.shareBarFullWidth ? "100%" : "50%",
-    paddingRight: layout.shareBarFullWidth ? 0 : dimensions.gap,
-  } as const;
+  const { frame, cell } = grid(layout.shareBarFullWidth ? 1 : 2, space(12), GAP.spacious);
   return (
     <View ref={ref} onLayout={onLayout} style={{ gap: dimensions.gap }}>
       <View style={{ flexDirection: besideHero ? "row" : "column", gap: dimensions.heroGap }}>
@@ -326,11 +304,11 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
         overview={overview}
         comparison={comparison}
         columns={layout.totalsColumns}
-        inset={dimensions.totalInset}
+        gap={dimensions.totalInset}
       />
       {overview.totalTokens > 0 ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: GAP.spacious }}>
-          <View style={half}>
+        <View style={frame}>
+          <View style={cell}>
             <ShareBar
               theme={theme}
               title={tokens ? "Tokens by type" : "Cost by type"}
@@ -343,7 +321,7 @@ export const UsageOverview = memo(function UsageOverview(props: OverviewProps) {
             <View
               aria-hidden={tokens}
               pointerEvents={tokens ? "none" : "auto"}
-              style={[half, tokens && { opacity: 0 }]}
+              style={[cell, tokens && { opacity: 0 }]}
             >
               <SpeedCostBar theme={theme} cost={overview.speedCost} />
             </View>
